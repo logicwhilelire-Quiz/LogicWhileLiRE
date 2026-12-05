@@ -1945,7 +1945,46 @@ export default function QuizPage() {
     )
   }
 
-  if (!session || !currentQuestion) return null
+  if (!session || !currentQuestion) {
+    return (
+      <div className="page-center" style={{ minHeight: '100vh', padding: 24 }}>
+        <div className="card" style={{ maxWidth: 480, textAlign: 'center', padding: '32px 24px' }}>
+          <div style={{ marginBottom: 16, display: 'inline-flex', padding: 14, background: 'rgba(245, 158, 11, 0.15)', borderRadius: 16 }}>
+            <IconAlert size={36} color="#F59E0B" />
+          </div>
+          <h2 style={{ fontFamily: 'var(--font-display)', marginBottom: 8 }}>
+            {session && session.questions.length === 0 ? 'Question Paper Not Ready Yet' : 'Initializing Exam Display'}
+          </h2>
+          <p style={{ color: 'var(--color-text-muted)', marginBottom: 22, fontSize: '0.92rem', lineHeight: 1.55 }}>
+            {session && session.questions.length === 0
+              ? `Exam "${session.examName}" (${examCode}) is active, but no questions are published for display yet. Ask your exam administrator or click Reload Questions once uploaded.`
+              : `Synchronizing examination questions for ${examCode || 'this assessment'}. Please click Reload to fetch the question display.`}
+          </p>
+          <div style={{ display: 'flex', gap: 12, justifyContent: 'center', flexWrap: 'wrap' }}>
+            <button
+              type="button"
+              className="btn btn-primary"
+              onClick={() => {
+                setLoading(true)
+                init()
+              }}
+              style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}
+            >
+              <IconRefresh size={16} />
+              <span>Reload Questions</span>
+            </button>
+            <button
+              type="button"
+              className="btn btn-outline"
+              onClick={() => navigate('/enter-exam')}
+            >
+              Return to Exam Portal
+            </button>
+          </div>
+        </div>
+      </div>
+    )
+  }
 
   const isCode = currentQuestion.type === 'code'
   const answered = isCode ? !!codeAnswers[currentQuestion.id] : answers[currentQuestion.id] !== undefined

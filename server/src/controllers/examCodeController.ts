@@ -3,7 +3,7 @@ import QRCode from 'qrcode';
 import * as XLSX from 'xlsx';
 import crypto from 'crypto';
 import { supabase } from '../db/supabase';
-import { isStudentEligibleForExam, deriveStudyYear } from '../utils/academicYear';
+import { isStudentEligibleForExam, deriveStudyYear, hydrateStudentTargeting } from '../utils/academicYear';
 import { getPrimaryClientOrigin } from '../utils/url';
 import { recordAuditLog } from '../middleware/auditLog';
 import { getCache, setCache, invalidateCache } from '../services/cacheService';
@@ -186,15 +186,47 @@ export async function getQuestionsForExamCached(examCode: string): Promise<any[]
       const { data, error } = await supabase
         .from('questions_ec')
         .select('*')
-        .eq('exam_code', effectiveCode)
+        .ilike('exam_code', effectiveCode)
         .order('display_order', { ascending: true, nullsFirst: false })
         .order('created_at');
 
       if (error) {
         throw new Error(error.message);
       }
-      const list = data || [];
-      rawQuestionsCache.set(effectiveCode, { timestamp: Date.now(), questions: list });
+      let list = data || [];
+
+      // Fallback bridge: also check `questions` table (via exam_code or linked exams.id)
+      // when an assessment paper was saved directly into the shared question bank.
+      if (list.length === 0) {
+        const { data: bankByCode } = await supabase
+          .from('questions')
+          .select('*')
+          .ilike('exam_code', effectiveCode)
+          .order('display_order', { ascending: true, nullsFirst: false });
+
+        if (bankByCode && bankByCode.length > 0) {
+          list = bankByCode;
+        } else {
+          const { data: matchedExam } = await supabase
+            .from('exams')
+            .select('id')
+            .ilike('exam_code', effectiveCode)
+            .maybeSingle();
+          if (matchedExam?.id) {
+            const { data: bankByExamId } = await supabase
+              .from('questions')
+              .select('*')
+              .eq('exam_id', matchedExam.id);
+            if (bankByExamId && bankByExamId.length > 0) {
+              list = bankByExamId;
+            }
+          }
+        }
+      }
+
+      if (list.length > 0) {
+        rawQuestionsCache.set(effectiveCode, { timestamp: Date.now(), questions: list });
+      }
       return list;
     } finally {
       rawQuestionsInFlight.delete(effectiveCode);
@@ -1240,7 +1272,10 @@ export async function validateStudentEligibility(
     }
 
     if (!students || students.length === 0) return false;
-    return students.some((s: any) => isStudentEligibleForExam(s, exam));
+    const hydratedStudents = await Promise.all(
+      students.map((s: any) => hydrateStudentTargeting(s, supabase))
+    );
+    return hydratedStudents.some((s: any) => isStudentEligibleForExam(s, exam));
   }
 
   // Untargeted exam with optional college scope

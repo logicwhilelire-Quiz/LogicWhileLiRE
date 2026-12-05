@@ -198,3 +198,80 @@ export function isStudentEligibleForExam(student: any, exam: any): boolean {
 
   return true;
 }
+
+/**
+ * Enriches a student/candidate row with human-readable section, branch, batch, and passout_year
+ * resolved from linked hierarchy tables (sections, cohorts, batches) and student_roster fallbacks.
+ * Prevents targeted exams from being hidden when a DB student row only stores UUID/numeric FKs.
+ */
+export async function hydrateStudentTargeting(student: any, db: any): Promise<any> {
+  if (!student || !db) return student;
+  const enriched = { ...student };
+
+  try {
+    if (!enriched.section && enriched.section_id) {
+      const { data: sec } = await db
+        .from('sections')
+        .select('id, section_name, name, cohort_id')
+        .eq('id', enriched.section_id)
+        .maybeSingle();
+      if (sec) {
+        enriched.section = sec.section_name || sec.name || enriched.section;
+        if (!enriched.cohort_id && sec.cohort_id) enriched.cohort_id = sec.cohort_id;
+      }
+    }
+
+    if ((!enriched.branch_code && !enriched.branch) || (!enriched.year_of_passing && !enriched.passout_year)) {
+      if (enriched.cohort_id) {
+        const { data: coh } = await db
+          .from('cohorts')
+          .select('id, branch, branch_code, yop, passout_year, name')
+          .eq('id', enriched.cohort_id)
+          .maybeSingle();
+        if (coh) {
+          enriched.branch_code = enriched.branch_code || coh.branch_code || coh.branch || null;
+          enriched.branch = enriched.branch || coh.branch || coh.branch_code || null;
+          enriched.year_of_passing = enriched.year_of_passing || coh.yop || coh.passout_year || null;
+          enriched.passout_year = enriched.passout_year || coh.passout_year || coh.yop || null;
+        }
+      }
+    }
+
+    if (!enriched.batch && enriched.batch_id) {
+      const { data: batch } = await db
+        .from('batches')
+        .select('id, name, batch_name')
+        .eq('id', enriched.batch_id)
+        .maybeSingle();
+      if (batch) {
+        enriched.batch = batch.name || batch.batch_name || enriched.batch;
+      }
+    }
+
+    const roll = (enriched.roll_number || enriched.hall_ticket || '').trim();
+    if (roll && (!enriched.section || (!enriched.branch_code && !enriched.branch) || (!enriched.year_of_passing && !enriched.passout_year))) {
+      const { data: rosterRows } = await db
+        .from('student_roster')
+        .select('college_id, section, section_id, branch, branch_code, passout_year, year_of_passing, batch, cohort_id')
+        .ilike('roll_number', roll)
+        .limit(3);
+      const rosterMatch = Array.isArray(rosterRows)
+        ? rosterRows.find((r: any) => !enriched.college_id || !r.college_id || String(r.college_id) === String(enriched.college_id)) || rosterRows[0]
+        : null;
+      if (rosterMatch) {
+        enriched.section = enriched.section || rosterMatch.section || null;
+        enriched.section_id = enriched.section_id || rosterMatch.section_id || null;
+        enriched.branch_code = enriched.branch_code || rosterMatch.branch_code || rosterMatch.branch || null;
+        enriched.branch = enriched.branch || rosterMatch.branch || rosterMatch.branch_code || null;
+        enriched.year_of_passing = enriched.year_of_passing || rosterMatch.year_of_passing || rosterMatch.passout_year || null;
+        enriched.passout_year = enriched.passout_year || rosterMatch.passout_year || rosterMatch.year_of_passing || null;
+        enriched.batch = enriched.batch || rosterMatch.batch || null;
+        enriched.cohort_id = enriched.cohort_id || rosterMatch.cohort_id || null;
+      }
+    }
+  } catch {
+    // Non-fatal fallback: return best-effort targeting fields
+  }
+
+  return enriched;
+}

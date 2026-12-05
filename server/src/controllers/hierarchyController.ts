@@ -2255,17 +2255,17 @@ export async function getInspectorDashboardData(req: Request, res: Response): Pr
 
     const targetCollegeId = college?.id || collegeId;
 
-    // 2. Fetch exams for this college
+    // 2. Fetch exams for this college (plus global unassigned exams)
     let examQuery = supabase.from('exams').select('*');
     if (targetCollegeId && admin?.role !== 'super_admin') {
-      examQuery = examQuery.eq('college_id', targetCollegeId);
+      examQuery = examQuery.or(`college_id.eq.${targetCollegeId},college_id.is.null`);
     }
     const { data: exams } = await examQuery.order('created_at', { ascending: false });
 
-    // 3. Fetch exam codes
+    // 3. Fetch exam codes (plus global unassigned codes)
     let ecQuery = supabase.from('exam_codes').select('*');
     if (targetCollegeId && admin?.role !== 'super_admin') {
-      ecQuery = ecQuery.eq('college_id', targetCollegeId);
+      ecQuery = ecQuery.or(`college_id.eq.${targetCollegeId},college_id.is.null`);
     }
     const { data: examCodes } = await ecQuery.order('created_at', { ascending: false });
 

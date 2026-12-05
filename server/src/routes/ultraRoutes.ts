@@ -8,7 +8,7 @@ import { supabase } from '../db/supabase';
 import { adminAuth, requireRole } from '../middleware/adminAuth';
 import { auditLog } from '../middleware/auditLog';
 import { answerRateLimit } from '../middleware/rateLimiter';
-import { verifyExamEntry, deterministicShuffle, validateStudentEligibility } from '../controllers/examCodeController';
+import { verifyExamEntry, deterministicShuffle, validateStudentEligibility, invalidateExamCaches } from '../controllers/examCodeController';
 
 const router = Router();
 
@@ -1150,6 +1150,8 @@ router.post(
       insertedCount = qRows.length;
     }
 
+    invalidateExamCaches(examCodeClean);
+
     res.json({
       success: true,
       message: `Exam ${examCodeClean} launched successfully with ${insertedCount} questions!`,
@@ -1266,6 +1268,8 @@ router.post(
       console.warn('[ExamStart] DB update exception:', e?.message);
     }
 
+    invalidateExamCaches(code);
+
     // ── Broadcast EXAM_STARTED ────────────────────────────────────────────
     const socketSvc = await import('../services/socketService');
     const { payload, alreadyStarted } = await socketSvc.broadcastExamStarted({
@@ -1312,6 +1316,7 @@ router.post(
     const { resetExamStartedState } = await import('../services/socketService');
     resetExamStartedState(code);
     lobbyDbCache.delete(code);
+    invalidateExamCaches(code);
     return res.json({ success: true, message: `Exam ${code} state reset` });
   } catch (err) {
     res.status(500).json({ success: false, error: 'Reset failed' });

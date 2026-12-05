@@ -957,6 +957,8 @@ export async function createExam(req: Request, res: Response): Promise<void> {
       college_id: req.admin?.college_id || 1,
       total_questions: 0,
     }, { onConflict: 'exam_code' });
+    const { invalidateExamCaches } = await import('./examCodeController');
+    invalidateExamCaches(code);
   } catch (syncErr) {
     console.warn('[createExam] exam_codes bridge note:', syncErr);
   }
@@ -970,16 +972,45 @@ export async function createExam(req: Request, res: Response): Promise<void> {
 export async function activateExam(req: Request, res: Response): Promise<void> {
   const { id } = req.params;
   const { is_active } = req.body;
+  const { invalidateExamCaches } = await import('./examCodeController');
 
-  const { data, error } = await supabase
+  const { data: examData, error: examErr } = await supabase
     .from('exams')
     .update({ is_active })
     .eq('id', id)
     .select()
-    .single();
+    .maybeSingle();
 
-  if (error) { res.status(500).json({ success: false, error: error.message }); return; }
-  res.json({ success: true, exam: data });
+  if (examData) {
+    const code = String(examData.exam_code || `LW-${String(examData.id).slice(0, 6)}`).toUpperCase();
+    await supabase
+      .from('exam_codes')
+      .update({ is_active })
+      .eq('exam_code', code);
+    invalidateExamCaches(code);
+    res.json({ success: true, exam: examData });
+    return;
+  }
+
+  // Fallback: exam entry originated directly from exam_codes table
+  const { data: ecData, error: ecErr } = await supabase
+    .from('exam_codes')
+    .update({ is_active })
+    .or(`id.eq.${id},exam_code.eq.${String(id).toUpperCase()}`)
+    .select()
+    .maybeSingle();
+
+  if (ecData) {
+    if (ecData.exam_code) invalidateExamCaches(String(ecData.exam_code));
+    res.json({ success: true, exam: { ...ecData, title: ecData.exam_name || ecData.exam_code } });
+    return;
+  }
+
+  const finalErr = examErr || ecErr;
+  res.status(finalErr ? 500 : 404).json({
+    success: false,
+    error: finalErr?.message || 'Exam not found',
+  });
 }
 
 /**

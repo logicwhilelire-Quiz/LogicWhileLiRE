@@ -50,6 +50,7 @@ interface UpcomingExam {
   end_time: string;
   college_id?: number | string;
   is_active: boolean;
+  is_launched?: boolean;
   is_leaderboard_public?: boolean;
 }
 
@@ -135,6 +136,7 @@ export default function StudentDashboardPage() {
   const [examCodeInput, setExamCodeInput] = useState('');
   const [launchError, setLaunchError] = useState('');
   const [sectorViewMode, setSectorViewMode] = useState<'galaxy' | 'matrix'>('galaxy');
+  const [refreshTrigger, setRefreshTrigger] = useState(0);
 
   useEffect(() => {
     // Read cached student from localStorage first for zero-latency instant rendering
@@ -158,7 +160,7 @@ export default function StudentDashboardPage() {
           const rawExams: UpcomingExam[] = Array.isArray(res.data.upcoming_exams) ? res.data.upcoming_exams : [];
           const seenKeys = new Set<string>();
           const dedupedExams = rawExams.filter((ex) => {
-            const codeKey = (ex.code || '').trim().toUpperCase();
+            const codeKey = (ex.code || ex.exam_code || '').trim().toUpperCase();
             const idKey = String(ex.id || '').trim().toLowerCase();
             const uniqueKey = codeKey ? `code:${codeKey}` : `id:${idKey}`;
             if (seenKeys.has(uniqueKey)) return false;
@@ -184,7 +186,7 @@ export default function StudentDashboardPage() {
     }
 
     loadDashboard();
-  }, []);
+  }, [refreshTrigger]);
 
   async function handleLogout() {
     try {
@@ -676,7 +678,7 @@ export default function StudentDashboardPage() {
             {upcomingExams.length > 0 && (
               <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginTop: 12, flexWrap: 'wrap' }}>
                 <span style={{ fontSize: '0.78rem', color: '#94a3b8' }}>Targeted Section Codes:</span>
-                {upcomingExams.map((e) => e.code).filter(Boolean).map((preset) => (
+                {upcomingExams.map((e) => e.code || e.exam_code).filter(Boolean).map((preset) => (
                   <button
                     key={preset}
                     type="button"
@@ -1009,13 +1011,23 @@ export default function StudentDashboardPage() {
 
           {/* Upcoming & Available Examinations */}
           <section style={{ marginBottom: 36 }}>
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 16 }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 16, gap: 12, flexWrap: 'wrap' }}>
               <h2 style={{ fontSize: '1.15rem', fontWeight: 700, margin: 0, color: '#e2e8f0' }}>
-                Upcoming & Available Examinations
+                Upcoming &amp; Available Examinations
               </h2>
-              <span className="text-muted text-xs">
-                {upcomingExams.length} assessment{upcomingExams.length !== 1 ? 's' : ''} available
-              </span>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+                <span className="text-muted text-xs">
+                  {upcomingExams.length} assessment{upcomingExams.length !== 1 ? 's' : ''} available
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setRefreshTrigger((n) => n + 1)}
+                  className="btn btn-outline text-xs"
+                  style={{ padding: '4px 10px', borderRadius: 6, fontSize: '0.74rem' }}
+                >
+                  Refresh Exams
+                </button>
+              </div>
             </div>
 
             {upcomingExams.length === 0 ? (
@@ -1065,26 +1077,28 @@ export default function StudentDashboardPage() {
                             fontWeight: 700,
                             padding: '2px 8px',
                             borderRadius: 12,
-                            background: 'rgba(34, 197, 94, 0.15)',
-                            color: '#4ade80',
-                            border: '1px solid rgba(34, 197, 94, 0.3)',
+                            background: exam.is_launched ? 'rgba(16, 185, 129, 0.22)' : 'rgba(34, 197, 94, 0.15)',
+                            color: exam.is_launched ? '#34d399' : '#4ade80',
+                            border: exam.is_launched ? '1px solid rgba(16, 185, 129, 0.45)' : '1px solid rgba(34, 197, 94, 0.3)',
                             whiteSpace: 'nowrap',
                           }}
                         >
-                          ● Scheduled
+                          {exam.is_launched ? '● Live Now' : '● Scheduled'}
                         </span>
                       </div>
 
                       <div style={{ fontSize: '0.82rem', color: '#94a3b8', display: 'flex', flexDirection: 'column', gap: 6, marginBottom: 18 }}>
-                        {exam.code && (
+                        {(exam.code || exam.exam_code) && (
                           <div style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
-                            <IconKey size={14} color="#FFBE00" /> Exam Code: <strong style={{ color: '#FFBE00', fontFamily: 'monospace' }}>{exam.code}</strong>
+                            <IconKey size={14} color="#FFBE00" /> Exam Code: <strong style={{ color: '#FFBE00', fontFamily: 'monospace' }}>{exam.code || exam.exam_code}</strong>
                           </div>
                         )}
                         <div style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
-                          <IconClock size={14} color="#94a3b8" /> Duration: <strong>{exam.duration_minutes} Minutes</strong>
+                          <IconClock size={14} color="#94a3b8" /> Duration: <strong>{exam.duration_minutes || 60} Minutes</strong>
                         </div>
-                        <div>Valid until: {new Date(exam.end_time).toLocaleDateString()}</div>
+                        {exam.end_time && !Number.isNaN(new Date(exam.end_time).getTime()) && (
+                          <div>Valid until: {new Date(exam.end_time).toLocaleDateString()}</div>
+                        )}
                       </div>
                     </div>
 

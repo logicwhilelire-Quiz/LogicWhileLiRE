@@ -13,7 +13,7 @@ import {
 } from '../services/mailService';
 import { StudentJWTPayload } from '../middleware/auth';
 import { isStrongPassword } from '../middleware/validate';
-import { isStudentEligibleForExam } from '../utils/academicYear';
+import { isStudentEligibleForExam, hydrateStudentTargeting } from '../utils/academicYear';
 import { systemAlertAgent } from '../services/systemAlertService';
 import { getPrimaryClientOrigin } from '../utils/url';
 
@@ -218,6 +218,8 @@ export async function studentRegister(req: Request, res: Response): Promise<void
       cohort_id: cohort_id || rosterMatch.cohort_id || null,
       section_id: section_id || rosterMatch.section_id || null,
       section: rosterSection || requestedSection || null,
+      branch_code: rosterMatch.branch_code || rosterMatch.branch || null,
+      year_of_passing: rosterMatch.year_of_passing || rosterMatch.passout_year || null,
       batch_id: rosterMatch.batch_id || null,
       batch: rosterMatch.batch || null,
       mobile: contactPhone || rosterMatch.mobile || null,
@@ -857,6 +859,10 @@ export async function getStudentDashboard(req: Request, res: Response): Promise<
     };
   }
 
+  if (student) {
+    student = await hydrateStudentTargeting(student, supabase);
+  }
+
   // 1. Fetch upcoming exams matching student targeting (Zero exposure for untargeted students)
   const { data: allExamCodes } = await supabase
     .from('exam_codes')
@@ -865,7 +871,7 @@ export async function getStudentDashboard(req: Request, res: Response): Promise<
 
   const { data: allExams } = await supabase
     .from('exams')
-    .select('id, title, duration_minutes, start_time, end_time, college_id, is_active, is_leaderboard_public')
+    .select('id, title, exam_code, branch, passout_year, section_id, section_ids, batch_id, duration_minutes, start_time, end_time, college_id, is_active, is_launched, started_at, is_leaderboard_public')
     .eq('is_active', true);
 
   const { getExamStartedState } = await import('../services/socketService');
@@ -875,43 +881,62 @@ export async function getStudentDashboard(req: Request, res: Response): Promise<
       // Must be eligible for student's section & cohort
       return isStudentEligibleForExam(student, ec);
     })
-    .map((ec: any) => ({
-      id: ec.id,
-      title: ec.exam_name || ec.subject || ec.exam_code,
-      code: ec.exam_code,
-      exam_code: ec.exam_code,
-      duration_minutes: ec.duration_minutes,
-      start_time: ec.start_time,
-      end_time: ec.end_time,
-      college_id: ec.college_id,
-      is_active: ec.is_active,
-      is_leaderboard_public: true,
-      branch: ec.branch,
-      section_ids: ec.section_ids,
-    }));
+    .map((ec: any) => {
+      const ecCode = String(ec.exam_code || '').trim().toUpperCase();
+      const liveStarted = Boolean(ec.is_launched || ec.started_at || getExamStartedState(ecCode));
+      return {
+        id: ec.id,
+        title: ec.exam_name || ec.subject || ecCode,
+        code: ecCode,
+        exam_code: ecCode,
+        duration_minutes: ec.duration_minutes || 60,
+        start_time: ec.start_time,
+        end_time: ec.end_time,
+        college_id: ec.college_id,
+        is_active: ec.is_active,
+        is_launched: liveStarted,
+        is_leaderboard_public: true,
+        branch: ec.branch,
+        section_ids: ec.section_ids,
+      };
+    });
 
   const studentCollegeId = String(student.college_id || '');
-  const eligibleExams = (allExams || []).filter((exam: any) => {
-    return isStudentEligibleForExam(student, exam) && (!exam.college_id || String(exam.college_id) === studentCollegeId);
-  });
+  const eligibleExams = (allExams || [])
+    .filter((exam: any) => {
+      return isStudentEligibleForExam(student, exam) && (!exam.college_id || String(exam.college_id) === studentCollegeId);
+    })
+    .map((exam: any) => {
+      const derivedCode = (exam.exam_code || `LW-${String(exam.id || '').slice(0, 6)}`).trim().toUpperCase();
+      const liveStarted = Boolean(exam.is_launched || exam.started_at || getExamStartedState(derivedCode));
+      return {
+        ...exam,
+        code: derivedCode,
+        exam_code: derivedCode,
+        duration_minutes: exam.duration_minutes || 60,
+        is_launched: liveStarted,
+      };
+    });
 
   const rawUpcomingExams = [...eligibleCodes, ...eligibleExams];
   const seenExamKeys = new Set<string>();
-  const upcomingExams = rawUpcomingExams.filter((ex: any) => {
-    const codeKey = (ex.code || ex.exam_code || '').trim().toUpperCase();
-    const titleKey = (ex.title || '').trim().toLowerCase();
-    const idKey = String(ex.id || '').trim().toLowerCase();
+  const upcomingExams = rawUpcomingExams
+    .filter((ex: any) => {
+      const codeKey = (ex.code || ex.exam_code || '').trim().toUpperCase();
+      const titleKey = (ex.title || '').trim().toLowerCase();
+      const idKey = String(ex.id || '').trim().toLowerCase();
 
-    if (codeKey && seenExamKeys.has(`code:${codeKey}`)) return false;
-    if (idKey && seenExamKeys.has(`id:${idKey}`)) return false;
-    if (titleKey && seenExamKeys.has(`title:${titleKey}`)) return false;
+      if (codeKey && seenExamKeys.has(`code:${codeKey}`)) return false;
+      if (idKey && seenExamKeys.has(`id:${idKey}`)) return false;
+      if (titleKey && seenExamKeys.has(`title:${titleKey}`)) return false;
 
-    if (codeKey) seenExamKeys.add(`code:${codeKey}`);
-    if (idKey) seenExamKeys.add(`id:${idKey}`);
-    if (titleKey) seenExamKeys.add(`title:${titleKey}`);
+      if (codeKey) seenExamKeys.add(`code:${codeKey}`);
+      if (idKey) seenExamKeys.add(`id:${idKey}`);
+      if (titleKey) seenExamKeys.add(`title:${titleKey}`);
 
-    return true;
-  });
+      return true;
+    })
+    .sort((a: any, b: any) => Number(Boolean(b.is_launched)) - Number(Boolean(a.is_launched)));
 
   // 2. Fetch past results (from both participants & exam_code_attempts)
   const rollNumber = (student.roll_number || student.hall_ticket || '').toUpperCase();
