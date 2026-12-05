@@ -590,7 +590,7 @@ export async function studentLogin(req: Request, res: Response): Promise<void> {
               locked_until: null,
               is_active: true,
               is_verified: true,
-              must_change_password: false,
+              must_change_password: true,
             })
             .select()
             .maybeSingle();
@@ -683,8 +683,8 @@ export async function studentLogin(req: Request, res: Response): Promise<void> {
     }
   }
 
-  // Institutional default fallback: roll number or standard institutional default
-  if (!passwordValid) {
+  // Institutional first-time onboarding fallback ONLY when no custom password_hash has been set yet
+  if (!passwordValid && !student.password_hash) {
     const rawPassTrim = password.trim().toLowerCase();
     const studentRollTrim = (student.roll_number || '').trim().toLowerCase();
     const studentHallTrim = (student.hall_ticket || '').trim().toLowerCase();
@@ -695,11 +695,10 @@ export async function studentLogin(req: Request, res: Response): Promise<void> {
       password === 'Welcome@123'
     ) {
       passwordValid = true;
-      if (!student.password_hash) {
-        bcrypt.hash(password, BCRYPT_ROUNDS).then(hash => {
-          supabase.from('students').update({ password_hash: hash }).eq('id', student.id).then(() => {});
-        }).catch(() => {});
-      }
+      student.must_change_password = true;
+      bcrypt.hash(password, BCRYPT_ROUNDS).then(hash => {
+        supabase.from('students').update({ password_hash: hash, must_change_password: true }).eq('id', student.id).then(() => {});
+      }).catch(() => {});
     }
   }
 

@@ -197,11 +197,12 @@ export async function adminLogin(req: Request, res: Response): Promise<void> {
   }
 
   let staffRecord: any = null;
+  const isProd = process.env.NODE_ENV === 'production';
   const isBootstrapAdmin =
     normalizedUser === (process.env.ADMIN_USERNAME || 'admin') ||
     normalizedUser === 'admin' ||
     normalizedUser === 'admin@logicwhilelire.com' ||
-    normalizedUser === 'admin@example.com' ||
+    (!isProd && normalizedUser === 'admin@example.com') ||
     (!!process.env.INITIAL_ADMIN_EMAIL && normalizedUser === process.env.INITIAL_ADMIN_EMAIL);
 
   const isBootstrapFaculty =
@@ -227,7 +228,7 @@ export async function adminLogin(req: Request, res: Response): Promise<void> {
       staffRecord = {
         id: 'st000000-0000-0000-0000-000000000001',
         name: 'LogicWhileLiRE Super Admin',
-        email: process.env.INITIAL_ADMIN_EMAIL || process.env.ADMIN_EMAIL || (process.env.NODE_ENV === 'production' ? '' : 'admin@localhost'),
+        email: process.env.INITIAL_ADMIN_EMAIL || process.env.ADMIN_EMAIL || (isProd ? '' : 'admin@localhost'),
         role: 'super_admin',
         is_active: true,
       };
@@ -238,7 +239,10 @@ export async function adminLogin(req: Request, res: Response): Promise<void> {
     if (adminHash) {
       passwordValid = await bcrypt.compare(password, adminHash);
     }
-    if (!passwordValid && process.env.ADMIN_PASSWORD && password === process.env.ADMIN_PASSWORD) {
+    if (!passwordValid && !isProd && !existingAdmin?.password_hash && process.env.ADMIN_PASSWORD && password === process.env.ADMIN_PASSWORD) {
+      passwordValid = true;
+    }
+    if (!passwordValid && process.env.TEST_MOCK_ONLY === 'true' && process.env.ADMIN_PASSWORD && password === process.env.ADMIN_PASSWORD) {
       passwordValid = true;
     }
     if (!passwordValid) {
@@ -267,12 +271,15 @@ export async function adminLogin(req: Request, res: Response): Promise<void> {
       };
     }
 
-    const facHash = existingFaculty?.password_hash;
+    const facHash = existingFaculty?.password_hash || process.env.FACULTY_PASSWORD_HASH;
     let passwordValid = false;
     if (facHash) {
       passwordValid = await bcrypt.compare(password, facHash);
     }
-    if (!passwordValid && process.env.FACULTY_PASSWORD && password === process.env.FACULTY_PASSWORD) {
+    if (!passwordValid && !isProd && !existingFaculty?.password_hash && process.env.FACULTY_PASSWORD && password === process.env.FACULTY_PASSWORD) {
+      passwordValid = true;
+    }
+    if (!passwordValid && process.env.TEST_MOCK_ONLY === 'true' && process.env.FACULTY_PASSWORD && password === process.env.FACULTY_PASSWORD) {
       passwordValid = true;
     }
     if (!passwordValid) {
@@ -301,12 +308,15 @@ export async function adminLogin(req: Request, res: Response): Promise<void> {
       };
     }
 
-    const inspHash = existingInspector?.password_hash;
+    const inspHash = existingInspector?.password_hash || process.env.INSPECTOR_PASSWORD_HASH;
     let passwordValid = false;
     if (inspHash) {
       passwordValid = await bcrypt.compare(password, inspHash);
     }
-    if (!passwordValid && process.env.INSPECTOR_PASSWORD && password === process.env.INSPECTOR_PASSWORD) {
+    if (!passwordValid && !isProd && !existingInspector?.password_hash && process.env.INSPECTOR_PASSWORD && password === process.env.INSPECTOR_PASSWORD) {
+      passwordValid = true;
+    }
+    if (!passwordValid && process.env.TEST_MOCK_ONLY === 'true' && process.env.INSPECTOR_PASSWORD && password === process.env.INSPECTOR_PASSWORD) {
       passwordValid = true;
     }
     if (!passwordValid) {
