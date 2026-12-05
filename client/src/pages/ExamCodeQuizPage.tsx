@@ -1172,6 +1172,17 @@ export default function QuizPage() {
   }, [syncPendingAnswers])
 
 
+  const latestHeartbeatProgressRef = useRef<{ currentQ: number; answeredCount: number }>({
+    currentQ: 0,
+    answeredCount: 0,
+  })
+  latestHeartbeatProgressRef.current = {
+    currentQ: currentQ + 1,
+    answeredCount: Object.keys(answers).length + Object.keys(codeAnswers).length,
+  }
+  const latestHandleSubmitRef = useRef<() => void>(() => {})
+  latestHandleSubmitRef.current = handleSubmit
+
   /* ── Supabase Realtime Telemetry Broadcast & Inspector Remote Controls ── */
   useEffect(() => {
     if (!examCode || !hallTicket) return
@@ -1191,7 +1202,7 @@ export default function QuizPage() {
       .on('broadcast', { event: 'admin_terminate' }, payload => {
         const data = payload.payload as { hallTicket?: string }
         if (!data?.hallTicket || data.hallTicket === hallTicket) {
-          handleSubmit()
+          latestHandleSubmitRef.current()
         }
       })
       .on('broadcast', { event: 'admin_broadcast' }, payload => {
@@ -1267,13 +1278,14 @@ export default function QuizPage() {
     let heartbeatInterval: ReturnType<typeof setInterval> | null = null
     const startDelay = setTimeout(() => {
       heartbeatInterval = setInterval(() => {
+        const { currentQ: qNum, answeredCount } = latestHeartbeatProgressRef.current
         channel.send({
           type: 'broadcast',
           event: 'student_heartbeat',
           payload: {
             hallTicket,
-            currentQuestion: currentQ + 1,
-            answeredCount: Object.keys(answers).length + Object.keys(codeAnswers).length,
+            currentQuestion: qNum,
+            answeredCount,
             timestamp: Date.now(),
           },
         })
@@ -1285,7 +1297,7 @@ export default function QuizPage() {
       if (heartbeatInterval) clearInterval(heartbeatInterval)
       supabase.removeChannel(channel)
     }
-  }, [examCode, hallTicket, currentQ, answers, codeAnswers, handleSubmit])
+  }, [examCode, hallTicket])
 
   // ── Administrator Command Real-Time Synchronizer (Pause, Resume, Conclude) ──
   useEffect(() => {
@@ -1319,7 +1331,7 @@ export default function QuizPage() {
     }
 
     checkAdminState()
-    const interval = setInterval(checkAdminState, 1000)
+    const interval = setInterval(checkAdminState, 5000)
 
     let bc: BroadcastChannel | null = null
     if (typeof BroadcastChannel !== 'undefined') {

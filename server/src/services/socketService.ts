@@ -282,7 +282,15 @@ export function initSocketIO(httpServer: HttpServer): IOServer {
       origin: (origin, callback) => {
         if (!origin) return callback(null, true);
         const cleanOrigin = origin.replace(/\/+$/, '');
-        if (allowedOrigins.includes(cleanOrigin) || allowedOrigins.includes(origin)) {
+        const isAllowedDomain =
+          cleanOrigin.endsWith('.onrender.com') ||
+          cleanOrigin.endsWith('.render.com') ||
+          cleanOrigin.endsWith('.vercel.app') ||
+          cleanOrigin.endsWith('.logicwhilelire.com') ||
+          cleanOrigin.includes('logicwhilelire') ||
+          cleanOrigin.startsWith('http://localhost:') ||
+          cleanOrigin.startsWith('http://127.0.0.1:');
+        if (allowedOrigins.includes(cleanOrigin) || allowedOrigins.includes(origin) || isAllowedDomain) {
           return callback(null, true);
         }
         callback(new Error('CORS: Socket origin not allowed'));
@@ -547,6 +555,20 @@ export function initSocketIO(httpServer: HttpServer): IOServer {
 
     socket.on('disconnect', () => {
       console.log(`[Socket.io] Client disconnected: ${socket.id}`);
+      const cleanupEmptyRoom = (code: string) => {
+        const remaining = lobbyConnections.get(code)?.size ?? 0;
+        if (remaining === 0) {
+          lobbyConnections.delete(code);
+          const throttler = roomThrottlers.get(code);
+          if (throttler) {
+            if (throttler.scheduledTimeout) clearTimeout(throttler.scheduledTimeout);
+            if (throttler.pulseInterval) clearInterval(throttler.pulseInterval);
+            roomThrottlers.delete(code);
+          }
+          roomExamDurationCache.delete(code);
+        }
+      };
+
       const student = socketStudents.get(socket.id);
       if (student) {
         socketStudents.delete(socket.id);
@@ -554,12 +576,14 @@ export function initSocketIO(httpServer: HttpServer): IOServer {
         if (lobbyConnections.has(code)) {
           lobbyConnections.get(code)!.delete(socket.id);
         }
-        scheduleThrottledRoomUpdate(code);
+        cleanupEmptyRoom(code);
+        if (lobbyConnections.has(code)) scheduleThrottledRoomUpdate(code);
       } else {
         for (const [code, sockets] of lobbyConnections.entries()) {
           if (sockets.has(socket.id)) {
             sockets.delete(socket.id);
-            scheduleThrottledRoomUpdate(code);
+            cleanupEmptyRoom(code);
+            if (lobbyConnections.has(code)) scheduleThrottledRoomUpdate(code);
           }
         }
       }

@@ -324,10 +324,14 @@ export default function WaitingLobbyPage() {
     };
 
     checkIfAlreadyStarted();
-    // Jittered interval prevents 200-300 waiting browsers from polling at the exact same millisecond
-    const baseMs = connected ? 6000 : 3000;
+    // Jittered interval pauses when tab is hidden and slows when Socket.io is connected
+    const baseMs = connected ? 10000 : 3500;
     const jitterMs = Math.floor(Math.random() * 1400);
-    const interval = setInterval(checkIfAlreadyStarted, baseMs + jitterMs);
+    const interval = setInterval(() => {
+      if (document.visibilityState === 'visible') {
+        checkIfAlreadyStarted();
+      }
+    }, baseMs + jitterMs);
     return () => {
       isMounted = false;
       clearInterval(interval);
@@ -372,7 +376,7 @@ export default function WaitingLobbyPage() {
     };
 
     checkAdminCommand();
-    const interval = setInterval(checkAdminCommand, 1000);
+    const interval = setInterval(checkAdminCommand, 5000);
 
     let bc: BroadcastChannel | null = null;
     if (typeof BroadcastChannel !== 'undefined') {
@@ -547,6 +551,7 @@ export default function WaitingLobbyPage() {
   // PRIORITY 2: 3-second fallback polling check for supervisor release
   useEffect(() => {
     const checkStatus = async () => {
+      if (document.visibilityState !== 'visible') return;
       const myHt = candidate?.roll_number || candidate?.hall_ticket || (location.state as any)?.hallTicket;
       const attemptId = (location.state as any)?.attemptId;
       if (!myHt && !attemptId) return;
@@ -566,7 +571,7 @@ export default function WaitingLobbyPage() {
       } catch { }
     };
 
-    const statusIntervalMs = (connected ? 5500 : 3000) + Math.floor(Math.random() * 1200);
+    const statusIntervalMs = (connected ? 10000 : 3500) + Math.floor(Math.random() * 1200);
     const interval = setInterval(checkStatus, statusIntervalMs);
     checkStatus();
     return () => clearInterval(interval);

@@ -64,12 +64,25 @@ export const supabase: SupabaseClient = (
       })
 ) as unknown as SupabaseClient;
 
+let cachedConnectivityResult: { connected: boolean; latencyMs: number; error?: string; expiresAt: number } | null = null;
+
 /**
  * Verifies live database connectivity at boot time.
- * In production mode, queries the database to confirm reachable credentials.
- * In demo / test mode, verifies mock store readiness.
+ * Caches positive checks briefly (10s) to avoid repetitive probe load during concurrent traffic bursts.
  */
-export async function verifyDatabaseConnectivity(timeoutMs: number = 12000): Promise<{ connected: boolean; latencyMs: number; error?: string }> {
+export async function verifyDatabaseConnectivity(
+  timeoutMs: number = 12000,
+  bypassCache: boolean = false
+): Promise<{ connected: boolean; latencyMs: number; error?: string }> {
+  const now = Date.now();
+  if (!bypassCache && cachedConnectivityResult && now < cachedConnectivityResult.expiresAt) {
+    return {
+      connected: cachedConnectivityResult.connected,
+      latencyMs: cachedConnectivityResult.latencyMs,
+      error: cachedConnectivityResult.error,
+    };
+  }
+
   const start = Date.now();
   try {
     const queryPromise = supabase
@@ -81,20 +94,24 @@ export async function verifyDatabaseConnectivity(timeoutMs: number = 12000): Pro
       setTimeout(() => reject(new Error(`Connection timed out after ${timeoutMs}ms`)), timeoutMs)
     );
 
-    const { data, error } = (await Promise.race([queryPromise, timeoutPromise])) as any;
+    const { error } = (await Promise.race([queryPromise, timeoutPromise])) as any;
 
     if (error) {
-      return {
+      const res = {
         connected: false,
         latencyMs: Date.now() - start,
         error: `Supabase query failed: ${error.message} (code: ${error.code || 'UNKNOWN'})`,
       };
+      cachedConnectivityResult = { ...res, expiresAt: Date.now() + 3000 };
+      return res;
     }
 
-    return {
+    const res = {
       connected: true,
       latencyMs: Date.now() - start,
     };
+    cachedConnectivityResult = { ...res, expiresAt: Date.now() + 10000 };
+    return res;
   } catch (err: any) {
     return {
       connected: false,

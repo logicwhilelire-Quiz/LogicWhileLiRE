@@ -2,7 +2,6 @@ import React, { useState, useEffect, useCallback } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import AdminSidebar from '../../components/layout/AdminSidebar';
 import AnimatedPage from '../../components/AnimatedPage';
-import ParticleField from '../../components/3d/ParticleField';
 import {
   IconMail,
   IconRefresh,
@@ -702,7 +701,16 @@ export default function MailLogsPage() {
         <AdminSidebar activeTab="mail-logs" />
 
         <main className="admin-content" style={{ position: 'relative', overflow: 'hidden' }}>
-          <ParticleField liveCount={Math.max(1, logs.length)} particleCount={150} color="var(--color-primary, #00d2ff)" />
+          <div
+            aria-hidden="true"
+            style={{
+              position: 'absolute',
+              inset: 0,
+              pointerEvents: 'none',
+              background: 'radial-gradient(circle at 80% 10%, rgba(0, 210, 255, 0.08), transparent 45%), radial-gradient(circle at 15% 85%, rgba(56, 189, 248, 0.05), transparent 40%)',
+              zIndex: 0,
+            }}
+          />
 
           <div style={{ position: 'relative', zIndex: 2 }}>
             {/* Page Header */}

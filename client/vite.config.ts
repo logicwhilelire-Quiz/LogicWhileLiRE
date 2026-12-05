@@ -18,14 +18,18 @@ export default defineConfig({
     },
   },
   build: {
+    target: 'es2020',
     sourcemap: false,
     chunkSizeWarningLimit: 600,
     rollupOptions: {
       output: {
         manualChunks(id) {
           if (id.includes('node_modules')) {
-            if (id.includes('three') || id.includes('@react-three')) {
-              return 'vendor-three'
+            if (id.includes('@react-three')) {
+              return 'vendor-three-react'
+            }
+            if (id.includes('/three/') || id.includes('\\three\\')) {
+              return 'vendor-three-core'
             }
             if (id.includes('xlsx')) {
               return 'vendor-xlsx'

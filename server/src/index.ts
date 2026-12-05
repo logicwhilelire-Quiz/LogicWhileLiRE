@@ -97,7 +97,7 @@ app.use((_req, res, next) => {
 
 app.use(
   compression({
-    threshold: 1024,
+    threshold: 512,
     level: 6,
     filter: (req, res) => {
       if (req.headers['x-no-compression']) return false;
@@ -135,10 +135,11 @@ app.use(
   })
 );
 
-// Serve logo.png from server static assets as resilient fallback
+// Serve logo.png from server static assets as resilient fallback with long-lived HTTP cache
 const clientLogoPath = path.resolve(__dirname, '../../client/public/logo.png');
 const serverLogoPath = path.resolve(__dirname, '../logo.png');
 app.get('/logo.png', (_req, res) => {
+  res.setHeader('Cache-Control', 'public, max-age=86400');
   if (fs.existsSync(clientLogoPath)) {
     res.sendFile(clientLogoPath);
   } else if (fs.existsSync(serverLogoPath)) {
@@ -217,12 +218,13 @@ const handleHealthCheck = async (_req: express.Request, res: express.Response) =
 app.get('/api/health', handleHealthCheck);
 app.get('/health', handleHealthCheck);
 app.get('/api/version', (_req, res) => {
+  res.setHeader('Cache-Control', 'public, max-age=300');
   res.json({ status: 'ok', version: '4.0.0', service: 'LogicWhileLiRE Assessment Engine' });
 });
 
-// Readiness check (live database probe)
+// Readiness check (live database probe — bypasses cache)
 app.get('/api/ready', async (_req, res) => {
-  const dbStatus = await verifyDatabaseConnectivity();
+  const dbStatus = await verifyDatabaseConnectivity(12000, true);
   const statusCode = dbStatus.connected ? 200 : 503;
   res.status(statusCode).json({
     status: dbStatus.connected ? 'ready' : 'degraded',
