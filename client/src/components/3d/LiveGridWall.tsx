@@ -468,7 +468,14 @@ export default function LiveGridWall({
                         </button>
                       )}
                       <button
-                        onClick={(e) => { e.stopPropagation(); onOpenDossier ? onOpenDossier(student) : handleSelect(student) }}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          if (onOpenDossier) {
+                            onOpenDossier(student);
+                          } else {
+                            handleSelect(student);
+                          }
+                        }}
                         title="Inspect Full Candidate Dossier"
                         style={{
                           padding: '4px 2px', borderRadius: 4, border: '1px solid rgba(255, 255, 255, 0.2)',

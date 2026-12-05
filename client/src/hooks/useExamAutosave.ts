@@ -88,28 +88,6 @@ export function useExamAutosave({
   const debounceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const flushingRef = useRef(false);
 
-  /** Persist to IDB then schedule debounced server sync */
-  const saveAnswer = useCallback(
-    async (questionId: string, answer: string, questionIndex: number) => {
-      const entry: SaveEntry = {
-        id: `${attemptId}:${questionId}`,
-        attemptId,
-        examCode,
-        questionId,
-        answer,
-        questionIndex,
-        sessionToken,
-        ts: Date.now(),
-        retries: 0,
-      };
-      await idbPut(entry).catch(() => {/* IDB unavailable - degrade gracefully */});
-
-      if (debounceRef.current) clearTimeout(debounceRef.current);
-      debounceRef.current = setTimeout(() => flushToServer(), DEBOUNCE_MS);
-    },
-    [attemptId, examCode, sessionToken]
-  );
-
   /** Flush all pending IDB entries to server */
   const flushToServer = useCallback(async () => {
     if (flushingRef.current) return;
@@ -146,7 +124,29 @@ export function useExamAutosave({
     } finally {
       flushingRef.current = false;
     }
-  }, [attemptId, examCode, apiBase, onEvicted]);
+  }, [attemptId, apiBase, onEvicted]);
+
+  /** Persist to IDB then schedule debounced server sync */
+  const saveAnswer = useCallback(
+    async (questionId: string, answer: string, questionIndex: number) => {
+      const entry: SaveEntry = {
+        id: `${attemptId}:${questionId}`,
+        attemptId,
+        examCode,
+        questionId,
+        answer,
+        questionIndex,
+        sessionToken,
+        ts: Date.now(),
+        retries: 0,
+      };
+      await idbPut(entry).catch(() => {/* IDB unavailable - degrade gracefully */});
+
+      if (debounceRef.current) clearTimeout(debounceRef.current);
+      debounceRef.current = setTimeout(() => flushToServer(), DEBOUNCE_MS);
+    },
+    [attemptId, examCode, sessionToken, flushToServer]
+  );
 
   /** Restore partial answers from server (called once on mount) */
   const loadResumeState = useCallback(async (): Promise<{

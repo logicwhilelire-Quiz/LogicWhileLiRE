@@ -37,13 +37,13 @@ function RadarMesh({ data, color }: RadarChartInnerProps) {
       const r2 = data[i + 1].value * R
       fillPositions.push(Math.cos(angle2) * r2, Math.sin(angle2) * r2, 0)
     } else {
-      const angle2 = 0 * Math.PI * 2 - Math.PI / 2
+      const angle2 = -Math.PI / 2
       const r2 = data[0].value * R
       fillPositions.push(Math.cos(angle2) * r2, Math.sin(angle2) * r2, 0)
     }
     linePositions.push(x, y, 0)
   }
-  const a0 = 0 * Math.PI * 2 - Math.PI / 2
+  const a0 = -Math.PI / 2
   linePositions.push(Math.cos(a0) * data[0].value * R, Math.sin(a0) * data[0].value * R, 0)
 
   const fillGeo = new THREE.BufferGeometry()
