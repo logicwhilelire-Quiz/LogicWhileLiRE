@@ -46,8 +46,28 @@ function openDB(): Promise<IDBDatabase> {
   });
 }
 
+const LS_ANS_PREFIX = 'logicwhilelire_ans_';
+
+function readLocalStorageRecords(cleanCode: string, cleanHt: string): BufferedAnswer[] {
+  if (typeof window === 'undefined' || !window.localStorage) return [];
+  const items: BufferedAnswer[] = [];
+  const prefix = `${LS_ANS_PREFIX}${cleanCode}_${cleanHt}_`;
+  try {
+    for (let i = 0; i < localStorage.length; i++) {
+      const k = localStorage.key(i);
+      if (!k || !k.startsWith(prefix)) continue;
+      const raw = localStorage.getItem(k);
+      if (!raw) continue;
+      const parsed = JSON.parse(raw) as BufferedAnswer;
+      if (parsed && parsed.questionId) items.push(parsed);
+    }
+  } catch { /* ignore storage errors */ }
+  return items;
+}
+
 /**
- * Buffers an answer in IndexedDB immediately upon user interaction.
+ * Buffers an answer in IndexedDB immediately upon user interaction,
+ * always mirroring a lightweight fallback in localStorage for dual-layer durability.
  */
 export async function bufferAnswer(
   examCode: string,
@@ -72,6 +92,12 @@ export async function bufferAnswer(
   };
 
   try {
+    localStorage.setItem(`${LS_ANS_PREFIX}${id}`, JSON.stringify(record));
+  } catch {
+    /* storage limit reached */
+  }
+
+  try {
     const db = await openDB();
     return new Promise((resolve, reject) => {
       const tx = db.transaction(STORE_NAME, 'readwrite');
@@ -81,17 +107,12 @@ export async function bufferAnswer(
       putReq.onerror = () => reject(putReq.error);
     });
   } catch (err) {
-    console.warn('[OfflineDB] Failed to buffer answer to IndexedDB, fallback to localStorage:', err);
-    try {
-      localStorage.setItem(`logicwhilelire_ans_${id}`, JSON.stringify(record));
-    } catch {
-      /* storage limit reached */
-    }
+    console.warn('[OfflineDB] IndexedDB unavailable, using localStorage fallback:', err);
   }
 }
 
 /**
- * Returns all un-synced answers for the given exam session.
+ * Returns all un-synced answers across IndexedDB and localStorage fallback.
  */
 export async function getPendingAnswers(
   examCode: string,
@@ -99,33 +120,45 @@ export async function getPendingAnswers(
 ): Promise<BufferedAnswer[]> {
   const cleanCode = String(examCode).trim().toUpperCase();
   const cleanHt = String(hallTicket).trim().toUpperCase();
+  const merged = new Map<string, BufferedAnswer>();
+
+  for (const lsItem of readLocalStorageRecords(cleanCode, cleanHt)) {
+    if (lsItem.synced === false) merged.set(lsItem.id, lsItem);
+  }
 
   try {
     const db = await openDB();
-    return new Promise((resolve, reject) => {
+    const idbItems = await new Promise<BufferedAnswer[]>((resolve, reject) => {
       const tx = db.transaction(STORE_NAME, 'readonly');
       const store = tx.objectStore(STORE_NAME);
       const getAllReq = store.getAll();
 
       getAllReq.onsuccess = () => {
         const all: BufferedAnswer[] = getAllReq.result || [];
-        const pending = all.filter(
-          (item) =>
-            item.examCode === cleanCode &&
-            item.hallTicket === cleanHt &&
-            item.synced === false
+        resolve(
+          all.filter(
+            (item) =>
+              item.examCode === cleanCode &&
+              item.hallTicket === cleanHt &&
+              item.synced === false
+          )
         );
-        resolve(pending);
       };
       getAllReq.onerror = () => reject(getAllReq.error);
     });
+    for (const item of idbItems) {
+      const prev = merged.get(item.id);
+      if (!prev || item.updatedAt >= prev.updatedAt) merged.set(item.id, item);
+    }
   } catch {
-    return [];
+    /* localStorage fallback already collected */
   }
+
+  return Array.from(merged.values());
 }
 
 /**
- * Returns all cached answers (synced and un-synced) to immediately restore student progress on reload.
+ * Returns all cached answers (synced and un-synced) from IndexedDB + localStorage fallback.
  */
 export async function getAllCachedAnswers(
   examCode: string,
@@ -134,6 +167,10 @@ export async function getAllCachedAnswers(
   const cleanCode = String(examCode).trim().toUpperCase();
   const cleanHt = String(hallTicket).trim().toUpperCase();
   const result: Record<string, { answer: number | string; type?: string }> = {};
+
+  for (const lsItem of readLocalStorageRecords(cleanCode, cleanHt)) {
+    result[lsItem.questionId] = { answer: lsItem.answer, type: lsItem.type };
+  }
 
   try {
     const db = await openDB();
@@ -161,10 +198,21 @@ export async function getAllCachedAnswers(
 }
 
 /**
- * Marks specified buffered answers as synced.
+ * Marks specified buffered answers as synced in both IndexedDB and localStorage.
  */
 export async function markAnswersSynced(ids: string[]): Promise<void> {
   if (!ids || ids.length === 0) return;
+
+  for (const id of ids) {
+    try {
+      const raw = localStorage.getItem(`${LS_ANS_PREFIX}${id}`);
+      if (raw) {
+        const parsed = JSON.parse(raw) as BufferedAnswer;
+        parsed.synced = true;
+        localStorage.setItem(`${LS_ANS_PREFIX}${id}`, JSON.stringify(parsed));
+      }
+    } catch { /* ignore */ }
+  }
 
   try {
     const db = await openDB();
@@ -196,7 +244,7 @@ export async function markAnswersSynced(ids: string[]): Promise<void> {
 }
 
 /**
- * Clears buffered answers upon final exam submission.
+ * Clears buffered answers upon final exam submission across both stores.
  */
 export async function clearAnswerBuffer(
   examCode: string,
@@ -204,6 +252,16 @@ export async function clearAnswerBuffer(
 ): Promise<void> {
   const cleanCode = String(examCode).trim().toUpperCase();
   const cleanHt = String(hallTicket).trim().toUpperCase();
+
+  try {
+    const prefix = `${LS_ANS_PREFIX}${cleanCode}_${cleanHt}_`;
+    const toRemove: string[] = [];
+    for (let i = 0; i < localStorage.length; i++) {
+      const k = localStorage.key(i);
+      if (k && k.startsWith(prefix)) toRemove.push(k);
+    }
+    for (const k of toRemove) localStorage.removeItem(k);
+  } catch { /* ignore */ }
 
   try {
     const db = await openDB();

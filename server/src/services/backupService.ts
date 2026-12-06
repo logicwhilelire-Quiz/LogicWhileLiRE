@@ -230,6 +230,7 @@ export async function executeSystemBackup(options: {
   const [
     studentsRaw,
     candidatesRaw,
+    rosterRaw,
     staffRaw,
     collegesRaw,
     sectionsRaw,
@@ -243,10 +244,14 @@ export async function executeSystemBackup(options: {
     attemptsRaw,
     sessionsRaw,
     resultsRaw,
+    violationsRaw,
+    mailLogsRaw,
+    platformSettingsRaw,
     auditLogsRaw,
   ] = await Promise.all([
     supabase.from('students').select('*').then((r) => r.data || []),
     supabase.from('participants').select('*').then((r) => (r.data && r.data.length ? r.data : supabase.from('candidates').select('*').then((c) => c.data || []))),
+    supabase.from('student_roster').select('*').then((r) => r.data || []),
     supabase.from('staff').select('*').then((r) => r.data || []),
     supabase.from('colleges').select('*').then((r) => r.data || []),
     supabase.from('sections').select('*').then((r) => r.data || []),
@@ -260,6 +265,9 @@ export async function executeSystemBackup(options: {
     supabase.from('exam_code_attempts').select('*').then((r) => r.data || []),
     supabase.from('exam_sessions').select('*').then((r) => (r.data && r.data.length ? r.data : supabase.from('sessions').select('*').then((s) => s.data || []))),
     supabase.from('results').select('*').then((r) => r.data || []),
+    supabase.from('violations').select('*').then((r) => r.data || []),
+    supabase.from('mail_logs').select('*').limit(2000).then((r) => r.data || []),
+    supabase.from('platform_settings').select('*').then((r) => r.data || []),
     supabase.from('audit_log').select('*').limit(2000).then((r) => r.data || []),
   ]);
 
@@ -271,6 +279,7 @@ export async function executeSystemBackup(options: {
 
   const tableDataMap: Record<string, any[]> = {
     students: combinedStudents,
+    student_roster: rosterRaw,
     staff: staffRaw,
     colleges: collegesRaw,
     sections: sectionsRaw,
@@ -281,6 +290,9 @@ export async function executeSystemBackup(options: {
     questions: combinedQuestions,
     attempts: combinedAttempts,
     results: resultsRaw,
+    violations: violationsRaw,
+    mail_logs: mailLogsRaw,
+    platform_settings: platformSettingsRaw,
     audit_logs: auditLogsRaw,
   };
 
