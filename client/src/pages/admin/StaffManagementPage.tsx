@@ -13,6 +13,7 @@ import {
 import AdminSidebar from '../../components/layout/AdminSidebar';
 import AnimatedPage from '../../components/AnimatedPage';
 import AnimatedCounter from '../../components/AnimatedCounter';
+import { getStaffSessionUser, hasStaffToken } from '../../lib/staffSession';
 import {
   IconShield,
   IconPlus,
@@ -88,23 +89,21 @@ export default function StaffManagementPage() {
   const [error, setError] = useState('');
   const [successMsg, setSuccessMsg] = useState('');
 
-  const currentUser = (() => {
-    try {
-      return JSON.parse(localStorage.getItem('admin_user') || '{"role":"super_admin"}');
-    } catch {
-      return { role: 'super_admin' };
-    }
-  })();
+  const currentUser = getStaffSessionUser();
 
-  const isSuperAdmin = currentUser.role === 'super_admin';
+  const isSuperAdmin = currentUser.role === 'super_admin' || currentUser.role === 'admin';
 
   useEffect(() => {
+    if (!hasStaffToken()) {
+      navigate('/admin/login', { replace: true });
+      return;
+    }
     if (!isSuperAdmin) {
       setLoading(false);
       return;
     }
     fetchStaff();
-  }, [isSuperAdmin]);
+  }, [isSuperAdmin, navigate]);
 
   async function fetchStaff() {
     setLoading(true);

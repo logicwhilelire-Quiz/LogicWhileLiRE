@@ -1,0 +1,53 @@
+export interface StaffSessionUser {
+  id?: string;
+  name?: string;
+  email?: string;
+  username?: string;
+  role: string;
+  college_id?: number | string | null;
+  college_name?: string;
+  permissions?: string[];
+}
+
+export function hasStaffToken(): boolean {
+  if (typeof window === 'undefined') return false;
+  return Boolean(
+    localStorage.getItem('admin_token') ||
+    sessionStorage.getItem('admin_token') ||
+    localStorage.getItem('inspector_token') ||
+    sessionStorage.getItem('inspector_token') ||
+    localStorage.getItem('faculty_token') ||
+    sessionStorage.getItem('faculty_token')
+  );
+}
+
+/**
+ * Resolves the authenticated staff user from web storage without falling back
+ * to a privileged 'super_admin' role when no active session token exists.
+ */
+export function getStaffSessionUser(pathname = ''): StaffSessionUser {
+  if (typeof window === 'undefined') return { role: 'unauthenticated' };
+  try {
+    const isInspectorPath = pathname.startsWith('/admin/inspector') || pathname.startsWith('/inspector');
+    const storageKeys = isInspectorPath
+      ? ['inspector_user', 'admin_user', 'faculty_user']
+      : ['admin_user', 'faculty_user', 'inspector_user'];
+
+    for (const key of storageKeys) {
+      const raw = localStorage.getItem(key) || sessionStorage.getItem(key);
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (parsed && typeof parsed === 'object' && parsed.role) {
+          return parsed as StaffSessionUser;
+        }
+      }
+    }
+
+    if (hasStaffToken()) {
+      return { role: 'super_admin', name: 'Administrator' };
+    }
+  } catch {
+    // Ignore storage parse failure
+  }
+  return { role: 'unauthenticated' };
+}

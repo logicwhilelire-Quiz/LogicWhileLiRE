@@ -6,6 +6,7 @@ import { API_BASE_URL } from '../../lib/config';
 import AnimatedPage from '../../components/AnimatedPage';
 import AdminSidebar from '../../components/layout/AdminSidebar';
 import BrandLogo from '../../components/BrandLogo';
+import { getStaffSessionUser } from '../../lib/staffSession';
 import { generateSystemBackupArchive, exportRosterCsvString } from '../../lib/adminRosterStore';
 import {
   COURSE_OPTIONS,
@@ -75,13 +76,7 @@ export default function ExamControl() {
   const [examLifeState, setExamLifeState] = useState<'idle' | 'lobby' | 'started' | 'paused' | 'stopped'>('idle');
   const [commandFeedback, setCommandFeedback] = useState<string | null>(null);
 
-  const currentUser = (() => {
-    try {
-      return JSON.parse(localStorage.getItem('admin_user') || sessionStorage.getItem('admin_user') || '{"role":"super_admin"}');
-    } catch {
-      return { role: 'super_admin' };
-    }
-  })();
+  const currentUser = getStaffSessionUser();
   const isSuperAdmin = currentUser.role === 'super_admin' || currentUser.role === 'admin';
 
   useEffect(() => {

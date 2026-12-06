@@ -61,7 +61,15 @@ export default function StudentLoginPage() {
     try {
       const res = await studentLogin({ login: loginQuery, password: form.password });
       if (res.data?.token) localStorage.setItem('student_token', res.data.token);
-      if (res.data?.student) localStorage.setItem('student_user', JSON.stringify(res.data.student));
+      if (res.data?.student) {
+        localStorage.setItem(
+          'student_user',
+          JSON.stringify({
+            ...res.data.student,
+            must_change_password: Boolean(res.data?.must_change_password ?? res.data?.student?.must_change_password),
+          })
+        );
+      }
       setIsWarmingUp(false);
       navigate(redirectTarget);
       return;

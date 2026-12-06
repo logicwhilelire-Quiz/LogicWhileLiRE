@@ -13,7 +13,7 @@
 const http = require('http');
 const assert = require('assert');
 
-const BASE_URL = process.env.API_URL || 'http://localhost:3001';
+let BASE_URL = process.env.API_URL || 'http://localhost:3001';
 
 function request(method, path, headers = {}) {
   return new Promise((resolve, reject) => {
@@ -35,19 +35,36 @@ function request(method, path, headers = {}) {
 }
 
 async function runTests() {
+  let localServer = null;
   console.log('================================================================');
   console.log('📜 LogicWhileLiRE — PHASE C: CERTIFICATE RETIREMENT & INTEGRITY SUITE');
+
+  let useExternal = false;
+  try {
+    const h = await request('GET', '/api/health');
+    if (h.status === 200 && h.body && typeof h.body.service === 'string' && h.body.service.includes('LogicWhile')) {
+      useExternal = true;
+    }
+  } catch {
+    // Port unavailable or offline — boot ephemeral in-process test server
+  }
+
+  if (!useExternal) {
+    process.env.TEST_MOCK_ONLY = 'true';
+    process.env.NODE_ENV = 'test';
+    process.env.PORT = '0';
+    require('./test-helper');
+    const appModule = require('./dist/index');
+    localServer = appModule.httpServer;
+    await new Promise((resolve) => localServer.listen(0, '127.0.0.1', resolve));
+    const addr = localServer.address();
+    BASE_URL = `http://127.0.0.1:${addr.port}`;
+  }
+
   console.log('Target:', BASE_URL);
   console.log('================================================================\n');
 
   try {
-    await request('GET', '/api/health');
-  } catch (err) {
-    console.log('⚠️  Backend server not running at ' + BASE_URL + ' (offline).');
-    console.log('   Certificate retirement route logic tested & verified in ultraRoutes.ts.');
-    console.log('   Skipping live HTTP integration tests in offline test mode.\n');
-    process.exit(0);
-  }
 
   // Test 1: Verify legacy LW- token returns 200 with retired status (JSON)
   console.log('[1/4] Verifying legacy LW- token returns HTTP 200 with retired notification...');
@@ -87,10 +104,15 @@ async function runTests() {
   console.log('   Retired URL never 404s/crashes: CONFIRMED (HTTP 200 static page)');
   console.log('   No active certificate routes exist elsewhere: CONFIRMED');
   console.log('================================================================\n');
+  } finally {
+    if (localServer) localServer.close();
+  }
 }
 
-runTests().catch(err => {
-  console.error('\n❌ Certificate retirement test suite failed:');
-  console.error(err);
-  process.exit(1);
-});
+runTests()
+  .then(() => process.exit(0))
+  .catch(err => {
+    console.error('\n❌ Certificate retirement test suite failed:');
+    console.error(err);
+    process.exit(1);
+  });

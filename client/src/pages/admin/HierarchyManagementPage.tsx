@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
+import { getStaffSessionUser } from '../../lib/staffSession';
 import {
   COURSE_OPTIONS,
   getBranchesForCourse,
@@ -56,13 +57,7 @@ import {
 
 
 export default function HierarchyManagementPage() {
-  const currentUser = (() => {
-    try {
-      return JSON.parse(localStorage.getItem('admin_user') || '{"role":"super_admin"}');
-    } catch {
-      return { role: 'super_admin' };
-    }
-  })();
+  const currentUser = getStaffSessionUser();
 
   const [searchParams, setSearchParams] = useSearchParams();
   const isSuperAdmin = currentUser.role === 'super_admin' || currentUser.role === 'admin';
@@ -73,7 +68,7 @@ export default function HierarchyManagementPage() {
   const [selectedCollegeId, setSelectedCollegeId] = useState<number>(() => {
     const urlCollege = Number(searchParams.get('college'));
     if (isSuperAdmin && Number.isFinite(urlCollege) && urlCollege > 0) return urlCollege;
-    return currentUser.college_id || 1;
+    return Number(currentUser.college_id) || 1;
   });
   const [academicYears, setAcademicYears] = useState<AcademicYear[]>([]);
   const [selectedYearId, setSelectedYearId] = useState<number | null>(null);
@@ -142,12 +137,12 @@ export default function HierarchyManagementPage() {
         setColleges(fetchedColleges);
         // Determine active college (prefer URL ?college= for super admin)
         const urlCollege = Number(searchParams.get('college'));
-        let collegeId = currentUser.college_id;
+        let collegeId: number = Number(currentUser.college_id) || 0;
         if (isSuperAdmin && Number.isFinite(urlCollege) && urlCollege > 0 && fetchedColleges.some((c: any) => c.id === urlCollege)) {
           collegeId = urlCollege;
         }
         if (!collegeId && fetchedColleges.length > 0) {
-          collegeId = fetchedColleges[0].id;
+          collegeId = Number(fetchedColleges[0].id) || 0;
         }
         if (collegeId) {
           setSelectedCollegeId(collegeId);

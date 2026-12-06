@@ -6,6 +6,7 @@ import AnimatedPage from '../../components/AnimatedPage';
 import AnimatedCounter from '../../components/AnimatedCounter';
 import { API_BASE_URL } from '../../lib/config';
 import { IconShield, IconFileText, IconRefresh, IconAlert, IconEye } from '../../components/icons/HumanIcons';
+import { getStaffSessionUser, hasStaffToken } from '../../lib/staffSession';
 
 interface AuditLogItem {
   id: string;
@@ -24,7 +25,7 @@ export default function ActivityLogPage() {
   const [logs, setLogs] = useState<AuditLogItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
-  
+
   // Filters
   const [roleFilter, setRoleFilter] = useState('all');
   const [actionFilter, setActionFilter] = useState('all');
@@ -32,23 +33,20 @@ export default function ActivityLogPage() {
   const [search, setSearch] = useState('');
   const [selectedPayload, setSelectedPayload] = useState<any | null>(null);
 
-  const currentUser = (() => {
-    try {
-      return JSON.parse(localStorage.getItem('admin_user') || '{"role":"super_admin"}');
-    } catch {
-      return { role: 'super_admin' };
-    }
-  })();
-
+  const currentUser = getStaffSessionUser();
   const isSuperAdmin = currentUser.role === 'super_admin' || currentUser.role === 'admin';
 
   useEffect(() => {
+    if (!hasStaffToken()) {
+      navigate('/admin/login', { replace: true });
+      return;
+    }
     if (!isSuperAdmin) {
       setLoading(false);
       return;
     }
     fetchLogs();
-  }, [roleFilter, actionFilter, dateFilter, isSuperAdmin]);
+  }, [roleFilter, actionFilter, dateFilter, isSuperAdmin, navigate]);
 
   async function fetchLogs() {
     setLoading(true);
@@ -296,14 +294,14 @@ export default function ActivityLogPage() {
                                   item.role === 'super_admin'
                                     ? 'rgba(59, 130, 246, 0.2)'
                                     : item.role === 'inspector'
-                                    ? 'rgba(234, 179, 8, 0.2)'
-                                    : 'rgba(16, 185, 129, 0.2)',
+                                      ? 'rgba(234, 179, 8, 0.2)'
+                                      : 'rgba(16, 185, 129, 0.2)',
                                 color:
                                   item.role === 'super_admin'
                                     ? '#93C5FD'
                                     : item.role === 'inspector'
-                                    ? '#FDE047'
-                                    : '#6EE7B7',
+                                      ? '#FDE047'
+                                      : '#6EE7B7',
                               }}
                             >
                               {item.role}
@@ -320,13 +318,13 @@ export default function ActivityLogPage() {
                                 background: isDangerAction
                                   ? 'rgba(239, 68, 68, 0.2)'
                                   : isPermChange
-                                  ? 'rgba(168, 85, 247, 0.2)'
-                                  : 'rgba(59, 130, 246, 0.15)',
+                                    ? 'rgba(168, 85, 247, 0.2)'
+                                    : 'rgba(59, 130, 246, 0.15)',
                                 color: isDangerAction
                                   ? '#FCA5A5'
                                   : isPermChange
-                                  ? '#D8B4FE'
-                                  : '#93C5FD',
+                                    ? '#D8B4FE'
+                                    : '#93C5FD',
                               }}
                             >
                               {item.action}

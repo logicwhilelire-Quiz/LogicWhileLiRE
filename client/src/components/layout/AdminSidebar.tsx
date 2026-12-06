@@ -2,6 +2,7 @@ import React from 'react';
 import { useNavigate, useLocation } from 'react-router-dom';
 import BrandLogo from '../BrandLogo';
 import ThemeToggle from '../ui/ThemeToggle';
+import { getStaffSessionUser } from '../../lib/staffSession';
 import {
   IconDashboard,
   IconBuilding,
@@ -31,29 +32,9 @@ export default function AdminSidebar({ activeTab }: AdminSidebarProps) {
   const navigate = useNavigate();
   const location = useLocation();
 
-  const currentUser = (() => {
-    try {
-      const isInspectorPath = location.pathname.startsWith('/admin/inspector') || location.pathname.startsWith('/inspector');
-      if (isInspectorPath) {
-        const inspectorStored = localStorage.getItem('inspector_user');
-        if (inspectorStored) return JSON.parse(inspectorStored);
-      }
-      const adminStored = localStorage.getItem('admin_user');
-      if (adminStored) {
-        const parsed = JSON.parse(adminStored);
-        if (parsed.role) return parsed;
-      }
-      const facultyStored = localStorage.getItem('faculty_user');
-      if (facultyStored) return JSON.parse(facultyStored);
-      const inspectorStored = localStorage.getItem('inspector_user');
-      if (inspectorStored) return JSON.parse(inspectorStored);
-      return { role: 'super_admin', name: 'Super Administrator' };
-    } catch {
-      return { role: 'super_admin', name: 'Super Administrator' };
-    }
-  })();
+  const currentUser = getStaffSessionUser(location.pathname);
 
-  const role = currentUser.role || 'super_admin';
+  const role = currentUser.role || 'unauthenticated';
   const isSuperAdmin = role === 'super_admin' || role === 'admin';
   const isInspector = role === 'inspector' || role === 'college_admin';
   const isFaculty = role === 'faculty';

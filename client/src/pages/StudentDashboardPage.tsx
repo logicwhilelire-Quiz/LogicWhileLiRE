@@ -38,6 +38,7 @@ interface StudentProfile {
   college_name?: string;
   section?: string;
   batch?: string;
+  must_change_password?: boolean;
 }
 
 interface UpcomingExam {
@@ -575,6 +576,38 @@ export default function StudentDashboardPage() {
               </div>
             </div>
           </section>
+
+          {/* Security Upgrade Prompt when signed in via first-time roster onboarding default */}
+          {student.must_change_password && (
+            <div
+              style={{
+                background: 'rgba(245, 158, 11, 0.12)',
+                border: '1px solid rgba(245, 158, 11, 0.45)',
+                borderRadius: 12,
+                padding: '14px 20px',
+                marginBottom: 24,
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                gap: 16,
+                flexWrap: 'wrap',
+              }}
+            >
+              <div style={{ display: 'flex', alignItems: 'center', gap: 10, color: '#FDE68A', fontSize: '0.88rem', lineHeight: 1.5 }}>
+                <IconShield size={18} color="#F59E0B" />
+                <span>
+                  <strong style={{ color: '#FBBF24' }}>Action Recommended:</strong> You signed in with initial onboarding credentials. Please set a private personal password now to lock down your account.
+                </span>
+              </div>
+              <Link
+                to="/forgot-password"
+                className="btn btn-outline text-xs"
+                style={{ padding: '7px 14px', borderColor: '#F59E0B', color: '#FBBF24', whiteSpace: 'nowrap', fontWeight: 700 }}
+              >
+                Set Personal Password &rarr;
+              </Link>
+            </div>
+          )}
 
           {/* Dedicated Examination Launchpad Station (Prominent & Seamless) */}
           <section

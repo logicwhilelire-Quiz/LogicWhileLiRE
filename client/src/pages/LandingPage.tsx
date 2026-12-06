@@ -188,7 +188,12 @@ export default function LandingPage() {
   useEffect(() => {
     const controller = new AbortController();
     const t0 = performance.now();
-    const timer = setTimeout(() => controller.abort(), 5000);
+    // Show 'standby' hint at 5s while letting cold-start Render wake-up finish up to 30s
+    const standbyHintTimer = setTimeout(() => {
+      setEngineHealth((prev) => (prev.state === 'checking' ? { ...prev, state: 'standby' } : prev));
+    }, 5000);
+    const abortTimer = setTimeout(() => controller.abort(), 30000);
+
     fetch(`${API_BASE_URL}/api/health`, { signal: controller.signal })
       .then((res) => (res.ok ? res.json() : Promise.reject(new Error('Health check failed'))))
       .then((data) => {
@@ -202,9 +207,13 @@ export default function LandingPage() {
       .catch(() => {
         setEngineHealth((prev) => ({ ...prev, state: 'standby', latencyMs: null }));
       })
-      .finally(() => clearTimeout(timer));
+      .finally(() => {
+        clearTimeout(standbyHintTimer);
+        clearTimeout(abortTimer);
+      });
     return () => {
-      clearTimeout(timer);
+      clearTimeout(standbyHintTimer);
+      clearTimeout(abortTimer);
       controller.abort();
     };
   }, []);

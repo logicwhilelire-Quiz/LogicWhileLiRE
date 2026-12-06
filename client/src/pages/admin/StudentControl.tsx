@@ -6,6 +6,7 @@ import AdminSidebar from '../../components/layout/AdminSidebar';
 import BrandLogo from '../../components/BrandLogo';
 import { API_BASE_URL } from '../../lib/config';
 import { getHierarchyOverview } from '../../lib/api';
+import { getStaffSessionUser } from '../../lib/staffSession';
 import {
   COURSE_OPTIONS,
   getBranchesForCourse,
@@ -199,13 +200,7 @@ export default function StudentControl() {
     setTimeout(() => setUploadMsg(''), 5000);
   };
 
-  const currentUser = (() => {
-    try {
-      return JSON.parse(localStorage.getItem('admin_user') || sessionStorage.getItem('admin_user') || '{"role":"super_admin"}');
-    } catch {
-      return { role: 'super_admin' };
-    }
-  })();
+  const currentUser = getStaffSessionUser();
   const isSuperAdmin = currentUser.role === 'super_admin' || currentUser.role === 'admin';
 
   const handleCopyPass = (text: string) => {
