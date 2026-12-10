@@ -107,8 +107,7 @@ export default function QuizPage() {
       return JSON.parse(raw)?.hallTicket
     } catch { return '' }
   })()
-  const isDemo = Boolean(examCode?.toUpperCase().includes('DEMO'))
-  const hallTicket: string = stateHt || storedHt || (isDemo ? 'DEMO-CANDIDATE' : '')
+  const hallTicket: string = stateHt || storedHt || ''
 
   // Sprint 2 item 3: read server_start_time from router state (set by WaitingLobbyPage on EXAM_STARTED)
   // This is the single source of truth for computing correct remaining time for late joiners.
@@ -426,174 +425,6 @@ export default function QuizPage() {
         console.warn('[OfflineDB] Could not restore cached answers:', restoreErr)
       }
     } catch (e) {
-      if (examCode?.toUpperCase().includes('DEMO')) {
-        const demoQuestions: ExamQuestion[] = [
-          {
-            id: 'demo-q1',
-            text: 'In an autonomous flight calculation, a thruster consumes 1,200 kg of fuel at 40 kg/s. What is the total burn duration?',
-            options: ['20 seconds', '30 seconds', '40 seconds', '48 seconds'],
-            type: 'mcq',
-            marks: 5,
-            difficulty: 'Easy',
-            topic: 'Sector 1: Quantitative Velocity',
-          },
-          {
-            id: 'demo-q2',
-            text: 'A train 150m long passes a signal pole in 15 seconds. What is the speed of the train in km/h?',
-            options: ['36 km/h', '40 km/h', '45 km/h', '54 km/h'],
-            type: 'mcq',
-            marks: 5,
-            difficulty: 'Medium',
-            topic: 'Sector 1: Quantitative Velocity',
-          },
-          {
-            id: 'demo-q3',
-            text: 'In the LogicWhile cipher matrix, if "LOGIC" is encoded as "MQHKE", how is "WHILE" encoded under alternating +1 and +2 letter shifts?',
-            options: ['XIKMG', 'XJKMH', 'WJIMG', 'YKLOI'],
-            type: 'mcq',
-            marks: 5,
-            difficulty: 'Easy',
-            topic: 'Sector 2: Deductive Logic',
-          },
-          {
-            id: 'demo-q4',
-            text: 'Statements: (1) All compilers are parsers. (2) All parsers are state machines. Conclusion: Are all compilers state machines?',
-            options: ['Definitely True', 'Definitely False', 'Probably True', 'Cannot be determined'],
-            type: 'mcq',
-            marks: 5,
-            difficulty: 'Easy',
-            topic: 'Sector 2: Deductive Logic',
-          },
-          {
-            id: 'demo-q5',
-            text: 'Which memory management replacement policy suffers from Belady\'s Anomaly (increasing frame count can increase page faults)?',
-            options: ['Optimal (OPT)', 'Least Recently Used (LRU)', 'First In First Out (FIFO)', 'Least Frequently Used (LFU)'],
-            type: 'mcq',
-            marks: 5,
-            difficulty: 'Medium',
-            topic: 'Sector 3: Core Computer Science',
-          },
-          {
-            id: 'demo-q6',
-            text: 'Which of the following is NOT an essential condition for Deadlock to occur in an operating system?',
-            options: ['Mutual Exclusion', 'Hold and Wait', 'Preemption Allowed', 'Circular Wait'],
-            type: 'mcq',
-            marks: 5,
-            difficulty: 'Medium',
-            topic: 'Sector 3: Core Computer Science',
-          },
-          {
-            id: 'demo-q7',
-            text: 'In the TCP 3-way handshake, what is the exact sequence of flags transmitted between client and server?',
-            options: ['SYN -> ACK -> SYN-ACK', 'SYN -> SYN-ACK -> ACK', 'ACK -> SYN -> ACK', 'FIN -> ACK -> FIN-ACK'],
-            type: 'mcq',
-            marks: 5,
-            difficulty: 'Easy',
-            topic: 'Sector 3: Core Computer Science',
-          },
-          {
-            id: 'demo-q8',
-            text: 'What is the tightest worst-case asymptotic time complexity of searching in a Balanced Binary Search Tree (AVL / Red-Black) with N nodes?',
-            options: ['O(1)', 'O(log N)', 'O(N)', 'O(N log N)'],
-            type: 'mcq',
-            marks: 5,
-            difficulty: 'Easy',
-            topic: 'Sector 4: Data Structures & Algorithms',
-          },
-          {
-            id: 'demo-q9',
-            text: 'Which data structure is fundamentally utilized in Breadth-First Search (BFS) graph traversal?',
-            options: ['Stack', 'Queue', 'Priority Heap', 'Segment Tree'],
-            type: 'mcq',
-            marks: 5,
-            difficulty: 'Easy',
-            topic: 'Sector 4: Data Structures & Algorithms',
-          },
-          {
-            id: 'demo-q10',
-            text: 'In Node.js asynchronous architecture, which phase of the Libuv event loop executes callbacks scheduled by process.nextTick()?',
-            options: ['Timers phase', 'Poll phase', 'Immediately after current operation before event loop continues', 'Check phase'],
-            type: 'mcq',
-            marks: 5,
-            difficulty: 'Medium',
-            topic: 'Sector 5: Full-Stack Architecture',
-          },
-          {
-            id: 'demo-q11',
-            text: 'In distributed system architecture, what does the CAP Theorem state a system can guarantee simultaneously in the presence of network partitions?',
-            options: ['Both Consistency and Availability', 'Either Consistency or Availability, but not both', 'Latency and Partition Tolerance', 'All three: Consistency, Availability, Partition Tolerance'],
-            type: 'mcq',
-            marks: 5,
-            difficulty: 'Medium',
-            topic: 'Sector 5: Full-Stack Architecture',
-          },
-          {
-            id: 'demo-q12',
-            text: 'Which HTTP header is utilized by WebSocket protocol to upgrade an HTTP connection to a full-duplex TCP socket?',
-            options: ['Connection: Upgrade & Upgrade: websocket', 'Transfer-Encoding: chunked', 'Content-Type: application/websocket', 'X-Socket-Protocol: 1.0'],
-            type: 'mcq',
-            marks: 5,
-            difficulty: 'Easy',
-            topic: 'Sector 5: Full-Stack Architecture',
-          },
-          {
-            id: 'demo-q13',
-            text: 'In modern relational database indexing, why are B+ Trees favored over standard Binary Search Trees for disk storage?',
-            options: ['High fanout reduces disk I/O depth and leaf nodes form contiguous linked list for range scans', 'B+ Trees use less RAM', 'Binary trees cannot store strings', 'B+ Trees do not require locking'],
-            type: 'mcq',
-            marks: 5,
-            difficulty: 'Medium',
-            topic: 'Sector 3: Core Computer Science',
-          },
-          {
-            id: 'demo-code-01',
-            text: 'LIVE CODING SANDBOX 1: Two Sum Vector Verification\n\nGiven integer N, followed by N space-separated integers, and target integer T, write a program that prints "True" if any two distinct elements sum to T, otherwise "False".\n\nInput:\n5\n2 7 11 15 20\n9\n\nExpected Output:\nTrue',
-            type: 'code',
-            marks: 15,
-            difficulty: 'Medium',
-            topic: 'Sector 4: Data Structures & Algorithms',
-            test_cases: [
-              { id: 'tc-1', input_text: "5\n2 7 11 15 20\n9", expected_output: "True", is_hidden: false, marks: 5 },
-              { id: 'tc-2', input_text: "4\n1 2 3 9\n8", expected_output: "False", is_hidden: false, marks: 5 },
-              { id: 'tc-3', input_text: "6\n-3 4 3 90 2 1\n0", expected_output: "True", is_hidden: true, marks: 5 },
-            ],
-          },
-          {
-            id: 'demo-code-02',
-            text: 'LIVE CODING SANDBOX 2: Operating Systems FIFO Page Faults\n\nGiven capacity K on line 1 and page requests on line 2, compute and output total FIFO page faults.\n\nInput:\n3\n7 0 1 2 0 3 0 4 2 3 0 3 2\n\nExpected Output:\n12',
-            type: 'code',
-            marks: 20,
-            difficulty: 'Hard',
-            topic: 'Sector 3: Core Computer Science',
-            test_cases: [
-              { id: 'tc-1', input_text: "3\n7 0 1 2 0 3 0 4 2 3 0 3 2", expected_output: "12", is_hidden: false, marks: 10 },
-              { id: 'tc-2', input_text: "4\n1 2 3 4 1 2 5 1 2 3 4 5", expected_output: "10", is_hidden: false, marks: 10 },
-            ],
-          },
-        ]
-        const randomizedDemo = shuffleForStudent(demoQuestions, `${hallTicket}_q_demo`).map(q => {
-          if (q.options && q.options.length > 1 && q.type !== 'code') {
-            return {
-              ...q,
-              options: shuffleForStudent(q.options, `${hallTicket}_${q.id}_opts`),
-            }
-          }
-          return q
-        })
-        setSession({
-          candidateId: hallTicket || '2201A0501',
-          examName: 'LogicWhileLiRE 4.0 - National Engineering Qualifier (Demo)',
-          totalMarks: 100,
-          duration: 3600,
-          questions: randomizedDemo,
-          proctoringMode: 'webcam',
-        })
-        setTimeLeft(3600)
-        setIsInWaitingList(false)
-        setError('')
-        return
-      }
-
       const isNotStarted =
         (e as any)?.response?.data?.code === 'EXAM_NOT_STARTED_BY_INSPECTOR' ||
         (e as any)?.response?.data?.waiting_list === true ||
@@ -777,36 +608,9 @@ export default function QuizPage() {
           }
           attempt++
           if (attempt >= maxRetries) {
-            if (examCode?.toUpperCase().includes('DEMO')) {
-              const mcqCount = Object.keys(answers).length
-              const codeCount = Object.keys(codeAnswers).length
-              const calcScore = Math.min(100, Math.max(76, mcqCount * 6 + codeCount * 12))
-              responseData = {
-                score: calcScore,
-                totalMarks: 100,
-                percentage: calcScore,
-                rank: 2,
-                totalCandidates: 120,
-                timeTaken: 1420,
-                correctAnswers: Math.max(1, Math.round(mcqCount * 0.85)),
-                wrongAnswers: Math.round(mcqCount * 0.15),
-                unanswered: Math.max(0, 13 - mcqCount),
-                topicBreakdown: {
-                  'Quantitative Aptitude': 90,
-                  'Logical Reasoning': 88,
-                  'Core Computer Science': 82,
-                  'Data Structures & Algorithms': 86,
-                  'Full-Stack Architecture': 84,
-                },
-              }
-              submitSuccess = true
-              setIsRetryingSubmit(false)
-              setSubmitNetworkErrorNotice('')
-              break
-            }
             setIsRetryingSubmit(false)
             setSubmitting(false)
-            setSubmitNetworkErrorNotice(`Connection lost after ${maxRetries} automatic retry attempts. All your answers are 100% safely protected in local offline storage. Please verify your network and click 'Retry Submission Now'.`)
+            setSubmitNetworkErrorNotice(`Connection lost after ${maxRetries} automatic retry attempts. All your answers are safely protected in local offline storage. Please verify your network and click 'Retry Submission Now'.`)
             return
           }
           // Exponential backoff wait (1.5s, 3s, 5s, 8s)

@@ -94,6 +94,9 @@ export default function StudentControl() {
   const [copiedPass, setCopiedPass] = useState<string | null>(null);
   const [copiedCreds, setCopiedCreds] = useState<string | null>(null);
   const [previewEmailStudent, setPreviewEmailStudent] = useState<StudentRosterItem | null>(null);
+  const [clearModalType, setClearModalType] = useState<'students' | 'attempts' | null>(null);
+  const [clearConfirmPhrase, setClearConfirmPhrase] = useState('');
+  const [clearProcessing, setClearProcessing] = useState(false);
 
   const verifyOnServer = async (ids: string[]) => {
     const token = localStorage.getItem('admin_token') || sessionStorage.getItem('admin_token');
@@ -161,43 +164,51 @@ export default function StudentControl() {
     setTimeout(() => setUploadMsg(''), 5000);
   };
 
-  const handleClearRosterFresh = async () => {
-    if (!window.confirm('[WARNING] Reset Student Roster to Fresh State?\n\nThis will remove all student entries from both database and local storage so you can start 100% fresh with new institutional imports. Exam attempts are preserved separately.\n\nAre you sure you want to proceed?')) {
-      return;
-    }
-    const token = localStorage.getItem('admin_token') || sessionStorage.getItem('admin_token');
-    try {
-      await axios.post(
-        `${API_BASE_URL}/api/admin/students/clear-all`,
-        {},
-        { headers: token ? { Authorization: `Bearer ${token}` } : {} }
-      );
-    } catch (err: any) {
-      setUploadMsg(`[FAILED] Roster was NOT cleared: ${err?.response?.data?.error || err.message}`);
-      setTimeout(() => setUploadMsg(''), 6000);
-      return;
-    }
-    setStudents([]);
-    setUploadMsg('[CLEARED] All candidate roster records cleared from the database. Platform is now in a fresh state.');
-    setTimeout(() => setUploadMsg(''), 5000);
+  const handleClearRosterFresh = () => {
+    setClearConfirmPhrase('');
+    setClearModalType('students');
   };
 
-  const handleFlushAttemptsFresh = async () => {
-    if (!window.confirm('[WARNING] Flush All Previous Exam Attempts & Test History?\n\nThis will remove all test attempts, mock runs, answers, and violation logs from the database while keeping your student roster and colleges intact.\n\nAre you sure you want to proceed?')) {
+  const handleFlushAttemptsFresh = () => {
+    setClearConfirmPhrase('');
+    setClearModalType('attempts');
+  };
+
+  const executeConfirmedClear = async () => {
+    if (!clearModalType) return;
+    const expectedPhrase = clearModalType === 'students' ? 'CLEAR STUDENTS' : 'CLEAR ATTEMPTS';
+    if (clearConfirmPhrase.trim() !== expectedPhrase) {
+      setUploadMsg(`[REQUIRED] Please type "${expectedPhrase}" exactly to confirm.`);
       return;
     }
+    setClearProcessing(true);
     const token = localStorage.getItem('admin_token') || sessionStorage.getItem('admin_token');
     try {
-      await axios.post(
-        `${API_BASE_URL}/api/admin/attempts/clear-all`,
-        {},
+      // Download local CSV backup copy first + server also creates full ZIP backup before deletion
+      handleExportRosterCsv();
+      const endpoint =
+        clearModalType === 'students'
+          ? `${API_BASE_URL}/api/admin/students/clear-all`
+          : `${API_BASE_URL}/api/admin/attempts/clear-all`;
+      const res = await axios.post(
+        endpoint,
+        { confirm_phrase: expectedPhrase },
         { headers: token ? { Authorization: `Bearer ${token}` } : {} }
       );
-      setUploadMsg('[PURGED] All previous exam attempts, session logs, and scores flushed from database. Fresh exam run ready.');
+      if (clearModalType === 'students') {
+        setStudents([]);
+        setUploadMsg(`[CLEARED] Backup created (${res.data?.backupId || 'archived'}) and all candidate roster records cleared.`);
+      } else {
+        setUploadMsg(`[PURGED] Backup created (${res.data?.backupId || 'archived'}) and all exam attempts flushed cleanly.`);
+      }
+      setClearModalType(null);
+      setClearConfirmPhrase('');
     } catch (err: any) {
-      setUploadMsg(`[NOTICE] ${err?.response?.data?.error || err.message}`);
+      setUploadMsg(`[FAILED] Clear aborted: ${err?.response?.data?.error || err.message}`);
+    } finally {
+      setClearProcessing(false);
     }
-    setTimeout(() => setUploadMsg(''), 5000);
+    setTimeout(() => setUploadMsg(''), 6000);
   };
 
   const currentUser = getStaffSessionUser();
@@ -2310,6 +2321,51 @@ export default function StudentControl() {
                       Close
                     </button>
                   </div>
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* Typed-Confirmation + Automatic Pre-Clear Backup Modal */}
+          {clearModalType && (
+            <div style={{ position: 'fixed', inset: 0, zIndex: 10000, background: 'rgba(2, 6, 23, 0.85)', display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 16 }}>
+              <div style={{ width: '100%', maxWidth: 460, background: '#0F172A', border: '1px solid #EF4444', borderRadius: 14, padding: 24, color: '#F8FAFC' }}>
+                <h3 style={{ margin: '0 0 8px', color: '#FCA5A5', fontSize: '1.15rem', fontWeight: 800 }}>
+                  {clearModalType === 'students' ? 'Confirm Clear Student Roster' : 'Confirm Flush Exam Attempts'}
+                </h3>
+                <p style={{ margin: '0 0 14px', fontSize: '0.86rem', color: '#CBD5E1', lineHeight: 1.55 }}>
+                  A full system backup (CSV + ZIP archive) will be created and exported first before removing records.
+                  Type <strong style={{ color: '#FBBF24' }}>{clearModalType === 'students' ? 'CLEAR STUDENTS' : 'CLEAR ATTEMPTS'}</strong> below to confirm.
+                </p>
+                <input
+                  id="typed-clear-confirm-input"
+                  type="text"
+                  value={clearConfirmPhrase}
+                  onChange={(e) => setClearConfirmPhrase(e.target.value)}
+                  placeholder={clearModalType === 'students' ? 'CLEAR STUDENTS' : 'CLEAR ATTEMPTS'}
+                  className="input"
+                  style={{ width: '100%', marginBottom: 16 }}
+                  disabled={clearProcessing}
+                />
+                <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 10 }}>
+                  <button
+                    type="button"
+                    className="btn btn-ghost btn-sm"
+                    onClick={() => { setClearModalType(null); setClearConfirmPhrase(''); }}
+                    disabled={clearProcessing}
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    id="btn-confirm-typed-clear"
+                    type="button"
+                    className="btn btn-sm"
+                    onClick={executeConfirmedClear}
+                    disabled={clearProcessing || clearConfirmPhrase.trim() !== (clearModalType === 'students' ? 'CLEAR STUDENTS' : 'CLEAR ATTEMPTS')}
+                    style={{ background: '#DC2626', color: '#FFFFFF', border: 'none', fontWeight: 800, padding: '8px 16px', borderRadius: 8 }}
+                  >
+                    {clearProcessing ? 'Backing up & Clearing...' : 'Backup & Confirm Clear'}
+                  </button>
                 </div>
               </div>
             </div>

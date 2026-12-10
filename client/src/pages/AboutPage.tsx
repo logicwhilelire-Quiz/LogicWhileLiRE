@@ -61,7 +61,7 @@ export default function AboutPage() {
             </p>
           </div>
 
-          {/* Developer Credit Card */}
+          {/* Institutional Platform Summary */}
           <motion.div
             initial={{ opacity: 0, y: 20 }}
             animate={{ opacity: 1, y: 0 }}

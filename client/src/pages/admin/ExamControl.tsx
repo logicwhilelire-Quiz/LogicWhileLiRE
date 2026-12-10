@@ -1,7 +1,7 @@
 import { useState, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
 import axios from 'axios';
-import { listExams, activateExam, createExam, startExam } from '../../lib/api';
+import { listExams, activateExam, createExam, startExam, updateExamSettings, deleteExamById } from '../../lib/api';
 import { API_BASE_URL } from '../../lib/config';
 import AnimatedPage from '../../components/AnimatedPage';
 import AdminSidebar from '../../components/layout/AdminSidebar';
@@ -68,6 +68,7 @@ export default function ExamControl() {
   const navigate = useNavigate();
   const [exams, setExams] = useState<ExamItem[]>([]);
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [editingExam, setEditingExam] = useState<ExamItem | null>(null);
   const [previewStudentExam, setPreviewStudentExam] = useState<{ code: string; name: string } | null>(null);
@@ -80,7 +81,11 @@ export default function ExamControl() {
   const [commandFeedback, setCommandFeedback] = useState<string | null>(null);
 
   const currentUser = getStaffSessionUser();
-  const isSuperAdmin = currentUser.role === 'super_admin' || currentUser.role === 'admin';
+  const isSuperAdmin =
+    currentUser.role === 'super_admin' ||
+    currentUser.role === 'admin' ||
+    currentUser.role === 'inspector' ||
+    currentUser.role === 'college_admin';
 
   useEffect(() => {
     try {
@@ -234,12 +239,13 @@ export default function ExamControl() {
 
   const loadExams = () => {
     setLoading(true);
+    setLoadError(null);
     const token = localStorage.getItem('admin_token') || sessionStorage.getItem('admin_token');
     Promise.all([
-      listExams().catch(() => ({ data: { exams: [] } })),
+      listExams(),
       axios.get(`${API_BASE_URL}/api/admin/exam-codes`, {
         headers: token ? { Authorization: `Bearer ${token}` } : {},
-      }).catch(() => ({ data: { exam_codes: [] } })),
+      }),
     ])
       .then(([r, ecRes]) => {
         const raw = r.data.exams || [];
@@ -302,7 +308,9 @@ export default function ExamControl() {
           setCommandFeedback(null);
         }
       })
-      .catch(() => {
+      .catch((err: any) => {
+        console.error('[ExamControl] Failed to load exams:', err);
+        setLoadError(err?.response?.data?.error || err?.message || 'Failed to load exams from server.');
         setExams([]);
         setSelectedControlCode('');
         setExamLifeState('idle');
@@ -312,13 +320,6 @@ export default function ExamControl() {
   };
 
   useEffect(() => {
-    try {
-      const u = JSON.parse(localStorage.getItem('admin_user') || '{}');
-      if (u.role === 'inspector' || u.role === 'college_admin') {
-        navigate('/admin/inspector');
-        return;
-      }
-    } catch {}
     loadExams();
   }, [navigate]);
 
@@ -326,18 +327,30 @@ export default function ExamControl() {
     const nextState = !exam.is_active;
     try {
       await activateExam(exam.id, nextState);
-    } catch {}
-    setExams((prev) =>
-      prev.map((e) =>
-        e.id === exam.id ? { ...e, is_active: nextState, is_launched: nextState } : e
-      )
-    );
+      setExams((prev) =>
+        prev.map((e) =>
+          e.id === exam.id ? { ...e, is_active: nextState, is_launched: nextState } : e
+        )
+      );
+      setCommandFeedback(`Exam ${exam.exam_code || exam.title} ${nextState ? 'activated' : 'deactivated'} cleanly.`);
+      setTimeout(() => setCommandFeedback(null), 4000);
+    } catch (err: any) {
+      setCommandFeedback(`[ERROR] Failed to update exam activation: ${err?.response?.data?.error || err.message}`);
+    }
   };
 
-  const handleToggleOption = (examId: string, field: keyof ExamItem) => {
-    setExams((prev) =>
-      prev.map((e) => (e.id === examId ? { ...e, [field]: !e[field] } : e))
-    );
+  const handleToggleOption = async (examId: string, field: keyof ExamItem) => {
+    const target = exams.find((e) => e.id === examId);
+    if (!target) return;
+    const nextVal = !target[field];
+    try {
+      await updateExamSettings(examId, { [field]: nextVal });
+      setExams((prev) =>
+        prev.map((e) => (e.id === examId ? { ...e, [field]: nextVal } : e))
+      );
+    } catch (err: any) {
+      setCommandFeedback(`[ERROR] Failed to save setting ${String(field)}: ${err?.response?.data?.error || err.message}`);
+    }
   };
 
   const handleOpenCreateModal = () => {
@@ -376,22 +389,35 @@ export default function ExamControl() {
     setIsModalOpen(true);
   };
 
-  const handleDuplicate = (exam: ExamItem) => {
-    const duplicate: ExamItem = {
-      ...exam,
-      id: `copy-${Date.now()}`,
-      title: `${exam.title} (Copy)`,
-      exam_code: `${exam.exam_code || 'LW'}-COPY`,
-      is_active: false,
-      is_launched: false,
-      created_at: new Date().toISOString(),
-    };
-    setExams((prev) => [duplicate, ...prev]);
+  const handleDuplicate = async (exam: ExamItem) => {
+    const copyCode = `${exam.exam_code || 'LW'}-COPY-${Math.floor(100 + Math.random() * 900)}`;
+    try {
+      const res = await createExam({
+        title: `${exam.title} (Copy)`,
+        exam_code: copyCode,
+        duration_minutes: Number(exam.duration_minutes || 60),
+        is_leaderboard_public: exam.leaderboard_enabled ?? true,
+      } as any);
+      const created = res.data?.exam;
+      if (created) {
+        await loadExams();
+        setCommandFeedback(`Duplicated exam "${exam.title}" to ${copyCode}.`);
+      }
+    } catch (err: any) {
+      setCommandFeedback(`[ERROR] Failed to duplicate exam: ${err?.response?.data?.error || err.message}`);
+    }
   };
 
-  const handleDelete = (examId: string) => {
-    if (window.confirm('Are you sure you want to delete this exam? This cannot be undone.')) {
+  const handleDelete = async (examId: string) => {
+    if (!window.confirm('Are you sure you want to delete this exam from the database? This cannot be undone.')) {
+      return;
+    }
+    try {
+      await deleteExamById(examId);
       setExams((prev) => prev.filter((e) => e.id !== examId));
+      setCommandFeedback('Exam deleted from database.');
+    } catch (err: any) {
+      setCommandFeedback(`[ERROR] Failed to delete exam: ${err?.response?.data?.error || err.message}`);
     }
   };
 
@@ -400,29 +426,46 @@ export default function ExamControl() {
     if (!form.title.trim()) return;
 
     if (editingExam) {
-      // Update existing exam with all modified options
-      setExams((prev) =>
-        prev.map((item) =>
-          item.id === editingExam.id
-            ? {
-                ...item,
-                title: form.title,
-                exam_code: form.exam_code,
-                duration_minutes: Number(form.duration_minutes),
-                passing_percentage: Number(form.passing_percentage),
-                proctoring_enabled: form.proctoring_enabled,
-                leaderboard_enabled: form.leaderboard_enabled,
-                negative_marking: Number(form.negative_marking),
-                shuffle_questions: form.shuffle_questions,
-                fullscreen_lock: form.fullscreen_lock,
-                tab_switch_detection: form.tab_switch_detection,
-                results_published: form.results_published,
-              }
-            : item
-        )
-      );
-      setIsModalOpen(false);
-      setEditingExam(null);
+      try {
+        await updateExamSettings(editingExam.id, {
+          title: form.title,
+          exam_code: form.exam_code,
+          duration_minutes: Number(form.duration_minutes),
+          passing_percentage: Number(form.passing_percentage),
+          proctoring_enabled: form.proctoring_enabled,
+          leaderboard_enabled: form.leaderboard_enabled,
+          negative_marking: Number(form.negative_marking),
+          shuffle_questions: form.shuffle_questions,
+          fullscreen_lock: form.fullscreen_lock,
+          tab_switch_detection: form.tab_switch_detection,
+          results_published: form.results_published,
+        });
+        setExams((prev) =>
+          prev.map((item) =>
+            item.id === editingExam.id
+              ? {
+                  ...item,
+                  title: form.title,
+                  exam_code: form.exam_code,
+                  duration_minutes: Number(form.duration_minutes),
+                  passing_percentage: Number(form.passing_percentage),
+                  proctoring_enabled: form.proctoring_enabled,
+                  leaderboard_enabled: form.leaderboard_enabled,
+                  negative_marking: Number(form.negative_marking),
+                  shuffle_questions: form.shuffle_questions,
+                  fullscreen_lock: form.fullscreen_lock,
+                  tab_switch_detection: form.tab_switch_detection,
+                  results_published: form.results_published,
+                }
+              : item
+          )
+        );
+        setIsModalOpen(false);
+        setEditingExam(null);
+        setCommandFeedback(`Exam "${form.title}" updated and saved to database.`);
+      } catch (err: any) {
+        setCommandFeedback(`[ERROR] Failed to save exam changes: ${err?.response?.data?.error || err.message}`);
+      }
       return;
     }
 
@@ -434,7 +477,7 @@ export default function ExamControl() {
       } as any);
 
       const newExam: ExamItem = {
-        id: res.data?.exam?.id || `ex-${Date.now()}`,
+        id: res.data?.exam?.id,
         title: form.title,
         exam_code: form.exam_code,
         duration_minutes: Number(form.duration_minutes),
@@ -453,27 +496,9 @@ export default function ExamControl() {
 
       setExams((prev) => [newExam, ...prev]);
       setIsModalOpen(false);
-    } catch {
-      // Fallback local create
-      const newExam: ExamItem = {
-        id: `ex-${Date.now()}`,
-        title: form.title,
-        exam_code: form.exam_code,
-        duration_minutes: Number(form.duration_minutes),
-        passing_percentage: Number(form.passing_percentage),
-        is_active: false,
-        is_launched: false,
-        results_published: form.results_published,
-        proctoring_enabled: form.proctoring_enabled,
-        leaderboard_enabled: form.leaderboard_enabled,
-        negative_marking: form.negative_marking,
-        shuffle_questions: form.shuffle_questions,
-        fullscreen_lock: form.fullscreen_lock,
-        tab_switch_detection: form.tab_switch_detection,
-        created_at: new Date().toISOString(),
-      };
-      setExams((prev) => [newExam, ...prev]);
-      setIsModalOpen(false);
+      setCommandFeedback(`Exam "${form.title}" (${form.exam_code}) created in database.`);
+    } catch (err: any) {
+      setCommandFeedback(`[ERROR] Could not create exam in database: ${err?.response?.data?.error || err.message}`);
     }
   };
 
@@ -929,6 +954,25 @@ export default function ExamControl() {
           {loading ? (
             <div style={{ padding: 60, textAlign: 'center', color: 'var(--color-text-muted)' }}>
               Loading exam roster...
+            </div>
+          ) : loadError ? (
+            <div
+              className="card"
+              style={{
+                padding: '32px 24px',
+                textAlign: 'center',
+                background: 'rgba(239, 68, 68, 0.08)',
+                border: '1px solid rgba(239, 68, 68, 0.35)',
+                borderRadius: 14,
+              }}
+            >
+              <div style={{ fontSize: '1.1rem', fontWeight: 800, color: '#FCA5A5', marginBottom: 8 }}>
+                Failed to Load Exams
+              </div>
+              <p style={{ color: '#FECACA', fontSize: '0.88rem', margin: '0 0 16px' }}>{loadError}</p>
+              <button type="button" onClick={loadExams} className="btn btn-primary btn-sm">
+                Retry Loading
+              </button>
             </div>
           ) : exams.length === 0 ? (
             <div

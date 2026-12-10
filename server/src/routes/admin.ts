@@ -9,7 +9,7 @@ import {
   getAdminJwtSecret,
   StaffRole,
 } from '../middleware/adminAuth';
-import { adminLoginRateLimit } from '../middleware/rateLimiter';
+import { adminLoginRateLimit, mailDispatchRateLimit } from '../middleware/rateLimiter';
 import { auditLog } from '../middleware/auditLog';
 import {
   validateBody,
@@ -191,31 +191,31 @@ router.delete('/colleges/:id', requireRole('super_admin'), auditLog('DELETE_COLL
 router.get('/exams', listExams);
 router.post(
   '/exams',
-  requireRole('super_admin'),
+  requireRole('super_admin', 'inspector'),
   auditLog('CREATE_EXAM', 'exams'),
   validateBody(createExamSchema),
   createExam
 );
 router.patch(
   '/exams/:id/activate',
-  requireRole('super_admin'),
+  requireRole('super_admin', 'inspector'),
   auditLog('TOGGLE_EXAM_ACTIVE', 'exams'),
   validateParams(UUIDParam),
   activateExam
 );
-router.delete('/exams/:id', requireRole('super_admin'), auditLog('DELETE_EXAM', 'exams'), deleteExam);
+router.delete('/exams/:id', requireRole('super_admin', 'inspector'), auditLog('DELETE_EXAM', 'exams'), deleteExam);
 router.get('/exams/:examId/qr', validateParams(ExamIdParam), getEnrollmentQR);
-router.patch('/exams/:id/settings', requireRole('super_admin'), auditLog('UPDATE_EXAM_SETTINGS', 'exams'), updateExamSettings);
+router.patch('/exams/:id/settings', requireRole('super_admin', 'inspector'), auditLog('UPDATE_EXAM_SETTINGS', 'exams'), updateExamSettings);
 
-// ——— Questions & Question Papers CRUD (super_admin and paper_setter) ———
+// ——— Questions & Question Papers CRUD (super_admin, inspector, paper_setter) ———
 router.get('/questions', listQuestions);
-router.post('/questions', requireRole('super_admin', 'paper_setter'), auditLog('CREATE_QUESTION', 'questions'), createQuestion);
-router.patch('/questions/:id', requireRole('super_admin', 'paper_setter'), auditLog('UPDATE_QUESTION', 'questions'), updateQuestion);
-router.put('/questions/:id', requireRole('super_admin', 'paper_setter'), auditLog('UPDATE_QUESTION', 'questions'), updateQuestion);
-router.delete('/questions/:id', requireRole('super_admin', 'paper_setter'), auditLog('DELETE_QUESTION', 'questions'), deleteQuestion);
+router.post('/questions', requireRole('super_admin', 'inspector', 'paper_setter'), auditLog('CREATE_QUESTION', 'questions'), createQuestion);
+router.patch('/questions/:id', requireRole('super_admin', 'inspector', 'paper_setter'), auditLog('UPDATE_QUESTION', 'questions'), updateQuestion);
+router.put('/questions/:id', requireRole('super_admin', 'inspector', 'paper_setter'), auditLog('UPDATE_QUESTION', 'questions'), updateQuestion);
+router.delete('/questions/:id', requireRole('super_admin', 'inspector', 'paper_setter'), auditLog('DELETE_QUESTION', 'questions'), deleteQuestion);
 router.post(
   '/exams/:examId/import-questions',
-  requireRole('super_admin', 'paper_setter'),
+  requireRole('super_admin', 'inspector', 'paper_setter'),
   auditLog('IMPORT_QUESTIONS', 'questions'),
   validateParams(ExamIdParam),
   (req, res, next) => {
@@ -424,8 +424,8 @@ router.post('/students/:id/reset-password', requireRole('super_admin'), auditLog
 // ——— Bulk Email Verification (super_admin only) ———
 router.post('/students/bulk-verify', requireRole('super_admin'), auditLog('BULK_VERIFY_STUDENTS', 'students'), bulkVerifyStudents);
 
-// ——— Admin Allow Exam Re-Entry (super_admin only) ———
-router.post('/attempts/:id/allow-reentry', requireRole('super_admin'), auditLog('ALLOW_EXAM_REENTRY', 'exam_code_attempts'), allowExamReentry);
+// ——— Admin & Inspector Allow Exam Re-Entry ———
+router.post('/attempts/:id/allow-reentry', requireRole('super_admin', 'inspector'), auditLog('ALLOW_EXAM_REENTRY', 'exam_code_attempts'), allowExamReentry);
 
 // ——— System Backups & Google Drive Cloud Sync (super_admin only) ———
 router.get('/backup', requireRole('super_admin'), auditLog('RUN_SYSTEM_BACKUP', 'system'), runSystemBackup);
@@ -461,9 +461,9 @@ router.get('/system-alerts', requireRole('super_admin'), (req, res) => {
 router.get('/mail-logs', requireRole('super_admin', 'admin'), listMailLogsController);
 router.get('/mail-templates', requireRole('super_admin', 'admin'), listMailTemplatesController);
 router.post('/mail-templates/preview', requireRole('super_admin', 'admin'), previewMailTemplateController);
-router.post('/mail-logs/:id/resend', requireRole('super_admin', 'admin'), auditLog('RESEND_EMAIL', 'mail_logs'), resendMailLogController);
-router.post('/mail-logs/:id/forward', requireRole('super_admin', 'admin'), auditLog('FORWARD_EMAIL', 'mail_logs'), forwardMailLogController);
-router.post('/mail-logs/dispatch', requireRole('super_admin', 'admin'), auditLog('ADMIN_DIRECT_DISPATCH_EMAIL', 'mail_logs'), dispatchAdminEmailController);
+router.post('/mail-logs/:id/resend', requireRole('super_admin', 'admin'), mailDispatchRateLimit, auditLog('RESEND_EMAIL', 'mail_logs'), resendMailLogController);
+router.post('/mail-logs/:id/forward', requireRole('super_admin', 'admin'), mailDispatchRateLimit, auditLog('FORWARD_EMAIL', 'mail_logs'), forwardMailLogController);
+router.post('/mail-logs/dispatch', requireRole('super_admin', 'admin'), mailDispatchRateLimit, auditLog('ADMIN_DIRECT_DISPATCH_EMAIL', 'mail_logs'), dispatchAdminEmailController);
 router.get('/mail-forwarders', requireRole('super_admin', 'admin'), listMailForwardersController);
 router.post('/mail-forwarders', requireRole('super_admin', 'admin'), auditLog('SAVE_MAIL_FORWARDER', 'platform_settings'), saveMailForwarderController);
 router.patch('/mail-forwarders/:id', requireRole('super_admin', 'admin'), auditLog('UPDATE_MAIL_FORWARDER', 'platform_settings'), saveMailForwarderController);
@@ -471,7 +471,7 @@ router.delete('/mail-forwarders/:id', requireRole('super_admin', 'admin'), audit
 router.get('/mail-recipients/recent', requireRole('super_admin', 'admin'), listRecentMailRecipientsController);
 router.get('/mail-drafts', requireRole('super_admin', 'admin'), listMailDraftsController);
 router.post('/mail-drafts', requireRole('super_admin', 'admin'), auditLog('SAVE_MAIL_DRAFT', 'platform_settings'), saveMailDraftController);
-router.post('/mail-drafts/:id/send', requireRole('super_admin', 'admin'), auditLog('SEND_MAIL_DRAFT', 'mail_logs'), sendMailDraftController);
+router.post('/mail-drafts/:id/send', requireRole('super_admin', 'admin'), mailDispatchRateLimit, auditLog('SEND_MAIL_DRAFT', 'mail_logs'), sendMailDraftController);
 router.delete('/mail-drafts/:id', requireRole('super_admin', 'admin'), auditLog('DELETE_MAIL_DRAFT', 'platform_settings'), deleteMailDraftController);
 
 router.get('/results', requireRole('super_admin', 'admin', 'inspector', 'faculty'), async (req, res) => {
@@ -481,19 +481,71 @@ router.get('/results', requireRole('super_admin', 'admin', 'inspector', 'faculty
     const filterBranch = ((req.query.branch as string) || '').trim().toUpperCase();
     const filterSection = ((req.query.section as string) || '').trim().toLowerCase().replace(/^section\s*/i, '');
 
-    // 1. Fetch available exams for selector
+    const callerRole = (req as any).admin?.role;
+    const callerStaffId = (req as any).admin?.staff_id || (req as any).admin?.id;
+    let facultyCollegeId: any = (req as any).admin?.college_id || null;
+    let facultySectionIds: string[] = Array.isArray((req as any).admin?.section_ids) ? (req as any).admin.section_ids : [];
+
+    if (callerRole === 'faculty' && callerStaffId) {
+      const { data: facStaff } = await supabase
+        .from('staff')
+        .select('college_id, section_ids')
+        .eq('id', callerStaffId)
+        .maybeSingle();
+      if (facStaff) {
+        facultyCollegeId = facStaff.college_id ?? facultyCollegeId;
+        if (Array.isArray(facStaff.section_ids)) facultySectionIds = facStaff.section_ids;
+      }
+    }
+
+    // 1. Fetch available exams for selector (scoped for inspector/faculty)
     let examsQuery = supabase
       .from('exam_codes')
-      .select('id, college_id, exam_code, exam_name, branch, passout_year, section_id, section_ids, duration_minutes, total_questions, total_marks, is_active, results_published, created_at, college:college_id ( college_name, college_code )')
+      .select('id, college_id, exam_code, exam_name, branch, passout_year, section_id, section_ids, assigned_faculty_id, created_by_staff_id, duration_minutes, total_questions, total_marks, is_active, results_published, created_at, college:college_id ( college_name, college_code )')
       .order('created_at', { ascending: false });
 
-    if (filterCollegeId && filterCollegeId !== 'ALL') {
+    if (callerRole === 'inspector' && (req as any).admin?.college_id) {
+      examsQuery = examsQuery.eq('college_id', (req as any).admin.college_id);
+    } else if (callerRole === 'faculty' && facultyCollegeId) {
+      examsQuery = examsQuery.eq('college_id', facultyCollegeId);
+    } else if (filterCollegeId && filterCollegeId !== 'ALL') {
       examsQuery = examsQuery.eq('college_id', filterCollegeId);
     }
 
-    const { data: examList } = await examsQuery;
+    const { data: examList, error: examsErr } = await examsQuery;
+    if (examsErr) {
+      console.error('[AdminResults] Failed to fetch exams:', examsErr);
+      res.status(500).json({ success: false, error: examsErr.message });
+      return;
+    }
 
-    const exams = examList || [];
+    const normalizeSec = (s: unknown) => String(s || '').trim().toLowerCase().replace(/^section\s*/i, '');
+    const normFacSections = new Set(facultySectionIds.map(normalizeSec).filter(Boolean));
+
+    const exams = (examList || []).filter((e: any) => {
+      if (callerRole !== 'faculty') return true;
+      const isOwner =
+        (e.assigned_faculty_id && String(e.assigned_faculty_id) === String(callerStaffId)) ||
+        (e.created_by_staff_id && String(e.created_by_staff_id) === String(callerStaffId));
+      const examSecs = [
+        ...(Array.isArray(e.section_ids) ? e.section_ids : []),
+        ...(e.section_id ? [e.section_id] : []),
+      ].map(normalizeSec).filter(Boolean);
+      const secMatch = normFacSections.size > 0 && examSecs.some((sec) => normFacSections.has(sec));
+      return isOwner || secMatch;
+    });
+
+    if (callerRole === 'faculty' && exams.length === 0) {
+      res.json({
+        success: true,
+        selectedExam: rawExamCode || '',
+        exams: [],
+        results: [],
+        count: 0,
+        stats: { average_score: 0, max_score: 10, pass_rate: 0, total_violations: 0, results_published: false, total_candidates: 0 },
+      });
+      return;
+    }
 
     // Determine target exam code
     let targetCode = rawExamCode;
@@ -521,17 +573,44 @@ router.get('/results', requireRole('super_admin', 'admin', 'inspector', 'faculty
       searchCodes.push(...alt);
     }
 
-    // 2. Fetch attempts
+    // 2. Fetch attempts (strictly scoped to allowed exams for inspector/faculty)
     let query = supabase
       .from('exam_code_attempts')
       .select('*')
       .order('created_at', { ascending: false });
 
     if (searchCodes.length > 0) {
-      query = query.in('exam_code', searchCodes);
+      if (callerRole === 'faculty' || (callerRole === 'inspector' && (req as any).admin?.college_id)) {
+        const allowedSet = new Set(exams.map((e: any) => String(e.exam_code || '').toUpperCase()));
+        const scopedCodes = searchCodes.filter((c) => allowedSet.has(String(c).toUpperCase()));
+        if (scopedCodes.length === 0) {
+          res.json({
+            success: true,
+            selectedExam: targetCode,
+            exams: [],
+            results: [],
+            count: 0,
+            stats: { average_score: 0, max_score: 10, pass_rate: 0, total_violations: 0, results_published: false, total_candidates: 0 },
+          });
+          return;
+        }
+        query = query.in('exam_code', scopedCodes);
+      } else {
+        query = query.in('exam_code', searchCodes);
+      }
+    } else if (callerRole === 'faculty' || (callerRole === 'inspector' && (req as any).admin?.college_id)) {
+      const allowedCodes = exams.map((e: any) => String(e.exam_code || '').toUpperCase()).filter(Boolean);
+      if (allowedCodes.length > 0) {
+        query = query.in('exam_code', allowedCodes);
+      }
     }
 
-    const { data: attempts } = await query.limit(1000);
+    const { data: attempts, error: attemptsErr } = await query.limit(1000);
+    if (attemptsErr) {
+      console.error('[AdminResults] Failed to fetch attempts:', attemptsErr);
+      res.status(500).json({ success: false, error: attemptsErr.message });
+      return;
+    }
     const rows = attempts || [];
 
     // 3. Enrich student names & academic metadata from students table (chunked for 300+ candidates)
@@ -601,6 +680,13 @@ router.get('/results', requireRole('super_admin', 'admin', 'inspector', 'faculty
     });
 
     const filteredFormattedResults = formattedResults.filter((item) => {
+      if (callerRole === 'faculty' && normFacSections.size > 0) {
+        const itemSecNorm = normalizeSec(item.section);
+        const matchesAssignedPaper = examByCode.get(String(item.exam_code || '').toUpperCase())?.assigned_faculty_id === callerStaffId;
+        if (!matchesAssignedPaper && (!itemSecNorm || !normFacSections.has(itemSecNorm))) {
+          return false;
+        }
+      }
       if (filterBranch && filterBranch !== 'ALL') {
         const itemBranch = String(item.branch || '').toUpperCase();
         if (itemBranch !== filterBranch) return false;
@@ -695,7 +781,7 @@ router.post('/results/:attemptId/override', requireRole('super_admin', 'admin', 
 });
 
 // Toggle publish results for an exam code
-router.post('/results/toggle-publish', requireRole('super_admin', 'admin'), async (req, res) => {
+router.post('/results/toggle-publish', requireRole('super_admin', 'admin', 'inspector'), async (req, res) => {
   const { examCode, publish } = req.body;
   if (!examCode) {
     res.status(400).json({ success: false, error: 'examCode is required' });
@@ -741,7 +827,7 @@ router.post('/results/toggle-publish', requireRole('super_admin', 'admin'), asyn
 });
 
 // Authoritative recalculation of all scores for an exam
-router.post('/results/recalculate', requireRole('super_admin', 'admin'), async (req, res) => {
+router.post('/results/recalculate', requireRole('super_admin', 'admin', 'inspector'), async (req, res) => {
   const { examCode } = req.body;
   if (!examCode) {
     res.status(400).json({ success: false, error: 'examCode is required' });

@@ -268,4 +268,21 @@ export const generalRateLimit = rateLimit({
   },
 });
 
+/**
+ * Rate limiter for outbound mail dispatch / resend / forward / result mailers — 30 per 15 minutes per sender/IP
+ */
+export const mailDispatchRateLimit = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  max: 30,
+  standardHeaders: true,
+  legacyHeaders: false,
+  validate: { keyGeneratorIpFallback: false },
+  keyGenerator: (req: any) => buildAccountCompositeKey(req, 'mail_dispatch'),
+  skip: isLoadTestBypass,
+  message: {
+    success: false,
+    error: 'Outbound email rate limit exceeded. Please wait before dispatching additional emails.',
+  },
+});
+
 

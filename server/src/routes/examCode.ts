@@ -34,6 +34,7 @@ import {
   getExamByCodeCached,
   getQuestionsForExamCached,
   getAdminStudentPreview,
+  updateExamCodeSettings,
 } from '../controllers/examCodeController';
 import {
   verifyExamEntry,
@@ -127,7 +128,7 @@ const handleExamCodeStart = async (req: any, res: any) => {
     }
 
     // Enforce inspector start (Item 3)
-    const isDemoExam = code.includes('DEMO');
+    const isDemoExam = false;
     const effectiveCode = exam.exam_code || code;
     const isExamStarted = Boolean(
       exam.started_at ||
@@ -351,7 +352,13 @@ const handleExamCodeStart = async (req: any, res: any) => {
           .maybeSingle();
         if (upserted?.id) activeAttemptId = String(upserted.id);
       }
-    } catch {}
+    } catch (attemptSyncErr: any) {
+      console.error('[ExamStart] Failed to persist active attempt session state:', attemptSyncErr?.message || attemptSyncErr);
+      return res.status(500).json({
+        success: false,
+        error: 'Database error recording active exam session. Please retry.',
+      });
+    }
 
     return res.json({
       success: true,
@@ -429,21 +436,22 @@ router.patch('/admin/colleges/:id', adminAuth, requireRole('super_admin'), audit
 router.delete('/admin/colleges/:id', adminAuth, requireRole('super_admin'), auditLog('DELETE_COLLEGE', 'colleges'), deleteCollege);
 router.post('/admin/colleges/import', adminAuth, requireRole('super_admin'), upload.single('file'), bulkImportCollegesHandler);
 
-// Exam codes management (super_admin only)
+// Exam codes management (super_admin creates exam codes; inspector manages exam settings & toggles)
 router.get('/admin/exam-codes', adminAuth, listExamCodes);
 router.post('/admin/exam-codes', adminAuth, requireRole('super_admin'), auditLog('CREATE_EXAM_CODE', 'exam_codes'), createExamCode);
-router.patch('/admin/exam-codes/:id/toggle', adminAuth, requireRole('super_admin'), auditLog('TOGGLE_EXAM_CODE', 'exam_codes'), toggleExamCode);
+router.patch('/admin/exam-codes/:id/toggle', adminAuth, requireRole('super_admin', 'inspector'), auditLog('TOGGLE_EXAM_CODE', 'exam_codes'), toggleExamCode);
+router.patch('/admin/exam-codes/:code/settings', adminAuth, requireRole('super_admin', 'inspector'), auditLog('UPDATE_EXAM_SETTINGS', 'exam_codes'), updateExamCodeSettings);
 router.get('/admin/exam-codes/:id/qr', adminAuth, getExamCodeQR);
 router.get('/admin/exam-codes/:id/report', adminAuth, getExamCodeReport);
-router.post('/admin/exam-codes/:id/allocate', adminAuth, requireRole('super_admin'), auditLog('ALLOCATE_PAPER', 'exam_codes'), allocateQuestionPaper);
-router.post('/admin/exam-codes/:id/lock-paper', adminAuth, requireRole('super_admin'), auditLog('LOCK_PAPER', 'exam_codes'), lockQuestionPaper);
-router.post('/admin/exam-codes/:id/replace-paper', adminAuth, requireRole('super_admin'), auditLog('REPLACE_PAPER', 'exam_codes'), replaceQuestionPaper);
+router.post('/admin/exam-codes/:id/allocate', adminAuth, requireRole('super_admin', 'inspector'), auditLog('ALLOCATE_PAPER', 'exam_codes'), allocateQuestionPaper);
+router.post('/admin/exam-codes/:id/lock-paper', adminAuth, requireRole('super_admin', 'inspector'), auditLog('LOCK_PAPER', 'exam_codes'), lockQuestionPaper);
+router.post('/admin/exam-codes/:id/replace-paper', adminAuth, requireRole('super_admin', 'inspector'), auditLog('REPLACE_PAPER', 'exam_codes'), replaceQuestionPaper);
 
-// Question import for exam codes (super_admin only)
+// Question import for exam codes (super_admin & inspector)
 router.post(
   '/admin/exam-codes/:id/import-questions',
   adminAuth,
-  requireRole('super_admin'),
+  requireRole('super_admin', 'inspector'),
   auditLog('IMPORT_QUESTIONS', 'exam_codes'),
   upload.single('file'),
   importQuestionsForExamCode
@@ -476,7 +484,7 @@ router.get('/admin/exam-codes/:code/student-preview', adminAuth, getAdminStudent
 
 // Phase 2: Violation timeline & false-positive review
 router.get('/admin/attempts/:id/violations', adminAuth, getAttemptViolations);
-router.patch('/admin/attempts/:id/violations/:violationId/review', adminAuth, requireRole('super_admin'), auditLog('REVIEW_VIOLATION', 'proctor_logs'), reviewAttemptViolation);
+router.patch('/admin/attempts/:id/violations/:violationId/review', adminAuth, requireRole('super_admin', 'inspector'), auditLog('REVIEW_VIOLATION', 'proctor_logs'), reviewAttemptViolation);
 
 // Phase 3: Live Monitor, Analytics & Results Vault
 router.get('/admin/monitor/:code/snapshot', adminAuth, requireRole('super_admin', 'inspector', 'faculty'), getAdminMonitorSnapshot);
@@ -486,7 +494,7 @@ router.post('/admin/attempts/:id/force-submit', adminAuth, requireRole('super_ad
 
 // Allow Re-Entry: reopens a wrongly-terminated attempt (super_admin only)
 // Also accessible from /api/admin/attempts/:id/allow-reentry (registered in admin.ts)
-router.post('/admin/exam-codes/:id/reevaluate', adminAuth, requireRole('super_admin'), auditLog('REEVALUATE_EXAM_CODE', 'exam_codes'), reevaluateExamCode);
+router.post('/admin/exam-codes/:id/reevaluate', adminAuth, requireRole('super_admin', 'inspector'), auditLog('REEVALUATE_EXAM_CODE', 'exam_codes'), reevaluateExamCode);
 router.get('/admin/exam-codes/:id/analytics', adminAuth, getExamCodeAnalytics);
 
 

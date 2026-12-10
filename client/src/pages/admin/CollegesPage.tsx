@@ -598,7 +598,7 @@ export default function CollegesPage() {
 
         {/* Alerts */}
         <AnimatePresence>
-          {error && !error.toLowerCase().includes('failed to load') && !error.toLowerCase().includes('could not load') && (
+          {error && (
             <motion.div initial={{ opacity: 0, y: -8 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0 }}
               className="alert alert-error" style={{ marginBottom: 16, display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12 }}>
               <span>{error}</span>

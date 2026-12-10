@@ -2323,14 +2323,17 @@ export async function overrideScore(req: Request, res: Response): Promise<void> 
  */
 export async function updateExamSettings(req: Request, res: Response): Promise<void> {
   const { id } = req.params;
-  const settings = req.body;
+  const settings = req.body || {};
+  const { invalidateExamCaches } = await import('./examCodeController');
+
+  const updates = {
+    ...settings,
+    updated_at: new Date().toISOString(),
+  };
 
   const { data: updated, error } = await supabase
     .from('exams')
-    .update({
-      ...settings,
-      updated_at: new Date().toISOString(),
-    })
+    .update(updates)
     .eq('id', id)
     .select('*')
     .maybeSingle();
@@ -2340,10 +2343,51 @@ export async function updateExamSettings(req: Request, res: Response): Promise<v
     return;
   }
 
+  if (updated?.exam_code) {
+    const code = String(updated.exam_code).toUpperCase();
+    const ecMirror: Record<string, any> = { updated_at: new Date().toISOString() };
+    for (const k of ['duration_minutes', 'passing_percentage', 'proctoring_enabled', 'negative_marking', 'results_published', 'is_active', 'is_launched', 'max_violations']) {
+      if (settings[k] !== undefined) ecMirror[k] = settings[k];
+    }
+    if (settings.title !== undefined) ecMirror.exam_name = settings.title;
+    await supabase.from('exam_codes').update(ecMirror).eq('exam_code', code);
+    invalidateExamCaches(code);
+  } else {
+    // Fallback: exam originated directly in exam_codes table
+    const ecPayload: Record<string, any> = { updated_at: new Date().toISOString() };
+    for (const k of ['duration_minutes', 'passing_percentage', 'proctoring_enabled', 'negative_marking', 'results_published', 'is_active', 'is_launched', 'max_violations']) {
+      if (settings[k] !== undefined) ecPayload[k] = settings[k];
+    }
+    if (settings.title !== undefined) ecPayload.exam_name = settings.title;
+    if (settings.exam_code !== undefined) ecPayload.exam_code = String(settings.exam_code).toUpperCase();
+    const { data: ecUpdated, error: ecErr } = await supabase
+      .from('exam_codes')
+      .update(ecPayload)
+      .or(`id.eq.${id},exam_code.eq.${String(id).toUpperCase()}`)
+      .select('*')
+      .maybeSingle();
+
+    if (ecErr) {
+      res.status(500).json({ success: false, error: ecErr.message });
+      return;
+    }
+    if (!ecUpdated) {
+      res.status(404).json({ success: false, error: 'Exam not found' });
+      return;
+    }
+    if (ecUpdated.exam_code) invalidateExamCaches(String(ecUpdated.exam_code));
+    res.json({
+      success: true,
+      message: 'Exam settings updated successfully.',
+      exam: { ...ecUpdated, title: ecUpdated.exam_name || ecUpdated.exam_code },
+    });
+    return;
+  }
+
   res.json({
     success: true,
     message: 'Exam settings updated successfully.',
-    exam: updated || { id, ...settings },
+    exam: updated,
   });
 }
 
@@ -2517,10 +2561,33 @@ export async function deleteStaff(req: Request, res: Response): Promise<void> {
  */
 export async function deleteExam(req: Request, res: Response): Promise<void> {
   const { id } = req.params;
+  const { invalidateExamCaches } = await import('./examCodeController');
+
+  const { data: existingExam } = await supabase.from('exams').select('id, exam_code').eq('id', id).maybeSingle();
   const { error } = await supabase.from('exams').delete().eq('id', id);
   if (error) {
     res.status(500).json({ success: false, error: error.message });
     return;
+  }
+
+  if (existingExam?.exam_code) {
+    const upperCode = String(existingExam.exam_code).toUpperCase();
+    await supabase.from('exam_codes').delete().eq('exam_code', upperCode);
+    invalidateExamCaches(upperCode);
+  } else {
+    const { data: existingEc } = await supabase
+      .from('exam_codes')
+      .select('id, exam_code')
+      .or(`id.eq.${id},exam_code.eq.${String(id).toUpperCase()}`)
+      .maybeSingle();
+    if (existingEc) {
+      const { error: ecDelErr } = await supabase.from('exam_codes').delete().eq('id', existingEc.id);
+      if (ecDelErr) {
+        res.status(500).json({ success: false, error: ecDelErr.message });
+        return;
+      }
+      if (existingEc.exam_code) invalidateExamCaches(String(existingEc.exam_code));
+    }
   }
   res.json({ success: true, message: 'Exam deleted successfully' });
 }
@@ -2541,11 +2608,14 @@ export async function deleteExam(req: Request, res: Response): Promise<void> {
 export async function listQuestions(req: Request, res: Response): Promise<void> {
   try {
     const { exam_id, college_id, topic, difficulty, question_type, search, sector, section } = req.query;
+    const callerAdmin = (req as any).admin;
+    const callerRole = callerAdmin?.role;
+    const callerStaffId = callerAdmin?.staff_id || callerAdmin?.id;
 
-    // Fetch exam_codes and colleges map for college scoping and metadata enrichment
+    // Fetch exam_codes and colleges map for college/role scoping and metadata enrichment
     const { data: examCodesList } = await supabase
       .from('exam_codes')
-      .select('exam_code, college_id');
+      .select('exam_code, college_id, section_id, section_ids, assigned_faculty_id, created_by_staff_id');
     const { data: collegesList } = await supabase
       .from('colleges')
       .select('id, college_name, college_code');
@@ -2570,7 +2640,50 @@ export async function listQuestions(req: Request, res: Response): Promise<void> 
     }
 
     let targetCodes: string[] | null = null;
-    if (college_id && college_id !== 'all') {
+    if (callerRole === 'faculty') {
+      let facCollegeId = callerAdmin?.college_id;
+      let facSections: string[] = Array.isArray(callerAdmin?.section_ids) ? callerAdmin.section_ids : [];
+      if (callerStaffId) {
+        const { data: facStaff } = await supabase
+          .from('staff')
+          .select('college_id, section_ids')
+          .eq('id', callerStaffId)
+          .maybeSingle();
+        if (facStaff) {
+          facCollegeId = facStaff.college_id ?? facCollegeId;
+          if (Array.isArray(facStaff.section_ids)) facSections = facStaff.section_ids;
+        }
+      }
+      const normSec = (s: unknown) => String(s || '').trim().toLowerCase().replace(/^section\s*/i, '');
+      const allowedSecs = new Set(facSections.map(normSec).filter(Boolean));
+      targetCodes = (examCodesList || [])
+        .filter((ec: any) => {
+          if (facCollegeId && String(ec.college_id) !== String(facCollegeId)) return false;
+          const isOwner = Boolean(callerStaffId) && (
+            String(ec.assigned_faculty_id || '') === String(callerStaffId) ||
+            String(ec.created_by_staff_id || '') === String(callerStaffId)
+          );
+          const ecSecs = [
+            ...(Array.isArray(ec.section_ids) ? ec.section_ids : []),
+            ...(ec.section_id ? [ec.section_id] : []),
+          ].map(normSec).filter(Boolean);
+          const secMatch = allowedSecs.size > 0 && ecSecs.some((sec) => allowedSecs.has(sec));
+          return isOwner || secMatch;
+        })
+        .map((ec: any) => ec.exam_code);
+      if (targetCodes.length === 0) {
+        res.json({ success: true, count: 0, questions: [] });
+        return;
+      }
+    } else if (callerRole === 'inspector' && callerAdmin?.college_id) {
+      targetCodes = (examCodesList || [])
+        .filter((ec: any) => String(ec.college_id) === String(callerAdmin.college_id))
+        .map((ec: any) => ec.exam_code);
+      if (targetCodes.length === 0) {
+        res.json({ success: true, count: 0, questions: [] });
+        return;
+      }
+    } else if (college_id && college_id !== 'all') {
       const cId = parseInt(String(college_id), 10);
       targetCodes = (examCodesList || [])
         .filter((ec: any) => ec.college_id === cId)

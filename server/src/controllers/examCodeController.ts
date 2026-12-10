@@ -67,7 +67,9 @@ export async function verifyAttemptToken(
           .select('*')
           .maybeSingle();
         if (newAtt) return { valid: true, evicted: false, terminated: false, attempt: newAtt };
-      } catch { }
+      } catch (attCreateErr: any) {
+        console.error('[VerifyAttemptToken] Failed to initialize attempt row:', attCreateErr?.message || attCreateErr);
+      }
     }
     return { valid: false, evicted: false, terminated: false, attempt: null };
   }
@@ -937,10 +939,42 @@ export async function listExamCodes(req: Request, res: Response): Promise<void> 
     .order('created_at', { ascending: false });
 
   if (role === 'faculty') {
-    // Faculty see only their allocated sections and papers
+    // Faculty see ONLY their allotted sections and allocated/created papers
+    let facCollegeId = callerCollegeId;
+    let facSections: string[] = Array.isArray(admin?.section_ids) ? admin.section_ids : [];
     if (staffId) {
-      query = (query as any).or(`assigned_faculty_id.eq.${staffId},created_by_staff_id.eq.${staffId}`);
+      const { data: facStaff } = await supabase
+        .from('staff')
+        .select('college_id, section_ids')
+        .eq('id', staffId)
+        .maybeSingle();
+      if (facStaff) {
+        facCollegeId = facStaff.college_id ?? facCollegeId;
+        if (Array.isArray(facStaff.section_ids)) facSections = facStaff.section_ids;
+      }
     }
+    if (facCollegeId) {
+      query = (query as any).eq('college_id', facCollegeId);
+    }
+    const { data, error } = await query;
+    if (error) { res.status(500).json({ success: false, error: error.message }); return; }
+
+    const normSec = (s: unknown) => String(s || '').trim().toLowerCase().replace(/^section\s*/i, '');
+    const allowedSecSet = new Set(facSections.map(normSec).filter(Boolean));
+    const scoped = (data || []).filter((ec: any) => {
+      const isOwner = Boolean(staffId) && (
+        String(ec.assigned_faculty_id || '') === String(staffId) ||
+        String(ec.created_by_staff_id || '') === String(staffId)
+      );
+      const ecSecs = [
+        ...(Array.isArray(ec.section_ids) ? ec.section_ids : []),
+        ...(ec.section_id ? [ec.section_id] : []),
+      ].map(normSec).filter(Boolean);
+      const secMatch = allowedSecSet.size > 0 && ecSecs.some((sec) => allowedSecSet.has(sec));
+      return isOwner || secMatch;
+    });
+    res.json({ success: true, exam_codes: scoped });
+    return;
   } else if (role === 'inspector') {
     // Inspector only sees assigned exam or assigned college
     if (staffId && callerCollegeId) {
@@ -981,7 +1015,8 @@ export async function createExamCode(req: Request, res: Response): Promise<void>
     end_time,
   } = req.body;
 
-  if (!college_id || !exam_name || !start_time || !end_time) {
+  const effectiveCollegeId = college_id || (req as any).admin?.college_id;
+  if (!effectiveCollegeId || !exam_name || !start_time || !end_time) {
     res.status(400).json({ success: false, error: 'college_id, exam_name, start_time, end_time are required' });
     return;
   }
@@ -990,7 +1025,7 @@ export async function createExamCode(req: Request, res: Response): Promise<void>
   const { data: college } = await supabase
     .from('colleges')
     .select('*')
-    .eq('id', college_id)
+    .eq('id', effectiveCollegeId)
     .single();
 
   if (!college) { res.status(404).json({ success: false, error: 'College not found' }); return; }
@@ -5058,6 +5093,7 @@ export async function getAdminMonitorSnapshot(req: Request, res: Response): Prom
             sections: targetSections,
             duration_minutes: examMeta.duration_minutes || 60,
             total_questions: examMeta.total_questions || 30,
+            max_violations: Number(examMeta.max_violations || 5),
             is_active: Boolean(examMeta.is_active),
             is_launched: Boolean(examMeta.is_launched || startedState),
             started_at: examMeta.started_at || (startedState ? new Date(startedState.server_start_time).toISOString() : null),
@@ -5076,5 +5112,92 @@ export async function getAdminMonitorSnapshot(req: Request, res: Response): Prom
   } catch (err: any) {
     res.status(500).json({ success: false, error: err?.message || 'Failed to load monitor snapshot' });
   }
+}
+
+/**
+ * PATCH /api/admin/exam-codes/:code/settings
+ * Updates exam configuration (including max_violations warning limit, duration, flags) for Admin & Inspector.
+ */
+export async function updateExamCodeSettings(req: Request, res: Response): Promise<void> {
+  const codeOrId = String(req.params.code || '').trim();
+  if (!codeOrId) {
+    res.status(400).json({ success: false, error: 'Exam code or ID is required' });
+    return;
+  }
+  const upperCode = codeOrId.toUpperCase();
+  const body = req.body || {};
+
+  const allowedFields = [
+    'exam_name',
+    'subject',
+    'duration_minutes',
+    'passing_percentage',
+    'max_violations',
+    'grace_period_seconds',
+    'proctoring_enabled',
+    'negative_marking',
+    'auto_terminate',
+    'results_published',
+    'is_active',
+    'is_launched',
+    'section_id',
+    'section_ids',
+    'branch',
+    'passout_year',
+  ];
+
+  const ecUpdates: Record<string, any> = { updated_at: new Date().toISOString() };
+  for (const key of allowedFields) {
+    if (body[key] !== undefined) {
+      ecUpdates[key] = body[key];
+    }
+  }
+  if (body.title !== undefined && ecUpdates.exam_name === undefined) {
+    ecUpdates.exam_name = body.title;
+  }
+
+  const callerRole = (req as any).admin?.role;
+  const callerCollegeId = (req as any).admin?.college_id;
+
+  const { data: existingRows, error: findErr } = await supabase
+    .from('exam_codes')
+    .select('id, exam_code, college_id')
+    .or(`exam_code.eq.${upperCode},id.eq.${codeOrId}`)
+    .limit(1);
+  if (findErr) {
+    res.status(500).json({ success: false, error: findErr.message });
+    return;
+  }
+  const existing = existingRows?.[0];
+  if (!existing) {
+    res.status(404).json({ success: false, error: `Exam ${upperCode} not found` });
+    return;
+  }
+  if (callerRole === 'inspector' && callerCollegeId && String(existing.college_id) !== String(callerCollegeId)) {
+    res.status(403).json({ success: false, error: 'Forbidden: Inspector cannot modify an exam belonging to another college' });
+    return;
+  }
+
+  const { data: updated, error: updErr } = await supabase
+    .from('exam_codes')
+    .update(ecUpdates)
+    .eq('id', existing.id)
+    .select('*')
+    .maybeSingle();
+
+  if (updErr) {
+    res.status(500).json({ success: false, error: updErr.message });
+    return;
+  }
+
+  const examMirror: Record<string, any> = { updated_at: new Date().toISOString() };
+  for (const k of ['duration_minutes', 'passing_percentage', 'proctoring_enabled', 'negative_marking', 'results_published', 'is_active', 'is_launched', 'max_violations']) {
+    if (ecUpdates[k] !== undefined) examMirror[k] = ecUpdates[k];
+  }
+  if (ecUpdates.exam_name !== undefined) examMirror.title = ecUpdates.exam_name;
+  await supabase.from('exams').update(examMirror).eq('exam_code', existing.exam_code);
+
+  invalidateExamCaches(existing.exam_code);
+  res.json({ success: true, exam: updated, exam_code: existing.exam_code });
 }
 

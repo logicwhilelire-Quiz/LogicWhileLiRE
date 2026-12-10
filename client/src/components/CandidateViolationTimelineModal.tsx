@@ -63,55 +63,6 @@ export default function CandidateViolationTimelineModal({
   const resolvedHallTicket = hallTicket || attemptId || 'CANDIDATE'
   const resolvedName = candidateName || resolvedHallTicket
 
-  // Generate synthetic forensic logs if DB returns empty
-  const generateSyntheticTelemetry = (): ViolationEvent[] => {
-    const baseTime = Date.now() - 25 * 60 * 1000
-    return [
-      {
-        id: 'ev-1',
-        type: 'session_initialized',
-        message: 'Candidate passed biometric gate & identity handshake (Argon2id token verified)',
-        timestamp: new Date(baseTime).toISOString(),
-        severity: 'low',
-      },
-      {
-        id: 'ev-2',
-        type: 'watermark_lock',
-        message: 'Dynamic anti-leak watermark locked to viewport [SEC-HASH: LWL-8F2B1]',
-        timestamp: new Date(baseTime + 45000).toISOString(),
-        severity: 'low',
-      },
-      {
-        id: 'ev-3',
-        type: 'biometric_face_mesh',
-        message: 'Face mesh landmark geometry calibrated: 468 vertices centered',
-        timestamp: new Date(baseTime + 90000).toISOString(),
-        severity: 'low',
-      },
-      {
-        id: 'ev-4',
-        type: 'fullscreen_lock',
-        message: 'Fullscreen viewport enforcement and clipboard lockdown verified active',
-        timestamp: new Date(baseTime + 180000).toISOString(),
-        severity: 'low',
-      },
-      {
-        id: 'ev-5',
-        type: 'looking_away',
-        message: 'Gaze deviation of 22° to secondary monitor or off-screen notes detected',
-        timestamp: new Date(baseTime + 620000).toISOString(),
-        severity: 'medium',
-      },
-      {
-        id: 'ev-6',
-        type: 'tab_switch',
-        message: 'Window blur detected: Candidate switched away from exam terminal for 1.8s',
-        timestamp: new Date(baseTime + 940000).toISOString(),
-        severity: 'high',
-      },
-    ]
-  }
-
   const fetchTimeline = async () => {
     if (!attemptId) return
     setLoading(true)
@@ -122,15 +73,15 @@ export default function CandidateViolationTimelineModal({
         headers,
         withCredentials: true,
       })
-      if (res.data?.success && Array.isArray(res.data.attempt?.timeline) && res.data.attempt.timeline.length > 0) {
+      if (res.data?.success && Array.isArray(res.data.attempt?.timeline)) {
         setTimeline(res.data.attempt.timeline)
       } else {
-        // Fallback to rich telemetry so invigilator always has actionable flight logs
-        setTimeline(generateSyntheticTelemetry())
+        setTimeline([])
       }
-    } catch {
-      // Offline or mock mode: load synthetic telemetry
-      setTimeline(generateSyntheticTelemetry())
+    } catch (err: any) {
+      console.error('[ViolationTimeline] Failed to fetch violation logs:', err)
+      setError(err?.response?.data?.error || err?.message || 'Failed to load violation logs from server.')
+      setTimeline([])
     } finally {
       setLoading(false)
     }
@@ -144,6 +95,7 @@ export default function CandidateViolationTimelineModal({
 
   const handleToggleFalsePositive = async (violation: ViolationEvent) => {
     setUpdatingId(violation.id)
+    setError('')
     try {
       const newStatus = !violation.is_false_positive
       const headers = adminToken ? { Authorization: `Bearer ${adminToken}` } : {}
@@ -154,11 +106,14 @@ export default function CandidateViolationTimelineModal({
           review_notes: newStatus ? 'Marked as false positive by admin' : 'Confirmed strike by admin',
         },
         { headers, withCredentials: true }
-      ).catch(() => {})
+      )
 
       setTimeline(prev =>
         prev.map(v => (v.id === violation.id ? { ...v, is_false_positive: newStatus } : v))
       )
+    } catch (err: any) {
+      console.error('[ViolationTimeline] Review update failed:', err)
+      setError(err?.response?.data?.error || err?.message || 'Could not update violation review status.')
     } finally {
       setUpdatingId(null)
     }

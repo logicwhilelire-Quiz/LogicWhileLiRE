@@ -84,6 +84,7 @@ export default function ResultControl() {
   const [resultsPublished, setResultsPublished] = useState(false);
   const [leaderboardFrozen, setLeaderboardFrozen] = useState(false);
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [recalculating, setRecalculating] = useState(false);
   const [togglingPublish, setTogglingPublish] = useState(false);
   const [actionMsg, setActionMsg] = useState('');
@@ -95,6 +96,7 @@ export default function ResultControl() {
 
   const fetchResults = useCallback(async (examCodeToFetch?: string) => {
     setLoading(true);
+    setLoadError(null);
     try {
       const code = examCodeToFetch !== undefined ? examCodeToFetch : selectedExam;
       const params: Record<string, string> = {};
@@ -123,7 +125,8 @@ export default function ResultControl() {
         }
       }
     } catch (err: any) {
-      console.warn('[ResultControl] Failed to load live results from API:', err?.message);
+      console.error('[ResultControl] Failed to load live results from API:', err);
+      setLoadError(err?.response?.data?.error || err?.message || 'Failed to load results from server.');
     } finally {
       setLoading(false);
     }
@@ -490,6 +493,25 @@ export default function ResultControl() {
                 <IconFlash size={28} color="#38BDF8" />
               </div>
               <div>Loading real candidate attempts and scores from database...</div>
+            </div>
+          ) : loadError ? (
+            <div
+              className="card"
+              style={{
+                padding: '32px 24px',
+                textAlign: 'center',
+                borderRadius: 12,
+                border: '1px solid rgba(239, 68, 68, 0.35)',
+                background: 'rgba(239, 68, 68, 0.08)',
+              }}
+            >
+              <h3 style={{ fontSize: '1.15rem', fontWeight: 700, color: '#FCA5A5', marginBottom: 8 }}>
+                Failed to Load Results
+              </h3>
+              <p style={{ color: '#FECACA', fontSize: '0.88rem', margin: '0 auto 16px' }}>{loadError}</p>
+              <button onClick={() => fetchResults(selectedExam)} className="btn btn-primary btn-sm">
+                Retry
+              </button>
             </div>
           ) : filteredResults.length === 0 ? (
             <div
