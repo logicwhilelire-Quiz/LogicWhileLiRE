@@ -277,30 +277,6 @@ export default function EnterExamPage() {
                   />
                   <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginTop: 6 }}>
                     <span style={{ fontSize: '0.73rem', color: '#64748B' }}>Provided by your administrator or examination department</span>
-                    {import.meta.env.DEV && (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setForm({ examCode: 'FSD2026', hallTicket: '2201A0501' });
-                        setError('');
-                      }}
-                      style={{
-                        background: 'rgba(234,168,18,0.12)',
-                        border: '1px solid rgba(234,168,18,0.35)',
-                        borderRadius: 6,
-                        color: '#EAA812',
-                        fontSize: '0.72rem',
-                        fontWeight: 700,
-                        padding: '3px 8px',
-                        cursor: 'pointer',
-                        display: 'inline-flex',
-                        alignItems: 'center',
-                        gap: 4
-                      }}
-                    >
-                      <IconFlash size={12} color="#EAA812" /> Autofill FSD2026 (Demo)
-                    </button>
-                    )}
                   </div>
                 </div>
 

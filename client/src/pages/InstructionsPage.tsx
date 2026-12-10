@@ -25,7 +25,6 @@ export default function InstructionsPage() {
   const navigate = useNavigate();
   const location = useLocation();
 
-  const isDemoOrDev = Boolean(examCode?.toUpperCase().includes('DEMO') || import.meta.env.DEV);
   const routerState = (location.state as any) || {};
   const stored = (() => {
     try {
@@ -39,8 +38,8 @@ export default function InstructionsPage() {
   const examDetails = stored.examDetails || routerState.examDetails || {};
   const serverStartTime = routerState.serverStartTime || stored.serverStartTime;
   const isExamLive = Boolean(serverStartTime);
-  const [countdown, setCountdown] = useState(isDemoOrDev || isExamLive ? 3 : 15);
-  const [canProceed, setCanProceed] = useState(isDemoOrDev || isExamLive);
+  const [countdown, setCountdown] = useState(isExamLive ? 3 : 15);
+  const [canProceed, setCanProceed] = useState(isExamLive);
   const [systemOk, setSystemOk] = useState(false);
   const [isStarting, setIsStarting] = useState(false);
   const [startError, setStartError] = useState('');
@@ -129,7 +128,7 @@ export default function InstructionsPage() {
   useEffect(() => {
     async function verifyRelease() {
       if (!examCode) return;
-      if (serverStartTime || isDemoOrDev || routerState.isReleased || stored.isReleased || stored.is_released) {
+      if (serverStartTime || routerState.isReleased || stored.isReleased || stored.is_released) {
         return;
       }
       const attemptId = canonicalAttemptId;
@@ -163,7 +162,7 @@ export default function InstructionsPage() {
       }
     }
     verifyRelease();
-  }, [examCode, serverStartTime, isDemoOrDev, canonicalAttemptId, canonicalHt]);
+  }, [examCode, serverStartTime, canonicalAttemptId, canonicalHt]);
 
   // Countdown timer
   useEffect(() => {

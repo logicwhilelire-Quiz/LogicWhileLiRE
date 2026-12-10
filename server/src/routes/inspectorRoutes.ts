@@ -7,7 +7,7 @@
 import { Router, Request, Response } from 'express';
 import { supabase } from '../db/supabase';
 import { adminAuth } from '../middleware/adminAuth';
-import { otpRateLimit } from '../middleware/rateLimiter';
+import { otpRateLimit, mailDispatchRateLimit } from '../middleware/rateLimiter';
 import { validateBody, inspectorBroadcastSchema, inspectorCandidateActionSchema } from '../middleware/validate';
 import {
   sendExamInvitationEmail,
@@ -321,7 +321,7 @@ router.post('/send-otp', otpRateLimit, async (req: Request, res: Response) => {
  * POST /api/v1/communication/send-invitation
  * Sends candidate their exam pass code, hall ticket, and direct entrance URL
  */
-router.post('/send-invitation', adminAuth, async (req: Request, res: Response) => {
+router.post('/send-invitation', adminAuth, mailDispatchRateLimit, async (req: Request, res: Response) => {
   try {
     const {
       email,
@@ -364,7 +364,7 @@ router.post('/send-invitation', adminAuth, async (req: Request, res: Response) =
  * POST /api/v1/communication/send-receipt
  * Sends immediate submission confirmation receipt to candidate
  */
-router.post('/send-receipt', async (req: Request, res: Response) => {
+router.post('/send-receipt', mailDispatchRateLimit, async (req: Request, res: Response) => {
   try {
     const email = req.body.email || req.body.candidateEmail;
     const name = req.body.name || req.body.candidateName;

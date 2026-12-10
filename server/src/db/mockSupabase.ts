@@ -598,7 +598,7 @@ class MockQueryBuilder {
           updated.push(this.resolveJoins(table[i]));
         }
       }
-      const res = this.singleMode === 'single' ? updated[0] || null : updated;
+      const res = (this.singleMode === 'single' || this.singleMode === 'maybeSingle') ? updated[0] || null : updated;
       return Promise.resolve({ data: res, error: null });
     }
 
@@ -628,7 +628,7 @@ class MockQueryBuilder {
           result.push(this.resolveJoins(newRecord));
         }
       }
-      const res = (this.singleMode === 'single' || !Array.isArray(this.payload)) ? result[0] : result;
+      const res = (this.singleMode === 'single' || this.singleMode === 'maybeSingle' || !Array.isArray(this.payload)) ? result[0] : result;
       return Promise.resolve({ data: res, error: null });
     }
 

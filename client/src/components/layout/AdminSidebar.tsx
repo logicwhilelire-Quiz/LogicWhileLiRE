@@ -55,11 +55,11 @@ export default function AdminSidebar({ activeTab }: AdminSidebarProps) {
     { id: 'colleges', label: '1. Colleges & Institutions', path: '/admin/colleges', icon: <IconBuilding size={16} />, roles: ['super_admin', 'admin'] },
     { id: 'hierarchy', label: '2. Structure (Branch/Year/Sec)', path: '/admin/hierarchy', icon: <IconHierarchy size={16} />, roles: ['super_admin', 'admin'] },
     { id: 'students', label: '3. Student Management', path: '/admin/students', icon: <IconUsers size={16} />, roles: ['super_admin', 'admin'] },
-    { id: 'exams', label: '4. Exam Control', path: '/admin/exams', icon: <IconSettings size={16} />, roles: ['super_admin', 'admin'] },
-    { id: 'create', label: 'Create Exam', path: '/admin/create-exam', icon: <IconPlus size={16} />, roles: ['super_admin', 'admin'] },
-    { id: 'exam-codes', label: 'Exam Codes', path: '/admin/exam-codes', icon: <IconKey size={16} />, roles: ['super_admin', 'admin'] },
-    { id: 'questions', label: '5. Question Bank', path: '/admin/questions', icon: <IconBook size={16} />, roles: ['super_admin', 'admin'] },
-    { id: 'import', label: 'Import Questions (Excel)', path: '/admin/import', icon: <IconDownload size={16} />, roles: ['super_admin', 'admin'] },
+    { id: 'exams', label: '4. Exam Control', path: '/admin/exams', icon: <IconSettings size={16} />, roles: ['super_admin', 'admin', 'inspector', 'faculty'] },
+    { id: 'create', label: 'Create Exam', path: '/admin/create-exam', icon: <IconPlus size={16} />, roles: ['super_admin', 'admin', 'inspector'] },
+    { id: 'exam-codes', label: 'Exam Codes', path: '/admin/exam-codes', icon: <IconKey size={16} />, roles: ['super_admin', 'admin', 'inspector'] },
+    { id: 'questions', label: '5. Question Bank', path: '/admin/questions', icon: <IconBook size={16} />, roles: ['super_admin', 'admin', 'inspector', 'faculty'] },
+    { id: 'import', label: 'Import Questions (Excel)', path: '/admin/import', icon: <IconDownload size={16} />, roles: ['super_admin', 'admin', 'inspector'] },
 
     // Telemetry & Invigilation
     { id: 'inspector', label: 'Inspector Live Console', path: '/admin/inspector', icon: <IconRadio size={16} />, roles: ['super_admin', 'admin', 'inspector'] },

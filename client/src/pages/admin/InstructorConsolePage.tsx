@@ -25,7 +25,6 @@ import {
   resetStudentAttempt,
 } from "../../lib/api";
 import { SOCKET_URL, API_BASE_URL } from "../../lib/config";
-import { supabase } from "../../lib/supabaseClient";
 import {
   COURSE_OPTIONS,
   getBranchesForCourse,
@@ -154,8 +153,9 @@ export default function InstructorConsolePage() {
   const adminToken = localStorage.getItem("admin_token") || localStorage.getItem("inspector_token") || "";
 
   const addLog = (text: string) => {
+    const uid = `${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
     setEvents((prev) => [
-      { id: Date.now().toString(), time: new Date().toLocaleTimeString(), text },
+      { id: uid, time: new Date().toLocaleTimeString(), text },
       ...prev.slice(0, 19),
     ]);
   };
@@ -165,12 +165,18 @@ export default function InstructorConsolePage() {
     if (!currentCode) return;
     try {
       localStorage.setItem(`admin_max_violations_${currentCode}`, String(newLimit));
-      await supabase.from('exam_codes').update({ max_violations: newLimit }).eq('exam_code', currentCode);
+      await axios.patch(
+        `${BASE}/api/admin/exam-codes/${encodeURIComponent(currentCode)}/settings`,
+        { max_violations: newLimit },
+        { headers: { Authorization: `Bearer ${adminToken}` } }
+      );
       if (socketRef.current?.connected) {
         socketRef.current.emit('admin:exam_config', { examCode: currentCode, maxViolations: newLimit });
       }
       addLog(`[POLICY] Tab violation limit adjusted to ${newLimit} strikes for ${currentCode}`);
-    } catch {}
+    } catch (err: any) {
+      addLog(`[ERROR] Failed to persist violation limit: ${err?.response?.data?.error || err.message}`);
+    }
   };
 
   // 1. Fetch Inspector College & Exams (Strict Auth Protected)
@@ -353,6 +359,9 @@ export default function InstructorConsolePage() {
       })
       .then((snapRes) => {
         if (snapRes.data?.success) {
+          if (snapRes.data?.exam?.max_violations) {
+            setMaxTabViolations(Number(snapRes.data.exam.max_violations));
+          }
           if (Array.isArray(snapRes.data.waiting_lobby)) {
             setWaitingStudents(snapRes.data.waiting_lobby);
             setQueueCount(snapRes.data.waiting_lobby.length);
@@ -389,15 +398,6 @@ export default function InstructorConsolePage() {
       const stored = localStorage.getItem(`admin_max_violations_${currentCode}`);
       if (stored) {
         setMaxTabViolations(Number(stored));
-      } else {
-        supabase
-          .from('exam_codes')
-          .select('max_violations')
-          .eq('exam_code', currentCode)
-          .maybeSingle()
-          .then(({ data }: { data: any }) => {
-            if (data?.max_violations) setMaxTabViolations(Number(data.max_violations));
-          });
       }
     } catch {}
   }, [currentCode]);

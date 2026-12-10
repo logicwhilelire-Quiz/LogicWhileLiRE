@@ -2418,7 +2418,34 @@ export async function deleteStudent(req: Request, res: Response): Promise<void> 
  * Exam attempt records are preserved separately unless explicitly requested.
  */
 export async function clearAllStudents(req: Request, res: Response): Promise<void> {
-  const { college_id, section, batch, passout_year } = req.body || {};
+  const { college_id, section, batch, passout_year, confirm_phrase } = req.body || {};
+  if (String(confirm_phrase || '').trim() !== 'CLEAR STUDENTS') {
+    res.status(400).json({
+      success: false,
+      error: 'Typed confirmation required: send confirm_phrase="CLEAR STUDENTS" to proceed.',
+      code: 'CONFIRMATION_REQUIRED',
+    });
+    return;
+  }
+
+  let backupId: string | null = null;
+  try {
+    const backup = await executeSystemBackup({
+      trigger: 'admin',
+      adminId: (req as any).admin?.staff_id || 'admin',
+      createZip: true,
+    });
+    backupId = backup.backupId;
+  } catch (backupErr: any) {
+    console.error('[ClearRoster] Pre-clear backup failed; aborting delete:', backupErr);
+    res.status(500).json({
+      success: false,
+      error: `Automatic pre-clear backup failed (${backupErr?.message || 'unknown error'}). Zero student records were deleted.`,
+      code: 'BACKUP_REQUIRED_FAILED',
+    });
+    return;
+  }
+
   let query = supabase.from('students').delete();
 
   if (college_id) {
@@ -2449,23 +2476,51 @@ export async function clearAllStudents(req: Request, res: Response): Promise<voi
       'CLEAR_STUDENT_ROSTER',
       'students',
       'all',
-      { college_id, section, batch, passout_year },
+      { college_id, section, batch, passout_year, backupId },
       req
-    ).catch(() => {});
+    ).catch((err) => console.warn('[AuditLog] CLEAR_STUDENT_ROSTER failed:', err));
   }
 
   res.json({
     success: true,
-    message: 'Candidate roster cleared successfully from database.',
+    backupId,
+    message: `Backup created (${backupId}) and candidate roster cleared cleanly from database.`,
   });
 }
 
 /**
  * POST /api/admin/attempts/clear-all
- * Clear exam attempts without wiping student accounts.
+ * Clear exam attempts without wiping student accounts (requires typed confirmation + pre-clear backup).
  */
 export async function clearExamAttempts(req: Request, res: Response): Promise<void> {
-  const { exam_code } = req.body || {};
+  const { exam_code, confirm_phrase } = req.body || {};
+  if (String(confirm_phrase || '').trim() !== 'CLEAR ATTEMPTS') {
+    res.status(400).json({
+      success: false,
+      error: 'Typed confirmation required: send confirm_phrase="CLEAR ATTEMPTS" to proceed.',
+      code: 'CONFIRMATION_REQUIRED',
+    });
+    return;
+  }
+
+  let backupId: string | null = null;
+  try {
+    const backup = await executeSystemBackup({
+      trigger: 'admin',
+      adminId: (req as any).admin?.staff_id || 'admin',
+      createZip: true,
+    });
+    backupId = backup.backupId;
+  } catch (backupErr: any) {
+    console.error('[ClearAttempts] Pre-clear backup failed; aborting delete:', backupErr);
+    res.status(500).json({
+      success: false,
+      error: `Automatic pre-clear backup failed (${backupErr?.message || 'unknown error'}). Zero exam attempts were deleted.`,
+      code: 'BACKUP_REQUIRED_FAILED',
+    });
+    return;
+  }
+
   let query = supabase.from('exam_code_attempts').delete();
 
   if (exam_code) {
@@ -2486,14 +2541,15 @@ export async function clearExamAttempts(req: Request, res: Response): Promise<vo
       'CLEAR_EXAM_ATTEMPTS',
       'exam_code_attempts',
       exam_code || 'all',
-      { exam_code },
+      { exam_code, backupId },
       req
-    ).catch(() => {});
+    ).catch((err) => console.warn('[AuditLog] CLEAR_EXAM_ATTEMPTS failed:', err));
   }
 
   res.json({
     success: true,
-    message: 'Exam attempt sessions cleared successfully from database.',
+    backupId,
+    message: `Backup created (${backupId}) and exam attempt sessions cleared cleanly from database.`,
   });
 }
 
