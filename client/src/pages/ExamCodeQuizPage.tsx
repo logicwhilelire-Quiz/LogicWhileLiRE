@@ -45,6 +45,8 @@ interface ExamQuestion {
   id: string
   text: string
   options?: string[]
+  option_ids?: string[]
+  option_items?: Array<{ id: string; text: string }>
   type: 'mcq' | 'code' | 'aptitude'
   marks?: number
   time_limit?: number
@@ -53,6 +55,8 @@ interface ExamQuestion {
   section?: string
   starter_code?: string
   code?: string
+  diagram_url?: string
+  image_url?: string
   test_cases?: Array<{ id: string; input_text: string; expected_output?: string; is_hidden: boolean; marks?: number }>
 }
 
@@ -145,10 +149,16 @@ export default function QuizPage() {
 
   /* ── Strict Integrity Auto-Termination State ── */
   const [isTerminated, setIsTerminated] = useState(false)
+  const [isFullscreen, setIsFullscreen] = useState<boolean>(() =>
+    typeof document !== 'undefined' ? Boolean(document.fullscreenElement) : false
+  )
   const [terminationReason, setTerminationReason] = useState('')
   const hasTerminatedRef = useRef(false)
+  const isUnloadingRef = useRef(false)
   const timerRef = useRef<ReturnType<typeof setInterval> | undefined>(undefined)
   const sessionIdRef = useRef<string | undefined>(undefined)
+  const attemptIdRef = useRef<string | undefined>(undefined)
+  const sessionTokenRef = useRef<string | undefined>(undefined)
   const realtimeChannelRef = useRef<ReturnType<typeof supabase.channel> | null>(null)
   const serverClockOffsetRef = useRef<number>(0)
   const sessionStartedAtRef = useRef<number>(0)
@@ -195,14 +205,13 @@ export default function QuizPage() {
   const [pendingSyncCount, setPendingSyncCount] = useState(0)
 
   const syncPendingAnswers = useCallback(async () => {
-    if (!examCode || !hallTicket || !navigator.onLine) return
+    if (!examCode || !hallTicket) return
     try {
       const pending = await getPendingAnswers(examCode, hallTicket)
-      if (pending.length === 0) {
-        setPendingSyncCount(0)
+      setPendingSyncCount(pending.length)
+      if (pending.length === 0 || !navigator.onLine) {
         return
       }
-      setPendingSyncCount(pending.length)
       const items = pending.map(p => ({
         question_id: p.questionId,
         answer: p.answer,
@@ -211,6 +220,8 @@ export default function QuizPage() {
       const { data } = await axios.post(`${BASE}/api/exam-code/${examCode}/save-answer`, {
         examCode,
         candidateId: hallTicket,
+        attemptId: attemptIdRef.current,
+        session_token: sessionTokenRef.current,
         items,
       })
       if (data?.success) {
@@ -219,8 +230,9 @@ export default function QuizPage() {
       }
     } catch (err: any) {
       if (err?.response?.data?.code === 'SESSION_EVICTED' || (err?.response?.status === 409 && err?.response?.data?.error?.includes('device'))) {
-        alert('Your exam session was opened on another device/tab. This session has been terminated.')
-        navigate('/enter-exam')
+        hasTerminatedRef.current = true
+        setTerminationReason('Your exam session was opened on another device or browser tab. Only one active session is permitted.')
+        setIsTerminated(true)
         return
       }
       console.warn('[SyncQueue] Sync deferred:', err)
@@ -233,24 +245,57 @@ export default function QuizPage() {
       navigate('/enter-exam')
       return
     }
+    setLoading(true)
+    setError('')
     try {
+      let existingToken = sessionTokenRef.current
+      if (!existingToken) {
+        try {
+          existingToken = sessionStorage.getItem(`lw_tab_token_${examCode.toUpperCase()}`) || undefined
+        } catch {}
+      }
       const { data } = await axios.get(`${BASE}/api/exam-code/${examCode}/start`, {
-        params: { hallTicket }
+        params: { hallTicket, ...(existingToken ? { session_token: existingToken } : {}) },
+        timeout: 20000,
       })
       if (!data.success) throw new Error(data.message)
+      if (data.session_token) {
+        try {
+          sessionStorage.setItem(`lw_tab_token_${examCode.toUpperCase()}`, String(data.session_token))
+          const prev = JSON.parse(localStorage.getItem('logicwhilelire_attempt') || '{}')
+          localStorage.setItem('logicwhilelire_attempt', JSON.stringify({
+            ...prev,
+            examCode: examCode.toUpperCase(),
+            attemptId: data.attempt_id || prev.attemptId,
+            session_token: data.session_token,
+          }))
+        } catch {}
+      }
       const exam = data.exam || data.data
-      const questions: ExamQuestion[] = (data.questions || []).map((q: Record<string, unknown>) => ({
-        id: String(q.id),
-        text: (q.question_text || q.text || q.question) as string,
-        options: (q.options as string[]) || [q.option_a, q.option_b, q.option_c, q.option_d].filter(Boolean) as string[],
-        type: (q.question_type || q.type || 'mcq') as ExamQuestion['type'],
-        marks: (q.marks as number) || 1,
-        difficulty: (q.difficulty as string) || 'Medium',
-        topic: (q.topic as string) || 'General',
-        starter_code: (q.starter_code || q.code) as string | undefined,
-        code: (q.code || q.starter_code) as string | undefined,
-        test_cases: (q.test_cases as ExamQuestion['test_cases']) || [],
-      }))
+      const questions: ExamQuestion[] = (data.questions || []).map((q: Record<string, unknown>) => {
+        const rawT = String(q.question_type || q.type || 'mcq').toLowerCase()
+        const normalizedType: ExamQuestion['type'] =
+          rawT === 'coding' || rawT === 'code' ? 'code' : rawT === 'aptitude' ? 'aptitude' : 'mcq'
+        const tags = Array.isArray(q.tags) ? q.tags.map(String) : []
+        const tagDiagram = tags.find(t => t.startsWith('diagram:'))?.slice(8)
+        const diagramUrl = (q.diagram_url || q.image_url || tagDiagram) as string | undefined
+        return {
+          id: String(q.id),
+          text: (q.question_text || q.text || q.question) as string,
+          options: (q.options as string[]) || [q.option_a, q.option_b, q.option_c, q.option_d].filter(Boolean) as string[],
+          option_ids: Array.isArray(q.option_ids) ? (q.option_ids as string[]) : undefined,
+          option_items: Array.isArray(q.option_items) ? (q.option_items as Array<{ id: string; text: string }>) : undefined,
+          type: normalizedType,
+          marks: (q.marks as number) || 1,
+          difficulty: (q.difficulty as string) || 'Medium',
+          topic: (q.topic as string) || 'General',
+          starter_code: (q.starter_code || q.code) as string | undefined,
+          code: (q.code || q.starter_code) as string | undefined,
+          diagram_url: diagramUrl,
+          image_url: diagramUrl,
+          test_cases: (q.test_cases as ExamQuestion['test_cases']) || [],
+        }
+      })
 
       // If the server has already deterministically shuffled questions and options for this candidate,
       // use them directly to guarantee 100% accurate option key evaluation mapping!
@@ -272,6 +317,13 @@ export default function QuizPage() {
       }
 
       sessionIdRef.current = data.sessionId || data.session_id
+      if (data.attempt_id) attemptIdRef.current = String(data.attempt_id)
+      if (data.session_token) sessionTokenRef.current = String(data.session_token)
+      const fsActiveNow = Boolean(document.fullscreenElement)
+      setIsFullscreen(fsActiveNow)
+      if (!fsActiveNow) {
+        setShowFullscreenOverlay(true)
+      }
       const proctoringMode: 'webcam' | 'screen' | 'dual' = exam?.proctoring_mode || 'webcam'
       const fullDuration = (exam?.duration_minutes || 60) * 60
       const serverRemaining = Number(data.time_left_seconds ?? exam?.time_left_seconds)
@@ -337,7 +389,11 @@ export default function QuizPage() {
 
         try {
           const { data: resumeData } = await axios.get(`${BASE}/api/exam-code/${examCode}/resume-state`, {
-            params: { candidateId: hallTicket }
+            params: {
+              candidateId: hallTicket,
+              attemptId: attemptIdRef.current,
+              session_token: sessionTokenRef.current,
+            }
           })
           if (resumeData?.partial_answers) {
             for (const [qid, val] of Object.entries(resumeData.partial_answers)) {
@@ -356,7 +412,9 @@ export default function QuizPage() {
 
         for (const [qid, entry] of Object.entries(cached)) {
           if (entry.type === 'code') {
-            restoredCode[qid] = String(entry.answer)
+            restoredCode[qid] = String(entry.answer ?? '')
+          } else if (entry.answer === null) {
+            delete restoredAnswers[qid]
           } else {
             restoredAnswers[qid] = entry.answer
           }
@@ -553,7 +611,8 @@ export default function QuizPage() {
         return
       }
 
-      setError(e instanceof Error ? e.message : 'Failed to load exam')
+      const apiErr = (e as any)?.response?.data?.error || (e as any)?.response?.data?.message
+      setError(apiErr || (e instanceof Error ? e.message : 'Failed to load exam'))
     } finally {
       setLoading(false)
     }
@@ -676,6 +735,8 @@ export default function QuizPage() {
 
       const payload = {
         sessionId: sessionIdRef.current,
+        attemptId: attemptIdRef.current,
+        session_token: sessionTokenRef.current,
         examCode,
         hallTicket,
         answers: { ...answers },
@@ -705,7 +766,15 @@ export default function QuizPage() {
           submitSuccess = true
           setIsRetryingSubmit(false)
           setSubmitNetworkErrorNotice('')
-        } catch {
+        } catch (submitErr: any) {
+          if (submitErr?.response?.status === 409 && submitErr?.response?.data?.code === 'SESSION_EVICTED') {
+            hasTerminatedRef.current = true
+            setIsRetryingSubmit(false)
+            setSubmitting(false)
+            setTerminationReason('Your exam session was opened on another device or browser tab. Submission rejected from evicted session.')
+            setIsTerminated(true)
+            return
+          }
           attempt++
           if (attempt >= maxRetries) {
             if (examCode?.toUpperCase().includes('DEMO')) {
@@ -846,6 +915,8 @@ export default function QuizPage() {
     try {
       await axios.post(`${BASE}/api/exam-code/${examCode}/submit`, {
         sessionId: sessionIdRef.current,
+        attemptId: attemptIdRef.current,
+        session_token: sessionTokenRef.current,
         examCode,
         hallTicket,
         answers: { ...answers },
@@ -875,7 +946,7 @@ export default function QuizPage() {
     msg: string,
     metadata?: { duration_seconds?: number; exitCount?: number; peak_db?: number; isSevere?: boolean }
   ) => {
-    if (hasTerminatedRef.current || isTerminated || submitting) return
+    if (hasTerminatedRef.current || isTerminated || submitting || isUnloadingRef.current) return
 
     violationRef.current++
     const count = violationRef.current
@@ -928,7 +999,7 @@ export default function QuizPage() {
     } catch { /* non-blocking */ }
 
     const isSevere = metadata?.isSevere === true
-    const maxStrikes = session?.violationThreshold || 3
+    const maxStrikes = session?.violationThreshold || 5
 
     if (count < maxStrikes && !isSevere) {
       // VIOLATION WARNING: Show reminder to the student
@@ -954,6 +1025,7 @@ export default function QuizPage() {
 
     // 1. Detect tab switch / sliding to another tab (Strike-based enforcement)
     const handleVisibilityChange = () => {
+      if (isUnloadingRef.current) return
       if (document.hidden) {
         logViolation(
           'tab_switch',
@@ -965,8 +1037,8 @@ export default function QuizPage() {
 
     // 2. Detect window blur / sliding away to another app
     const handleWindowBlur = () => {
-      // If document is already hidden, visibilitychange handles it — avoid double penalty
-      if (document.hidden) return
+      // If document is already hidden or page is unloading/refreshing, avoid false strike
+      if (document.hidden || isUnloadingRef.current) return
       logViolation(
         'window_blur',
         'Exam window lost focus (switched applications or desktop window)',
@@ -1088,26 +1160,43 @@ export default function QuizPage() {
       }
     }
 
-    // 9. Fullscreen change detection (graceful 10s return overlay, 3-strike policy)
+    // 9. Fullscreen change detection (hides questions immediately & enforces admin-configured limit)
     const handleFullscreenChange = () => {
-      if (!document.fullscreenElement && !hasTerminatedRef.current && !submitting) {
+      const fsActive = Boolean(document.fullscreenElement)
+      setIsFullscreen(fsActive)
+      if (!fsActive && !hasTerminatedRef.current && !submitting && !isUnloadingRef.current) {
         const newCount = fullscreenExitCountRef.current + 1
         fullscreenExitCountRef.current = newCount
         setFullscreenExitCount(newCount)
         exitTimestampRef.current = Date.now()
         setShowFullscreenOverlay(true)
-        const maxExits = 3
-        const isSevereBreach = newCount >= maxExits
+        const maxStrikes = session?.violationThreshold || 5
+        const predictedTotal = violationRef.current + 1
+        const isSevereBreach = predictedTotal >= maxStrikes
         logViolation(
           'fullscreen_exit',
           isSevereBreach
-            ? `Candidate exceeded maximum allowed fullscreen exits (${newCount}/${maxExits}). Exam auto-terminated.`
-            : `Candidate exited fullscreen mode (Exit ${newCount} of ${maxExits}). Return to fullscreen within 10 seconds.`,
+            ? `Candidate reached maximum permitted security violations (${predictedTotal}/${maxStrikes}) on fullscreen exit. Exam auto-terminated.`
+            : `Candidate exited fullscreen mode (Fullscreen Exit #${newCount}). Return to fullscreen within 10 seconds.`,
           { exitCount: newCount, isSevere: isSevereBreach }
         )
+      } else if (fsActive) {
+        setShowFullscreenOverlay(false)
       }
     }
 
+    // Mark unloading on refresh/navigation so browser teardown does not record false violations
+    isUnloadingRef.current = false
+    const handleBeforeUnload = () => {
+      isUnloadingRef.current = true
+    }
+    const handlePageShow = () => {
+      isUnloadingRef.current = false
+    }
+
+    window.addEventListener('beforeunload', handleBeforeUnload)
+    window.addEventListener('pagehide', handleBeforeUnload)
+    window.addEventListener('pageshow', handlePageShow)
     document.addEventListener('visibilitychange', handleVisibilityChange)
     window.addEventListener('blur', handleWindowBlur)
     window.addEventListener('resize', handleResize)
@@ -1124,6 +1213,9 @@ export default function QuizPage() {
     document.addEventListener('msfullscreenchange', handleFullscreenChange)
 
     return () => {
+      window.removeEventListener('beforeunload', handleBeforeUnload)
+      window.removeEventListener('pagehide', handleBeforeUnload)
+      window.removeEventListener('pageshow', handlePageShow)
       document.removeEventListener('visibilitychange', handleVisibilityChange)
       window.removeEventListener('blur', handleWindowBlur)
       window.removeEventListener('resize', handleResize)
@@ -1422,7 +1514,10 @@ export default function QuizPage() {
       if (!document.fullscreenElement) {
         await document.documentElement.requestFullscreen()
       }
-      setShowFullscreenOverlay(false)
+      if (document.fullscreenElement) {
+        setIsFullscreen(true)
+        setShowFullscreenOverlay(false)
+      }
     } catch { }
   }, [])
 
@@ -1526,9 +1621,14 @@ export default function QuizPage() {
 
   const handleAnswer = (optionIdx: number) => {
     if (!currentQuestion) return
-    setAnswers(prev => ({ ...prev, [currentQuestion.id]: optionIdx }))
+    const resolvedOptionId =
+      currentQuestion.option_ids?.[optionIdx] ||
+      currentQuestion.option_items?.[optionIdx]?.id ||
+      currentQuestion.options?.[optionIdx] ||
+      String(optionIdx)
+    setAnswers(prev => ({ ...prev, [currentQuestion.id]: resolvedOptionId }))
     if (examCode && hallTicket) {
-      bufferAnswer(examCode, hallTicket, currentQuestion.id, optionIdx, 'mcq')
+      bufferAnswer(examCode, hallTicket, currentQuestion.id, resolvedOptionId, 'mcq')
       // High-velocity debounced sync: dispatch within 800ms to preserve instantaneous responsiveness
       if (debounceSyncTimeoutRef.current) clearTimeout(debounceSyncTimeoutRef.current)
       debounceSyncTimeoutRef.current = setTimeout(() => {
@@ -1570,7 +1670,11 @@ export default function QuizPage() {
       return next
     })
     if (examCode && hallTicket) {
-      bufferAnswer(examCode, hallTicket, currentQuestion.id, null as any, 'mcq')
+      bufferAnswer(examCode, hallTicket, currentQuestion.id, null, 'mcq')
+      if (debounceSyncTimeoutRef.current) clearTimeout(debounceSyncTimeoutRef.current)
+      debounceSyncTimeoutRef.current = setTimeout(() => {
+        syncPendingAnswers().catch(() => { })
+      }, 600)
     }
   }
 
@@ -1788,15 +1892,20 @@ export default function QuizPage() {
 
   if (error) return (
     <div className="page-center">
-      <div className="card" style={{ maxWidth: 440, textAlign: 'center' }}>
+      <div className="card" style={{ maxWidth: 460, textAlign: 'center' }}>
         <div style={{ marginBottom: 16, display: 'inline-flex', padding: 14, background: 'rgba(245, 158, 11, 0.15)', borderRadius: 16 }}>
           <IconAlert size={36} color="#F59E0B" />
         </div>
         <h2 style={{ fontFamily: 'var(--font-display)', marginBottom: 8 }}>Exam Load Error</h2>
         <p style={{ color: 'var(--color-text-muted)', marginBottom: 24 }}>{error}</p>
-        <button className="btn btn-primary" onClick={() => navigate('/enter-exam')}>
-          Try Again
-        </button>
+        <div style={{ display: 'flex', gap: 10, justifyContent: 'center', flexWrap: 'wrap' }}>
+          <button type="button" id="retry-exam-load-btn" className="btn btn-primary" onClick={() => init()}>
+            Retry Now
+          </button>
+          <button type="button" className="btn btn-outline" onClick={() => navigate('/enter-exam')}>
+            Back to Exam Entry
+          </button>
+        </div>
       </div>
     </div>
   )
@@ -1991,7 +2100,7 @@ export default function QuizPage() {
   const isFlagged = flagged.has(currentQuestion.id)
 
   return (
-    <div style={{ height: '100vh', maxHeight: '100vh', overflow: 'hidden', background: 'var(--color-bg)', display: 'flex', flexDirection: 'column', position: 'relative' }}>
+    <div style={{ height: '100vh', maxHeight: '100vh', overflow: 'hidden', background: 'var(--color-bg)', display: 'flex', flexDirection: 'column', position: 'relative', userSelect: 'none', WebkitUserSelect: 'none' }}>
 
       {/* ── Anti-Screenshot & Print Shield ── */}
       <style>{`
@@ -2502,7 +2611,8 @@ export default function QuizPage() {
       </AnimatePresence>
 
 
-      {/* ─── MAIN CONTENT ─── */}
+      {/* ─── MAIN CONTENT (HIDDEN WHENEVER FULLSCREEN IS INACTIVE) ─── */}
+      {isFullscreen ? (
       <div style={{
         flex: 1, position: 'relative', zIndex: 1,
         display: 'grid',
@@ -2518,7 +2628,20 @@ export default function QuizPage() {
           <ExamQuestionCard
             question={currentQuestion}
             questionIndex={currentQ}
-            selectedOption={typeof answers[currentQuestion.id] === 'number' ? answers[currentQuestion.id] as number : null}
+            selectedOption={(() => {
+              const saved = answers[currentQuestion.id]
+              if (saved === undefined || saved === null) return null
+              if (typeof saved === 'number') return saved
+              if (currentQuestion.option_ids) {
+                const idx = currentQuestion.option_ids.indexOf(String(saved))
+                if (idx >= 0) return idx
+              }
+              if (currentQuestion.options) {
+                const idx = currentQuestion.options.indexOf(String(saved))
+                if (idx >= 0) return idx
+              }
+              return null
+            })()}
             onOptionSelect={handleAnswer}
             onClearSelection={handleClearAnswer}
             sector={getSectorForQuestion(currentQuestion, currentQ)}
@@ -2888,6 +3011,11 @@ export default function QuizPage() {
           </div>
       )}
       </div>
+      ) : (
+        <div style={{ flex: 1, display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#94a3b8', fontSize: '0.95rem', fontWeight: 700 }}>
+          Questions are hidden until fullscreen mode is active.
+        </div>
+      )}
 
       {/* ─── ENHANCED PRE-SUBMISSION AUDIT DIALOG ─── */}
       <AnimatePresence>
@@ -3084,14 +3212,14 @@ export default function QuizPage() {
 
       {/* ─── FULLSCREEN ENFORCEMENT OVERLAY (1.1) ─── */}
       <FullscreenEnforcementOverlay
-        isOpen={showFullscreenOverlay}
+        isOpen={(!isFullscreen || showFullscreenOverlay) && !submitting && !isTerminated}
         exitCount={fullscreenExitCount}
-        maxExits={3}
-        countdownSeconds={10}
+        maxExits={session?.violationThreshold || 5}
+        countdownSeconds={fullscreenExitCount > 0 ? 10 : 0}
         onReturnToFullscreen={handleReturnToFullscreen}
         onTimeoutSubmit={() => {
           setShowFullscreenOverlay(false);
-          logViolation('excessive_fullscreen_exits', 'Exam auto-submitted: 10s fullscreen return countdown expired');
+          logViolation('excessive_fullscreen_exits', 'Exam auto-submitted: 10s fullscreen return countdown expired', { isSevere: true });
           handleSubmit();
         }}
       />

@@ -190,6 +190,12 @@ export default function InstructionsPage() {
 
   async function handleStart() {
     if (!canProceed || isStarting) return;
+    // Enter fullscreen directly inside user click gesture
+    try {
+      if (!document.fullscreenElement && document.documentElement.requestFullscreen) {
+        document.documentElement.requestFullscreen().catch(() => {});
+      }
+    } catch {}
     setIsStarting(true);
     setStartError('');
 
@@ -212,13 +218,27 @@ export default function InstructionsPage() {
 
       const effectiveStart = res.data?.server_start_time || liveServerStart || serverStartTime || Date.now();
       const effectiveDuration = res.data?.duration_seconds || liveDuration || durationSeconds || 3600;
+      const effectiveSessionToken = res.data?.session_token || sessionToken;
+      const effectiveAttemptId = res.data?.attempt_id || attemptId;
+      try {
+        const prev = JSON.parse(localStorage.getItem('logicwhilelire_attempt') || '{}');
+        localStorage.setItem('logicwhilelire_attempt', JSON.stringify({
+          ...prev,
+          attemptId: effectiveAttemptId,
+          session_token: effectiveSessionToken,
+        }));
+        if (effectiveSessionToken && examCode) {
+          sessionStorage.setItem(`lw_tab_token_${examCode.toUpperCase()}`, String(effectiveSessionToken));
+        }
+      } catch {}
 
       navigate(`/quiz/${examCode}`, {
         state: {
           hallTicket,
           serverStartTime: effectiveStart,
           durationSeconds: effectiveDuration,
-          attemptId: res.data?.attempt_id || attemptId,
+          attemptId: effectiveAttemptId,
+          sessionToken: effectiveSessionToken,
         },
       });
     } catch (err: any) {

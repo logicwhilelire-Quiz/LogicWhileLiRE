@@ -409,14 +409,13 @@ export default function InstructorConsolePage() {
     setStarting(true);
     setStartError(null);
     try {
-      // 1. Release all waiting candidates synchronously
-      try {
-        await releaseStudentForExam(currentCode, { all: true });
-      } catch {}
-
-      // 2. Broadcast authoritative start signal (allow late joiners with same fixed end time)
+      // 1. Validate & start via authoritative server endpoint FIRST (blocks 0-question exams cleanly)
       const res = await startExam(currentCode, { allow_late_join: true });
       if (res.data?.success) {
+        // 2. Ensure all waiting candidates are released synchronously
+        try {
+          await releaseStudentForExam(currentCode, { all: true });
+        } catch {}
         setExamStarted(true);
         setConfirmOpen(false);
         setActiveTab("leaderboard");
@@ -424,6 +423,7 @@ export default function InstructorConsolePage() {
       }
     } catch (err: any) {
       const msg = err?.response?.data?.error || err?.message || "Exam start failed";
+      setConfirmOpen(false);
       setStartError(msg);
       addLog(`[START ERROR] ${msg}`);
     } finally {

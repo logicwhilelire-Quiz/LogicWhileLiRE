@@ -38,7 +38,9 @@ import {
   IconFileText,
   IconLaunch,
   IconClock,
+  IconEye,
 } from '../../components/icons/HumanIcons';
+import StudentPreviewModal from '../../components/exam/StudentPreviewModal';
 
 
 interface ExamItem {
@@ -68,6 +70,7 @@ export default function ExamControl() {
   const [loading, setLoading] = useState(true);
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [editingExam, setEditingExam] = useState<ExamItem | null>(null);
+  const [previewStudentExam, setPreviewStudentExam] = useState<{ code: string; name: string } | null>(null);
   const [courseFilter, setCourseFilter] = useState<string>('ALL');
   const [branchFilter, setBranchFilter] = useState<string>('ALL');
 
@@ -111,11 +114,20 @@ export default function ExamControl() {
   };
 
   const handleStartExamCommand = async () => {
+    if (!selectedControlCode) return;
     const selectedExam = exams.find((e) => e.exam_code === selectedControlCode || e.id === selectedControlCode);
     try {
-      await startExam(selectedControlCode, { allow_late_join: false }).catch(() => {});
-    } catch {}
-    broadcastExamCommand(selectedControlCode, 'started', `EXAM STARTED: Administrator dispatched the official start command for ${selectedControlCode}. Student assessment timers are live.`, selectedExam?.duration_minutes);
+      await startExam(selectedControlCode, { allow_late_join: false });
+      broadcastExamCommand(
+        selectedControlCode,
+        'started',
+        `EXAM STARTED: Administrator dispatched the official start command for ${selectedControlCode}. Student assessment timers are live.`,
+        selectedExam?.duration_minutes
+      );
+    } catch (err: any) {
+      const errMsg = err?.response?.data?.error || err?.message || `Failed to start exam ${selectedControlCode}.`;
+      setCommandFeedback(`Start Blocked: ${errMsg}`);
+    }
   };
 
 
@@ -1073,6 +1085,25 @@ export default function ExamControl() {
                           </button>
 
                           <button
+                            onClick={() => setPreviewStudentExam({ code: exam.exam_code || exam.id, name: exam.title })}
+                            className="btn btn-sm"
+                            style={{
+                              background: 'rgba(56, 189, 248, 0.12)',
+                              color: '#38BDF8',
+                              border: '1px solid rgba(56, 189, 248, 0.35)',
+                              fontWeight: 700,
+                              padding: '8px 12px',
+                              display: 'inline-flex',
+                              alignItems: 'center',
+                              gap: 4,
+                            }}
+                            title="Preview as student"
+                          >
+                            <IconEye size={13} color="#38BDF8" />
+                            <span>Preview as student</span>
+                          </button>
+
+                          <button
                             onClick={() => navigate(`/admin/live-console/${exam.exam_code || exam.id}`)}
                             className="btn btn-sm"
                             style={{
@@ -1107,6 +1138,24 @@ export default function ExamControl() {
                         </>
                       ) : (
                         <>
+                          <button
+                            onClick={() => setPreviewStudentExam({ code: exam.exam_code || exam.id, name: exam.title })}
+                            className="btn btn-sm"
+                            style={{
+                              background: 'rgba(56, 189, 248, 0.12)',
+                              color: '#38BDF8',
+                              border: '1px solid rgba(56, 189, 248, 0.35)',
+                              fontWeight: 700,
+                              padding: '8px 12px',
+                              display: 'inline-flex',
+                              alignItems: 'center',
+                              gap: 4,
+                            }}
+                            title="Preview as student"
+                          >
+                            <IconEye size={13} color="#38BDF8" />
+                            <span>Preview as student</span>
+                          </button>
                           <button
                             onClick={() => navigate(`/admin/live-console/${exam.exam_code || exam.id}`)}
                             className="btn btn-sm"
@@ -1352,6 +1401,13 @@ export default function ExamControl() {
           )}
         </main>
       </div>
+      {previewStudentExam && (
+        <StudentPreviewModal
+          examCode={previewStudentExam.code}
+          examTitle={previewStudentExam.name}
+          onClose={() => setPreviewStudentExam(null)}
+        />
+      )}
     </AnimatedPage>
   );
 }

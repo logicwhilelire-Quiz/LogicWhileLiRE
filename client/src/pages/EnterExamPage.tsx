@@ -77,6 +77,13 @@ export default function EnterExamPage() {
       return
     }
 
+    // Enter fullscreen immediately within the student's "Enter Exam" click gesture
+    try {
+      if (!document.fullscreenElement && document.documentElement.requestFullscreen) {
+        document.documentElement.requestFullscreen().catch(() => {})
+      }
+    } catch {}
+
     setLoading(true)
     setError('')
 

@@ -22,7 +22,7 @@ export default function FullscreenEnforcementOverlay({
   const [secondsLeft, setSecondsLeft] = useState(countdownSeconds);
 
   useEffect(() => {
-    if (!isOpen) {
+    if (!isOpen || countdownSeconds <= 0) {
       setSecondsLeft(countdownSeconds);
       return;
     }
@@ -122,10 +122,13 @@ export default function FullscreenEnforcementOverlay({
               marginBottom: 24,
             }}
           >
-            You have exited fullscreen mode. LogicWhileLiRE assessment integrity requires uninterrupted fullscreen throughout your session.
+            {exitCount > 0
+              ? 'You have exited fullscreen mode. LogicWhileLiRE assessment integrity requires uninterrupted fullscreen throughout your session. Questions are hidden until fullscreen is restored.'
+              : 'Fullscreen mode is required to protect question integrity. All questions remain hidden until you activate fullscreen.'}
           </p>
 
           {/* Exit counter & Strike Box */}
+          {countdownSeconds > 0 && (
           <div
             style={{
               background: 'rgba(0, 0, 0, 0.35)',
@@ -163,9 +166,11 @@ export default function FullscreenEnforcementOverlay({
               </div>
             </div>
           </div>
+          )}
 
           {/* Action button */}
           <button
+            id="return-to-fullscreen-btn"
             onClick={onReturnToFullscreen}
             style={{
               width: '100%',
@@ -187,7 +192,7 @@ export default function FullscreenEnforcementOverlay({
             }}
           >
             <IconLaunch size={18} color="#FFFFFF" />
-            <span>Return to Fullscreen Immediately</span>
+            <span>{exitCount > 0 ? 'Return to Fullscreen Immediately' : 'Enter Fullscreen to View Exam'}</span>
           </button>
         </motion.div>
       </motion.div>

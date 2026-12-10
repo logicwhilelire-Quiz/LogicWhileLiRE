@@ -2147,15 +2147,28 @@ export async function inspectorStartExam(req: Request, res: Response): Promise<v
     }
   }
 
+  const examCode = exam.exam_code || exam.code || id;
+  const { getQuestionsForExamCached, invalidateExamCaches } = await import('./examCodeController');
+  invalidateExamCaches(examCode);
+  const attachedQuestions = await getQuestionsForExamCached(examCode);
+  if (!attachedQuestions || attachedQuestions.length === 0) {
+    res.status(400).json({
+      success: false,
+      code: 'NO_QUESTIONS_ASSIGNED',
+      error: `Cannot start exam "${exam.title || examCode}": 0 questions are attached to this exam. Upload or add questions first.`,
+    });
+    return;
+  }
+
   const now = new Date().toISOString();
   const { data: updated } = await supabase
     .from(table)
-    .update({ is_active: true, start_time: now, started_at: now })
+    .update({ is_active: true, is_launched: true, start_time: now })
     .eq('id', exam.id)
     .select()
     .single();
 
-  const examCode = exam.exam_code || exam.code || id;
+  invalidateExamCaches(examCode);
   const durationSeconds = (exam.duration_minutes || exam.duration || 60) * 60;
   broadcastExamStarted({
     examCode,

@@ -9,7 +9,7 @@ import FlightPathLines from '../../components/3d/FlightPathLines'
 import TypingDots from '../../components/3d/TypingDots'
 import AdminSidebar from '../../components/layout/AdminSidebar'
 import { API_BASE_URL } from '../../lib/config'
-import { getHierarchyOverview } from '../../lib/api'
+import { getHierarchyOverview, validateAndPreviewQuestions } from '../../lib/api'
 import {
   COURSE_OPTIONS,
   getBranchesForCourse,
@@ -111,6 +111,12 @@ export interface ParsedQuestion {
   difficulty: string
   topic: string
   question_type: string
+  starter_code?: string
+  diagram_url?: string
+  row_number?: number
+  valid?: boolean
+  duplicate?: boolean
+  errors?: string[]
   test_cases?: Array<{ id: string; input_text: string; expected_output: string; is_hidden: boolean; marks: number }>
 }
 
@@ -694,6 +700,8 @@ function Step5QuestionPaper({
   colleges: CollegeOption[]
 }) {
   const [dragging, setDragging] = useState(false)
+  const [parsingFile, setParsingFile] = useState(false)
+  const [uploadError, setUploadError] = useState('')
   const fileRef = useRef<HTMLInputElement>(null)
 
   const selectedCollege = colleges.find(c => String(c.id) === String(form.college_id))
@@ -760,14 +768,51 @@ function Step5QuestionPaper({
     return parsed
   }
 
-  const handleFileUpload = (file: File) => {
+  const handleFileUpload = async (file: File) => {
+    setUploadError('')
+    if (file.name.endsWith('.xlsx') || file.name.endsWith('.xls') || file.name.endsWith('.csv')) {
+      setParsingFile(true)
+      try {
+        const res = await validateAndPreviewQuestions(file, form.code)
+        if (res.data?.success && Array.isArray(res.data.preview)) {
+          const mapped: ParsedQuestion[] = res.data.preview.map((row: any) => ({
+            question_text: row.question || '',
+            option_a: row.option_a || '',
+            option_b: row.option_b || '',
+            option_c: row.option_c || '',
+            option_d: row.option_d || '',
+            correct_answer: row.correct_answer || 'A',
+            marks: Number(row.marks || 1),
+            difficulty: String(row.difficulty || 'medium').toLowerCase(),
+            topic: row.topic || form.subject || 'General',
+            question_type: String(row.type || 'mcq').toLowerCase() === 'coding' ? 'code' : String(row.type || 'mcq').toLowerCase(),
+            starter_code: row.starter_code || undefined,
+            diagram_url: row.diagram_url || undefined,
+            row_number: row.row_number,
+            valid: row.valid,
+            duplicate: row.duplicate,
+            errors: row.errors || [],
+          }))
+          setQuestions(prev => [...prev, ...mapped])
+          return
+        }
+      } catch (err: any) {
+        if (!file.name.endsWith('.csv')) {
+          setUploadError(err?.response?.data?.error || err?.message || 'Failed to parse Excel file.')
+          return
+        }
+      } finally {
+        setParsingFile(false)
+      }
+    }
+
     const reader = new FileReader()
     reader.onload = e => {
       const text = e.target?.result as string
       if (text) {
         const parsed = parseCSVText(text)
         if (parsed.length > 0) {
-          setQuestions(prev => [...prev, ...parsed])
+          setQuestions(prev => [...prev, ...parsed.map((q, idx) => ({ ...q, row_number: idx + 2, valid: true, errors: [] }))])
         }
       }
     }
@@ -968,9 +1013,60 @@ function Step5QuestionPaper({
             Click or drag &amp; drop Question Paper CSV / Excel
           </div>
           <div style={{ fontSize: '0.78rem', color: 'var(--color-text-faint, #64748b)' }}>
-            Supports MCQ (4 options) and Coding challenge test cases
+            {parsingFile ? 'Parsing & validating rows...' : 'Supports MCQ (4 options), Diagram URLs, Aptitude, and Coding challenge test cases'}
           </div>
         </div>
+        {uploadError && (
+          <div style={{ marginTop: 10, padding: '8px 12px', borderRadius: 8, background: 'rgba(239,68,68,0.12)', border: '1px solid rgba(239,68,68,0.35)', color: '#fca5a5', fontSize: '0.8rem' }}>
+            {uploadError}
+          </div>
+        )}
+        {questions.length > 0 && (
+          <div style={{ marginTop: 14, padding: 14, borderRadius: 10, background: 'rgba(15, 23, 42, 0.75)', border: '1px solid rgba(56, 189, 248, 0.25)', maxHeight: 340, overflowY: 'auto' }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 10, fontSize: '0.82rem' }}>
+              <strong style={{ color: '#e2e8f0' }}>
+                Parsed Question Preview ({questions.filter(q => q.valid !== false).length} valid / {questions.filter(q => q.valid === false).length} flagged)
+              </strong>
+              <button
+                type="button"
+                onClick={() => setQuestions(prev => prev.filter(q => q.valid !== false))}
+                className="btn btn-outline btn-sm"
+                style={{ fontSize: '0.72rem', padding: '3px 8px' }}
+              >
+                Remove All Flagged
+              </button>
+            </div>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+              {questions.map((q, idx) => (
+                <div key={idx} style={{ padding: 10, borderRadius: 8, background: q.valid === false ? 'rgba(239,68,68,0.08)' : 'rgba(34,197,94,0.05)', border: `1px solid ${q.valid === false ? 'rgba(239,68,68,0.35)' : 'rgba(34,197,94,0.25)'}` }}>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 4 }}>
+                    <span style={{ fontSize: '0.72rem', fontWeight: 800, color: q.valid === false ? '#fca5a5' : '#4ade80' }}>
+                      {q.row_number ? `Row #${q.row_number}` : `Q#${idx + 1}`} &bull; {q.question_type.toUpperCase()} &bull; {q.valid === false ? (q.duplicate ? 'DUPLICATE' : 'INVALID') : 'VALID'}
+                    </span>
+                    <button type="button" onClick={() => setQuestions(prev => prev.filter((_, i) => i !== idx))} style={{ background: 'none', border: 'none', color: '#f87171', fontSize: '0.72rem', fontWeight: 700, cursor: 'pointer' }}>
+                      Remove
+                    </button>
+                  </div>
+                  <div style={{ fontSize: '0.82rem', fontWeight: 600, color: '#f8fafc', marginBottom: 4 }}>{q.question_text}</div>
+                  {q.starter_code && (
+                    <pre style={{ margin: '4px 0', padding: 6, borderRadius: 4, background: '#070b14', fontSize: '0.72rem', color: '#38BDF8', overflowX: 'auto' }}>{q.starter_code}</pre>
+                  )}
+                  {q.diagram_url && (
+                    <img src={q.diagram_url} alt={`Diagram Q${idx + 1}`} style={{ maxHeight: 72, borderRadius: 4, marginBottom: 4 }} />
+                  )}
+                  <div style={{ fontSize: '0.74rem', color: '#cbd5e1' }}>
+                    A: {q.option_a || '-'} | B: {q.option_b || '-'} | C: {q.option_c || '-'} | D: {q.option_d || '-'} &bull; <strong style={{ color: '#4ade80' }}>Ans: {q.correct_answer}</strong>
+                  </div>
+                  {q.errors && q.errors.length > 0 && (
+                    <div style={{ marginTop: 4, fontSize: '0.72rem', color: '#fecaca', fontFamily: 'monospace' }}>
+                      {q.errors.map((e, ei) => <div key={ei}>&bull; {e}</div>)}
+                    </div>
+                  )}
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
       </div>
 
       {/* Toggles */}
@@ -1288,7 +1384,7 @@ export default function CreateExamPage() {
         batch_id: form.batch_id || null,
         assigned_faculty_id: form.assigned_faculty_id || null,
         assigned_inspector_id: form.assigned_inspector_id || null,
-        questions,
+        questions: questions.filter(q => q.valid !== false),
       }
 
       // Submit to unified create-exam-wizard route

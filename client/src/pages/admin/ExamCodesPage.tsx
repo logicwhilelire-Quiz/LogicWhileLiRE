@@ -4,7 +4,8 @@ import { motion, AnimatePresence } from 'framer-motion';
 import axios from 'axios';
 import AdminSidebar from '../../components/layout/AdminSidebar';
 import { API_BASE_URL } from '../../lib/config';
-import { getHierarchyOverview } from '../../lib/api';
+import { getHierarchyOverview, validateAndPreviewQuestions, confirmImportQuestions } from '../../lib/api';
+import StudentPreviewModal from '../../components/exam/StudentPreviewModal';
 import {
   COURSE_OPTIONS,
   getBranchesForCourse,
@@ -24,6 +25,9 @@ import {
   IconCross,
   IconCheck,
   IconPlus,
+  IconEye,
+  IconTrash,
+  IconCode,
 } from '../../components/icons/HumanIcons';
 
 const BASE_URL = API_BASE_URL;
@@ -91,6 +95,15 @@ export default function ExamCodesPage() {
   const [importModal, setImportModal] = useState<ExamCode | null>(null);
   const [importFile, setImportFile] = useState<File | null>(null);
   const [importing, setImporting] = useState(false);
+  const [modalValidating, setModalValidating] = useState(false);
+  const [modalPreviewData, setModalPreviewData] = useState<{
+    total_rows: number;
+    valid_count: number;
+    invalid_count: number;
+    duplicate_count?: number;
+    preview: any[];
+  } | null>(null);
+  const [previewStudentExam, setPreviewStudentExam] = useState<{ code: string; name: string } | null>(null);
   const fileRef = useRef<HTMLInputElement>(null);
 
   const [form, setForm] = useState({
@@ -206,17 +219,59 @@ export default function ExamCodesPage() {
     }
   }
 
+  async function handleModalFileSelected(f: File | null, ec: ExamCode) {
+    setImportFile(f);
+    setModalPreviewData(null);
+    setError('');
+    if (!f) return;
+    setModalValidating(true);
+    try {
+      const res = await validateAndPreviewQuestions(f, ec.exam_code);
+      if (res.data?.success) {
+        setModalPreviewData(res.data);
+      } else {
+        setError(res.data?.error || 'Validation failed');
+      }
+    } catch (err: any) {
+      setError(err?.response?.data?.error || err?.message || 'Failed to parse Excel file');
+    } finally {
+      setModalValidating(false);
+    }
+  }
+
+  function handleRemoveModalPreviewRow(idx: number) {
+    if (!modalPreviewData) return;
+    const nextRows = modalPreviewData.preview.filter((_: any, i: number) => i !== idx);
+    const validCount = nextRows.filter((r: any) => r.valid).length;
+    setModalPreviewData({
+      total_rows: nextRows.length,
+      valid_count: validCount,
+      invalid_count: nextRows.length - validCount,
+      preview: nextRows,
+    });
+  }
+
   async function handleImport() {
-    if (!importModal || !importFile) return;
+    if (!importModal) return;
+    const validQuestions = modalPreviewData?.preview?.filter((q: any) => q.valid) || [];
+    if (validQuestions.length === 0) {
+      setError('Cannot import: 0 valid questions selected in preview.');
+      return;
+    }
     setImporting(true);
     setError('');
     try {
-      const form = new FormData();
-      form.append('file', importFile);
-      const res = await apiForm(`/api/admin/exam-codes/${importModal.id}/import-questions`, form);
-      setSuccess(`${res.data.inserted_count} questions imported for ${importModal.exam_code}`);
+      const res = await confirmImportQuestions({
+        examCode: importModal.exam_code,
+        examId: importModal.exam_code,
+        questions: validQuestions,
+      });
+      const savedCount = res.data?.imported_count ?? validQuestions.length;
+      setSuccess(`Saved ${savedCount} question${savedCount === 1 ? '' : 's'} into "${importModal.exam_code}".`);
       setImportModal(null);
       setImportFile(null);
+      setModalPreviewData(null);
+      load();
     } catch (err: any) {
       setError(err?.response?.data?.error || 'Import failed');
     } finally {
@@ -374,11 +429,15 @@ export default function ExamCodesPage() {
                             <IconFlash size={13} />
                             <span>Lobby</span>
                           </button>
+                          <button id={`preview-student-${ec.id}`} className="btn btn-outline btn-sm" onClick={() => setPreviewStudentExam({ code: ec.exam_code, name: ec.exam_name })} title="Preview as student" style={{ display: 'inline-flex', alignItems: 'center', gap: 4, borderColor: 'rgba(56, 189, 248, 0.4)', color: '#38BDF8' }}>
+                            <IconEye size={13} color="#38BDF8" />
+                            <span>Preview as student</span>
+                          </button>
                           <button id={`qr-${ec.id}`} className="btn btn-secondary btn-sm" onClick={() => openQR(ec)} title="View QR & Share" style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
                             <IconQrCode size={13} />
                             <span>QR</span>
                           </button>
-                          <button id={`import-q-${ec.id}`} className="btn btn-ghost btn-sm" onClick={() => { setImportModal(ec); setImportFile(null); }} title="Upload Questions" style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
+                          <button id={`import-q-${ec.id}`} className="btn btn-ghost btn-sm" onClick={() => { setImportModal(ec); setImportFile(null); setModalPreviewData(null); setError(''); }} title="Upload Questions" style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
                             <IconDownload size={13} />
                             <span>Qs</span>
                           </button>
@@ -621,43 +680,102 @@ export default function ExamCodesPage() {
         )}
       </AnimatePresence>
 
-      {/* ── IMPORT QUESTIONS MODAL ── */}
+      {/* ── IMPORT QUESTIONS MODAL (WITH PARSED PREVIEW) ── */}
       <AnimatePresence>
         {importModal && (
           <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} className="modal-overlay" onClick={() => setImportModal(null)}>
-            <motion.div initial={{ opacity: 0, scale: 0.94 }} animate={{ opacity: 1, scale: 1 }} exit={{ opacity: 0, scale: 0.94 }} className="modal" style={{ maxWidth: 480 }} onClick={e => e.stopPropagation()}>
+            <motion.div initial={{ opacity: 0, scale: 0.94 }} animate={{ opacity: 1, scale: 1 }} exit={{ opacity: 0, scale: 0.94 }} className="modal" style={{ maxWidth: modalPreviewData ? 920 : 520, maxHeight: '90vh', display: 'flex', flexDirection: 'column' }} onClick={e => e.stopPropagation()}>
               <h3 style={{ fontWeight: 800, fontSize: '1.2rem', marginBottom: 4, display: 'inline-flex', alignItems: 'center', gap: 8 }}>
                 <IconDownload size={18} color="#38BDF8" />
-                <span>Import Questions</span>
+                <span>Upload &amp; Preview Questions</span>
               </h3>
-              <p className="text-muted text-sm" style={{ marginBottom: 4 }}>for exam code: <strong style={{ color: '#a29bfe', fontFamily: 'monospace' }}>{importModal.exam_code}</strong></p>
-              <p className="text-muted text-xs" style={{ marginBottom: 20 }}>Upload an .xlsx file. Supports 1-Click format (question_text, type, option1 | option2 | option3 | option4, correct_index, marks) or multi-column format.</p>
+              <p className="text-muted text-sm" style={{ marginBottom: 4 }}>Exam code: <strong style={{ color: '#a29bfe', fontFamily: 'monospace' }}>{importModal.exam_code}</strong></p>
+              <p className="text-muted text-xs" style={{ marginBottom: 14 }}>Choose an .xlsx or .csv file to inspect every parsed question, options, code blocks, images, and row errors before saving.</p>
 
               {error && <div className="alert alert-error mb-2" style={{ fontSize: '0.88rem' }}>{error}</div>}
 
               <div
                 className="upload-zone"
                 onClick={() => fileRef.current?.click()}
-                style={{ marginBottom: 16, cursor: 'pointer' }}
+                style={{ marginBottom: 14, cursor: 'pointer', padding: modalPreviewData ? '14px 16px' : undefined }}
               >
-                <div className="upload-icon" style={{ display: 'flex', justifyContent: 'center', marginBottom: 8 }}>
-                  <IconChart size={32} color="#38BDF8" />
+                <div className="upload-icon" style={{ display: 'flex', justifyContent: 'center', marginBottom: 6 }}>
+                  <IconChart size={28} color="#38BDF8" />
                 </div>
-                <div className="upload-text">{importFile ? importFile.name : 'Click to select Excel file (.xlsx)'}</div>
-                <div className="upload-hint">Max 5MB</div>
-                <input ref={fileRef} type="file" accept=".xlsx" style={{ display: 'none' }} onChange={e => setImportFile(e.target.files?.[0] || null)} />
+                <div className="upload-text">{importFile ? importFile.name : 'Click to select Excel (.xlsx) or CSV file'}</div>
+                <div className="upload-hint">Max 5MB &bull; Preview loads automatically before saving</div>
+                <input ref={fileRef} type="file" accept=".xlsx,.csv" style={{ display: 'none' }} onChange={e => handleModalFileSelected(e.target.files?.[0] || null, importModal)} />
               </div>
+
+              {modalValidating && (
+                <div style={{ textAlign: 'center', padding: 18, color: '#94a3b8', fontSize: '0.85rem' }}>
+                  <div className="btn-spinner" style={{ margin: '0 auto 8px' }} />
+                  Parsing &amp; validating rows...
+                </div>
+              )}
+
+              {modalPreviewData && (
+                <div style={{ flex: 1, overflowY: 'auto', marginBottom: 14, border: '1px solid rgba(255,255,255,0.1)', borderRadius: 10, padding: 12, background: 'rgba(15, 23, 42, 0.7)' }}>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 10, fontSize: '0.8rem', flexWrap: 'wrap', gap: 8 }}>
+                    <span style={{ color: '#e2e8f0', fontWeight: 700 }}>
+                      Parsed {modalPreviewData.total_rows} rows &bull; <span style={{ color: '#4ade80' }}>{modalPreviewData.valid_count} valid</span> &bull; <span style={{ color: '#f87171' }}>{modalPreviewData.invalid_count} invalid/duplicate</span>
+                    </span>
+                    <button type="button" className="btn btn-outline btn-sm" onClick={() => navigate(`/admin/questions/import?examCode=${importModal.exam_code}`)}>
+                      Open Full Row Editor &rarr;
+                    </button>
+                  </div>
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                    {modalPreviewData.preview.map((q: any, idx: number) => (
+                      <div key={idx} style={{ padding: 10, borderRadius: 8, background: q.valid ? 'rgba(34, 197, 94, 0.06)' : 'rgba(239, 68, 68, 0.09)', border: `1px solid ${q.valid ? 'rgba(34, 197, 94, 0.3)' : 'rgba(239, 68, 68, 0.35)'}` }}>
+                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, marginBottom: 4 }}>
+                          <span style={{ fontSize: '0.72rem', fontWeight: 800, color: q.valid ? '#4ade80' : '#fca5a5' }}>
+                            Row #{q.row_number} &bull; {q.type} &bull; {q.valid ? 'VALID' : q.duplicate ? 'DUPLICATE' : 'INVALID'}
+                          </span>
+                          <button type="button" onClick={() => handleRemoveModalPreviewRow(idx)} className="btn btn-ghost btn-sm" style={{ padding: '2px 6px', color: '#f87171', fontSize: '0.7rem' }}>
+                            <IconTrash size={12} color="#f87171" /> Remove
+                          </button>
+                        </div>
+                        <div style={{ fontSize: '0.82rem', fontWeight: 600, color: '#f8fafc', marginBottom: 4 }}>{q.question || '(Empty question)'}</div>
+                        {q.starter_code && (
+                          <pre style={{ margin: '4px 0', padding: 6, borderRadius: 4, background: '#070b14', fontSize: '0.72rem', color: '#38BDF8', overflowX: 'auto' }}>{q.starter_code}</pre>
+                        )}
+                        {q.diagram_url && (
+                          <img src={q.diagram_url} alt={`Row ${q.row_number}`} style={{ maxHeight: 70, borderRadius: 4, marginBottom: 4 }} />
+                        )}
+                        {q.type !== 'Coding' && (
+                          <div style={{ fontSize: '0.74rem', color: '#cbd5e1' }}>
+                            A: {q.option_a || '-'} | B: {q.option_b || '-'} | C: {q.option_c || '-'} | D: {q.option_d || '-'} &bull; <strong style={{ color: '#4ade80' }}>Ans: {q.correct_answer || '-'}</strong>
+                          </div>
+                        )}
+                        {q.errors && q.errors.length > 0 && (
+                          <div style={{ marginTop: 4, fontSize: '0.72rem', color: '#fecaca', fontFamily: 'monospace' }}>
+                            {q.errors.map((e: string, i: number) => <div key={i}>&bull; {e}</div>)}
+                          </div>
+                        )}
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
 
               <div style={{ display: 'flex', gap: 10 }}>
                 <button type="button" className="btn btn-ghost btn-full" onClick={() => setImportModal(null)}>Cancel</button>
-                <button id="import-questions-submit" type="button" className="btn btn-primary btn-full" disabled={!importFile || importing} onClick={handleImport} style={{ display: 'inline-flex', alignItems: 'center', justifyContent: 'center', gap: 6 }}>
-                  {importing ? <><div className="btn-spinner" /> Importing...</> : <><IconDownload size={14} /><span>Import Questions</span></>}
+                <button id="import-questions-submit" type="button" className="btn btn-primary btn-full" disabled={!modalPreviewData || modalPreviewData.valid_count === 0 || importing} onClick={handleImport} style={{ display: 'inline-flex', alignItems: 'center', justifyContent: 'center', gap: 6 }}>
+                  {importing ? <><div className="btn-spinner" /> Saving...</> : <><IconDownload size={14} /><span>Confirm and Save ({modalPreviewData?.valid_count || 0} Valid)</span></>}
                 </button>
               </div>
             </motion.div>
           </motion.div>
         )}
       </AnimatePresence>
+
+      {previewStudentExam && (
+        <StudentPreviewModal
+          examCode={previewStudentExam.code}
+          examTitle={previewStudentExam.name}
+          onClose={() => setPreviewStudentExam(null)}
+        />
+      )}
     </div>
   );
 }

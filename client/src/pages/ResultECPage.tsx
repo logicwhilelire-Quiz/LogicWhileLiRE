@@ -971,7 +971,7 @@ export default function ResultECPage() {
                   Verified — No Flags
                 </div>
                 <div style={{ fontSize: '0.7rem', color: 'var(--color-text-faint)', marginTop: 2 }}>
-                  Audio & screen validated
+                  Screen &amp; camera validated
                 </div>
               </div>
 

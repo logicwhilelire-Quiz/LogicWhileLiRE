@@ -1,4 +1,5 @@
 import { supabase } from '../db/supabase';
+import { resolveMasterLetterForStudentAnswer } from '../controllers/examCodeController';
 import { autoSubmitSession } from './sessionService';
 
 /**
@@ -36,7 +37,7 @@ export async function autoSubmitExpiredSessions(): Promise<void> {
 export async function autoSubmitExpiredExamCodeAttempts(now: string = new Date().toISOString()): Promise<void> {
   const { data: expiredAttempts, error } = await supabase
     .from('exam_code_attempts')
-    .select('id, exam_code, partial_answers, created_at, violation_count')
+    .select('id, exam_code, hall_ticket_no, hall_ticket, partial_answers, created_at, violation_count')
     .eq('status', 'in_progress')
     .lt('end_time', now);
 
@@ -46,10 +47,12 @@ export async function autoSubmitExpiredExamCodeAttempts(now: string = new Date()
 
   for (const attempt of expiredAttempts) {
     try {
+      const effectiveCode = String(attempt.exam_code || '').toUpperCase();
+      const canonicalCandidate = String(attempt.hall_ticket_no || attempt.hall_ticket || attempt.id || 'GUEST').toUpperCase().trim();
       const { data: questions } = await supabase
         .from('questions_ec')
-        .select('id, correct_answer, marks, topic')
-        .eq('exam_code', String(attempt.exam_code).toUpperCase());
+        .select('id, option_a, option_b, option_c, option_d, correct_answer, marks, penalty, negative_marks, topic, question_type')
+        .eq('exam_code', effectiveCode);
 
       let totalScore = 0;
       let maxScore = 0;
@@ -67,24 +70,24 @@ export async function autoSubmitExpiredExamCodeAttempts(now: string = new Date()
         }
         topicBreakdown[topic].maxScore += qMarks;
 
-        const studentAnswer = answers[q.id];
-        if (studentAnswer !== undefined && studentAnswer !== null) {
-          const expected = String(q.correct_answer || 'A').trim().toUpperCase();
-          const actual = String(studentAnswer).trim().toUpperCase();
-          const matches =
-            actual === expected ||
-            (actual === '0' && expected === 'A') ||
-            (actual === '1' && expected === 'B') ||
-            (actual === '2' && expected === 'C') ||
-            (actual === '3' && expected === 'D');
+        if (String(q.question_type || '').toLowerCase() === 'code' || String(q.question_type || '').toLowerCase() === 'coding') {
+          continue;
+        }
 
-          if (matches) {
+        const studentAnswer = answers[q.id];
+        if (studentAnswer !== undefined && studentAnswer !== null && String(studentAnswer).trim() !== '') {
+          const resolvedLetter = resolveMasterLetterForStudentAnswer(q, studentAnswer, effectiveCode, canonicalCandidate);
+          const expected = String(q.correct_answer || 'A').trim().toUpperCase();
+          const penalty = Number(q.penalty ?? q.negative_marks ?? 0);
+
+          if (resolvedLetter && resolvedLetter === expected) {
             totalScore += qMarks;
             correctCount++;
             topicBreakdown[topic].correct++;
             topicBreakdown[topic].score += qMarks;
           } else {
             wrongCount++;
+            if (penalty > 0) totalScore = Math.max(0, totalScore - penalty);
             topicBreakdown[topic].wrong++;
           }
         }

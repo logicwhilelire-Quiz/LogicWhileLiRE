@@ -257,9 +257,12 @@ export const importQuestions = (examId: string, file: File) => {
   });
 };
 
-export const validateAndPreviewQuestions = (file: File) => {
+export const validateAndPreviewQuestions = (file: File, examCode?: string) => {
   const form = new FormData();
   form.append('file', file);
+  if (examCode && examCode.trim()) {
+    form.append('examCode', examCode.trim().toUpperCase());
+  }
   return api.post('/api/admin/questions/validate-preview', form, {
     headers: { 'Content-Type': 'multipart/form-data' },
   });
@@ -267,6 +270,9 @@ export const validateAndPreviewQuestions = (file: File) => {
 
 export const confirmImportQuestions = (data: { examCode: string; examId?: string; questions: any[] }) =>
   api.post('/api/admin/questions/confirm-import', data);
+
+export const getAdminStudentPreview = (examCode: string) =>
+  api.get(`/api/admin/exam-codes/${encodeURIComponent(examCode)}/student-preview`);
 
 export const downloadQuestionTemplateUrl = `${BASE_URL}/api/admin/questions/sample-template`;
 
@@ -806,6 +812,7 @@ export const startStudentAttempt = (code: string, data: { attemptId: string; ses
     server_start_time: number;
     duration_seconds?: number;
     attempt_id?: string;
+    session_token?: string;
     status: string;
   }>(`/api/exam-code/${code}/start-attempt`, data);
 

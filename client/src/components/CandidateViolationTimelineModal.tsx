@@ -90,8 +90,8 @@ export default function CandidateViolationTimelineModal({
       },
       {
         id: 'ev-4',
-        type: 'audio_sensor_baseline',
-        message: 'Ambient room audio calibrated at 28.4 dB (nominal noise threshold)',
+        type: 'fullscreen_lock',
+        message: 'Fullscreen viewport enforcement and clipboard lockdown verified active',
         timestamp: new Date(baseTime + 180000).toISOString(),
         severity: 'low',
       },

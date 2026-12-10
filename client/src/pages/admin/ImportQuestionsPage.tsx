@@ -19,33 +19,137 @@ import {
   IconFileText,
   IconSearch,
   IconCross,
+  IconEdit,
+  IconTrash,
+  IconEye,
+  IconCode,
 } from '../../components/icons/HumanIcons';
+import StudentPreviewModal from '../../components/exam/StudentPreviewModal';
 
 
 interface PreviewItem {
   row_number: number;
   valid: boolean;
-  type?: 'MCQ' | 'Coding' | 'Aptitude' | 'Diagram';
+  type?: 'MCQ' | 'Coding' | 'Aptitude' | 'Diagram' | string;
   question: string;
-  option_a: string;
-  option_b: string;
-  option_c: string;
-  option_d: string;
+  option_a?: string;
+  option_b?: string;
+  option_c?: string;
+  option_d?: string;
   correct_answer: string;
   marks: number;
   penalty: number;
-  section: string;
-  topic: string;
-  difficulty: 'Easy' | 'Medium' | 'Hard';
+  section?: string;
+  topic?: string;
+  difficulty?: string;
   diagram_url?: string;
   test_cases?: string;
-  errors?: string[];
+  starter_code?: string;
+  duplicate?: boolean;
+  duplicate_of_row?: number | null;
+  errors: string[];
+}
+
+function revalidatePreviewRows(items: PreviewItem[]) {
+  const seen = new Map<string, number>();
+  let validCount = 0;
+  let invalidCount = 0;
+  let duplicateCount = 0;
+
+  const updated = items.map((item) => {
+    const errors: string[] = [];
+    const qText = String(item.question || '').trim();
+    const rawType = String(item.type || 'MCQ').trim();
+    const tLower = rawType.toLowerCase();
+    const cType =
+      tLower === 'coding' || tLower === 'code'
+        ? 'Coding'
+        : tLower === 'diagram'
+        ? 'Diagram'
+        : tLower === 'aptitude'
+        ? 'Aptitude'
+        : 'MCQ';
+
+    let duplicate = false;
+    let duplicateOfRow: number | null = null;
+    if (!qText) {
+      errors.push('Question text is required');
+    } else {
+      const key = qText.toLowerCase().replace(/\s+/g, ' ').trim();
+      if (seen.has(key)) {
+        duplicate = true;
+        duplicateOfRow = seen.get(key) || null;
+        duplicateCount++;
+        errors.push(`Duplicate question (matches row #${duplicateOfRow})`);
+      } else {
+        seen.set(key, item.row_number);
+      }
+    }
+
+    const correct = String(item.correct_answer || '').trim();
+    if (!correct) {
+      errors.push('Correct Answer is required');
+    }
+
+    if (cType === 'MCQ' || cType === 'Diagram') {
+      if (!String(item.option_a || '').trim()) errors.push(`Option A is required for ${cType}`);
+      if (!String(item.option_b || '').trim()) errors.push(`Option B is required for ${cType}`);
+      if (!String(item.option_c || '').trim()) errors.push(`Option C is required for ${cType}`);
+      if (!String(item.option_d || '').trim()) errors.push(`Option D is required for ${cType}`);
+      if (correct && !['A', 'B', 'C', 'D'].includes(correct.toUpperCase())) {
+        errors.push(`Correct Answer for ${cType} must be A, B, C, or D (got "${correct}")`);
+      }
+    }
+    if (cType === 'Diagram') {
+      const dUrl = String(item.diagram_url || '').trim();
+      if (!dUrl) {
+        errors.push('Diagram URL is required for Diagram questions');
+      } else if (
+        !dUrl.startsWith('http://') &&
+        !dUrl.startsWith('https://') &&
+        !dUrl.startsWith('data:image/') &&
+        !dUrl.startsWith('/images/')
+      ) {
+        errors.push('Diagram URL must be a valid HTTP/HTTPS image URL');
+      }
+    }
+    if (cType === 'Coding' && !String(item.test_cases || '').trim()) {
+      errors.push('Test cases are required for Coding questions');
+    }
+    if (!item.marks || Number(item.marks) <= 0) {
+      errors.push('Marks must be a positive number greater than 0');
+    }
+
+    const isValid = errors.length === 0;
+    if (isValid) validCount++;
+    else invalidCount++;
+
+    return {
+      ...item,
+      type: cType,
+      correct_answer: (cType === 'MCQ' || cType === 'Diagram') && correct ? correct.toUpperCase() : correct,
+      valid: isValid,
+      duplicate,
+      duplicate_of_row: duplicateOfRow,
+      errors,
+    };
+  });
+
+  return {
+    total_rows: updated.length,
+    valid_count: validCount,
+    invalid_count: invalidCount,
+    duplicate_count: duplicateCount,
+    preview: updated,
+    errors: updated.filter((r) => !r.valid).map((r) => `Row ${r.row_number}: ${r.errors.join('; ')}`),
+    can_import: validCount > 0,
+  };
 }
 
 export default function ImportQuestionsPage() {
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
-  const defaultExamId = searchParams.get('examId') || searchParams.get('code') || '';
+  const defaultExamId = searchParams.get('examCode') || searchParams.get('examId') || searchParams.get('code') || '';
 
   const [examCode, setExamCode] = useState(defaultExamId);
   const [courseFilter, setCourseFilter] = useState<string>('ALL');
@@ -138,6 +242,8 @@ export default function ImportQuestionsPage() {
     setImportSuccess(null);
     setSkippedRows([]);
     setGeneralError(null);
+    // Auto-parse & preview immediately upon choosing Excel/CSV file
+    void validateChosenFile(f);
   }
 
   async function handleDownloadXlsxTemplate() {
@@ -177,18 +283,21 @@ export default function ImportQuestionsPage() {
     URL.revokeObjectURL(url);
   }
 
-  async function handleValidate() {
-    if (!file) {
-      setGeneralError('Please select or drop an Excel (.xlsx) file first.');
-      return;
-    }
+  const [editingRowIdx, setEditingRowIdx] = useState<number | null>(null);
+  const [editDraft, setEditDraft] = useState<PreviewItem | null>(null);
+  const [lastSavedInfo, setLastSavedInfo] = useState<{ count: number; examCode: string } | null>(null);
+  const [previewStudentCode, setPreviewStudentCode] = useState<string | null>(null);
+
+  async function validateChosenFile(chosenFile: File) {
     setValidating(true);
     setGeneralError(null);
     setImportSuccess(null);
     setSkippedRows([]);
+    setEditingRowIdx(null);
+    setEditDraft(null);
 
     try {
-      const res = await validateAndPreviewQuestions(file);
+      const res = await validateAndPreviewQuestions(chosenFile, examCode.trim().toUpperCase() || undefined);
       if (res.data?.success) {
         setPreviewData(res.data);
       } else {
@@ -200,6 +309,41 @@ export default function ImportQuestionsPage() {
     } finally {
       setValidating(false);
     }
+  }
+
+  async function handleValidate() {
+    if (!file) {
+      setGeneralError('Please select or drop an Excel (.xlsx) file first.');
+      return;
+    }
+    await validateChosenFile(file);
+  }
+
+  function handleStartEditRow(idx: number, row: PreviewItem) {
+    setEditingRowIdx(idx);
+    setEditDraft({ ...row });
+  }
+
+  function handleSaveEditRow(idx: number) {
+    if (!previewData || !editDraft) return;
+    const nextList = previewData.preview.map((item, i) => (i === idx ? editDraft : item));
+    setPreviewData(revalidatePreviewRows(nextList));
+    setEditingRowIdx(null);
+    setEditDraft(null);
+  }
+
+  function handleRemovePreviewRow(idx: number) {
+    if (!previewData) return;
+    const nextList = previewData.preview.filter((_, i) => i !== idx);
+    if (editingRowIdx === idx) {
+      setEditingRowIdx(null);
+      setEditDraft(null);
+    }
+    if (nextList.length === 0) {
+      setPreviewData(null);
+      return;
+    }
+    setPreviewData(revalidatePreviewRows(nextList));
   }
 
   async function handleConfirmImport() {
@@ -215,7 +359,7 @@ export default function ImportQuestionsPage() {
     const validQuestions = previewData.preview.filter((q) => q.valid);
 
     if (validQuestions.length === 0) {
-      setGeneralError('Cannot import: 0 valid questions found in preview. Please fix row errors.');
+      setGeneralError('Cannot import: 0 valid questions found in preview. Please edit or remove invalid rows.');
       return;
     }
 
@@ -230,8 +374,9 @@ export default function ImportQuestionsPage() {
       });
 
       if (res.data?.success) {
-        const count = res.data.imported_count || validQuestions.length;
-        setImportSuccess(`Imported ${count} verified questions into exam "${targetCode}".`);
+        const count = res.data.imported_count ?? validQuestions.length;
+        setLastSavedInfo({ count, examCode: targetCode });
+        setImportSuccess(`Saved ${count} verified question${count === 1 ? '' : 's'} into exam "${targetCode}".`);
         if (res.data.invalid_rows && res.data.invalid_rows.length > 0) {
           setSkippedRows(res.data.invalid_rows);
         } else {
@@ -239,6 +384,8 @@ export default function ImportQuestionsPage() {
         }
         setFile(null);
         setPreviewData(null);
+        setEditingRowIdx(null);
+        setEditDraft(null);
       } else {
         setGeneralError(res.data?.error || 'Failed to commit questions to database.');
       }
@@ -283,15 +430,27 @@ export default function ImportQuestionsPage() {
             <div className="alert alert-success mb-3 animate-slide-up" role="alert" style={{ fontSize: '0.92rem' }}>
               <IconCheck size={20} color="#10B981" />
               <div>
-                <strong>Import Complete!</strong> {importSuccess}
-                <div style={{ marginTop: 6 }}>
+                <strong>Saved {lastSavedInfo?.count ?? ''} Questions!</strong> {importSuccess}
+                <div style={{ marginTop: 8, display: 'flex', gap: 10, flexWrap: 'wrap' }}>
                   <button
+                    type="button"
                     onClick={() => navigate('/admin/questions')}
                     className="btn btn-primary text-xs"
-                    style={{ padding: '4px 12px' }}
+                    style={{ padding: '5px 12px' }}
                   >
                     View in Question Bank &rarr;
                   </button>
+                  {lastSavedInfo?.examCode && (
+                    <button
+                      type="button"
+                      onClick={() => setPreviewStudentCode(lastSavedInfo.examCode)}
+                      className="btn btn-outline text-xs"
+                      style={{ padding: '5px 12px', display: 'inline-flex', alignItems: 'center', gap: 6, color: '#38BDF8', borderColor: 'rgba(56, 189, 248, 0.45)' }}
+                    >
+                      <IconEye size={13} color="#38BDF8" />
+                      Preview as student
+                    </button>
+                  )}
                 </div>
               </div>
             </div>
@@ -595,7 +754,7 @@ export default function ImportQuestionsPage() {
                     </>
                   ) : (
                     <>
-                      Confirm &amp; Import ({previewData.valid_count} Valid Questions) &rarr;
+                      Confirm and Save ({previewData.valid_count} Valid Questions) &rarr;
                     </>
                   )}
                 </button>
@@ -651,27 +810,31 @@ export default function ImportQuestionsPage() {
                         <th style={{ padding: '12px 14px', textAlign: 'center', width: 90, color: '#94a3b8' }}>Correct</th>
                         <th style={{ padding: '12px 14px', textAlign: 'center', width: 100, color: '#94a3b8' }}>Scoring</th>
                         <th style={{ padding: '12px 14px', textAlign: 'left', width: 120, color: '#94a3b8' }}>Section / Topic</th>
+                        <th style={{ padding: '12px 14px', textAlign: 'center', width: 120, color: '#94a3b8' }}>Actions</th>
                       </tr>
                     </thead>
                     <tbody>
                       {previewData.preview
-                        .filter((q) => {
+                        .map((q, rawIdx) => ({ q, rawIdx }))
+                        .filter(({ q }) => {
                           if (filterTab === 'valid') return q.valid;
                           if (filterTab === 'invalid') return !q.valid;
                           return true;
                         })
-                        .map((q, idx) => (
+                        .map(({ q, rawIdx }) => {
+                          const isEditing = editingRowIdx === rawIdx && editDraft !== null;
+                          return (
                           <tr
-                            key={idx}
+                            key={`${q.row_number}-${rawIdx}`}
                             style={{
                               borderBottom: '1px solid rgba(255, 255, 255, 0.05)',
                               background: q.valid ? 'rgba(34, 197, 94, 0.04)' : 'rgba(239, 68, 68, 0.08)',
                               borderLeft: q.valid ? '4px solid #22c55e' : '4px solid #ef4444',
                             }}
                           >
-                            <td style={{ padding: '12px 14px', textAlign: 'center' }}>
-                              <div style={{ fontWeight: 800, fontSize: '0.75rem', color: '#64748b' }}>
-                                #{q.row_number}
+                            <td style={{ padding: '12px 14px', textAlign: 'center', verticalAlign: 'top' }}>
+                              <div style={{ fontWeight: 800, fontSize: '0.75rem', color: '#94a3b8' }}>
+                                Row #{q.row_number}
                               </div>
                               {q.valid ? (
                                 <span style={{ fontSize: '0.72rem', fontWeight: 800, color: '#4ade80', background: 'rgba(34, 197, 94, 0.2)', padding: '2px 8px', borderRadius: 8, display: 'inline-block', marginTop: 4, border: '1px solid rgba(34, 197, 94, 0.4)' }}>
@@ -679,48 +842,93 @@ export default function ImportQuestionsPage() {
                                 </span>
                               ) : (
                                 <span style={{ fontSize: '0.72rem', fontWeight: 800, color: '#f87171', background: 'rgba(239, 68, 68, 0.2)', padding: '2px 8px', borderRadius: 8, display: 'inline-block', marginTop: 4, border: '1px solid rgba(239, 68, 68, 0.4)' }}>
-                                  INVALID
+                                  {q.duplicate ? 'DUPLICATE' : 'INVALID'}
                                 </span>
                               )}
                             </td>
 
-                            <td style={{ padding: '12px 14px', textAlign: 'center' }}>
-                              <span
-                                style={{
-                                  display: 'inline-block',
-                                  padding: '3px 8px',
-                                  borderRadius: 6,
-                                  fontSize: '0.72rem',
-                                  fontWeight: 800,
-                                  background:
-                                    q.type === 'Coding'
-                                      ? 'rgba(147, 51, 234, 0.2)'
-                                      : q.type === 'Diagram'
-                                      ? 'rgba(245, 158, 11, 0.2)'
-                                      : q.type === 'Aptitude'
-                                      ? 'rgba(16, 185, 129, 0.2)'
-                                      : 'rgba(59, 130, 246, 0.2)',
-                                  color:
-                                    q.type === 'Coding'
-                                      ? '#c084fc'
-                                      : q.type === 'Diagram'
-                                      ? '#fbbf24'
-                                      : q.type === 'Aptitude'
-                                      ? '#34d399'
-                                      : '#60a5fa',
-                                  border: '1px solid currentColor',
-                                }}
-                              >
-                                {q.type || 'MCQ'}
-                              </span>
+                            <td style={{ padding: '12px 14px', textAlign: 'center', verticalAlign: 'top' }}>
+                              {isEditing && editDraft ? (
+                                <select
+                                  className="form-input form-input-sm"
+                                  value={editDraft.type || 'MCQ'}
+                                  onChange={(e) => setEditDraft({ ...editDraft, type: e.target.value })}
+                                >
+                                  <option value="MCQ">MCQ</option>
+                                  <option value="Coding">Coding</option>
+                                  <option value="Diagram">Diagram</option>
+                                  <option value="Aptitude">Aptitude</option>
+                                </select>
+                              ) : (
+                                <span
+                                  style={{
+                                    display: 'inline-block',
+                                    padding: '3px 8px',
+                                    borderRadius: 6,
+                                    fontSize: '0.72rem',
+                                    fontWeight: 800,
+                                    background:
+                                      q.type === 'Coding'
+                                        ? 'rgba(147, 51, 234, 0.2)'
+                                        : q.type === 'Diagram'
+                                        ? 'rgba(245, 158, 11, 0.2)'
+                                        : q.type === 'Aptitude'
+                                        ? 'rgba(16, 185, 129, 0.2)'
+                                        : 'rgba(59, 130, 246, 0.2)',
+                                    color:
+                                      q.type === 'Coding'
+                                        ? '#c084fc'
+                                        : q.type === 'Diagram'
+                                        ? '#fbbf24'
+                                        : q.type === 'Aptitude'
+                                        ? '#34d399'
+                                        : '#60a5fa',
+                                    border: '1px solid currentColor',
+                                  }}
+                                >
+                                  {q.type || 'MCQ'}
+                                </span>
+                              )}
                             </td>
 
-                            <td style={{ padding: '12px 14px', color: '#f8fafc', fontWeight: 600 }}>
-                              <div>{q.question}</div>
+                            <td style={{ padding: '12px 14px', color: '#f8fafc', fontWeight: 600, verticalAlign: 'top' }}>
+                              {isEditing && editDraft ? (
+                                <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+                                  <textarea
+                                    className="form-input"
+                                    rows={3}
+                                    value={editDraft.question}
+                                    onChange={(e) => setEditDraft({ ...editDraft, question: e.target.value })}
+                                    placeholder="Question statement"
+                                    style={{ fontSize: '0.8rem' }}
+                                  />
+                                  <textarea
+                                    className="form-input"
+                                    rows={2}
+                                    value={editDraft.starter_code || ''}
+                                    onChange={(e) => setEditDraft({ ...editDraft, starter_code: e.target.value })}
+                                    placeholder="Optional code block / starter code"
+                                    style={{ fontSize: '0.75rem', fontFamily: 'monospace' }}
+                                  />
+                                </div>
+                              ) : (
+                                <>
+                                  <div style={{ whiteSpace: 'pre-wrap' }}>{q.question || <em style={{ color: '#f87171' }}>(Empty question text)</em>}</div>
+                                  {q.starter_code && (
+                                    <div style={{ marginTop: 8, background: '#070b14', border: '1px solid rgba(56, 189, 248, 0.25)', borderRadius: 6, padding: '8px 10px' }}>
+                                      <div style={{ display: 'flex', alignItems: 'center', gap: 5, fontSize: '0.7rem', color: '#38BDF8', fontWeight: 700, marginBottom: 4 }}>
+                                        <IconCode size={12} color="#38BDF8" />
+                                        Code Block Preview
+                                      </div>
+                                      <pre style={{ margin: 0, fontSize: '0.74rem', fontFamily: 'monospace', color: '#e2e8f0', overflowX: 'auto' }}>{q.starter_code}</pre>
+                                    </div>
+                                  )}
+                                </>
+                              )}
                               {q.errors && q.errors.length > 0 && (
                                 <div style={{ marginTop: 8, padding: '6px 10px', background: 'rgba(239, 68, 68, 0.15)', borderRadius: 6, border: '1px solid rgba(239, 68, 68, 0.35)' }}>
                                   <div style={{ color: '#fca5a5', fontWeight: 700, fontSize: '0.74rem', marginBottom: 2 }}>
-                                    VALIDATION ERROR{q.errors.length > 1 ? 'S' : ''}:
+                                    ROW #{q.row_number} ERROR{q.errors.length > 1 ? 'S' : ''}:
                                   </div>
                                   {q.errors.map((err, eIdx) => (
                                     <div key={eIdx} style={{ color: '#fee2e2', fontSize: '0.73rem', fontFamily: 'monospace' }}>
@@ -731,80 +939,189 @@ export default function ImportQuestionsPage() {
                               )}
                             </td>
 
-                            <td style={{ padding: '12px 14px' }}>
-                              {q.type === 'Coding' ? (
+                            <td style={{ padding: '12px 14px', verticalAlign: 'top' }}>
+                              {isEditing && editDraft ? (
+                                <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+                                  {(editDraft.type || '').toLowerCase() === 'coding' ? (
+                                    <textarea
+                                      className="form-input"
+                                      rows={3}
+                                      value={editDraft.test_cases || ''}
+                                      onChange={(e) => setEditDraft({ ...editDraft, test_cases: e.target.value })}
+                                      placeholder='Test cases JSON or "Input: 1 2; Output: 3"'
+                                      style={{ fontSize: '0.75rem', fontFamily: 'monospace' }}
+                                    />
+                                  ) : (
+                                    <>
+                                      <input className="form-input form-input-sm" value={editDraft.option_a || ''} onChange={(e) => setEditDraft({ ...editDraft, option_a: e.target.value })} placeholder="Option A" />
+                                      <input className="form-input form-input-sm" value={editDraft.option_b || ''} onChange={(e) => setEditDraft({ ...editDraft, option_b: e.target.value })} placeholder="Option B" />
+                                      <input className="form-input form-input-sm" value={editDraft.option_c || ''} onChange={(e) => setEditDraft({ ...editDraft, option_c: e.target.value })} placeholder="Option C" />
+                                      <input className="form-input form-input-sm" value={editDraft.option_d || ''} onChange={(e) => setEditDraft({ ...editDraft, option_d: e.target.value })} placeholder="Option D" />
+                                    </>
+                                  )}
+                                  <input
+                                    className="form-input form-input-sm"
+                                    value={editDraft.diagram_url || ''}
+                                    onChange={(e) => setEditDraft({ ...editDraft, diagram_url: e.target.value })}
+                                    placeholder="Diagram / Image URL (https://...)"
+                                  />
+                                </div>
+                              ) : q.type === 'Coding' ? (
                                 <div style={{ background: 'rgba(15, 23, 42, 0.6)', padding: '6px 10px', borderRadius: 6, border: '1px solid rgba(255, 255, 255, 0.08)' }}>
                                   <div style={{ fontSize: '0.74rem', fontWeight: 700, color: '#c084fc', marginBottom: 2 }}>
                                     Test Cases Specification:
                                   </div>
-                                  <div style={{ fontSize: '0.72rem', color: '#cbd5e1', fontFamily: 'monospace', maxHeight: 60, overflowY: 'auto' }}>
+                                  <div style={{ fontSize: '0.72rem', color: '#cbd5e1', fontFamily: 'monospace', maxHeight: 72, overflowY: 'auto' }}>
                                     {q.test_cases || '(No test cases provided)'}
                                   </div>
                                 </div>
                               ) : (
                                 <>
                                   {q.diagram_url && (
-                                    <div style={{ marginBottom: 6, display: 'flex', alignItems: 'center', gap: 6, fontSize: '0.74rem', color: '#fbbf24' }}>
-                                      <IconFileText size={14} />
-                                      <a href={q.diagram_url} target="_blank" rel="noreferrer" style={{ color: '#fbbf24', textDecoration: 'underline' }}>
-                                        View Diagram Image
+                                    <div style={{ marginBottom: 8, padding: 6, borderRadius: 6, background: 'rgba(15, 23, 42, 0.65)', border: '1px solid rgba(245, 158, 11, 0.35)' }}>
+                                      <img
+                                        src={q.diagram_url}
+                                        alt={`Row ${q.row_number} diagram`}
+                                        style={{ maxWidth: '100%', maxHeight: 96, borderRadius: 4, display: 'block', marginBottom: 4, objectFit: 'contain' }}
+                                      />
+                                      <a href={q.diagram_url} target="_blank" rel="noreferrer" style={{ fontSize: '0.7rem', color: '#fbbf24', textDecoration: 'underline', wordBreak: 'break-all' }}>
+                                        {q.diagram_url}
                                       </a>
                                     </div>
                                   )}
                                   <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 6, fontSize: '0.76rem' }}>
                                     <div style={{ background: q.correct_answer === 'A' ? 'rgba(34, 197, 94, 0.15)' : 'rgba(255, 255, 255, 0.04)', padding: '3px 8px', borderRadius: 4, border: q.correct_answer === 'A' ? '1px solid rgba(34, 197, 94, 0.4)' : '1px solid transparent' }}>
-                                      <strong>A:</strong> {q.option_a || '-'}
+                                      <strong>A:</strong> {q.option_a || <span style={{ color: '#f87171' }}>(missing)</span>}
                                     </div>
                                     <div style={{ background: q.correct_answer === 'B' ? 'rgba(34, 197, 94, 0.15)' : 'rgba(255, 255, 255, 0.04)', padding: '3px 8px', borderRadius: 4, border: q.correct_answer === 'B' ? '1px solid rgba(34, 197, 94, 0.4)' : '1px solid transparent' }}>
-                                      <strong>B:</strong> {q.option_b || '-'}
+                                      <strong>B:</strong> {q.option_b || <span style={{ color: '#f87171' }}>(missing)</span>}
                                     </div>
                                     <div style={{ background: q.correct_answer === 'C' ? 'rgba(34, 197, 94, 0.15)' : 'rgba(255, 255, 255, 0.04)', padding: '3px 8px', borderRadius: 4, border: q.correct_answer === 'C' ? '1px solid rgba(34, 197, 94, 0.4)' : '1px solid transparent' }}>
-                                      <strong>C:</strong> {q.option_c || '-'}
+                                      <strong>C:</strong> {q.option_c || <span style={{ color: '#f87171' }}>(missing)</span>}
                                     </div>
                                     <div style={{ background: q.correct_answer === 'D' ? 'rgba(34, 197, 94, 0.15)' : 'rgba(255, 255, 255, 0.04)', padding: '3px 8px', borderRadius: 4, border: q.correct_answer === 'D' ? '1px solid rgba(34, 197, 94, 0.4)' : '1px solid transparent' }}>
-                                      <strong>D:</strong> {q.option_d || '-'}
+                                      <strong>D:</strong> {q.option_d || <span style={{ color: '#f87171' }}>(missing)</span>}
                                     </div>
                                   </div>
                                 </>
                               )}
                             </td>
 
-                            <td style={{ padding: '12px 14px', textAlign: 'center' }}>
-                              <span
-                                style={{
-                                  display: 'inline-block',
-                                  padding: '3px 8px',
-                                  borderRadius: 8,
-                                  fontWeight: 800,
-                                  fontSize: '0.78rem',
-                                  background: 'rgba(34, 197, 94, 0.2)',
-                                  color: '#4ade80',
-                                  border: '1px solid rgba(34, 197, 94, 0.4)',
-                                  maxWidth: 120,
-                                  overflow: 'hidden',
-                                  textOverflow: 'ellipsis',
-                                  whiteSpace: 'nowrap',
-                                }}
-                              >
-                                {q.correct_answer || '-'}
-                              </span>
-                            </td>
-
-                            <td style={{ padding: '12px 14px', textAlign: 'center' }}>
-                              <div style={{ fontWeight: 700, color: '#f8fafc' }}>+{q.marks} m</div>
-                              {q.penalty > 0 ? (
-                                <div style={{ fontSize: '0.72rem', color: '#f87171' }}>-{q.penalty} pen</div>
+                            <td style={{ padding: '12px 14px', textAlign: 'center', verticalAlign: 'top' }}>
+                              {isEditing && editDraft ? (
+                                <input
+                                  className="form-input form-input-sm"
+                                  style={{ width: 64, textAlign: 'center', fontWeight: 700 }}
+                                  value={editDraft.correct_answer}
+                                  onChange={(e) => setEditDraft({ ...editDraft, correct_answer: e.target.value })}
+                                  placeholder="A-D"
+                                />
                               ) : (
-                                <div style={{ fontSize: '0.72rem', color: '#64748b' }}>no neg</div>
+                                <span
+                                  style={{
+                                    display: 'inline-block',
+                                    padding: '3px 8px',
+                                    borderRadius: 8,
+                                    fontWeight: 800,
+                                    fontSize: '0.78rem',
+                                    background: 'rgba(34, 197, 94, 0.2)',
+                                    color: '#4ade80',
+                                    border: '1px solid rgba(34, 197, 94, 0.4)',
+                                    maxWidth: 120,
+                                    overflow: 'hidden',
+                                    textOverflow: 'ellipsis',
+                                    whiteSpace: 'nowrap',
+                                  }}
+                                >
+                                  {q.correct_answer || '-'}
+                                </span>
                               )}
                             </td>
 
-                            <td style={{ padding: '12px 14px' }}>
+                            <td style={{ padding: '12px 14px', textAlign: 'center', verticalAlign: 'top' }}>
+                              {isEditing && editDraft ? (
+                                <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+                                  <input
+                                    type="number"
+                                    min={1}
+                                    className="form-input form-input-sm"
+                                    value={editDraft.marks}
+                                    onChange={(e) => setEditDraft({ ...editDraft, marks: Number(e.target.value) || 1 })}
+                                  />
+                                  <input
+                                    type="number"
+                                    min={0}
+                                    step="0.25"
+                                    className="form-input form-input-sm"
+                                    value={editDraft.penalty}
+                                    onChange={(e) => setEditDraft({ ...editDraft, penalty: Number(e.target.value) || 0 })}
+                                  />
+                                </div>
+                              ) : (
+                                <>
+                                  <div style={{ fontWeight: 700, color: '#f8fafc' }}>+{q.marks} m</div>
+                                  {q.penalty > 0 ? (
+                                    <div style={{ fontSize: '0.72rem', color: '#f87171' }}>-{q.penalty} pen</div>
+                                  ) : (
+                                    <div style={{ fontSize: '0.72rem', color: '#64748b' }}>no neg</div>
+                                  )}
+                                </>
+                              )}
+                            </td>
+
+                            <td style={{ padding: '12px 14px', verticalAlign: 'top' }}>
                               <div style={{ fontWeight: 600, color: '#cbd5e1' }}>{q.section || 'General'}</div>
                               <div style={{ fontSize: '0.72rem', color: '#94a3b8' }}>{q.topic || 'General'} &bull; {q.difficulty}</div>
                             </td>
+
+                            <td style={{ padding: '12px 14px', textAlign: 'center', verticalAlign: 'top' }}>
+                              {isEditing ? (
+                                <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+                                  <button
+                                    type="button"
+                                    onClick={() => handleSaveEditRow(rawIdx)}
+                                    className="btn btn-primary btn-sm"
+                                    style={{ fontSize: '0.72rem', padding: '4px 8px' }}
+                                  >
+                                    Save Row
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => { setEditingRowIdx(null); setEditDraft(null); }}
+                                    className="btn btn-outline btn-sm"
+                                    style={{ fontSize: '0.72rem', padding: '4px 8px' }}
+                                  >
+                                    Cancel
+                                  </button>
+                                </div>
+                              ) : (
+                                <div style={{ display: 'flex', gap: 6, justifyContent: 'center' }}>
+                                  <button
+                                    type="button"
+                                    onClick={() => handleStartEditRow(rawIdx, q)}
+                                    className="btn btn-outline btn-sm"
+                                    title="Edit question row"
+                                    style={{ padding: '4px 8px', display: 'inline-flex', alignItems: 'center', gap: 4, fontSize: '0.72rem' }}
+                                  >
+                                    <IconEdit size={12} />
+                                    Edit
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => handleRemovePreviewRow(rawIdx)}
+                                    className="btn btn-ghost btn-sm"
+                                    title="Remove row from preview"
+                                    style={{ padding: '4px 8px', color: '#f87171', border: '1px solid rgba(239, 68, 68, 0.35)', display: 'inline-flex', alignItems: 'center', gap: 4, fontSize: '0.72rem' }}
+                                  >
+                                    <IconTrash size={12} color="#f87171" />
+                                    Remove
+                                  </button>
+                                </div>
+                              )}
+                            </td>
                           </tr>
-                        ))}
+                        );
+                        })}
                     </tbody>
                   </table>
                 </div>
@@ -813,6 +1130,12 @@ export default function ImportQuestionsPage() {
           )}
         </main>
       </div>
+      {previewStudentCode && (
+        <StudentPreviewModal
+          examCode={previewStudentCode}
+          onClose={() => setPreviewStudentCode(null)}
+        />
+      )}
     </AnimatedPage>
   );
 }

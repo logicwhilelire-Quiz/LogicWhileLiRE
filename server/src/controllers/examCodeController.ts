@@ -24,7 +24,7 @@ import {
  * Stored per-attempt; a second verifyExamEntry with same hall_ticket+exam_code
  * overwrites this token, evicting any already-open browser session.
  */
-function generateSessionToken(): string {
+export function generateSessionToken(): string {
   return crypto.randomBytes(16).toString('hex');
 }
 
@@ -283,6 +283,85 @@ export function deterministicShuffle<T>(arr: T[], seedStr: string): T[] {
     [copy[i], copy[j]] = [copy[j], copy[i]];
   }
   return copy;
+}
+
+/**
+ * Generates an opaque deterministic Option ID for a specific student + exam + question + master option key ('A'|'B'|'C'|'D').
+ * Deterministic across refresh/reconnect for the same student, never leaks master key or array position.
+ */
+export function makeOptionId(
+  examCode: string,
+  candidateKey: string,
+  questionId: string,
+  masterKey: string
+): string {
+  const secret = process.env.JWT_SECRET || 'logicwhilelire-option-salt';
+  const normExam = String(examCode || '').trim().toUpperCase();
+  const normCand = String(candidateKey || 'GUEST').trim().toUpperCase();
+  const normKey = String(masterKey || 'A').trim().toUpperCase();
+  const digest = crypto
+    .createHmac('sha256', secret)
+    .update(`${normExam}:${normCand}:${questionId}:${normKey}`)
+    .digest('hex')
+    .slice(0, 12);
+  return `opt_${digest}`;
+}
+
+/**
+ * Resolves a student's submitted MCQ answer to its master key ('A'|'B'|'C'|'D')
+ * strictly by Option ID (never by shuffled or unshuffled numeric position).
+ */
+export function resolveMasterLetterForStudentAnswer(
+  q: any,
+  rawAnswer: unknown,
+  examCode: string,
+  candidateKey: string
+): string {
+  if (rawAnswer === undefined || rawAnswer === null) return '';
+
+  const extracted =
+    typeof rawAnswer === 'object' && rawAnswer !== null
+      ? (rawAnswer as any).option_id ?? (rawAnswer as any).optionId ?? (rawAnswer as any).id ?? ''
+      : rawAnswer;
+
+  if (typeof extracted === 'number') {
+    return '';
+  }
+
+  const trimmed = String(extracted).trim();
+  if (!trimmed || /^[0-3]$/.test(trimmed)) {
+    return '';
+  }
+
+  const origOpts = [
+    { key: 'A', text: q.option_a },
+    { key: 'B', text: q.option_b },
+    { key: 'C', text: q.option_c },
+    { key: 'D', text: q.option_d },
+  ].filter((o) => o.text !== undefined && o.text !== null && String(o.text).trim().length > 0);
+
+  for (const o of origOpts) {
+    if (makeOptionId(examCode, candidateKey, String(q.id), o.key) === trimmed) {
+      return o.key;
+    }
+  }
+
+  if (trimmed.startsWith('opt_')) {
+    return '';
+  }
+
+  const matchedByText = origOpts.find(
+    (o) => String(o.text).trim().toLowerCase() === trimmed.toLowerCase()
+  );
+  if (matchedByText) {
+    return matchedByText.key;
+  }
+
+  if (/^[A-D]$/i.test(trimmed)) {
+    return trimmed.toUpperCase();
+  }
+
+  return '';
 }
 
 // ─────────────────────────────────────────────
@@ -1903,7 +1982,7 @@ export async function getExamCodeQuestions(req: Request, res: Response): Promise
   }
 
   // Questions & options are shuffled deterministically per student
-  const canonicalCandidate = String(studentHt || req.query.candidateId || attemptId || req.query.hallTicket || 'student').toUpperCase().trim();
+  const canonicalCandidate = String(studentHt || req.query.candidateId || attemptId || req.query.hallTicket || 'GUEST').toUpperCase().trim();
   const studentIdentifier = `${canonicalCandidate}_${effectiveCode}`;
   const orderedQuestions = deterministicShuffle(questions || [], `${studentIdentifier}_qorder`);
 
@@ -1920,7 +1999,17 @@ export async function getExamCodeQuestions(req: Request, res: Response): Promise
 
     const shuffledOpts = deterministicShuffle(opts, studentSeed);
     const { correct_answer, correct_option, explanation, ...safeQ } = q;
-    const rawType = q.question_type || (q.test_cases?.length || q.starter_code ? 'code' : 'mcq');
+    const rawTypeLower = String(q.question_type || q.type || '').toLowerCase();
+    const rawType = (rawTypeLower === 'coding' || rawTypeLower === 'code' || q.test_cases?.length || q.starter_code)
+      ? 'code'
+      : rawTypeLower === 'aptitude'
+        ? 'aptitude'
+        : 'mcq';
+
+    const diagramTag = Array.isArray(q.tags)
+      ? q.tags.find((t: any) => String(t).startsWith('diagram:'))
+      : null;
+    const resolvedDiagramUrl = q.diagram_url || q.image_url || (diagramTag ? String(diagramTag).slice('diagram:'.length) : null);
 
     // Mask expected_output on hidden test cases to protect problem integrity
     const candidateTestCases = Array.isArray(q.test_cases)
@@ -1935,14 +2024,21 @@ export async function getExamCodeQuestions(req: Request, res: Response): Promise
 
     return {
       ...safeQ,
+      diagram_url: resolvedDiagramUrl,
+      image_url: resolvedDiagramUrl,
       question_type: rawType,
       type: rawType,
       test_cases: candidateTestCases,
-      options: shuffledOpts.map((o) => o.text),
-      option_a: shuffledOpts[0]?.text ?? null,
-      option_b: shuffledOpts[1]?.text ?? null,
-      option_c: shuffledOpts[2]?.text ?? null,
-      option_d: shuffledOpts[3]?.text ?? null,
+      options: rawType === 'code' ? [] : shuffledOpts.map((o) => o.text),
+      option_ids: rawType === 'code' ? [] : shuffledOpts.map((o) => makeOptionId(effectiveCode, canonicalCandidate, String(q.id), o.key)),
+      option_items: rawType === 'code' ? [] : shuffledOpts.map((o) => ({
+        id: makeOptionId(effectiveCode, canonicalCandidate, String(q.id), o.key),
+        text: o.text,
+      })),
+      option_a: rawType === 'code' ? null : (shuffledOpts[0]?.text ?? null),
+      option_b: rawType === 'code' ? null : (shuffledOpts[1]?.text ?? null),
+      option_c: rawType === 'code' ? null : (shuffledOpts[2]?.text ?? null),
+      option_d: rawType === 'code' ? null : (shuffledOpts[3]?.text ?? null),
       penalty: Number(q.penalty ?? q.negative_marks ?? 0),
     };
   });
@@ -2125,40 +2221,16 @@ export async function submitExamCodeAttempt(req: Request, res: Response): Promis
       continue;
     }
 
-    // MCQ question:
+    // MCQ question: scored strictly by Option ID (never position)
     mcqMaxScore += qMarks;
     const studentAnswer = finalAnswers[q.id];
     if (studentAnswer !== undefined && studentAnswer !== null && String(studentAnswer).trim() !== '') {
-      // Re-create the student's unique shuffled option mapping
-      const studentSeed = `${studentIdentifier}_${q.id}`;
-      const origOpts = [
-        { key: 'A', text: q.option_a },
-        { key: 'B', text: q.option_b },
-        { key: 'C', text: q.option_c },
-        { key: 'D', text: q.option_d },
-      ].filter((o) => o.text !== undefined && o.text !== null && String(o.text).trim().length > 0);
-      const shuffledOpts = deterministicShuffle(origOpts, studentSeed);
-
-      let studentMasterLetter = '';
-      if (typeof studentAnswer === 'number') {
-        studentMasterLetter = shuffledOpts[studentAnswer]?.key || optLetters[studentAnswer] || '';
-      } else if (typeof studentAnswer === 'string') {
-        const trimmed = studentAnswer.trim();
-        if (/^[0-3]$/.test(trimmed)) {
-          const idx = parseInt(trimmed, 10);
-          studentMasterLetter = shuffledOpts[idx]?.key || optLetters[idx] || '';
-        } else {
-          // Check matching option text directly in original or shuffled
-          const matchedByText = origOpts.find((o) => String(o.text).trim().toLowerCase() === trimmed.toLowerCase());
-          if (matchedByText) {
-            studentMasterLetter = matchedByText.key;
-          } else if (/^[A-D]$/i.test(trimmed)) {
-            // Mapped letter or direct letter
-            const letterIdx = optLetters.indexOf(trimmed.toUpperCase());
-            studentMasterLetter = shuffledOpts[letterIdx]?.key || trimmed.toUpperCase();
-          }
-        }
-      }
+      const studentMasterLetter = resolveMasterLetterForStudentAnswer(
+        q,
+        studentAnswer,
+        effectiveCode,
+        canonicalCandidate
+      );
 
       const expectedLetter = String(q.correct_answer || 'A').trim().toUpperCase();
       const penalty = Number(q.penalty ?? q.negative_marks ?? 0);
@@ -2191,13 +2263,14 @@ export async function submitExamCodeAttempt(req: Request, res: Response): Promis
   }
 
   const vCount = violationCount !== undefined ? violationCount : (attempt.violation_count || 0);
+  const adminMaxViolations = Number((exam as any)?.max_violations) > 0 ? Number((exam as any).max_violations) : 5;
   const isTerminatedViolation =
     req.body.status === 'terminated' ||
     req.body.status === 'terminated_cheating' ||
     req.body.status === 'terminated_violation' ||
     req.body.status === 'Terminated - violation' ||
     req.body.is_terminated ||
-    vCount >= 5;
+    vCount >= adminMaxViolations;
 
   const finalStatus = isTerminatedViolation
     ? 'terminated_cheating'
@@ -2620,9 +2693,18 @@ export async function reviewAttemptViolation(req: Request, res: Response): Promi
   const activeCount = timeline.filter((v: any) => !v.is_false_positive && !v.in_grace_period).length;
 
   // Check if attempt was terminated for cheating and now qualifies for restoration
+  let adminMaxViolations = 5;
+  try {
+    const { data: ex } = await supabase
+      .from('exam_codes')
+      .select('max_violations')
+      .eq('exam_code', attempt.exam_code)
+      .maybeSingle();
+    if (Number(ex?.max_violations) > 0) adminMaxViolations = Number(ex!.max_violations);
+  } catch { }
   let newStatus = attempt.status;
   let restored = false;
-  if (attempt.status === 'terminated_cheating' && activeCount < 5) {
+  if (attempt.status === 'terminated_cheating' && activeCount < adminMaxViolations) {
     newStatus = 'in_progress';
     restored = true;
   }
@@ -2700,6 +2782,14 @@ export async function saveExamCodeAnswer(req: Request, res: Response): Promise<v
       .order('created_at', { ascending: false })
       .limit(1)
       .maybeSingle();
+    if (data && session_token) {
+      const tokenCheck = await verifyAttemptToken(String(data.id), String(code), String(session_token));
+      if (!tokenCheck.valid) {
+        const errCode = tokenCheck.evicted ? 'SESSION_EVICTED' : tokenCheck.terminated ? 'SESSION_ENDED' : 'INVALID_ATTEMPT';
+        res.status(tokenCheck.evicted ? 409 : 403).json({ success: false, code: errCode });
+        return;
+      }
+    }
     attempt = data;
   } else {
     res.status(400).json({ success: false, error: 'attemptId or candidateId required' });
@@ -2721,15 +2811,21 @@ export async function saveExamCodeAnswer(req: Request, res: Response): Promise<v
 
   const existing = (attempt.partial_answers as Record<string, string>) || {};
 
-  // Single answer
-  if (question_id && answer !== undefined && answer !== null) {
-    existing[String(question_id)] = String(answer);
+  // Single answer (null deletes cleared selection)
+  if (question_id) {
+    if (answer === null) {
+      delete existing[String(question_id)];
+    } else if (answer !== undefined) {
+      existing[String(question_id)] = String(answer);
+    }
   }
 
   // Batch map
   if (answers && typeof answers === 'object') {
     for (const [qId, ans] of Object.entries(answers)) {
-      if (ans !== undefined && ans !== null) {
+      if (ans === null) {
+        delete existing[String(qId)];
+      } else if (ans !== undefined) {
         existing[String(qId)] = String(ans);
       }
     }
@@ -2740,7 +2836,9 @@ export async function saveExamCodeAnswer(req: Request, res: Response): Promise<v
     for (const item of items) {
       const qId = item.question_id || item.questionId;
       const ans = item.answer;
-      if (qId && ans !== undefined && ans !== null) {
+      if (qId && ans === null) {
+        delete existing[String(qId)];
+      } else if (qId && ans !== undefined) {
         existing[String(qId)] = String(ans);
       }
     }
@@ -2822,6 +2920,14 @@ export async function getExamCodeResumeState(req: Request, res: Response): Promi
       .order('created_at', { ascending: false })
       .limit(1)
       .maybeSingle();
+    if (data && session_token) {
+      const tokenCheck = await verifyAttemptToken(String(data.id), String(code), String(session_token));
+      if (!tokenCheck.valid) {
+        const errCode = tokenCheck.evicted ? 'SESSION_EVICTED' : tokenCheck.terminated ? 'SESSION_ENDED' : 'INVALID_ATTEMPT';
+        res.status(tokenCheck.evicted ? 409 : 403).json({ success: false, code: errCode });
+        return;
+      }
+    }
     attempt = data;
   } else {
     res.status(400).json({ success: false, error: 'attemptId or candidateId required' });
@@ -3038,15 +3144,20 @@ export async function importQuestionsForExamCode(req: Request, res: Response): P
     seenNorm.add(normKey);
 
     validRows.push({
+      id: crypto.randomUUID(),
       exam_code: ec.exam_code,
       question,
       question_text: question,
+      options: [optA, optB, optC, optD].filter(Boolean),
       option_a: optA,
       option_b: optB,
       option_c: optC,
       option_d: optD,
       correct_answer: correct,
       marks,
+      penalty: 0,
+      negative_marks: 0,
+      question_type: qType === 'coding' || qType === 'code' ? 'code' : qType === 'aptitude' ? 'aptitude' : 'mcq',
       topic,
       section,
       tags: tags ? tags.split(',').map((t) => t.trim()) : [],
@@ -3086,22 +3197,28 @@ export async function importQuestionsForExamCode(req: Request, res: Response): P
 
     await supabase.from('questions').insert(
       validRows.map((r: any) => ({
-        exam_id: ec.exam_code,
+        id: r.id,
+        exam_code: ec.exam_code,
+        question: r.question,
         question_text: r.question,
-        option_a: r.option_a,
-        option_b: r.option_b,
-        option_c: r.option_c,
-        option_d: r.option_d,
+        options: r.options,
         correct_option: r.correct_answer.toLowerCase(),
+        correct_answer: r.correct_answer,
         marks: r.marks,
         penalty: 0,
+        negative_marks: 0,
         topic: r.topic,
         difficulty: r.difficulty,
         section: r.section,
-        starter_code: r.starter_code,
+        question_set: 'A',
+        set_number: 1,
+        type: r.question_type,
+        display_order: r.display_order,
       }))
     );
   } catch { }
+
+  invalidateExamCaches(ec.exam_code);
 
   res.json({
     success: true,
@@ -3275,10 +3392,46 @@ export async function validateAndPreviewQuestions(req: Request, res: Response): 
       return;
     }
 
+    const rawExamTarget = String(
+      req.body?.examCode || req.body?.exam_code || req.query?.examCode || req.params?.id || ''
+    ).trim().toUpperCase();
+    let targetExamCode = rawExamTarget;
+    if (rawExamTarget && !rawExamTarget.startsWith('GR-') && !rawExamTarget.startsWith('LW-')) {
+      try {
+        const { data: ecById } = await supabase
+          .from('exam_codes')
+          .select('exam_code')
+          .eq('id', req.params?.id || rawExamTarget)
+          .maybeSingle();
+        if (ecById?.exam_code) targetExamCode = String(ecById.exam_code).toUpperCase();
+      } catch { }
+    }
+
+    const existingDbQuestions = new Set<string>();
+    if (targetExamCode && targetExamCode !== 'DEFAULT') {
+      try {
+        const { data: existingRows } = await supabase
+          .from('questions_ec')
+          .select('question, question_text')
+          .eq('exam_code', targetExamCode);
+        if (Array.isArray(existingRows)) {
+          for (const er of existingRows) {
+            const normText = String(er.question || er.question_text || '')
+              .toLowerCase()
+              .replace(/\s+/g, ' ')
+              .trim();
+            if (normText) existingDbQuestions.add(normText);
+          }
+        }
+      } catch { }
+    }
+
     const preview: any[] = [];
     const allErrors: string[] = [];
+    const seenQuestions = new Map<string, number>();
     let validCount = 0;
     let invalidCount = 0;
+    let duplicateCount = 0;
 
     for (let i = 0; i < rows.length; i++) {
       const row = rows[i];
@@ -3329,11 +3482,17 @@ export async function validateAndPreviewQuestions(req: Request, res: Response): 
       } else {
         rawType = String(norm['type'] || norm['questiontype'] || row['Type'] || '').trim();
         question = String(norm['question'] || norm['questiontext'] || row['Question'] || '').trim();
-        optA = String(norm['optiona'] ?? row['Option A'] ?? row['OptionA'] ?? '').trim();
-        optB = String(norm['optionb'] ?? row['Option B'] ?? row['OptionB'] ?? '').trim();
-        optC = String(norm['optionc'] ?? row['Option C'] ?? row['OptionC'] ?? '').trim();
-        optD = String(norm['optiond'] ?? row['Option D'] ?? row['OptionD'] ?? '').trim();
+        optA = String(norm['optiona'] || norm['option1'] || norm['opt1'] || row['Option A'] || row['OptionA'] || '').trim();
+        optB = String(norm['optionb'] || norm['option2'] || norm['opt2'] || row['Option B'] || row['OptionB'] || '').trim();
+        optC = String(norm['optionc'] || norm['option3'] || norm['opt3'] || row['Option C'] || row['OptionC'] || '').trim();
+        optD = String(norm['optiond'] || norm['option4'] || norm['opt4'] || row['Option D'] || row['OptionD'] || '').trim();
         correct = String(norm['correctanswer'] || norm['correct'] || norm['correctoption'] || row['Correct Answer'] || '').trim();
+        if (!correct && norm['correctindex'] !== undefined && norm['correctindex'] !== '') {
+          const ci = parseInt(norm['correctindex'], 10);
+          if (!isNaN(ci) && ci >= 0 && ci <= 3) {
+            correct = ['A', 'B', 'C', 'D'][ci];
+          }
+        }
         marks = parseFloat(String(norm['marks'] || row['Marks'] || '1')) || 1;
         penalty = parseFloat(String(norm['penalty'] || norm['negativemarks'] || norm['negativemarking'] || row['Penalty'] || '0')) || 0;
         section = String(norm['section'] || row['Section'] || 'General').trim();
@@ -3379,8 +3538,24 @@ export async function validateAndPreviewQuestions(req: Request, res: Response): 
       }
 
       // Core Required Field Validations
+      let isDuplicate = false;
+      let duplicateOfRow: number | null = null;
       if (!question) {
         rowErrors.push('Question text is required');
+      } else {
+        const normQuestionKey = question.toLowerCase().replace(/\s+/g, ' ').trim();
+        if (seenQuestions.has(normQuestionKey)) {
+          isDuplicate = true;
+          duplicateOfRow = seenQuestions.get(normQuestionKey) || null;
+          duplicateCount++;
+          rowErrors.push(`Duplicate question (matches row #${duplicateOfRow})`);
+        } else if (existingDbQuestions.has(normQuestionKey)) {
+          isDuplicate = true;
+          duplicateCount++;
+          rowErrors.push(`Duplicate question (already exists in exam ${targetExamCode})`);
+        } else {
+          seenQuestions.set(normQuestionKey, rowNum);
+        }
       }
 
       if (!correct) {
@@ -3500,6 +3675,8 @@ export async function validateAndPreviewQuestions(req: Request, res: Response): 
         diagram_url: diagramUrl,
         test_cases: testCases,
         starter_code: starterCode,
+        duplicate: isDuplicate,
+        duplicate_of_row: duplicateOfRow,
         errors: rowErrors,
       });
     }
@@ -3509,6 +3686,7 @@ export async function validateAndPreviewQuestions(req: Request, res: Response): 
       total_rows: rows.length,
       valid_count: validCount,
       invalid_count: invalidCount,
+      duplicate_count: duplicateCount,
       preview: preview,
       errors: allErrors,
       can_import: validCount > 0,
@@ -3519,19 +3697,98 @@ export async function validateAndPreviewQuestions(req: Request, res: Response): 
 }
 
 /**
+ * GET /api/admin/exam-codes/:code/student-preview
+ * Admin-only endpoint returning candidate-formatted questions (no correct answers)
+ * so admins can click "Preview as student" on any exam before or after launch.
+ */
+export async function getAdminStudentPreview(req: Request, res: Response): Promise<void> {
+  try {
+    const code = String(req.params.code || req.params.id || '').trim().toUpperCase();
+    if (!code) {
+      res.status(400).json({ success: false, error: 'Exam code is required' });
+      return;
+    }
+
+    const examMeta = await getExamByCodeCached(code);
+    invalidateExamCaches(code);
+    const rawQuestions = await getQuestionsForExamCached(code);
+
+    const sanitizedQuestions = rawQuestions.map((q: any, idx: number) => {
+      const rawType = String(q.question_type || q.type || 'mcq').toLowerCase();
+      const normType = rawType === 'coding' || rawType === 'code'
+        ? 'code'
+        : rawType === 'aptitude'
+        ? 'aptitude'
+        : 'mcq';
+
+      const opts: string[] = Array.isArray(q.options) && q.options.length > 0
+        ? q.options.map((o: any) => String(o ?? ''))
+        : [q.option_a, q.option_b, q.option_c, q.option_d].filter((x) => x !== undefined && x !== null && String(x).trim() !== '').map(String);
+
+      const tags: string[] = Array.isArray(q.tags) ? q.tags.map(String) : [];
+      const tagDiagram = tags.find((t) => t.startsWith('diagram:'))?.slice(8);
+      const diagramUrl = q.diagram_url || q.image_url || tagDiagram || undefined;
+
+      const testCases = Array.isArray(q.test_cases)
+        ? q.test_cases.filter((tc: any) => !tc?.is_hidden).map((tc: any, i: number) => ({
+            id: tc.id || `tc-${i}`,
+            input_text: tc.input_text ?? tc.input ?? '',
+            expected_output: tc.expected_output ?? tc.output ?? '',
+            is_hidden: false,
+            marks: tc.marks,
+          }))
+        : [];
+
+      return {
+        id: String(q.id),
+        text: String(q.question_text || q.question || q.text || ''),
+        options: normType === 'code' ? [] : opts,
+        type: normType,
+        marks: Number(q.marks || 1),
+        difficulty: String(q.difficulty || 'Medium'),
+        topic: String(q.topic || 'General'),
+        section: String(q.section || 'General'),
+        starter_code: q.starter_code || undefined,
+        code: q.starter_code || undefined,
+        diagram_url: diagramUrl,
+        image_url: diagramUrl,
+        test_cases: testCases,
+        display_order: q.display_order || idx + 1,
+      };
+    });
+
+    res.json({
+      success: true,
+      exam: {
+        exam_code: code,
+        exam_name: examMeta?.exam_name || examMeta?.title || code,
+        duration_minutes: examMeta?.duration_minutes || 60,
+        total_questions: sanitizedQuestions.length,
+        max_violations: examMeta?.max_violations || 5,
+        is_launched: Boolean(examMeta?.is_launched),
+      },
+      questions: sanitizedQuestions,
+    });
+  } catch (err: any) {
+    res.status(500).json({ success: false, error: err.message || 'Failed to load student preview' });
+  }
+}
+
+/**
  * POST /api/admin/questions/confirm-import
  * Commits ONLY valid preview questions into the database.
  * Invalid rows are cleanly skipped and reported back to the admin.
  */
 export async function confirmImportQuestions(req: Request, res: Response): Promise<void> {
   try {
-    const { examCode, examId, questions } = req.body;
+    const { examCode, exam_code, examId, exam_id, questions } = req.body;
     if (!questions || !Array.isArray(questions) || questions.length === 0) {
       res.status(400).json({ success: false, error: 'No questions provided for import' });
       return;
     }
 
-    const targetCode = String(examCode || 'DEFAULT').toUpperCase();
+    const rawTarget = examCode || exam_code || examId || exam_id || 'DEFAULT';
+    const targetCode = String(rawTarget).trim().toUpperCase();
 
     // Faculty scope check: ensure faculty owns or is assigned to the target exam
     if (req.admin?.role === 'faculty') {
@@ -3614,8 +3871,9 @@ export async function confirmImportQuestions(req: Request, res: Response): Promi
     }
 
     const rowsToInsert = validQuestions.map((q: any, idx: number) => {
-      const qType = String(q.type || 'mcq').toLowerCase();
-      const dbType = qType === 'coding' || qType === 'code' ? 'coding' : 'mcq';
+      const qText = String(q.question || q.question_text || q.text || '').trim();
+      const qType = String(q.type || q.question_type || 'mcq').toLowerCase();
+      const dbType = qType === 'coding' || qType === 'code' ? 'code' : qType === 'aptitude' ? 'aptitude' : 'mcq';
       const tags: string[] = [];
       if (q.topic) tags.push(q.topic);
       if (qType === 'diagram') {
@@ -3623,27 +3881,34 @@ export async function confirmImportQuestions(req: Request, res: Response): Promi
         if (q.diagram_url) tags.push(`diagram:${q.diagram_url}`);
       } else if (qType === 'aptitude') {
         tags.push('type:aptitude');
-      } else if (dbType === 'coding') {
+      } else if (dbType === 'code') {
         tags.push('type:coding');
       }
 
       let starterCode = q.starter_code || null;
-      if (!starterCode && q.question && (q.question.includes('\n') || q.question.includes('```'))) {
-        const parts = q.question.split(/\n\s*\n/);
+      if (!starterCode && qText && (qText.includes('\n') || qText.includes('```'))) {
+        const parts = qText.split(/\n\s*\n/);
         if (parts.length > 1) {
           starterCode = parts.slice(1).join('\n\n').trim();
         }
       }
 
+      const optA = String(q.option_a || '').trim() || (dbType === 'code' ? 'Code Submission' : '');
+      const optB = String(q.option_b || '').trim() || (dbType === 'code' ? '-' : '');
+      const optC = String(q.option_c || '').trim() || (dbType === 'code' ? '-' : '');
+      const optD = String(q.option_d || '').trim() || (dbType === 'code' ? '-' : '');
+
       return {
+        id: crypto.randomUUID(),
         exam_code: targetCode,
-        question: q.question,
-        question_text: q.question,
+        question: qText,
+        question_text: qText,
         question_type: dbType,
-        option_a: q.option_a || '',
-        option_b: q.option_b || '',
-        option_c: q.option_c || '',
-        option_d: q.option_d || '',
+        options: [optA, optB, optC, optD].filter(Boolean),
+        option_a: optA,
+        option_b: optB,
+        option_c: optC,
+        option_d: optD,
         correct_answer: (q.correct_answer || 'A').trim().toUpperCase(),
         marks: Number(q.marks || 1),
         penalty: Number(q.penalty || 0),
@@ -3658,33 +3923,7 @@ export async function confirmImportQuestions(req: Request, res: Response): Promi
       };
     });
 
-    const { error } = await supabase.from('questions_ec').insert(rowsToInsert);
-    if (error) {
-      res.status(500).json({ success: false, error: error.message });
-      return;
-    }
-
-    // Also populate standard questions table
-    try {
-      await supabase.from('questions').insert(
-        rowsToInsert.map((r: any) => ({
-          exam_id: examId || targetCode,
-          question_text: r.question,
-          option_a: r.option_a,
-          option_b: r.option_b,
-          option_c: r.option_c,
-          option_d: r.option_d,
-          correct_option: r.correct_answer.toLowerCase(),
-          marks: r.marks,
-          penalty: r.penalty,
-          topic: r.topic,
-          difficulty: r.difficulty,
-          section: r.section,
-        }))
-      );
-    } catch { }
-
-    // Ensure exam_codes has an active, accessible record for this exam code
+    // Ensure parent exam_codes row exists BEFORE inserting into questions_ec (FK constraint!)
     try {
       const { data: existingCode } = await supabase
         .from('exam_codes')
@@ -3692,8 +3931,8 @@ export async function confirmImportQuestions(req: Request, res: Response): Promi
         .eq('exam_code', targetCode)
         .maybeSingle();
 
-      const now = new Date();
       if (!existingCode) {
+        const now = new Date();
         await supabase.from('exam_codes').insert({
           exam_code: targetCode,
           exam_name: targetCode,
@@ -3703,21 +3942,62 @@ export async function confirmImportQuestions(req: Request, res: Response): Promi
           start_time: now.toISOString(),
           end_time: new Date(now.getTime() + 30 * 24 * 60 * 60 * 1000).toISOString(),
           is_active: true,
-          is_launched: true,
+          is_launched: false,
           college_id: req.admin?.college_id || 1,
         });
-      } else {
-        await supabase
-          .from('exam_codes')
-          .update({
-            total_questions: rowsToInsert.length,
-            is_active: true,
-          })
-          .eq('exam_code', targetCode);
       }
+    } catch { }
+
+    const { error } = await supabase.from('questions_ec').insert(rowsToInsert);
+    if (error) {
+      res.status(500).json({ success: false, error: error.message });
+      return;
+    }
+
+    // Mirror to standard questions table using its exact schema (options jsonb + set_number)
+    try {
+      await supabase.from('questions').insert(
+        rowsToInsert.map((r: any) => ({
+          id: r.id,
+          exam_code: targetCode,
+          question: r.question,
+          question_text: r.question,
+          options: r.options,
+          correct_option: r.correct_answer.toLowerCase(),
+          correct_answer: r.correct_answer,
+          marks: r.marks,
+          penalty: r.penalty,
+          negative_marks: r.negative_marks,
+          topic: r.topic,
+          difficulty: r.difficulty,
+          section: r.section,
+          question_set: 'A',
+          set_number: 1,
+          type: r.question_type,
+          display_order: r.display_order,
+        }))
+      );
+    } catch { }
+
+    // Sync real question count & clear exam caches
+    try {
+      const { count: realCount } = await supabase
+        .from('questions_ec')
+        .select('id', { count: 'exact', head: true })
+        .eq('exam_code', targetCode);
+
+      await supabase
+        .from('exam_codes')
+        .update({
+          total_questions: realCount ?? rowsToInsert.length,
+          is_active: true,
+        })
+        .eq('exam_code', targetCode);
     } catch (ecSyncErr) {
       console.warn('[confirmImportQuestions] exam_codes sync note:', ecSyncErr);
     }
+
+    invalidateExamCaches(targetCode);
 
     res.json({
       success: true,
@@ -3797,11 +4077,13 @@ export async function forceSubmitAttempt(req: Request, res: Response): Promise<v
     return;
   }
 
-  // Grade partial answers
+  // Grade partial answers using Option-ID-aware resolution
+  const effectiveCode = String(attempt.exam_code || '').toUpperCase();
+  const canonicalCandidate = String(attempt.hall_ticket_no || attempt.hall_ticket || attempt.id || 'GUEST').toUpperCase().trim();
   const { data: questions } = await supabase
     .from('questions_ec')
-    .select('id, correct_answer, marks, topic')
-    .eq('exam_code', attempt.exam_code);
+    .select('id, option_a, option_b, option_c, option_d, correct_answer, marks, topic, question_type')
+    .eq('exam_code', effectiveCode);
 
   const answers = (attempt.partial_answers as Record<string, string>) || {};
   let totalScore = 0;
@@ -3811,12 +4093,16 @@ export async function forceSubmitAttempt(req: Request, res: Response): Promise<v
 
   for (const q of questions || []) {
     maxScore += Number(q.marks);
+    if (String(q.question_type || '').toLowerCase() === 'code' || String(q.question_type || '').toLowerCase() === 'coding') continue;
     const ans = answers[q.id];
-    if (ans && ans.toUpperCase() === q.correct_answer.toUpperCase()) {
-      totalScore += Number(q.marks);
-      correctCount++;
-    } else if (ans) {
-      wrongCount++;
+    if (ans !== undefined && ans !== null && String(ans).trim() !== '') {
+      const resolvedLetter = resolveMasterLetterForStudentAnswer(q, ans, effectiveCode, canonicalCandidate);
+      if (resolvedLetter && resolvedLetter === String(q.correct_answer || 'A').trim().toUpperCase()) {
+        totalScore += Number(q.marks);
+        correctCount++;
+      } else {
+        wrongCount++;
+      }
     }
   }
 
@@ -3854,7 +4140,7 @@ export async function reevaluateExamCode(req: Request, res: Response): Promise<v
 
   const { data: questions } = await supabase
     .from('questions_ec')
-    .select('id, correct_answer, marks, topic')
+    .select('id, option_a, option_b, option_c, option_d, correct_answer, marks, topic, question_type')
     .eq('exam_code', ec.exam_code);
 
   const { data: attempts } = await supabase
@@ -3866,6 +4152,7 @@ export async function reevaluateExamCode(req: Request, res: Response): Promise<v
 
   for (const attempt of attempts || []) {
     const answers = (attempt.answers || attempt.partial_answers || {}) as Record<string, string>;
+    const candKey = String(attempt.hall_ticket_no || attempt.hall_ticket || attempt.id || 'GUEST').toUpperCase().trim();
     let totalScore = 0;
     let maxScore = 0;
     let correctCount = 0;
@@ -3873,12 +4160,16 @@ export async function reevaluateExamCode(req: Request, res: Response): Promise<v
 
     for (const q of questions || []) {
       maxScore += Number(q.marks);
+      if (String(q.question_type || '').toLowerCase() === 'code' || String(q.question_type || '').toLowerCase() === 'coding') continue;
       const studentAns = answers[q.id];
-      if (studentAns && studentAns.toUpperCase() === q.correct_answer.toUpperCase()) {
-        totalScore += Number(q.marks);
-        correctCount++;
-      } else if (studentAns) {
-        wrongCount++;
+      if (studentAns !== undefined && studentAns !== null && String(studentAns).trim() !== '') {
+        const resolved = resolveMasterLetterForStudentAnswer(q, studentAns, ec.exam_code, candKey);
+        if (resolved && resolved === String(q.correct_answer || 'A').trim().toUpperCase()) {
+          totalScore += Number(q.marks);
+          correctCount++;
+        } else {
+          wrongCount++;
+        }
       }
     }
 
@@ -3933,9 +4224,11 @@ export async function getExamCodeAnalytics(req: Request, res: Response): Promise
     let attemptedCount = 0;
     for (const a of completedAttempts) {
       const answers = (a.answers || a.partial_answers || {}) as Record<string, string>;
+      const candKey = String(a.hall_ticket_no || a.hall_ticket || a.id || 'GUEST').toUpperCase().trim();
       if (answers[q.id]) {
         attemptedCount++;
-        if (answers[q.id].toUpperCase() === q.correct_answer.toUpperCase()) {
+        const resolved = resolveMasterLetterForStudentAnswer(q, answers[q.id], ec.exam_code, candKey);
+        if (resolved && resolved === String(q.correct_answer || 'A').trim().toUpperCase()) {
           correctCount++;
         }
       }

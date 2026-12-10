@@ -18,6 +18,8 @@ import {
   confirmImportQuestions,
   downloadSampleQuestionsTemplate,
   deterministicShuffle,
+  makeOptionId,
+  generateSessionToken,
   getExamCodeReport,
   getAttemptViolations,
   reviewAttemptViolation,
@@ -31,6 +33,7 @@ import {
   validateStudentEligibility,
   getExamByCodeCached,
   getQuestionsForExamCached,
+  getAdminStudentPreview,
 } from '../controllers/examCodeController';
 import {
   verifyExamEntry,
@@ -90,8 +93,8 @@ router.post('/exam-code/:code/validate', enterExamRateLimit, (req, res) => {
 
 // Start session endpoint: returns exam + questions
 const handleExamCodeStart = async (req: any, res: any) => {
-  const code = String(req.params.code).toUpperCase();
-  const hallTicket = String(req.query.hallTicket || req.body?.hallTicket || 'GUEST').toUpperCase();
+  const code = String(req.params.code).trim().toUpperCase();
+  const hallTicket = String(req.query.hallTicket || req.body?.hallTicket || 'GUEST').trim().toUpperCase();
 
   try {
     const exam = await getExamByCodeCached(code);
@@ -149,10 +152,13 @@ const handleExamCodeStart = async (req: any, res: any) => {
 
     // Enforce candidate release / lobby status & prevent re-entering submitted attempts
     let existingAttemptStartMs: number | null = null;
+    let existingAttemptId: string | null = null;
+    let existingAttemptToken: string | null = null;
+    let existingAttemptOverride: string | null = null;
     if (!isDemoExam) {
       const { data: attemptRecord } = await supabase
         .from('exam_code_attempts')
-        .select('id, status, start_time, override_reason')
+        .select('id, status, start_time, override_reason, session_token')
         .eq('exam_code', effectiveCode)
         .eq('hall_ticket_no', hallTicket)
         .order('created_at', { ascending: false })
@@ -160,6 +166,9 @@ const handleExamCodeStart = async (req: any, res: any) => {
         .maybeSingle();
 
       if (attemptRecord) {
+        existingAttemptId = String(attemptRecord.id);
+        existingAttemptToken = attemptRecord.session_token ? String(attemptRecord.session_token) : null;
+        existingAttemptOverride = attemptRecord.override_reason ? String(attemptRecord.override_reason) : null;
         if (['completed', 'submitted', 'auto_submitted_expired'].includes(attemptRecord.status)) {
           return res.status(409).json({
             success: false,
@@ -211,17 +220,16 @@ const handleExamCodeStart = async (req: any, res: any) => {
 
     let questions = await getQuestionsForExamCached(effectiveCode);
 
-    // If no questions found for exact code, fallback to first available questions
     if (!questions || questions.length === 0) {
-      const { data: fallbackQ } = await supabase
-        .from('questions_ec')
-        .select('*')
-        .limit(15);
-      questions = fallbackQ || [];
+      return res.status(400).json({
+        success: false,
+        code: 'NO_QUESTIONS_ASSIGNED',
+        error: `Exam ${effectiveCode} has 0 questions saved. Please contact your exam administrator to add questions.`,
+      });
     }
 
     const studentIdentifier = `${hallTicket}_${effectiveCode}`;
-    const orderedQuestions = questions || [];
+    const orderedQuestions = deterministicShuffle(questions, `${studentIdentifier}_qorder`);
 
     const formattedQuestions = orderedQuestions.map((q: any) => {
       const studentSeed = `${studentIdentifier}_${q.id}`;
@@ -233,7 +241,18 @@ const handleExamCodeStart = async (req: any, res: any) => {
       ].filter((o) => o.text !== undefined && o.text !== null && String(o.text).trim().length > 0);
       const shuffledOpts = deterministicShuffle(origOpts, studentSeed);
 
-      const rawType = q.question_type || (q.test_cases?.length || q.starter_code ? 'code' : 'mcq');
+      const rawTypeLower = String(q.question_type || q.type || '').toLowerCase();
+      const rawType = (rawTypeLower === 'coding' || rawTypeLower === 'code' || q.test_cases?.length || q.starter_code)
+        ? 'code'
+        : rawTypeLower === 'aptitude'
+          ? 'aptitude'
+          : 'mcq';
+
+      const diagramTag = Array.isArray(q.tags)
+        ? q.tags.find((t: any) => String(t).startsWith('diagram:'))
+        : null;
+      const resolvedDiagramUrl = q.diagram_url || q.image_url || (diagramTag ? String(diagramTag).slice('diagram:'.length) : null);
+
       const candidateTestCases = Array.isArray(q.test_cases)
         ? q.test_cases.map((tc: any, tcIdx: number) => ({
             id: tc.id || `tc_${tcIdx + 1}`,
@@ -249,7 +268,16 @@ const handleExamCodeStart = async (req: any, res: any) => {
         question: q.question || q.question_text || 'Question',
         question_text: q.question || q.question_text || 'Question',
         text: q.question || q.question_text || 'Question',
-        options: shuffledOpts.map((o) => o.text),
+        options: rawType === 'code' ? [] : shuffledOpts.map((o) => o.text),
+        option_ids: rawType === 'code' ? [] : shuffledOpts.map((o) => makeOptionId(effectiveCode, hallTicket, String(q.id), o.key)),
+        option_items: rawType === 'code' ? [] : shuffledOpts.map((o) => ({
+          id: makeOptionId(effectiveCode, hallTicket, String(q.id), o.key),
+          text: o.text,
+        })),
+        option_a: rawType === 'code' ? null : (shuffledOpts[0]?.text ?? null),
+        option_b: rawType === 'code' ? null : (shuffledOpts[1]?.text ?? null),
+        option_c: rawType === 'code' ? null : (shuffledOpts[2]?.text ?? null),
+        option_d: rawType === 'code' ? null : (shuffledOpts[3]?.text ?? null),
         question_type: rawType,
         type: rawType,
         marks: q.marks || 1,
@@ -257,6 +285,8 @@ const handleExamCodeStart = async (req: any, res: any) => {
         difficulty: q.difficulty || 'Medium',
         topic: q.topic || 'General',
         section: q.section || 'General',
+        diagram_url: resolvedDiagramUrl,
+        image_url: resolvedDiagramUrl,
         starter_code: q.starter_code || null,
         code: q.starter_code || null,
         test_cases: candidateTestCases,
@@ -284,16 +314,43 @@ const handleExamCodeStart = async (req: any, res: any) => {
     const timeLeftSeconds = Math.max(1, Math.floor((officialStartTime + durationMs - nowMs) / 1000));
     const endTimeIso = new Date(officialStartTime + durationMs).toISOString();
 
-    // Record active attempt in exam_code_attempts
+    // Record active attempt in exam_code_attempts & rotate single-session token on concurrent re-entry
+    const providedToken = String(req.query.session_token || req.body?.session_token || '').trim();
+    const isAlreadyEnteredQuiz = existingAttemptOverride === 'status:quiz_entered';
+    const isSameSessionContinuing = Boolean(providedToken && existingAttemptToken && providedToken === existingAttemptToken);
+    const shouldRotateToken = Boolean(isAlreadyEnteredQuiz && existingAttemptToken && !isSameSessionContinuing);
+
+    const freshSessionToken = (!isDemoExam && hallTicket !== 'GUEST')
+      ? (shouldRotateToken ? generateSessionToken() : (existingAttemptToken || generateSessionToken()))
+      : undefined;
+    let activeAttemptId: string | null = existingAttemptId;
     try {
-      await supabase.from('exam_code_attempts').upsert({
-        hall_ticket_no: hallTicket,
-        exam_code: effectiveCode,
-        student_name: (studentRecord as any)?.name || hallTicket,
-        status: 'in_progress',
-        override_reason: 'status:released',
-        start_time: new Date(officialStartTime).toISOString(),
-      }, { onConflict: 'hall_ticket_no,exam_code' });
+      if (existingAttemptId) {
+        await supabase
+          .from('exam_code_attempts')
+          .update({
+            status: 'in_progress',
+            override_reason: 'status:quiz_entered',
+            start_time: new Date(officialStartTime).toISOString(),
+            ...(freshSessionToken ? { session_token: freshSessionToken, last_resumed_at: new Date().toISOString() } : {}),
+          })
+          .eq('id', existingAttemptId);
+      } else {
+        const { data: upserted } = await supabase
+          .from('exam_code_attempts')
+          .upsert({
+            hall_ticket_no: hallTicket,
+            exam_code: effectiveCode,
+            student_name: (studentRecord as any)?.name || hallTicket,
+            status: 'in_progress',
+            override_reason: 'status:quiz_entered',
+            start_time: new Date(officialStartTime).toISOString(),
+            ...(freshSessionToken ? { session_token: freshSessionToken } : {}),
+          }, { onConflict: 'hall_ticket_no,exam_code' })
+          .select('id')
+          .maybeSingle();
+        if (upserted?.id) activeAttemptId = String(upserted.id);
+      }
     } catch {}
 
     return res.json({
@@ -302,6 +359,8 @@ const handleExamCodeStart = async (req: any, res: any) => {
       questions_shuffled: true,
       server_time: nowMs,
       time_left_seconds: timeLeftSeconds,
+      attempt_id: activeAttemptId,
+      session_token: freshSessionToken,
       sessionId: `sess_${effectiveCode}_${hallTicket}_${nowMs}`,
       exam: {
         ...(exam || {}),
@@ -413,6 +472,7 @@ router.post(
   upload.single('file'),
   validateAndPreviewQuestions
 );
+router.get('/admin/exam-codes/:code/student-preview', adminAuth, getAdminStudentPreview);
 
 // Phase 2: Violation timeline & false-positive review
 router.get('/admin/attempts/:id/violations', adminAuth, getAttemptViolations);

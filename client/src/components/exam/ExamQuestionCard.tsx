@@ -10,6 +10,8 @@ interface Question {
   topic?: string
   starter_code?: string
   code?: string
+  diagram_url?: string | null
+  image_url?: string | null
 }
 
 interface ExamQuestionCardProps {
@@ -511,6 +513,33 @@ export default function ExamQuestionCard({
             >
               {parsed.promptText}
             </p>
+
+            {/* Embedded Diagram / Image (when Excel Diagram URL or image exists) */}
+            {(question.diagram_url || question.image_url) && (
+              <div
+                style={{
+                  margin: '0 0 18px 0',
+                  padding: 12,
+                  borderRadius: 12,
+                  background: 'rgba(10, 15, 30, 0.85)',
+                  border: '1px solid rgba(56, 189, 248, 0.25)',
+                  textAlign: 'center',
+                }}
+              >
+                <img
+                  src={question.diagram_url || question.image_url || ''}
+                  alt={`Diagram for Question ${questionIndex + 1}`}
+                  style={{
+                    maxWidth: '100%',
+                    maxHeight: 340,
+                    borderRadius: 8,
+                    objectFit: 'contain',
+                    display: 'block',
+                    margin: '0 auto',
+                  }}
+                />
+              </div>
+            )}
 
             {/* Embedded Code Snippet (if question contains code) */}
             {parsed.codeSnippet && (

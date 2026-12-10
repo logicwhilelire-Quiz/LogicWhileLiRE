@@ -8,7 +8,7 @@ export interface BufferedAnswer {
   examCode: string;
   hallTicket: string;
   questionId: string;
-  answer: number | string;
+  answer: number | string | null;
   type?: 'mcq' | 'code' | 'aptitude';
   synced: boolean;
   updatedAt: number;
@@ -73,7 +73,7 @@ export async function bufferAnswer(
   examCode: string,
   hallTicket: string,
   questionId: string,
-  answer: number | string,
+  answer: number | string | null,
   type: 'mcq' | 'code' | 'aptitude' = 'mcq'
 ): Promise<void> {
   const cleanCode = String(examCode).trim().toUpperCase();
@@ -163,10 +163,10 @@ export async function getPendingAnswers(
 export async function getAllCachedAnswers(
   examCode: string,
   hallTicket: string
-): Promise<Record<string, { answer: number | string; type?: string }>> {
+): Promise<Record<string, { answer: number | string | null; type?: string }>> {
   const cleanCode = String(examCode).trim().toUpperCase();
   const cleanHt = String(hallTicket).trim().toUpperCase();
-  const result: Record<string, { answer: number | string; type?: string }> = {};
+  const result: Record<string, { answer: number | string | null; type?: string }> = {};
 
   for (const lsItem of readLocalStorageRecords(cleanCode, cleanHt)) {
     result[lsItem.questionId] = { answer: lsItem.answer, type: lsItem.type };

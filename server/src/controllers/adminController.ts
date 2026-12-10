@@ -15,6 +15,7 @@ import {
   bulkInsertParticipants,
 } from '../services/bulkEnrollmentService';
 import { getCache, setCache, invalidateCache } from '../services/cacheService';
+import { invalidateExamCaches } from './examCodeController';
 import { getPrimaryClientOrigin } from '../utils/url';
 import {
   getExamQuestionAnalytics,
@@ -2759,8 +2760,33 @@ export async function createQuestion(req: Request, res: Response): Promise<void>
     const optD = option_d || options?.d || '';
     const ans = String(correct_answer || correct_option || 'A').trim().toUpperCase();
 
+    const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+    const validId = typeof req.body.id === 'string' && UUID_RE.test(req.body.id.trim())
+      ? req.body.id.trim()
+      : uuidv4();
+
+    // Ensure parent exam_codes row exists so questions_ec FK constraint never rejects the insert
+    try {
+      const { data: existingEc } = await supabase
+        .from('exam_codes')
+        .select('exam_code')
+        .eq('exam_code', targetCode)
+        .maybeSingle();
+      if (!existingEc) {
+        await supabase.from('exam_codes').insert({
+          exam_code: targetCode,
+          exam_name: `${targetCode} Assessment`,
+          duration_minutes: 60,
+          is_active: true,
+          is_launched: false,
+          total_questions: 0,
+          created_at: new Date().toISOString(),
+        });
+      }
+    } catch { }
+
     const newQuestion = {
-      id: req.body.id || uuidv4(),
+      id: validId,
       exam_code: targetCode,
       question: text,
       question_text: text,
@@ -2797,25 +2823,42 @@ export async function createQuestion(req: Request, res: Response): Promise<void>
       return;
     }
 
-    // Also sync to standard questions table
+    // Also sync to standard questions table using its real schema columns
     try {
       await supabase.from('questions').insert({
         id: newQuestion.id,
-        exam_id: targetCode,
+        exam_code: targetCode,
+        question: text,
         question_text: text,
-        option_a: optA,
-        option_b: optB,
-        option_c: optC,
-        option_d: optD,
-        correct_option: ans.toLowerCase(),
+        options: [optA, optB, optC, optD],
+        correct_answer: ans,
+        question_set: 'A',
+        set_number: 1,
+        type: dbType === 'coding' ? 'code' : dbType,
         marks: newQuestion.marks,
         penalty: newQuestion.penalty,
+        negative_marks: newQuestion.penalty,
         topic: newQuestion.topic,
         difficulty: newQuestion.difficulty,
         section: newQuestion.section,
         created_at: newQuestion.created_at,
       });
     } catch { }
+
+    try {
+      const { count } = await supabase
+        .from('questions_ec')
+        .select('id', { count: 'exact', head: true })
+        .eq('exam_code', targetCode);
+      if (typeof count === 'number') {
+        await supabase
+          .from('exam_codes')
+          .update({ total_questions: count })
+          .eq('exam_code', targetCode);
+      }
+    } catch { }
+
+    invalidateExamCaches(targetCode);
 
     res.status(201).json({ success: true, question: data });
   } catch (err: any) {

@@ -870,7 +870,7 @@ export async function getStudentDashboard(req: Request, res: Response): Promise<
 
   const { data: allExams } = await supabase
     .from('exams')
-    .select('id, title, exam_code, branch, passout_year, section_id, section_ids, batch_id, duration_minutes, start_time, end_time, college_id, is_active, is_launched, started_at, is_leaderboard_public')
+    .select('id, title, exam_code, branch, passout_year, section_id, section_ids, batch_id, duration_minutes, start_time, end_time, college_id, is_active, is_launched, is_leaderboard_public')
     .eq('is_active', true);
 
   const { getExamStartedState } = await import('../services/socketService');
@@ -882,7 +882,7 @@ export async function getStudentDashboard(req: Request, res: Response): Promise<
     })
     .map((ec: any) => {
       const ecCode = String(ec.exam_code || '').trim().toUpperCase();
-      const liveStarted = Boolean(ec.is_launched || ec.started_at || getExamStartedState(ecCode));
+      const liveStarted = Boolean(ec.is_launched || getExamStartedState(ecCode));
       return {
         id: ec.id,
         title: ec.exam_name || ec.subject || ecCode,
@@ -907,7 +907,7 @@ export async function getStudentDashboard(req: Request, res: Response): Promise<
     })
     .map((exam: any) => {
       const derivedCode = (exam.exam_code || `LW-${String(exam.id || '').slice(0, 6)}`).trim().toUpperCase();
-      const liveStarted = Boolean(exam.is_launched || exam.started_at || getExamStartedState(derivedCode));
+      const liveStarted = Boolean(exam.is_launched || getExamStartedState(derivedCode));
       return {
         ...exam,
         code: derivedCode,

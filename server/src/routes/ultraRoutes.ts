@@ -8,7 +8,7 @@ import { supabase } from '../db/supabase';
 import { adminAuth, requireRole } from '../middleware/adminAuth';
 import { auditLog } from '../middleware/auditLog';
 import { answerRateLimit } from '../middleware/rateLimiter';
-import { verifyExamEntry, deterministicShuffle, validateStudentEligibility, invalidateExamCaches } from '../controllers/examCodeController';
+import { verifyExamEntry, deterministicShuffle, validateStudentEligibility, invalidateExamCaches, getQuestionsForExamCached } from '../controllers/examCodeController';
 
 const router = Router();
 
@@ -1110,44 +1110,91 @@ router.post(
       .maybeSingle();
 
     if (examError) {
-      console.warn('[CreateExamWizard] exam_codes upsert warning:', examError.message);
+      console.error('[CreateExamWizard] exam_codes upsert failed:', examError.message);
+      return res.status(500).json({ success: false, error: `Failed to save exam metadata: ${examError.message}` });
     }
 
-    // 2. Insert questions if provided
+    // 2. Insert questions if provided (omit invalid custom string id so Postgres generates uuid PK)
     let insertedCount = 0;
     if (questions && questions.length > 0) {
-      const qRows = questions.map((q: any, i: number) => ({
-        id: `q-${examCodeClean}-${i + 1}-${Math.random().toString(36).substring(2, 7)}`,
-        exam_code: examCodeClean,
-        question: q.question_text || q.question || '',
-        question_text: q.question_text || q.question || '',
-        option_a: q.option_a || (q.options ? q.options[0] : '') || '',
-        option_b: q.option_b || (q.options ? q.options[1] : '') || '',
-        option_c: q.option_c || (q.options ? q.options[2] : '') || '',
-        option_d: q.option_d || (q.options ? q.options[3] : '') || '',
-        options: q.options || [q.option_a, q.option_b, q.option_c, q.option_d].filter(Boolean),
-        correct_answer: q.correct_answer || 'A',
-        marks: Number(q.marks || 1),
-        difficulty: q.difficulty || 'Medium',
-        topic: q.topic || subject,
-        question_type: q.question_type || 'mcq',
-        explanation: q.explanation || null,
-        test_cases: q.test_cases || [],
-        display_order: i + 1,
-      }));
+      const qRows = questions.map((q: any, i: number) => {
+        const optA = String(q.option_a ?? (q.options ? q.options[0] : '') ?? '').trim();
+        const optB = String(q.option_b ?? (q.options ? q.options[1] : '') ?? '').trim();
+        const optC = String(q.option_c ?? (q.options ? q.options[2] : '') ?? '').trim();
+        const optD = String(q.option_d ?? (q.options ? q.options[3] : '') ?? '').trim();
+        const rawType = String(q.question_type || q.type || 'mcq').toLowerCase();
+        const normalizedType = rawType === 'coding' || rawType === 'code' ? 'code' : rawType === 'aptitude' ? 'aptitude' : 'mcq';
+        const qText = String(q.question_text || q.question || '').trim();
+        const tagsArr: string[] = Array.isArray(q.tags) ? [...q.tags] : [];
+        if (q.topic && !tagsArr.includes(q.topic)) tagsArr.push(q.topic);
+        if (q.diagram_url && !tagsArr.some((t) => String(t).startsWith('diagram:'))) {
+          tagsArr.push(`diagram:${q.diagram_url}`);
+        }
+        return {
+          id: crypto.randomUUID(),
+          exam_code: examCodeClean,
+          question: qText,
+          question_text: qText,
+          options: [optA, optB, optC, optD].filter((o) => o.length > 0),
+          option_a: optA || (normalizedType === 'code' ? 'Code Submission' : ''),
+          option_b: optB || (normalizedType === 'code' ? '-' : ''),
+          option_c: optC || (normalizedType === 'code' ? '-' : ''),
+          option_d: optD || (normalizedType === 'code' ? '-' : ''),
+          correct_answer: String(q.correct_answer || 'A').trim().toUpperCase(),
+          marks: Number(q.marks || 1),
+          penalty: Number(q.penalty || 0),
+          negative_marks: Number(q.penalty || 0),
+          difficulty: q.difficulty || 'Medium',
+          topic: q.topic || subject || 'General',
+          section: q.section || subject || 'General',
+          question_type: normalizedType,
+          tags: tagsArr,
+          explanation: q.explanation || null,
+          starter_code: q.starter_code || null,
+          test_cases: Array.isArray(q.test_cases) ? q.test_cases : [],
+          display_order: i + 1,
+        };
+      });
 
-      // Delete existing and insert fresh
-      try {
-        await supabase.from('questions_ec').delete().eq('exam_code', examCodeClean);
-        await supabase.from('questions_ec').insert(qRows);
-      } catch {}
+      await supabase.from('questions_ec').delete().eq('exam_code', examCodeClean);
+      const { error: qEcError } = await supabase.from('questions_ec').insert(qRows);
+      if (qEcError) {
+        console.error('[CreateExamWizard] questions_ec insert failed:', qEcError.message);
+        await supabase.from('exam_codes').update({ total_questions: 0 }).eq('exam_code', examCodeClean);
+        return res.status(500).json({
+          success: false,
+          error: `Exam created, but questions failed to save: ${qEcError.message}`,
+        });
+      }
 
+      // Non-fatal mirror into shared questions table using its exact schema (options jsonb + set_number)
       try {
         await supabase.from('questions').delete().eq('exam_code', examCodeClean);
-        await supabase.from('questions').insert(qRows);
+        await supabase.from('questions').insert(
+          qRows.map((r: any) => ({
+            id: r.id,
+            exam_code: examCodeClean,
+            question: r.question,
+            question_text: r.question_text,
+            options: r.options.length > 0 ? r.options : [r.option_a, r.option_b, r.option_c, r.option_d],
+            correct_option: r.correct_answer.toLowerCase(),
+            correct_answer: r.correct_answer,
+            marks: r.marks,
+            penalty: r.penalty,
+            negative_marks: r.negative_marks,
+            topic: r.topic,
+            section: r.section,
+            difficulty: r.difficulty,
+            question_set: 'A',
+            set_number: 1,
+            type: r.question_type,
+            display_order: r.display_order,
+          }))
+        );
       } catch {}
 
       insertedCount = qRows.length;
+      await supabase.from('exam_codes').update({ total_questions: insertedCount }).eq('exam_code', examCodeClean);
     }
 
     invalidateExamCaches(examCodeClean);
@@ -1232,6 +1279,17 @@ router.post(
       }
     }
 
+    // ── Ensure exam actually has >= 1 question before starting ──────────────
+    invalidateExamCaches(code);
+    const attachedQuestions = await getQuestionsForExamCached(code);
+    if (!attachedQuestions || attachedQuestions.length === 0) {
+      return res.status(400).json({
+        success: false,
+        code: 'NO_QUESTIONS_ASSIGNED',
+        error: `Cannot start exam ${code}: 0 questions are attached to this exam. Please upload or add questions first.`,
+      });
+    }
+
     const durationSeconds = Number(duration_seconds) > 0
       ? Number(duration_seconds)
       : ((examData.duration_minutes ?? 60) * 60);
@@ -1245,7 +1303,7 @@ router.post(
         .update({
           is_active: true,
           is_launched: true,
-          started_at: new Date(serverStartTime).toISOString(),
+          total_questions: attachedQuestions.length,
           start_time: new Date(serverStartTime).toISOString(),
           end_time: endTimeIso,
         })
