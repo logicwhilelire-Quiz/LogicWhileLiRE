@@ -100,7 +100,7 @@ CREATE OR REPLACE FUNCTION public.create_exam_with_questions(
 RETURNS JSONB
 LANGUAGE plpgsql
 SECURITY DEFINER
-SET search_path = public
+SET search_path = public, extensions
 AS $$
 DECLARE
   v_exam_code TEXT := UPPER(TRIM(p_exam->>'exam_code'));
@@ -224,7 +224,7 @@ BEGIN
         display_order
       )
       VALUES (
-        COALESCE(NULLIF(v_q->>'id', '')::UUID, uuid_generate_v4()),
+        COALESCE(NULLIF(v_q->>'id', '')::UUID, gen_random_uuid()),
         v_exam_code,
         COALESCE(v_q->>'question', v_q->>'question_text', ''),
         COALESCE(v_q->>'question_text', v_q->>'question', ''),
@@ -273,7 +273,7 @@ BEGIN
         display_order
       )
       SELECT
-        COALESCE(NULLIF(m->>'id', '')::UUID, uuid_generate_v4()),
+        COALESCE(NULLIF(m->>'id', '')::UUID, gen_random_uuid()),
         v_exam_code,
         COALESCE(m->>'question', m->>'question_text', ''),
         COALESCE(m->>'question_text', m->>'question', ''),
