@@ -121,6 +121,9 @@ export interface College {
   sections?: string[];
   passout_years?: number[];
   total_students?: number;
+  linked_exams?: number;
+  is_archived?: boolean;
+  archived_at?: string | null;
   live_status_summary?: LiveStatusSummary;
   students?: EnrichedStudent[];
 }
@@ -142,6 +145,12 @@ export default function CollegesPage() {
   const fileInputRef = useRef<HTMLInputElement>(null);
   const [error, setError] = useState('');
   const [success, setSuccess] = useState('');
+
+  // Safe Delete / Archive Confirmation Modal State
+  const [deleteModalCollege, setDeleteModalCollege] = useState<College | null>(null);
+  const [deleteConfirmInput, setDeleteConfirmInput] = useState('');
+  const [deleteActionLoading, setDeleteActionLoading] = useState(false);
+  const [deleteModalError, setDeleteModalError] = useState('');
 
   // Search & Filter for main college table
   const [collegeSearch, setCollegeSearch] = useState('');
@@ -334,13 +343,59 @@ export default function CollegesPage() {
     }
   }
 
-  async function handleDelete(college: College) {
-    if (!confirm(`Delete ${college.college_name}? This will also delete all exam codes for this college.`)) return;
+  function handleDelete(college: College) {
+    setError('');
+    setDeleteModalError('');
+    setDeleteConfirmInput('');
+    setDeleteModalCollege(college);
+  }
+
+  async function handleArchiveCollege(college: College, archived = true) {
+    setDeleteActionLoading(true);
+    setError('');
+    setDeleteModalError('');
+    try {
+      const res = await api(`/api/admin/colleges/${college.id}/archive`, {
+        method: 'POST',
+        data: { archived },
+      });
+      setColleges(prev =>
+        prev.map(c =>
+          c.id === college.id
+            ? {
+                ...c,
+                is_archived: archived,
+                is_active: !archived,
+                registration_enabled: archived ? false : c.registration_enabled,
+                archived_at: archived ? new Date().toISOString() : null,
+              }
+            : c
+        )
+      );
+      setDeleteModalCollege(null);
+      setSuccess(res.data?.message || (archived ? `${college.college_name} archived safely.` : `${college.college_name} restored.`));
+    } catch (err: any) {
+      const msg = err?.response?.data?.error || 'Archive action failed';
+      setDeleteModalError(msg);
+      setError(msg);
+    } finally {
+      setDeleteActionLoading(false);
+    }
+  }
+
+  async function handleConfirmDeleteCollege() {
+    if (!deleteModalCollege) return;
+    setDeleteActionLoading(true);
+    setDeleteModalError('');
     setError('');
     try {
-      await api(`/api/admin/colleges/${college.id}`, { method: 'DELETE' });
+      await api(`/api/admin/colleges/${deleteModalCollege.id}`, {
+        method: 'DELETE',
+        data: { confirm_name: deleteConfirmInput.trim() },
+      });
+      const deleted = deleteModalCollege;
       setColleges(prev => {
-        const next = prev.filter(c => c.id !== college.id);
+        const next = prev.filter(c => c.id !== deleted.id);
         setOverallSummary({
           total_students: next.reduce((acc, c) => acc + (c.total_students || 0), 0),
           live_in_exam: next.reduce((acc, c) => acc + (c.live_status_summary?.in_exam || 0), 0),
@@ -348,10 +403,13 @@ export default function CollegesPage() {
         });
         return next;
       });
-      if (inspectCollege?.id === college.id) setInspectCollege(null);
-      setSuccess(`${college.college_name} deleted.`);
+      if (inspectCollege?.id === deleted.id) setInspectCollege(null);
+      setDeleteModalCollege(null);
+      setSuccess(`Empty college "${deleted.college_name}" permanently deleted.`);
     } catch (err: any) {
-      setError(err?.response?.data?.error || 'Delete failed');
+      setDeleteModalError(err?.response?.data?.error || 'Delete blocked');
+    } finally {
+      setDeleteActionLoading(false);
     }
   }
 
@@ -745,7 +803,14 @@ export default function CollegesPage() {
                     <tr key={college.id} style={{ borderBottom: '1px solid rgba(255,255,255,0.05)' }}>
                       {/* Name & Contact */}
                       <td style={{ padding: '14px 16px' }}>
-                        <div style={{ fontWeight: 700, fontSize: '0.95rem', color: '#f8fafc' }}>{college.college_name}</div>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                          <div style={{ fontWeight: 700, fontSize: '0.95rem', color: '#f8fafc' }}>{college.college_name}</div>
+                          {college.is_archived && (
+                            <span style={{ fontSize: '0.68rem', fontWeight: 800, padding: '2px 7px', borderRadius: 4, background: 'rgba(245, 158, 11, 0.18)', color: '#FBBF24', border: '1px solid rgba(245, 158, 11, 0.4)' }}>
+                              ARCHIVED
+                            </span>
+                          )}
+                        </div>
                         <div className="text-muted text-xs" style={{ marginTop: 2 }}>
                           {college.city ? `${college.city}, ${college.state || 'AP'}` : college.state || 'Andhra Pradesh'}
                           {college.contact_phone && (
@@ -973,11 +1038,21 @@ export default function CollegesPage() {
                           </button>
 
                           <button
+                            id={`archive-college-${college.id}`}
+                            className="btn btn-secondary btn-sm"
+                            onClick={() => handleArchiveCollege(college, !college.is_archived)}
+                            style={{ fontSize: '0.78rem', padding: '5px 10px', color: college.is_archived ? '#4ade80' : '#fbbf24', borderColor: college.is_archived ? 'rgba(74,222,128,0.35)' : 'rgba(251,191,36,0.35)' }}
+                            title={college.is_archived ? 'Restore archived college' : 'Archive college without deleting data'}
+                          >
+                            {college.is_archived ? 'Restore' : 'Archive'}
+                          </button>
+
+                          <button
                             id={`delete-college-${college.id}`}
                             className="btn btn-ghost btn-sm text-danger"
                             onClick={() => handleDelete(college)}
                             style={{ color: 'var(--color-danger)', fontSize: '0.85rem', padding: '5px 8px', display: 'inline-flex', alignItems: 'center' }}
-                            title="Delete college"
+                            title="Archive or Delete empty college"
                           >
                             <IconTrash size={13} color="var(--color-danger)" />
                           </button>
@@ -1862,6 +1937,118 @@ export default function CollegesPage() {
           </motion.div>
         )}
       </AnimatePresence>
+
+      {/* ──────────────────────────────────────────────────────────── */}
+      {/* ── SAFE COLLEGE DELETE / ARCHIVE PROTECTION MODAL ── */}
+      {/* ──────────────────────────────────────────────────────────── */}
+      {deleteModalCollege && (() => {
+          const linkedStudents = deleteModalCollege.total_students ?? deleteModalCollege.students?.length ?? 0;
+          const linkedExams = deleteModalCollege.linked_exams ?? 0;
+          const hasLinkedRecords = linkedStudents > 0 || linkedExams > 0;
+          const nameMatches = deleteConfirmInput.trim() === String(deleteModalCollege.college_name || '').trim();
+
+          return (
+            <div
+              className="modal-overlay"
+              style={{ zIndex: 1300, padding: 16, background: 'rgba(2, 6, 23, 0.82)', animation: 'none' }}
+              onClick={() => !deleteActionLoading && setDeleteModalCollege(null)}
+            >
+              <div
+                className="modal"
+                style={{
+                  maxWidth: 520,
+                  width: '100%',
+                  padding: 26,
+                  background: '#0B1536',
+                  border: '1px solid rgba(239,68,68,0.45)',
+                  borderRadius: 18,
+                  boxShadow: '0 24px 64px rgba(0,0,0,0.75)',
+                  animation: 'none',
+                }}
+                onClick={e => e.stopPropagation()}
+              >
+                <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: 10 }}>
+                  <IconAlert size={22} color="#F59E0B" />
+                  <h3 style={{ margin: 0, fontSize: '1.15rem', fontWeight: 800, color: '#f8fafc' }}>
+                    Protect College Data — {deleteModalCollege.college_name}
+                  </h3>
+                </div>
+
+                {deleteModalError && (
+                  <div className="alert alert-error mb-3" style={{ fontSize: '0.84rem' }}>
+                    <IconAlert size={16} /> <span>{deleteModalError}</span>
+                  </div>
+                )}
+
+                {hasLinkedRecords ? (
+                  <div style={{ padding: '14px 16px', borderRadius: 10, background: 'rgba(239, 68, 68, 0.1)', border: '1px solid rgba(239, 68, 68, 0.35)', marginBottom: 16 }}>
+                    <div style={{ fontWeight: 800, color: '#FCA5A5', fontSize: '0.9rem', marginBottom: 6 }}>
+                      Permanent Deletion Blocked (ON DELETE RESTRICT)
+                    </div>
+                    <p style={{ margin: 0, fontSize: '0.83rem', color: '#FECACA', lineHeight: 1.5 }}>
+                      This college currently has <strong>{linkedStudents} student(s)</strong> and <strong>{linkedExams} exam(s)</strong> linked to it.
+                      Deleting is blocked on both the server and database to protect exams, questions, attempts, and results.
+                      Use <strong>Archive College</strong> instead.
+                    </p>
+                  </div>
+                ) : (
+                  <>
+                    <div style={{ padding: '12px 14px', borderRadius: 10, background: 'rgba(245, 158, 11, 0.1)', border: '1px solid rgba(245, 158, 11, 0.3)', marginBottom: 14, fontSize: '0.83rem', color: '#FDE68A', lineHeight: 1.5 }}>
+                      <strong>Recommended: Archive College</strong> hides it from public registration and active lists without risking data.
+                      To permanently delete this empty college instead, type its exact name below.
+                    </div>
+                    <div className="form-group" style={{ marginBottom: 16 }}>
+                      <label className="form-label" htmlFor="confirm-delete-college-name">
+                        Type <code style={{ color: '#FCA5A5' }}>{deleteModalCollege.college_name}</code> to enable Delete:
+                      </label>
+                      <input
+                        id="confirm-delete-college-name"
+                        type="text"
+                        className="form-input"
+                        placeholder={deleteModalCollege.college_name}
+                        value={deleteConfirmInput}
+                        onChange={e => setDeleteConfirmInput(e.target.value)}
+                      />
+                    </div>
+                  </>
+                )}
+
+                <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', justifyContent: 'flex-end' }}>
+                  <button
+                    type="button"
+                    className="btn btn-ghost"
+                    disabled={deleteActionLoading}
+                    onClick={() => setDeleteModalCollege(null)}
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    id="btn-archive-college-confirm"
+                    type="button"
+                    className="btn btn-primary"
+                    disabled={deleteActionLoading}
+                    onClick={() => handleArchiveCollege(deleteModalCollege, true)}
+                    style={{ background: 'linear-gradient(135deg, #D97706, #F59E0B)', color: '#07134B', fontWeight: 800 }}
+                  >
+                    {deleteActionLoading ? 'Processing...' : 'Archive College (Safe)'}
+                  </button>
+                  {!hasLinkedRecords && (
+                    <button
+                      id="btn-delete-college-confirm"
+                      type="button"
+                      className="btn btn-danger"
+                      disabled={deleteActionLoading || !nameMatches}
+                      onClick={handleConfirmDeleteCollege}
+                      style={{ opacity: nameMatches ? 1 : 0.45, cursor: nameMatches ? 'pointer' : 'not-allowed' }}
+                    >
+                      Delete Permanently
+                    </button>
+                  )}
+                </div>
+              </div>
+            </div>
+          );
+        })()}
     </div>
   );
 }

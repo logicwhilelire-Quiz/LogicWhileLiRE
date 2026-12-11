@@ -7,6 +7,7 @@ import {
   listColleges,
   createCollege,
   updateCollege,
+  archiveCollege,
   deleteCollege,
   bulkImportCollegesHandler,
   listExamCodes,
@@ -443,6 +444,7 @@ router.post('/exam-code/:code/reset-attempt', adminAuth, requireRole('super_admi
 router.get('/admin/colleges', adminAuth, listColleges);
 router.post('/admin/colleges', adminAuth, requireRole('super_admin'), auditLog('CREATE_COLLEGE', 'colleges'), createCollege);
 router.patch('/admin/colleges/:id', adminAuth, requireRole('super_admin'), auditLog('UPDATE_COLLEGE', 'colleges'), updateCollege);
+router.post('/admin/colleges/:id/archive', adminAuth, requireRole('super_admin'), auditLog('ARCHIVE_COLLEGE', 'colleges'), archiveCollege);
 router.delete('/admin/colleges/:id', adminAuth, requireRole('super_admin'), auditLog('DELETE_COLLEGE', 'colleges'), deleteCollege);
 router.post('/admin/colleges/import', adminAuth, requireRole('super_admin'), upload.single('file'), bulkImportCollegesHandler);
 

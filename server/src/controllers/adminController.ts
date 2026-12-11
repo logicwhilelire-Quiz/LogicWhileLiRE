@@ -2558,39 +2558,145 @@ export async function deleteStaff(req: Request, res: Response): Promise<void> {
 }
 
 /**
+ * POST /api/admin/exams/:id/archive
+ * Safely archives or restores an exam without deleting questions, attempts, or results.
+ */
+export async function archiveExam(req: Request, res: Response): Promise<void> {
+  const { id } = req.params;
+  const archived = req.body?.archived !== false;
+  const { invalidateExamCaches } = await import('./examCodeController');
+
+  const { data: existingExam } = await supabase.from('exams').select('*').eq('id', id).maybeSingle();
+  const isUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(String(id));
+  const isNum = /^\d+$/.test(String(id));
+  const { data: existingEc } = !existingExam
+    ? await supabase
+        .from('exam_codes')
+        .select('*')
+        .or(`${isNum ? `id.eq.${id},` : ''}exam_code.eq.${String(id).toUpperCase()}${isUuid ? `,id.eq.${id}` : ''}`)
+        .maybeSingle()
+    : await supabase
+        .from('exam_codes')
+        .select('*')
+        .eq('exam_code', String(existingExam.exam_code || '').toUpperCase())
+        .maybeSingle();
+
+  if (!existingExam && !existingEc) {
+    res.status(404).json({ success: false, error: 'Exam not found' });
+    return;
+  }
+
+  const updatePayload: Record<string, any> = archived
+    ? { is_active: false, is_launched: false, is_archived: true, archived_at: new Date().toISOString() }
+    : { is_active: true, is_archived: false, archived_at: null };
+
+  const isMissingArchiveCols = (err: any) =>
+    Boolean(err && (err.code === 'PGRST204' || /archived/i.test(String(err.message || ''))));
+
+  if (existingExam) {
+    const resEx = await supabase.from('exams').update(updatePayload).eq('id', existingExam.id);
+    if (isMissingArchiveCols(resEx.error)) {
+      await supabase.from('exams').update({ is_active: !archived, ...(archived ? { is_launched: false } : {}) }).eq('id', existingExam.id);
+    }
+  }
+  if (existingEc) {
+    const resEc = await supabase.from('exam_codes').update(updatePayload).eq('id', existingEc.id);
+    if (isMissingArchiveCols(resEc.error)) {
+      await supabase.from('exam_codes').update({ is_active: !archived, ...(archived ? { is_launched: false } : {}) }).eq('id', existingEc.id);
+    }
+    if (existingEc.exam_code) invalidateExamCaches(String(existingEc.exam_code));
+  }
+
+  res.json({
+    success: true,
+    archived,
+    message: archived
+      ? 'Exam archived safely. Questions, attempts, and student results remain preserved.'
+      : 'Exam restored from archive.',
+  });
+}
+
+/**
  * DELETE /api/admin/exams/:id
+ * Blocks deletion when any questions, attempts, sessions, participants, or results exist.
  */
 export async function deleteExam(req: Request, res: Response): Promise<void> {
   const { id } = req.params;
   const { invalidateExamCaches } = await import('./examCodeController');
 
-  const { data: existingExam } = await supabase.from('exams').select('id, exam_code').eq('id', id).maybeSingle();
-  const { error } = await supabase.from('exams').delete().eq('id', id);
-  if (error) {
-    res.status(500).json({ success: false, error: error.message });
+  const { data: existingExam } = await supabase.from('exams').select('id, exam_code, title').eq('id', id).maybeSingle();
+  const upperId = String(id).toUpperCase();
+  const isNum = /^\d+$/.test(String(id));
+  const { data: existingEc } = existingExam?.exam_code
+    ? await supabase.from('exam_codes').select('id, exam_code, exam_name').eq('exam_code', String(existingExam.exam_code).toUpperCase()).maybeSingle()
+    : await supabase
+        .from('exam_codes')
+        .select('id, exam_code, exam_name')
+        .or(`${isNum ? `id.eq.${id},` : ''}exam_code.eq.${upperId}`)
+        .maybeSingle();
+
+  if (!existingExam && !existingEc) {
+    res.status(404).json({ success: false, error: 'Exam not found' });
     return;
   }
 
-  if (existingExam?.exam_code) {
-    const upperCode = String(existingExam.exam_code).toUpperCase();
-    await supabase.from('exam_codes').delete().eq('exam_code', upperCode);
-    invalidateExamCaches(upperCode);
-  } else {
-    const { data: existingEc } = await supabase
-      .from('exam_codes')
-      .select('id, exam_code')
-      .or(`id.eq.${id},exam_code.eq.${String(id).toUpperCase()}`)
-      .maybeSingle();
-    if (existingEc) {
-      const { error: ecDelErr } = await supabase.from('exam_codes').delete().eq('id', existingEc.id);
-      if (ecDelErr) {
-        res.status(500).json({ success: false, error: ecDelErr.message });
+  const targetCode = String(existingEc?.exam_code || existingExam?.exam_code || '').toUpperCase();
+
+  // Check linked questions, attempts, sessions, participants, and results
+  const [qEcRes, attRes, resEcRes, qBankRes, partRes, sessRes] = await Promise.all([
+    targetCode ? supabase.from('questions_ec').select('id', { count: 'exact', head: true }).eq('exam_code', targetCode) : Promise.resolve({ count: 0 }),
+    targetCode ? supabase.from('exam_code_attempts').select('id', { count: 'exact', head: true }).eq('exam_code', targetCode) : Promise.resolve({ count: 0 }),
+    targetCode ? supabase.from('results').select('id', { count: 'exact', head: true }).eq('exam_code', targetCode) : Promise.resolve({ count: 0 }),
+    existingExam ? supabase.from('questions').select('id', { count: 'exact', head: true }).eq('exam_id', existingExam.id) : Promise.resolve({ count: 0 }),
+    existingExam ? supabase.from('participants').select('id', { count: 'exact', head: true }).eq('exam_id', existingExam.id) : Promise.resolve({ count: 0 }),
+    existingExam ? supabase.from('exam_sessions').select('id', { count: 'exact', head: true }).eq('exam_id', existingExam.id) : Promise.resolve({ count: 0 }),
+  ]);
+
+  const linked = {
+    questions: (qEcRes.count || 0) + (qBankRes.count || 0),
+    attempts: (attRes.count || 0) + (sessRes.count || 0),
+    participants: partRes.count || 0,
+    results: resEcRes.count || 0,
+  };
+  const totalLinked = linked.questions + linked.attempts + linked.participants + linked.results;
+
+  if (totalLinked > 0) {
+    res.status(409).json({
+      success: false,
+      code: 'EXAM_HAS_LINKED_DATA',
+      can_archive: true,
+      linked,
+      error: `Cannot delete exam because it has linked records (${linked.questions} question(s), ${linked.attempts} attempt(s), ${linked.results} result(s)). Archive the exam instead to preserve all data.`,
+    });
+    return;
+  }
+
+  if (existingExam) {
+    const { error } = await supabase.from('exams').delete().eq('id', existingExam.id);
+    if (error) {
+      if (error.code === '23503') {
+        res.status(409).json({ success: false, code: 'EXAM_HAS_LINKED_DATA', can_archive: true, error: 'Database blocked exam deletion because related questions, attempts, or results exist. Archive instead.' });
         return;
       }
-      if (existingEc.exam_code) invalidateExamCaches(String(existingEc.exam_code));
+      res.status(500).json({ success: false, error: error.message });
+      return;
     }
   }
-  res.json({ success: true, message: 'Exam deleted successfully' });
+
+  if (existingEc) {
+    const { error: ecDelErr } = await supabase.from('exam_codes').delete().eq('id', existingEc.id);
+    if (ecDelErr) {
+      if (ecDelErr.code === '23503') {
+        res.status(409).json({ success: false, code: 'EXAM_HAS_LINKED_DATA', can_archive: true, error: 'Database blocked exam code deletion because related questions, attempts, or results exist. Archive instead.' });
+        return;
+      }
+      res.status(500).json({ success: false, error: ecDelErr.message });
+      return;
+    }
+    if (existingEc.exam_code) invalidateExamCaches(String(existingEc.exam_code));
+  }
+
+  res.json({ success: true, message: 'Empty exam deleted successfully' });
 }
 
 // ——————————————————————————————————————————
@@ -3092,6 +3198,22 @@ export async function deleteQuestion(req: Request, res: Response): Promise<void>
       .select('exam_code')
       .eq('id', id)
       .maybeSingle();
+
+    if (existingQ?.exam_code) {
+      const code = String(existingQ.exam_code).toUpperCase();
+      const [attRes, resRes] = await Promise.all([
+        supabase.from('exam_code_attempts').select('id', { count: 'exact', head: true }).eq('exam_code', code),
+        supabase.from('results').select('id', { count: 'exact', head: true }).eq('exam_code', code),
+      ]);
+      if ((attRes.count || 0) > 0 || (resRes.count || 0) > 0) {
+        res.status(409).json({
+          success: false,
+          code: 'QUESTION_LOCKED_BY_ATTEMPTS',
+          error: `Cannot delete question from "${code}" because ${attRes.count || 0} student attempt(s) and ${resRes.count || 0} result(s) already exist for this exam.`,
+        });
+        return;
+      }
+    }
 
     const { error } = await supabase.from('questions_ec').delete().eq('id', id);
     if (error) {

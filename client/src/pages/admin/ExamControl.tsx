@@ -1,7 +1,7 @@
 import { useState, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
 import axios from 'axios';
-import { listExams, activateExam, createExam, startExam, updateExamSettings, deleteExamById } from '../../lib/api';
+import { listExams, activateExam, createExam, startExam, updateExamSettings, deleteExamById, archiveExamById } from '../../lib/api';
 import { API_BASE_URL } from '../../lib/config';
 import AnimatedPage from '../../components/AnimatedPage';
 import AdminSidebar from '../../components/layout/AdminSidebar';
@@ -408,16 +408,26 @@ export default function ExamControl() {
     }
   };
 
+  const handleArchiveExam = async (examId: string, archived = true) => {
+    try {
+      const res = await archiveExamById(examId, archived);
+      setExams((prev) => prev.map((e) => (e.id === examId ? { ...e, is_active: !archived } : e)));
+      setCommandFeedback(res.data?.message || (archived ? 'Exam archived safely.' : 'Exam restored.'));
+    } catch (err: any) {
+      setCommandFeedback(`[ERROR] Failed to archive exam: ${err?.response?.data?.error || err.message}`);
+    }
+  };
+
   const handleDelete = async (examId: string) => {
-    if (!window.confirm('Are you sure you want to delete this exam from the database? This cannot be undone.')) {
+    if (!window.confirm('Delete this empty exam? Exams with questions, attempts, or results are protected and must be archived instead.')) {
       return;
     }
     try {
       await deleteExamById(examId);
       setExams((prev) => prev.filter((e) => e.id !== examId));
-      setCommandFeedback('Exam deleted from database.');
+      setCommandFeedback('Empty exam deleted from database.');
     } catch (err: any) {
-      setCommandFeedback(`[ERROR] Failed to delete exam: ${err?.response?.data?.error || err.message}`);
+      setCommandFeedback(`[BLOCKED] ${err?.response?.data?.error || err.message}`);
     }
   };
 
@@ -1172,10 +1182,19 @@ export default function ExamControl() {
                           </button>
 
                           <button
+                            onClick={() => handleArchiveExam(exam.id, exam.is_active !== false)}
+                            className="btn btn-ghost btn-sm"
+                            style={{ color: '#FBBF24', border: '1px solid rgba(251,191,36,0.28)' }}
+                            title="Archive Exam (preserves questions, attempts, and results)"
+                          >
+                            Archive
+                          </button>
+
+                          <button
                             onClick={() => handleDelete(exam.id)}
                             className="btn btn-ghost btn-sm"
                             style={{ color: '#EF4444', border: '1px solid rgba(239,68,68,0.2)' }}
-                            title="Delete Exam"
+                            title="Delete Empty Exam"
                           >
                             Delete
                           </button>

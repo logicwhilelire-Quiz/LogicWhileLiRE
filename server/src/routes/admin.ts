@@ -33,6 +33,7 @@ import {
   listExams,
   createExam,
   activateExam,
+  archiveExam,
   deleteExam,
   getEnrollmentQR,
   importQuestions,
@@ -134,6 +135,7 @@ import {
   getCollegesBreakdown,
   createCollege,
   updateCollege,
+  archiveCollege,
   deleteCollege,
 } from '../controllers/examCodeController';
 import { systemAlertAgent } from '../services/systemAlertService';
@@ -185,6 +187,7 @@ router.get('/colleges', listColleges);
 router.post('/colleges', requireRole('super_admin'), auditLog('CREATE_COLLEGE', 'colleges'), createCollege);
 router.patch('/colleges/:id', requireRole('super_admin'), auditLog('UPDATE_COLLEGE', 'colleges'), updateCollege);
 router.put('/colleges/:id', requireRole('super_admin'), auditLog('UPDATE_COLLEGE', 'colleges'), updateCollege);
+router.post('/colleges/:id/archive', requireRole('super_admin'), auditLog('ARCHIVE_COLLEGE', 'colleges'), archiveCollege);
 router.delete('/colleges/:id', requireRole('super_admin'), auditLog('DELETE_COLLEGE', 'colleges'), deleteCollege);
 
 // ——— Exams (super_admin only creates & modifies) ———
@@ -203,6 +206,7 @@ router.patch(
   validateParams(UUIDParam),
   activateExam
 );
+router.post('/exams/:id/archive', requireRole('super_admin', 'inspector'), auditLog('ARCHIVE_EXAM', 'exams'), archiveExam);
 router.delete('/exams/:id', requireRole('super_admin', 'inspector'), auditLog('DELETE_EXAM', 'exams'), deleteExam);
 router.get('/exams/:examId/qr', validateParams(ExamIdParam), getEnrollmentQR);
 router.patch('/exams/:id/settings', requireRole('super_admin', 'inspector'), auditLog('UPDATE_EXAM_SETTINGS', 'exams'), updateExamSettings);

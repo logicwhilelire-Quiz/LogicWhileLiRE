@@ -252,6 +252,8 @@ export const updateExamSettings = (id: string, data: Record<string, any>) =>
   api.patch(`/api/admin/exams/${encodeURIComponent(id)}/settings`, data);
 export const deleteExamById = (id: string) =>
   api.delete(`/api/admin/exams/${encodeURIComponent(id)}`);
+export const archiveExamById = (id: string, archived = true) =>
+  api.post(`/api/admin/exams/${encodeURIComponent(id)}/archive`, { archived });
 export const getQRUrl = (examId: string) => `${BASE_URL}/api/admin/exams/${examId}/qr`;
 export const importQuestions = (examId: string, file: File) => {
   const form = new FormData();

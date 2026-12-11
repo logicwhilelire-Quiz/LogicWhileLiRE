@@ -442,11 +442,13 @@ export async function listColleges(req: Request, res: Response): Promise<void> {
 
   if (error) { res.status(500).json({ success: false, error: error.message }); return; }
 
-  // Ensure default registration_enabled is true if null/undefined
-  const colleges = (data || []).map((c: any) => ({
-    ...c,
-    registration_enabled: c.registration_enabled !== false,
-  }));
+  // Ensure default registration_enabled is true if null/undefined; hide archived colleges from public/dropdown lists
+  const colleges = (data || [])
+    .filter((c: any) => !c.is_archived)
+    .map((c: any) => ({
+      ...c,
+      registration_enabled: c.registration_enabled !== false,
+    }));
 
   // Extra guard if query was registration=true
   const result = req.query?.registration === 'true'
@@ -518,14 +520,16 @@ export async function getCollegesBreakdown(req: Request, res: Response): Promise
       return;
     }
 
-    // 2. Fetch cohorts, sections, batches, students (safe columns only), attempts (without heavy answers JSON), sessions
-    const [cohortsRes, sectionsRes, batchesRes, studentsRes, attemptsRes, sessionsRes] = await Promise.all([
+    // 2. Fetch cohorts, sections, batches, students (safe columns only), attempts (without heavy answers JSON), sessions, and exam counts
+    const [cohortsRes, sectionsRes, batchesRes, studentsRes, attemptsRes, sessionsRes, examCodesRes, legacyExamsRes] = await Promise.all([
       supabase.from('cohorts').select('*'),
       supabase.from('sections').select('*'),
       supabase.from('batches').select('*'),
       supabase.from('students').select('id, name, email, roll_number, hall_ticket, college_id, branch, branch_code, section, section_id, batch, passout_year, year_of_passing, is_verified, is_blocked, created_at').order('created_at', { ascending: false }),
       supabase.from('exam_code_attempts').select('id, hall_ticket_no, exam_code, status, score, max_score, violation_count, created_at, updated_at'),
-      supabase.from('exam_sessions').select('id, participant_id, status, violation_count, started_at, submitted_at, participants(hall_ticket, name)')
+      supabase.from('exam_sessions').select('id, participant_id, status, violation_count, started_at, submitted_at, participants(hall_ticket, name)'),
+      supabase.from('exam_codes').select('id, college_id'),
+      supabase.from('exams').select('id, college_id'),
     ]);
 
     const allCohorts = cohortsRes.data || [];
@@ -534,6 +538,8 @@ export async function getCollegesBreakdown(req: Request, res: Response): Promise
     const allStudents = studentsRes.data || [];
     const allAttempts = attemptsRes.data || [];
     const allSessions = sessionsRes.data || [];
+    const allExamCodes = examCodesRes.data || [];
+    const allLegacyExams = legacyExamsRes.data || [];
 
     // Map attempts by hall ticket (normalized uppercase)
     const attemptsByRoll: Record<string, any> = {};
@@ -792,9 +798,15 @@ export async function getCollegesBreakdown(req: Request, res: Response): Promise
         new Set(branchList.flatMap((b) => b.passout_years))
       ).sort((x, y) => x - y);
 
+      const linkedExamCodesCount = allExamCodes.filter((ec: any) => String(ec.college_id) === String(col.id)).length;
+      const linkedLegacyExamsCount = allLegacyExams.filter((ex: any) => String(ex.college_id) === String(col.id)).length;
+
       return {
         ...col,
+        is_archived: Boolean(col.is_archived),
+        archived_at: col.archived_at || null,
         registration_enabled: col.registration_enabled !== false,
+        linked_exams: linkedExamCodesCount + linkedLegacyExamsCount,
         total_branches: branchList.length,
         branches: branchList,
         total_batches: allCollegeBatches.length || 1,
@@ -900,14 +912,167 @@ export async function updateCollege(req: Request, res: Response): Promise<void> 
 }
 
 /**
+ * POST /api/admin/colleges/:id/archive
+ * Safely archives or restores a college without deleting exams, questions, students, attempts, or results.
+ */
+export async function archiveCollege(req: Request, res: Response): Promise<void> {
+  const { id } = req.params;
+  const archived = req.body?.archived !== false;
+
+  const { data: existing, error: findErr } = await supabase
+    .from('colleges')
+    .select('*')
+    .eq('id', id)
+    .maybeSingle();
+
+  if (findErr || !existing) {
+    res.status(404).json({ success: false, error: 'College not found' });
+    return;
+  }
+
+  const updatePayload: Record<string, any> = archived
+    ? {
+        is_archived: true,
+        archived_at: new Date().toISOString(),
+        is_active: false,
+        registration_enabled: false,
+      }
+    : {
+        is_archived: false,
+        archived_at: null,
+        is_active: true,
+      };
+
+  let { data, error } = await supabase
+    .from('colleges')
+    .update(updatePayload)
+    .eq('id', id)
+    .select()
+    .maybeSingle();
+
+  // Fallback if archive columns (is_archived / archived_at) haven't been migrated yet on DB
+  if (error && (error.code === 'PGRST204' || /archived/i.test(String(error.message || '')))) {
+    const fallbackRes = await supabase
+      .from('colleges')
+      .update({
+        is_active: !archived,
+        ...(archived ? { registration_enabled: false } : {}),
+      })
+      .eq('id', id)
+      .select()
+      .maybeSingle();
+    data = fallbackRes.data;
+    error = fallbackRes.error;
+  }
+
+  if (error) {
+    res.status(500).json({ success: false, error: error.message });
+    return;
+  }
+
+  invalidateCache('colleges_breakdown');
+  res.json({
+    success: true,
+    archived,
+    college: data || { ...existing, ...updatePayload },
+    message: archived
+      ? `${existing.college_name} archived safely. All exams, questions, students, attempts, and results remain preserved.`
+      : `${existing.college_name} restored from archive.`,
+  });
+}
+
+/**
  * DELETE /api/admin/colleges/:id
+ * Strictly blocks deletion if any exams, students, or hierarchy records are linked.
+ * Even for an empty college, requires typed confirmation matching the exact college_name.
  */
 export async function deleteCollege(req: Request, res: Response): Promise<void> {
   const { id } = req.params;
-  const { error } = await supabase.from('colleges').delete().eq('id', id);
-  if (error) { res.status(500).json({ success: false, error: error.message }); return; }
+
+  const { data: college, error: findErr } = await supabase
+    .from('colleges')
+    .select('*')
+    .eq('id', id)
+    .maybeSingle();
+
+  if (findErr || !college) {
+    res.status(404).json({ success: false, error: 'College not found' });
+    return;
+  }
+
+  // 1. Block deletion if ANY exams, students, roster, or hierarchy nodes exist
+  const [ecRes, exRes, stuRes, rosterRes, cohRes, secRes, ayRes] = await Promise.all([
+    supabase.from('exam_codes').select('id', { count: 'exact', head: true }).eq('college_id', college.id),
+    supabase.from('exams').select('id', { count: 'exact', head: true }).eq('college_id', college.id),
+    supabase.from('students').select('id', { count: 'exact', head: true }).eq('college_id', String(college.id)),
+    supabase.from('student_roster').select('id', { count: 'exact', head: true }).eq('college_id', college.id),
+    supabase.from('cohorts').select('id', { count: 'exact', head: true }).eq('college_id', college.id),
+    supabase.from('sections').select('id', { count: 'exact', head: true }).eq('college_id', college.id),
+    supabase.from('academic_years').select('id', { count: 'exact', head: true }).eq('college_id', college.id),
+  ]);
+
+  const linkedCounts = {
+    exam_codes: ecRes.count || 0,
+    exams: exRes.count || 0,
+    students: stuRes.count || 0,
+    student_roster: rosterRes.count || 0,
+    cohorts: cohRes.count || 0,
+    sections: secRes.count || 0,
+    academic_years: ayRes.count || 0,
+  };
+  const totalLinked =
+    linkedCounts.exam_codes +
+    linkedCounts.exams +
+    linkedCounts.students +
+    linkedCounts.student_roster +
+    linkedCounts.cohorts +
+    linkedCounts.sections +
+    linkedCounts.academic_years;
+
+  if (totalLinked > 0) {
+    res.status(409).json({
+      success: false,
+      code: 'COLLEGE_HAS_LINKED_DATA',
+      can_archive: true,
+      linked: linkedCounts,
+      error: `Cannot delete "${college.college_name}" because it has linked records (${linkedCounts.exam_codes + linkedCounts.exams} exam(s), ${linkedCounts.students + linkedCounts.student_roster} student(s), ${linkedCounts.cohorts + linkedCounts.sections + linkedCounts.academic_years} hierarchy item(s)). Archive the college instead to preserve all exams, questions, attempts, and results.`,
+    });
+    return;
+  }
+
+  // 2. Require typed confirmation matching the exact college name to delete even an empty college
+  const typedName = String(
+    req.body?.confirm_name ?? req.query?.confirm_name ?? req.headers['x-confirm-name'] ?? ''
+  ).trim();
+  const expectedName = String(college.college_name || '').trim();
+
+  if (!typedName || typedName !== expectedName) {
+    res.status(400).json({
+      success: false,
+      code: 'TYPED_NAME_REQUIRED',
+      expected_name: expectedName,
+      error: `To permanently delete empty college "${expectedName}", type its exact name in confirm_name.`,
+    });
+    return;
+  }
+
+  const { error } = await supabase.from('colleges').delete().eq('id', college.id);
+  if (error) {
+    if (error.code === '23503') {
+      res.status(409).json({
+        success: false,
+        code: 'COLLEGE_HAS_LINKED_DATA',
+        can_archive: true,
+        error: `Database blocked deleting "${college.college_name}" because related exams, students, or results still reference it. Archive the college instead.`,
+      });
+      return;
+    }
+    res.status(500).json({ success: false, error: error.message });
+    return;
+  }
+
   invalidateCache('colleges_breakdown');
-  res.json({ success: true, message: 'College deleted' });
+  res.json({ success: true, message: `Empty college "${college.college_name}" permanently deleted.` });
 }
 
 /**

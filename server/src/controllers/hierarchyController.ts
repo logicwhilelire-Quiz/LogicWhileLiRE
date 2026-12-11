@@ -147,9 +147,23 @@ export async function updateAcademicYear(req: Request, res: Response): Promise<v
 
 export async function deleteAcademicYear(req: Request, res: Response): Promise<void> {
   const { id } = req.params;
+  const [cohRes, secRes, stuRes] = await Promise.all([
+    supabase.from('cohorts').select('id', { count: 'exact', head: true }).eq('academic_year_id', id),
+    supabase.from('sections').select('id', { count: 'exact', head: true }).eq('academic_year_id', id),
+    supabase.from('students').select('id', { count: 'exact', head: true }).eq('academic_year_id', id),
+  ]);
+  const linkedTotal = (cohRes.count || 0) + (secRes.count || 0) + (stuRes.count || 0);
+  if (linkedTotal > 0) {
+    res.status(409).json({
+      success: false,
+      code: 'LINKED_RECORDS_EXIST',
+      error: `Cannot delete academic year while ${cohRes.count || 0} cohort(s), ${secRes.count || 0} section(s), or ${stuRes.count || 0} student(s) are linked.`,
+    });
+    return;
+  }
   const { error } = await supabase.from('academic_years').delete().eq('id', id);
   if (error) {
-    res.status(500).json({ success: false, error: error.message });
+    res.status(error.code === '23503' ? 409 : 500).json({ success: false, error: error.message });
     return;
   }
   res.json({ success: true, message: 'Academic year deleted' });
@@ -264,9 +278,21 @@ export async function updateCohort(req: Request, res: Response): Promise<void> {
 
 export async function deleteCohort(req: Request, res: Response): Promise<void> {
   const { id } = req.params;
+  const [secRes, stuRes] = await Promise.all([
+    supabase.from('sections').select('id', { count: 'exact', head: true }).eq('cohort_id', id),
+    supabase.from('students').select('id', { count: 'exact', head: true }).eq('cohort_id', id),
+  ]);
+  if ((secRes.count || 0) > 0 || (stuRes.count || 0) > 0) {
+    res.status(409).json({
+      success: false,
+      code: 'LINKED_RECORDS_EXIST',
+      error: `Cannot delete cohort while ${secRes.count || 0} section(s) or ${stuRes.count || 0} student(s) are linked.`,
+    });
+    return;
+  }
   const { error } = await supabase.from('cohorts').delete().eq('id', id);
   if (error) {
-    res.status(500).json({ success: false, error: error.message });
+    res.status(error.code === '23503' ? 409 : 500).json({ success: false, error: error.message });
     return;
   }
   res.json({ success: true, message: 'Cohort deleted' });
@@ -393,9 +419,24 @@ export async function updateSection(req: Request, res: Response): Promise<void> 
 
 export async function deleteSection(req: Request, res: Response): Promise<void> {
   const { id } = req.params;
+  const [batRes, stuRes, rosRes, ecRes] = await Promise.all([
+    supabase.from('batches').select('id', { count: 'exact', head: true }).eq('section_id', id),
+    supabase.from('students').select('id', { count: 'exact', head: true }).eq('section_id', id),
+    supabase.from('student_roster').select('id', { count: 'exact', head: true }).eq('section_id', id),
+    supabase.from('exam_codes').select('id', { count: 'exact', head: true }).eq('section_id', id),
+  ]);
+  const linked = (batRes.count || 0) + (stuRes.count || 0) + (rosRes.count || 0) + (ecRes.count || 0);
+  if (linked > 0) {
+    res.status(409).json({
+      success: false,
+      code: 'LINKED_RECORDS_EXIST',
+      error: `Cannot delete section while batches (${batRes.count || 0}), students (${(stuRes.count || 0) + (rosRes.count || 0)}), or exam codes (${ecRes.count || 0}) are linked.`,
+    });
+    return;
+  }
   const { error } = await supabase.from('sections').delete().eq('id', id);
   if (error) {
-    res.status(500).json({ success: false, error: error.message });
+    res.status(error.code === '23503' ? 409 : 500).json({ success: false, error: error.message });
     return;
   }
   res.json({ success: true, message: 'Section deleted' });
@@ -503,9 +544,18 @@ export async function updateBatch(req: Request, res: Response): Promise<void> {
 
 export async function deleteBatch(req: Request, res: Response): Promise<void> {
   const { id } = req.params;
+  const { count: stuCount } = await supabase.from('students').select('id', { count: 'exact', head: true }).eq('batch_id', id);
+  if ((stuCount || 0) > 0) {
+    res.status(409).json({
+      success: false,
+      code: 'LINKED_RECORDS_EXIST',
+      error: `Cannot delete batch while ${stuCount} student(s) are assigned to it.`,
+    });
+    return;
+  }
   const { error } = await supabase.from('batches').delete().eq('id', id);
   if (error) {
-    res.status(500).json({ success: false, error: error.message });
+    res.status(error.code === '23503' ? 409 : 500).json({ success: false, error: error.message });
     return;
   }
   res.json({ success: true, message: 'Batch deleted' });
@@ -2404,9 +2454,29 @@ export async function updateStudent(req: Request, res: Response): Promise<void> 
  */
 export async function deleteStudent(req: Request, res: Response): Promise<void> {
   const { id } = req.params;
+  const { data: student } = await supabase.from('students').select('id, hall_ticket, roll_number, name').eq('id', id).maybeSingle();
+  if (!student) {
+    res.status(404).json({ success: false, error: 'Student not found' });
+    return;
+  }
+
+  const ht = String(student.hall_ticket || student.roll_number || '').toUpperCase();
+  const [attRes, partRes] = await Promise.all([
+    ht ? supabase.from('exam_code_attempts').select('id', { count: 'exact', head: true }).eq('hall_ticket_no', ht) : Promise.resolve({ count: 0 }),
+    supabase.from('participants').select('id', { count: 'exact', head: true }).eq('student_id', id),
+  ]);
+  if ((attRes.count || 0) > 0 || (partRes.count || 0) > 0) {
+    res.status(409).json({
+      success: false,
+      code: 'STUDENT_HAS_ATTEMPTS',
+      error: `Cannot delete student "${student.name}" (${ht}) because exam attempts or registrations already exist. Deactivate or block the student instead to preserve exam records.`,
+    });
+    return;
+  }
+
   const { error } = await supabase.from('students').delete().eq('id', id);
   if (error) {
-    res.status(500).json({ success: false, error: error.message });
+    res.status(error.code === '23503' ? 409 : 500).json({ success: false, error: error.message });
     return;
   }
   res.json({ success: true, message: 'Student deleted successfully' });
