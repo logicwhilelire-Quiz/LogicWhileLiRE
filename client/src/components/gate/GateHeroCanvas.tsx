@@ -417,7 +417,7 @@ export default function GateHeroCanvas({ wsLatency = 18 }: GateHeroCanvasProps) 
                 marginTop: 2,
               }}
             >
-              LiRE Assessment Sub-Branch
+              LIRE Assessment Sub-Branch
             </div>
           </div>
 

@@ -142,7 +142,7 @@ export default function ReportsPage() {
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', flexWrap: 'wrap', gap: 16, marginBottom: 28 }}>
             <div>
               <div style={{ fontSize: '0.78rem', color: '#EAA812', fontWeight: 800, textTransform: 'uppercase', letterSpacing: '0.08em', marginBottom: 4 }}>
-                LogicWhile LiRE Institutional Intelligence
+                LogicWhile LIRE Institutional Intelligence
               </div>
               <h1 style={{ fontSize: '2rem', fontWeight: 800, color: 'var(--color-text, #FFFFFF)', margin: 0, fontFamily: 'var(--font-display)' }}>
                 Executive Reports &amp; Exports
@@ -327,7 +327,7 @@ export default function ReportsPage() {
                     {selectedExam.exam_code || '—'}
                   </div>
                   <div style={{ fontSize: '0.75rem', color: '#EAA812', marginTop: 2, fontWeight: 600 }}>
-                    {selectedExam.branch ? `${inferCourseFromBranch(selectedExam.branch)} • ${selectedExam.branch}` : 'Official LiRE Code'}
+                    {selectedExam.branch ? `${inferCourseFromBranch(selectedExam.branch)} • ${selectedExam.branch}` : 'Official LIRE Code'}
                     {selectedExam.sections && selectedExam.sections.length > 0 ? ` • Sec ${selectedExam.sections.join(', ')}` : ''}
                   </div>
                 </div>
@@ -531,7 +531,7 @@ export default function ReportsPage() {
                     <div style={{ display: 'flex', flexDirection: 'column', gap: 8, marginBottom: 20 }}>
                       <div style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: '0.78rem', color: '#CBD5E1' }}>
                         <IconCheck size={14} color="#0284c7" />
-                        <span><strong>Official Seal &amp; Header:</strong> LogicWhile LiRE certified banner</span>
+                        <span><strong>Official Seal &amp; Header:</strong> LogicWhile LIRE certified banner</span>
                       </div>
                       <div style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: '0.78rem', color: '#CBD5E1' }}>
                         <IconCheck size={14} color="#0284c7" />

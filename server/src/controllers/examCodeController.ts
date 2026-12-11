@@ -3642,7 +3642,7 @@ export async function downloadSampleQuestionsTemplate(req: Request, res: Respons
 
     // Sheet 2: Instructions
     const instructionsData = [
-      ['LOGICWHILE QUIZ (LiRE) - EXCEL QUESTION IMPORTER SPECIFICATION', ''],
+      ['LOGICWHILE QUIZ (LIRE) - EXCEL QUESTION IMPORTER SPECIFICATION', ''],
       ['', ''],
       ['COLUMN NAME', 'REQUIRED?', 'SUPPORTED VALUES / SYNTAX', 'DETAILS & EXAMPLES'],
       ['Type', 'YES', 'MCQ | Coding | Aptitude | Diagram', 'The classification category for the question.'],

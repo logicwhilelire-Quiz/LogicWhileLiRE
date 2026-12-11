@@ -778,7 +778,7 @@ export default function PracticeArenaPage() {
         }
       });
     } else {
-      alert('To install LogicWhile LiRE: Click browser menu (⋮ or share) -> "Install App" or "Add to Home Screen"');
+      alert('To install LogicWhile LIRE: Click browser menu (⋮ or share) -> "Install App" or "Add to Home Screen"');
     }
   };
 

@@ -361,7 +361,7 @@ export default function StudentDashboardPage() {
         </div>
         <div style={{ textAlign: 'center' }}>
           <div style={{ fontSize: '0.72rem', fontWeight: 800, letterSpacing: '0.08em', textTransform: 'uppercase', marginBottom: 4 }}>
-            <span style={{ color: '#FF7A00' }}>LogicWhile</span> <span style={{ color: '#64748B' }}>›</span> <span style={{ color: '#FFB400' }}>LiRE Sub-Branch</span>
+            <span style={{ color: '#FF7A00' }}>LogicWhile</span> <span style={{ color: '#64748B' }}>›</span> <span style={{ color: '#FFB400' }}>LIRE Sub-Branch</span>
           </div>
           <div style={{ fontSize: '0.98rem', fontWeight: 800, color: '#F8FAFC', letterSpacing: '0.04em', marginBottom: 6 }}>
             CANDIDATE ASSESSMENT PORTAL
@@ -856,7 +856,7 @@ export default function StudentDashboardPage() {
                   5-Sector Competency Matrix &amp; 3D Interactive Universe
                 </h2>
                 <p style={{ margin: '4px 0 0 0', fontSize: '0.84rem', color: '#94a3b8' }}>
-                  Live candidate mastery across the 5 technical sectors of <strong style={{ color: '#FF7A00' }}>LogicWhile</strong> <span style={{ color: '#FFD000' }}>› LiRE</span>.
+                  Live candidate mastery across the 5 technical sectors of <strong style={{ color: '#FF7A00' }}>LogicWhile</strong> <span style={{ color: '#FFD000' }}>› LIRE</span>.
                 </p>
               </div>
               <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>

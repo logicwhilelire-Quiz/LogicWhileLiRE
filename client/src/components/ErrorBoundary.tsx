@@ -98,7 +98,7 @@ export default class ErrorBoundary extends Component<Props, State> {
             </div>
 
             <div style={{ marginTop: 24, fontSize: '0.78rem', color: '#64748B' }}>
-              LogicWhile LiRE • Elevating Coding Knowledge • © 2026 LogicWhile. All rights reserved.
+              LogicWhile LIRE • Elevating Coding Knowledge • © 2026 LogicWhile. All rights reserved.
             </div>
           </div>
         </div>

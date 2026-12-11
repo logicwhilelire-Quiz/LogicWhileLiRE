@@ -103,7 +103,7 @@ export default function BrandLogo({
         >
           <img
             src="/brand/logicwhilelire-official.png"
-            alt="LogicWhile — LiRE Official Logo"
+            alt="LogicWhile — LIRE Official Logo"
             style={{
               height: dims.h,
               width: dims.h,
@@ -132,7 +132,7 @@ export default function BrandLogo({
           maxWidth: '100%',
           position: 'relative',
         }}
-        aria-label="LogicWhile — LiRE Assessment Sub-Branch · Elevating Coding Knowledge"
+        aria-label="LogicWhile — LIRE Assessment Sub-Branch · Elevating Coding Knowledge"
       >
         <div
           style={{
@@ -177,7 +177,7 @@ export default function BrandLogo({
 
           <img
             src="/brand/logicwhilelire-official.png"
-            alt="LogicWhile — LiRE Assessment Division"
+            alt="LogicWhile — LIRE Assessment Division"
             style={{
               maxWidth: size === 'hero' ? 440 : size === 'lg' ? 320 : size === 'xl' ? 380 : 270,
               width: '100%',
@@ -235,7 +235,7 @@ export default function BrandLogo({
         userSelect: 'none',
         position: 'relative',
       }}
-      aria-label="LogicWhile — LiRE Assessment Sub-Branch · Elevating Coding Knowledge"
+      aria-label="LogicWhile — LIRE Assessment Sub-Branch · Elevating Coding Knowledge"
     >
       {/* Official Elevated Emblem Mark Image */}
       <div

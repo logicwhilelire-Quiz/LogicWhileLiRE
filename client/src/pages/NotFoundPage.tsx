@@ -81,7 +81,7 @@ export default function NotFoundPage() {
               marginBottom: 28,
             }}
           >
-            Continue smoothly using one of the official LogicWhile LiRE portals below.
+            Continue smoothly using one of the official LogicWhile LIRE portals below.
           </p>
 
           <div style={{ display: 'flex', gap: 12, justifyContent: 'center', flexWrap: 'wrap' }}>

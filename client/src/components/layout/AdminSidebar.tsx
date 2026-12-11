@@ -120,7 +120,7 @@ export default function AdminSidebar({ activeTab }: AdminSidebarProps) {
         }}
       >
         <div style={{ fontSize: '0.7rem', color: '#94A3B8', fontWeight: 500, marginBottom: 4 }}>
-          <span style={{ color: '#FF7A00', fontWeight: 600 }}>LogicWhile</span> › LiRE Sub-Branch
+          <span style={{ color: '#FF7A00', fontWeight: 600 }}>LogicWhile</span> › LIRE Sub-Branch
         </div>
         <div style={{ fontSize: '0.72rem', color: isSuperAdmin ? '#FFB400' : isInspector ? '#FB923C' : '#60A5FA', fontWeight: 600 }}>
           {isSuperAdmin ? 'Super Admin Access' : isInspector ? 'Inspector Console' : 'Faculty Portal'}
@@ -216,7 +216,7 @@ export default function AdminSidebar({ activeTab }: AdminSidebarProps) {
           <span>Logout Portal</span>
         </button>
         <div style={{ fontSize: '0.68rem', color: 'var(--color-text-faint, #64748b)', textAlign: 'center', marginTop: 10, lineHeight: 1.4 }}>
-          <strong style={{ color: '#FF7A00' }}>LogicWhile</strong> · <em>LiRE Assessment Division</em><br />Official Institutional Sub-Branch
+          <strong style={{ color: '#FF7A00' }}>LogicWhile</strong> · <em>LIRE Assessment Division</em><br />Official Institutional Sub-Branch
         </div>
       </div>
     </aside>

@@ -256,8 +256,21 @@ export default function LandingPage() {
           >
             <span style={{ color: '#FF7A00' }}>Logic</span>
             <span style={{ color: '#FFFFFF' }}>While</span>{' '}
-            <span style={{ color: '#FFB400' }}>LiRE Examination Portal</span>
+            <span style={{ color: '#FFB400' }}>LIRE Examination Portal</span>
           </h1>
+
+          {/* LIRE Acronym Triad Pill Strip */}
+          <div style={{ display: 'flex', justifyContent: 'center', gap: 10, flexWrap: 'wrap', marginBottom: 14 }}>
+            <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6, padding: '4px 11px', borderRadius: 999, background: 'rgba(16, 185, 129, 0.12)', border: '1px solid rgba(16, 185, 129, 0.35)', fontSize: '0.78rem', fontWeight: 700, color: '#6EE7B7' }}>
+              <strong>LI</strong> <span style={{ color: '#CBD5E1', fontWeight: 500 }}>Live Proctoring</span>
+            </span>
+            <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6, padding: '4px 11px', borderRadius: 999, background: 'rgba(255, 180, 0, 0.12)', border: '1px solid rgba(255, 180, 0, 0.35)', fontSize: '0.78rem', fontWeight: 700, color: '#FDE047' }}>
+              <strong>R</strong> <span style={{ color: '#CBD5E1', fontWeight: 500 }}>Rank Standing</span>
+            </span>
+            <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6, padding: '4px 11px', borderRadius: 999, background: 'rgba(56, 189, 248, 0.12)', border: '1px solid rgba(56, 189, 248, 0.35)', fontSize: '0.78rem', fontWeight: 700, color: '#7DD3FC' }}>
+              <strong>E</strong> <span style={{ color: '#CBD5E1', fontWeight: 500 }}>Evaluation Engine</span>
+            </span>
+          </div>
 
           <p style={{ fontSize: '0.98rem', color: '#A3A9B8', maxWidth: 580, margin: '0 auto 22px', lineHeight: 1.6 }}>
             Live, proctored institutional examinations for students, faculty, inspectors, and administrators.

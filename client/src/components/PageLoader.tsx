@@ -104,7 +104,7 @@ export default function PageLoader({ message }: { message?: string }) {
             <strong style={{ color: '#FFFFFF' }}>While</strong> · Main Enterprise
           </span>
           <span style={{ color: '#FFB400', fontWeight: 700, letterSpacing: '0.04em' }}>
-            LiRE Assessment Sub-Branch
+            LIRE Assessment Sub-Branch
           </span>
         </div>
       </div>

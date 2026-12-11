@@ -284,7 +284,7 @@ export default function ServerWakeupModal({
               fontFamily: "'Rajdhani', sans-serif",
             }}
           >
-            {isAwake ? 'LogicWhile Server Is Online' : 'Waking Up LogicWhile LiRE Cloud'}
+            {isAwake ? 'LogicWhile Server Is Online' : 'Waking Up LogicWhile LIRE Cloud'}
           </h2>
 
           {/* Body Description */}

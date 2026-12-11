@@ -650,7 +650,7 @@ export async function adminLogin(req: Request, res: Response): Promise<void> {
     sendAdminAlert({
       alertType: 'system_alert',
       title: `Security Alert: New Login for ${staffRecord.name || staffRecord.username || staffRecord.email}`,
-      message: `A new login to your LogicWhile LiRE account (${staffRecord.role}) was detected from IP ${successIp} at ${successNow}. If this was you, no action is required. If this was not you, please immediately contact your administrator or reset your password.`,
+      message: `A new login to your LogicWhile LIRE account (${staffRecord.role}) was detected from IP ${successIp} at ${successNow}. If this was you, no action is required. If this was not you, please immediately contact your administrator or reset your password.`,
       details: {
         role: staffRecord.role,
         username: staffRecord.username || normalizedUser,
@@ -2409,7 +2409,7 @@ export async function getPlatformSettings(_req: Request, res: Response): Promise
       success: true,
       settings: {
         platform_name: 'LogicWhileLiRE',
-        tagline: 'Logic. While. LiRE.',
+        tagline: 'LI: Live • R: Rank • E: Engine',
         primary_color: '#2B7FFF',
         secondary_color: '#050814',
         maintenance_mode: false,
@@ -2424,7 +2424,7 @@ export async function getPlatformSettings(_req: Request, res: Response): Promise
     success: true,
     settings: data || {
       platform_name: 'LogicWhileLiRE',
-      tagline: 'Logic. While. LiRE.',
+      tagline: 'LI: Live • R: Rank • E: Engine',
       primary_color: '#2B7FFF',
       secondary_color: '#050814',
       maintenance_mode: false,

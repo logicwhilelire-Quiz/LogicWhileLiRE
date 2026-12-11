@@ -96,7 +96,7 @@ export default function MailLogsPage() {
   const [composeCc, setComposeCc] = useState('');
   const [composeSubject, setComposeSubject] = useState('LogicWhile Assessment Update');
   const [composeTemplate, setComposeTemplate] = useState('custom_broadcast');
-  const [composeBody, setComposeBody] = useState('<p>Dear Candidate,</p><p>This is an official assessment notification regarding your upcoming examination session on LogicWhile LiRE.</p><p>Please log in with your hall ticket to ensure your clearance.</p>');
+  const [composeBody, setComposeBody] = useState('<p>Dear Candidate,</p><p>This is an official assessment notification regarding your upcoming examination session on LogicWhile LIRE.</p><p>Please log in with your hall ticket to ensure your clearance.</p>');
   const [sendingEmail, setSendingEmail] = useState(false);
 
   // Manual Forward Modal State

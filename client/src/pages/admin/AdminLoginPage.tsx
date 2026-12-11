@@ -111,7 +111,7 @@ export default function AdminLoginPage() {
       activePortal="Admin"
       badgeText="Master Governance Console"
       title="Super Admin Sign In"
-      subtitle="Institutional authority across LogicWhile · LiRE assessment nodes"
+      subtitle="Institutional authority across LogicWhile · LIRE assessment nodes"
       capabilities={['College Governance', 'RBAC & Audit Ledger', 'Exam & Bank Control']}
       accentColor="#FFB400"
       accentGlow="rgba(255, 180, 0, 0.25)"

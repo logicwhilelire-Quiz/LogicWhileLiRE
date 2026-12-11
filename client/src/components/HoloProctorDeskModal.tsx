@@ -156,7 +156,7 @@ export default function HoloProctorDeskModal({
               <div>
                 <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
                   <h3 style={{ margin: 0, fontSize: '1rem', fontWeight: 800, color: '#F1F5F9', letterSpacing: '-0.01em' }}>
-                    Invigilator Desk & LiRE-Sentinel
+                    Invigilator Desk & LIRE-Sentinel
                   </h3>
                   <span
                     style={{
@@ -424,7 +424,7 @@ export default function HoloProctorDeskModal({
             {activeTab === 'telemetry' && (
               <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
                 <div style={{ fontSize: '0.76rem', color: '#94A3B8' }}>
-                  LiRE-Sentinel runs continuously in the browser background to safeguard your assessment credibility.
+                  LIRE-Sentinel runs continuously in the browser background to safeguard your assessment credibility.
                 </div>
 
                 <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, 1fr)', gap: 10 }}>

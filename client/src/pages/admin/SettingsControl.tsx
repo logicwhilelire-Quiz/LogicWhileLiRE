@@ -214,10 +214,10 @@ export default function SettingsControl() {
       if (saved) return JSON.parse(saved);
     } catch {}
     return {
-      otpSubject: 'LogicWhile LiRE Verification Code',
-      otpBody: 'Your LogicWhile LiRE verification code is: {{OTP}}\n\nThis one-time passcode is valid for 10 minutes. Please do not share this code with anyone.',
-      loginSubject: 'LogicWhile LiRE - Candidate Portal Credentials',
-      loginBody: 'Dear {{NAME}},\n\nYour institutional candidate account for LogicWhile LiRE has been authorized.\n\nHall Ticket: {{HALL_TICKET}}\nTemporary Password: {{PASSWORD}}\nExam Portal URL: {{PORTAL_URL}}\n\nPlease sign in and verify your section details before your exam slot.',
+      otpSubject: 'LogicWhile LIRE Verification Code',
+      otpBody: 'Your LogicWhile LIRE verification code is: {{OTP}}\n\nThis one-time passcode is valid for 10 minutes. Please do not share this code with anyone.',
+      loginSubject: 'LogicWhile LIRE - Candidate Portal Credentials',
+      loginBody: 'Dear {{NAME}},\n\nYour institutional candidate account for LogicWhile LIRE has been authorized.\n\nHall Ticket: {{HALL_TICKET}}\nTemporary Password: {{PASSWORD}}\nExam Portal URL: {{PORTAL_URL}}\n\nPlease sign in and verify your section details before your exam slot.',
     };
   });
 
@@ -537,7 +537,7 @@ export default function SettingsControl() {
             {/* Code Execution Engine */}
             <div className="card" style={{ padding: '24px 28px', borderRadius: 12, border: '1px solid var(--color-border)', background: 'rgba(11, 18, 38, 0.7)' }}>
               <h2 style={{ fontSize: '1.15rem', fontWeight: 700, color: '#FFFFFF', margin: '0 0 16px 0', display: 'flex', alignItems: 'center', gap: 8 }}>
-                <IconCode size={18} color="#2B7FFF" /> Code Execution Engine (LiRE)
+                <IconCode size={18} color="#2B7FFF" /> Code Execution Engine (LIRE)
               </h2>
 
               <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>

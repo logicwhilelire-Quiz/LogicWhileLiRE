@@ -10,16 +10,16 @@ export interface LogicWhileLiRELoaderProps {
 const INSTITUTIONAL_PHASES = [
   'Synchronizing Server-Authoritative Clock...',
   'Verifying LogicWhile Auth & Single-Session Bounds...',
-  'Initializing LiRE Encrypted Proctoring Enclave...',
+  'Initializing LIRE Encrypted Proctoring Enclave...',
   'Connecting Live Rank Engine Telemetry Stream...',
-  'LogicWhile · LiRE Assessment Engine Ready',
+  'LogicWhile · LIRE Assessment Engine Ready',
 ];
 
 const TELEMETRY_NODES = [
   { id: 'clock', label: 'Clock Sync' },
   { id: 'auth', label: 'Session Guard' },
   { id: 'proctor', label: 'AI Proctor' },
-  { id: 'lire', label: 'LiRE Engine' },
+  { id: 'lire', label: 'LIRE Engine' },
 ];
 
 export function LogicWhileLiRELoader(props: LogicWhileLiRELoaderProps) {
@@ -90,7 +90,7 @@ export default function LogicWhileLiRELoaderDefault({
         <span style={{ width: 6, height: 6, borderRadius: '50%', background: '#FF7A00', boxShadow: '0 0 8px #FF7A00' }} />
         <span style={{ color: '#FF7A00' }}>LogicWhile</span>
         <span style={{ color: '#64748B' }}>›</span>
-        <span style={{ color: '#FFD000' }}>LiRE Assessment Portal</span>
+        <span style={{ color: '#FFD000' }}>LIRE Assessment Portal</span>
       </div>
 
       {/* ── OFFICIAL LOGO EMBLEM WITH DUAL CIRCUIT ORBITS ── */}
@@ -156,7 +156,7 @@ export default function LogicWhileLiRELoaderDefault({
         >
           <img
             src="/brand/logicwhilelire-official.png"
-            alt="LogicWhile — LiRE Official Emblem"
+            alt="LogicWhile — LIRE Official Emblem"
             onError={(e) => {
               const target = e.currentTarget as HTMLImageElement;
               if (!target.src.endsWith('logicwhilelire-mark.svg')) {

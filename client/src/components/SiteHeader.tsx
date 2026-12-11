@@ -127,7 +127,7 @@ export default function SiteHeader() {
             </span>
             <span style={{ color: '#64748B' }}>›</span>
             <span style={{ color: '#FFB400', fontWeight: 500, fontSize: '12px' }}>
-              LiRE Assessment Sub-Branch
+              LIRE Assessment Sub-Branch
             </span>
           </div>
 
@@ -177,7 +177,7 @@ export default function SiteHeader() {
           <Link
             to="/"
             style={{ textDecoration: 'none', display: 'flex', alignItems: 'center', gap: 12, flexShrink: 0 }}
-            aria-label="LogicWhile — LiRE Assessment Portal Home"
+            aria-label="LogicWhile — LIRE Assessment Portal Home"
           >
             <BrandLogo size="sm" variant="standard" showTagline={true} themeOverride="dark" />
           </Link>

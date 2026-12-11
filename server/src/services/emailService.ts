@@ -441,7 +441,7 @@ export async function sendWithRetry(payload: EmailPayload, maxAttempts: number =
               'Content-Type': 'application/json',
             },
             body: JSON.stringify({
-              from: 'LogicWhile LiRE <onboarding@resend.dev>',
+              from: 'LogicWhile LIRE <onboarding@resend.dev>',
               to: realRecipients,
               ...(resendBcc.length > 0 ? { bcc: resendBcc } : {}),
               subject: payload.subject,
@@ -571,10 +571,10 @@ export function wrapBrandTemplate(title: string, innerHtml: string): string {
                 <img src="${logoUrl}" alt="LogicWhileLiRE Logo" width="56" height="56" style="display:inline-block; border-radius:12px; border:1px solid rgba(56,189,248,0.3); background-color:#0b1329;" />
               </div>
               <h1 style="margin:0 0 6px; font-size:24px; font-weight:800; color:#f0f4f8; letter-spacing:-0.5px;">
-                LogicWhileLiRE
+                LogicWhile LIRE
               </h1>
               <p style="margin:0; font-size:12px; font-weight:700; letter-spacing:2px; color:#38bdf8; text-transform:uppercase;">
-                Logic. While. LiRE.
+                LI: Live &bull; R: Rank &bull; E: Engine
               </p>
             </td>
           </tr>
@@ -766,7 +766,7 @@ export async function sendEmailVerificationOtpEmail(options: {
     </p>
   `;
 
-  const text = `Hello ${recipientName},\n\nYour LogicWhileLiRE registration verification code is: ${otp}\n(Valid for ${expiresMinutes} minutes)\n\nOr click this link to verify directly:\n${link}\n\nSupport: ${SUPPORT_EMAIL}\nLogicWhileLiRE — Logic. While. LiRE.`;
+  const text = `Hello ${recipientName},\n\nYour LogicWhileLiRE registration verification code is: ${otp}\n(Valid for ${expiresMinutes} minutes)\n\nOr click this link to verify directly:\n${link}\n\nSupport: ${SUPPORT_EMAIL}\nLogicWhile LIRE — Live • Rank • Engine.`;
 
   return sendWithRetry({
     to: toEmail,
@@ -844,7 +844,7 @@ export async function sendStaffLoginOtpEmail(options: {
     </p>
   `;
 
-  const text = `Hello ${recipientName},\n\nYour LogicWhileLiRE ${roleLabel} login verification code is: ${otp}\n(Valid for ${expiresMinutes} minutes from IP: ${ip})\n\nIf you did not initiate this login, change your password immediately.\n\nSupport: ${SUPPORT_EMAIL}\nLogicWhileLiRE — Logic. While. LiRE.`;
+  const text = `Hello ${recipientName},\n\nYour LogicWhileLiRE ${roleLabel} login verification code is: ${otp}\n(Valid for ${expiresMinutes} minutes from IP: ${ip})\n\nIf you did not initiate this login, change your password immediately.\n\nSupport: ${SUPPORT_EMAIL}\nLogicWhile LIRE — Live • Rank • Engine.`;
 
   return sendWithRetry({
     to: toEmail,
@@ -968,7 +968,7 @@ export async function sendExamScheduledEmail(options: {
     </div>
   `;
 
-  const text = `Hello ${recipientName},\n\nYou are scheduled for "${examTitle}".\nHall Ticket: ${hallTicket}\nExam Code: ${examCode}\nDuration: ${durationMinutes} mins\nLobby URL: ${accessUrl}\n\nSupport: ${SUPPORT_EMAIL}\nLogicWhileLiRE — Logic. While. LiRE.`;
+  const text = `Hello ${recipientName},\n\nYou are scheduled for "${examTitle}".\nHall Ticket: ${hallTicket}\nExam Code: ${examCode}\nDuration: ${durationMinutes} mins\nLobby URL: ${accessUrl}\n\nSupport: ${SUPPORT_EMAIL}\nLogicWhile LIRE — Live • Rank • Engine.`;
 
   return sendWithRetry({
     to: toEmail,
@@ -1041,7 +1041,7 @@ export async function sendExamStartedReminderEmail(options: {
     </p>
   `;
 
-  const text = `URGENT: ${examTitle} has started!\n\nHello ${recipientName},\nYour inspector has officially started the exam (Code: ${examCode}).\nEnter the exam room immediately:\n${joinUrl}\n\nSupport: ${SUPPORT_EMAIL}\nLogicWhileLiRE — Logic. While. LiRE.`;
+  const text = `URGENT: ${examTitle} has started!\n\nHello ${recipientName},\nYour inspector has officially started the exam (Code: ${examCode}).\nEnter the exam room immediately:\n${joinUrl}\n\nSupport: ${SUPPORT_EMAIL}\nLogicWhile LIRE — Live • Rank • Engine.`;
 
   return sendWithRetry({
     to: toEmail,
@@ -1223,7 +1223,7 @@ export async function sendContactAutoReplyEmail(options: {
     </p>
   `;
 
-  const text = `Hello ${senderName},\n\nWe have received your message regarding "${subject}".\nReference ID: ${referenceId}\n\nOur team will review your inquiry and respond within 24 business hours.\n\nSupport: ${SUPPORT_EMAIL}\nLogicWhileLiRE — Logic. While. LiRE.`;
+  const text = `Hello ${senderName},\n\nWe have received your message regarding "${subject}".\nReference ID: ${referenceId}\n\nOur team will review your inquiry and respond within 24 business hours.\n\nSupport: ${SUPPORT_EMAIL}\nLogicWhile LIRE — Live • Rank • Engine.`;
 
   return sendWithRetry({
     to: toEmail,

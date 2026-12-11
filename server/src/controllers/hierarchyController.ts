@@ -1871,7 +1871,7 @@ export async function changePassword(req: Request, res: Response): Promise<void>
     sendAdminAlert({
       alertType: 'system_alert',
       title: `Security Alert: Password Changed for ${staff.name || staff.username || staff.email}`,
-      message: `The password for your LogicWhile LiRE account (${staff.role}) was changed on ${new Date().toISOString()}. If you did not make this change, please immediately contact your administrator.`,
+      message: `The password for your LogicWhile LIRE account (${staff.role}) was changed on ${new Date().toISOString()}. If you did not make this change, please immediately contact your administrator.`,
       details: {
         role: staff.role,
         username: staff.username,

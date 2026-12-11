@@ -247,7 +247,7 @@ export default function EnterExamPage() {
             <div style={{ background: 'linear-gradient(135deg,#07134B 0%,#0A1C68 100%)', color: '#FFFFFF', padding: '22px 28px', textAlign: 'center', borderBottom: '2.5px solid #FFB400', position: 'relative', overflow: 'hidden' }}>
               <div style={{ position: 'absolute', top: 0, left: 0, right: 0, height: '100%', background: 'radial-gradient(ellipse at 50% 0%,rgba(255,180,0,0.14) 0%,transparent 70%)', pointerEvents: 'none' }} />
               <div style={{ fontSize: '0.66rem', fontWeight: 800, letterSpacing: '0.08em', textTransform: 'uppercase', marginBottom: 10, position: 'relative' }}>
-                <span style={{ color: '#FF7A00' }}>LogicWhile</span> <span style={{ color: '#64748B' }}>›</span> <span style={{ color: '#FFD000' }}>LiRE Examination Sub-Branch</span>
+                <span style={{ color: '#FF7A00' }}>LogicWhile</span> <span style={{ color: '#64748B' }}>›</span> <span style={{ color: '#FFD000' }}>LIRE Examination Sub-Branch</span>
               </div>
               <div style={{ display: 'inline-flex', alignItems: 'center', justifyContent: 'center', marginBottom: 10, position: 'relative' }}>
                 <BrandLogo size="sm" variant="standard" showTagline={true} themeOverride="dark" />

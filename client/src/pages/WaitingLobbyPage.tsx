@@ -106,7 +106,7 @@ const LOBBY_EXAM_SECTORS = [
     id: 'sec-4',
     code: 'SECTOR-04',
     name: 'Advanced Algorithmic Coding',
-    subtitle: 'Dynamic programming, data structures, graph traversals, LiRE isolated code runtime execution',
+    subtitle: 'Dynamic programming, data structures, graph traversals, LIRE isolated code runtime execution',
     color: '#38BDF8',
     questions: '2 Challenges',
     marks: '6 Marks',
@@ -1302,7 +1302,7 @@ export default function WaitingLobbyPage() {
                   <div style={{ background: "rgba(56, 189, 248, 0.08)", border: "1px solid rgba(56, 189, 248, 0.25)", borderRadius: 6, padding: "8px 10px" }}>
                     <div style={{ fontSize: "0.72rem", fontWeight: 800, color: "#38BDF8", display: "flex", alignItems: "center", gap: 5 }}>
                       <IconCode size={12} color="#38BDF8" />
-                      <span>LiRE Exam Runtime</span>
+                      <span>LIRE Exam Runtime</span>
                     </div>
                     <div style={{ fontSize: "0.7rem", color: "#CBD5E1", marginTop: 2 }}>
                       Per-candidate randomized options, MCQ navigation, &amp; isolated Code Sandbox when coding questions exist.

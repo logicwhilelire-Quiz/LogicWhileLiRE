@@ -1835,7 +1835,7 @@ export async function resetPassword(req: Request, res: Response): Promise<void> 
     sendAdminAlert({
       alertType: 'system_alert',
       title: `Security Alert: Password Changed for ${user.name || user.email}`,
-      message: `The password for your LogicWhile LiRE account (${userType}) was successfully reset using a secure verification link on ${new Date().toISOString()}. If this was not you, please immediately contact your administrator.`,
+      message: `The password for your LogicWhile LIRE account (${userType}) was successfully reset using a secure verification link on ${new Date().toISOString()}. If this was not you, please immediately contact your administrator.`,
       details: {
         userType,
         email: user.email,

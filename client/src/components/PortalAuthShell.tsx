@@ -203,7 +203,7 @@ export default function PortalAuthShell({
             <span style={{ width: 6, height: 6, borderRadius: '50%', background: '#FF7A00', boxShadow: '0 0 8px #FF7A00' }} />
             <span style={{ color: '#FF7A00' }}>LogicWhile</span>
             <span style={{ color: '#64748B' }}>›</span>
-            <span style={{ color: '#CBD5E1' }}>LiRE Sub-Branch Portal</span>
+            <span style={{ color: '#CBD5E1' }}>LIRE Sub-Branch Portal</span>
           </div>
 
           <ThemeToggle />
@@ -408,7 +408,7 @@ export default function PortalAuthShell({
           <div style={{ marginTop: 18, textAlign: 'center', fontSize: '0.75rem', color: '#94A3B8', lineHeight: 1.5 }}>
             <strong style={{ color: '#FF7A00' }}>Logic</strong>
             <strong style={{ color: '#FFFFFF' }}>While</strong> (Parent Company) &bull;{' '}
-            <span style={{ color: '#FFD000', fontWeight: 700 }}>LiRE Assessment Sub-Branch</span>
+            <span style={{ color: '#FFD000', fontWeight: 700 }}>LIRE Assessment Sub-Branch</span>
           </div>
         </motion.div>
       </div>

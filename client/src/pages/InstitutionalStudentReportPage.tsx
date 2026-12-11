@@ -294,7 +294,7 @@ export default function InstitutionalStudentReportPage() {
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', flexWrap: 'wrap', gap: 16, marginBottom: 24 }}>
           <div>
             <div style={{ fontSize: '0.76rem', fontWeight: 600, marginBottom: 5 }}>
-              <span style={{ color: '#FF7A00' }}>LogicWhile</span> <span style={{ color: '#64748B' }}>›</span> <span style={{ color: '#FFB400' }}>LiRE Assessment Sub-Branch · Performance Dossier</span>
+              <span style={{ color: '#FF7A00' }}>LogicWhile</span> <span style={{ color: '#64748B' }}>›</span> <span style={{ color: '#FFB400' }}>LIRE Assessment Sub-Branch · Performance Dossier</span>
             </div>
             <h1 style={{ fontSize: '1.85rem', fontWeight: 600, margin: 0, color: '#FFFFFF', fontFamily: "'Rajdhani', sans-serif" }}>
               Student Analysis Report: {studentMeta.studentName}
@@ -752,7 +752,7 @@ export default function InstitutionalStudentReportPage() {
           <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: 8 }}>
             <IconCpu size={20} color="#FFD000" />
             <h4 style={{ margin: 0, fontSize: '0.94rem', fontWeight: 800, color: '#FFD000' }}>
-              LogicWhile › LiRE Assessment Intelligence &bull; {hasAttempts ? 'Official Diagnostic Evaluation' : 'Pre-Exam Enrollment Status'}
+              LogicWhile › LIRE Assessment Intelligence &bull; {hasAttempts ? 'Official Diagnostic Evaluation' : 'Pre-Exam Enrollment Status'}
             </h4>
           </div>
           {hasAttempts ? (

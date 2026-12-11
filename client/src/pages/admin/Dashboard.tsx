@@ -127,7 +127,7 @@ export default function Dashboard() {
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 28, flexWrap: 'wrap', gap: 16 }}>
             <div>
               <div style={{ fontSize: '0.78rem', color: '#FFB400', fontWeight: 800, textTransform: 'uppercase', letterSpacing: '0.08em', marginBottom: 4 }}>
-                <span style={{ color: '#FF7A00' }}>LogicWhile</span> › LiRE Assessment Sub-Branch Control
+                <span style={{ color: '#FF7A00' }}>LogicWhile</span> › LIRE Assessment Sub-Branch Control
               </div>
               <h1 style={{ fontSize: '1.9rem', fontWeight: 800, color: 'var(--color-text)', margin: 0, fontFamily: 'var(--font-display)' }}>
                 Administrative Dashboard

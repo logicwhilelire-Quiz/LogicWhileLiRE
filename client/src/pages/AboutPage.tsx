@@ -45,7 +45,7 @@ export default function AboutPage() {
                 marginBottom: 16,
               }}
             >
-              <span style={{ color: '#FF7A00' }}>Logic</span>While — LiRE Assessment Division
+              <span style={{ color: '#FF7A00' }}>Logic</span>While — LIRE Assessment Division
             </h1>
 
             <p
@@ -116,10 +116,10 @@ export default function AboutPage() {
                     margin: '4px 0',
                   }}
                 >
-                  LogicWhile › LiRE Engine
+                  LogicWhile › LIRE Engine
                 </h2>
                 <p style={{ margin: 0, color: 'var(--color-text-muted)', fontSize: '0.95rem' }}>
-                  <strong>LogicWhile</strong> is the parent organization driving engineering innovation; <strong>LiRE</strong> operates as its dedicated Institutional Online Examination &amp; Rank Engine sub-branch.
+                  <strong>LogicWhile</strong> is the parent organization driving engineering innovation; <strong>LIRE</strong> operates as its dedicated Institutional Online Examination &amp; Rank Engine sub-branch.
                 </p>
               </div>
             </div>
