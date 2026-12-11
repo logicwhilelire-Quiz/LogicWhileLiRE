@@ -708,6 +708,34 @@ select optgroup {
   color: #f8fafc;
 }
 
+/* Light institutional cards (e.g. Candidate Registration Gate) keep consistent light inputs & selects */
+.register-gate-card input,
+.register-gate-card select,
+[data-theme="dark"] .register-gate-card select,
+[data-theme="light"] .register-gate-card select,
+[data-theme="emerald"] .register-gate-card select {
+  color-scheme: light;
+  background-color: #ffffff;
+  color: #0f172a;
+  transition: border-color 0.15s ease, box-shadow 0.15s ease;
+}
+.register-gate-card input::placeholder {
+  color: #94a3b8;
+}
+.register-gate-card input:focus,
+.register-gate-card select:focus {
+  outline: none;
+  border-color: #002147 !important;
+  box-shadow: 0 0 0 3px rgba(0, 33, 71, 0.12);
+}
+.register-gate-card select option,
+.register-gate-card select optgroup,
+[data-theme="dark"] .register-gate-card select option,
+[data-theme="dark"] .register-gate-card select optgroup {
+  background-color: #ffffff;
+  color: #0f172a;
+}
+
 /* ============================================================
    NAVBAR — Aerospace premium
    ============================================================ */

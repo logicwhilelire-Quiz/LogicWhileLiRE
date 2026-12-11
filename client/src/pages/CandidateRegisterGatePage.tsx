@@ -8,8 +8,8 @@ import { API_BASE_URL } from '../lib/config';
 import { IconBuilding, IconMail, IconAlert, IconCheck, IconCross } from '../components/icons/HumanIcons';
 import {
   COURSE_OPTIONS,
+  DEFAULT_SECTION_PRESETS,
   getBranchesForCourse,
-  buildSectionChoices,
 } from '../constants/academicCatalog';
 
 interface DynamicCollege {
@@ -187,15 +187,33 @@ export default function CandidateRegisterGatePage() {
     return list;
   })();
 
-  // College-scoped sections merged with standard/branch presets
-  const availableSections = (() => {
+  // College-scoped sections cleanly separated from branch-prefixed fallbacks
+  const sectionGroups = (() => {
     const collegeSecs = allSections.filter(
-      (sec) => !sec.college_id || !form.college_id || String(sec.college_id) === String(form.college_id)
+      (sec) => sec.college_id && form.college_id && String(sec.college_id) === String(form.college_id)
     );
-    return buildSectionChoices(
-      collegeSecs.map((sec) => ({ section_name: sec.name })),
-      form.branch_code
-    );
+    const seen = new Set<string>();
+    const dedupe = (items: string[]) =>
+      items.filter((v) => {
+        const clean = v.trim();
+        const key = clean.toUpperCase();
+        if (!clean || seen.has(key)) return false;
+        seen.add(key);
+        return true;
+      });
+
+    const configured = dedupe(collegeSecs.map((s) => String(s.name || '').trim()));
+    const standard = dedupe(DEFAULT_SECTION_PRESETS);
+    const branchClean = form.branch_code && form.branch_code !== 'ALL' ? form.branch_code.trim().toUpperCase() : '';
+    const branchPrefixed = branchClean ? dedupe(['A', 'B', 'C', 'D'].map((l) => `${branchClean}-${l}`)) : [];
+
+    return {
+      configured,
+      standard,
+      branchPrefixed,
+      branchLabel: branchClean || 'Branch',
+      all: [...configured, ...standard, ...branchPrefixed],
+    };
   })();
 
   // Capitalize first letter helper
@@ -230,20 +248,17 @@ export default function CandidateRegisterGatePage() {
     const matchingBranches = allBranches.filter(
       (b) => !b.college_id || String(b.college_id) === String(selectedId)
     );
-    const collegeSecs = allSections.filter(
-      (sec) => !sec.college_id || String(sec.college_id) === String(selectedId)
-    );
+    const collegeSecs = allSections
+      .filter((sec) => sec.college_id && String(sec.college_id) === String(selectedId))
+      .map((sec) => String(sec.name || '').trim())
+      .filter(Boolean);
     const nextBranch = matchingBranches[0]?.code || form.branch_code;
-    const nextSections = buildSectionChoices(
-      collegeSecs.map((sec) => ({ section_name: sec.name })),
-      nextBranch
-    );
     setForm((prev) => ({
       ...prev,
       college_id: selectedId,
       college_name: found ? found.name : selectedId,
       branch_code: nextBranch,
-      section: nextSections[0] || prev.section,
+      section: collegeSecs[0] || DEFAULT_SECTION_PRESETS[0] || prev.section,
     }));
   };
 
@@ -422,6 +437,7 @@ export default function CandidateRegisterGatePage() {
       {/* Main Registration Container */}
       <main style={{ maxWidth: 940, margin: '0 auto', padding: '36px 20px 60px', width: '100%', flex: 1 }}>
         <div
+          className="register-gate-card"
           style={{
             background: '#FFFFFF',
             borderRadius: 12,
@@ -813,6 +829,8 @@ export default function CandidateRegisterGatePage() {
                         padding: '10px 14px',
                         borderRadius: 6,
                         border: '1px solid #CBD5E1',
+                        backgroundColor: '#FFFFFF',
+                        color: '#0F172A',
                         fontSize: '0.92rem',
                         boxSizing: 'border-box',
                       }}
@@ -825,8 +843,8 @@ export default function CandidateRegisterGatePage() {
                     </select>
                   </div>
 
-                  {/* Course, Branch, Batch, Section Grid */}
-                  <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(190px, 1fr))', gap: 16 }}>
+                  {/* Course, Branch, Batch, Section 2x2 Grid */}
+                  <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(280px, 1fr))', gap: 16 }}>
                     <div>
                       <label style={{ display: 'block', fontSize: '0.82rem', fontWeight: 700, color: '#334155', marginBottom: 6 }}>
                         COURSE / PROGRAM <span style={{ color: '#EF4444' }}>*</span>
@@ -846,6 +864,8 @@ export default function CandidateRegisterGatePage() {
                           padding: '10px 14px',
                           borderRadius: 6,
                           border: '1px solid #CBD5E1',
+                          backgroundColor: '#FFFFFF',
+                          color: '#0F172A',
                           fontSize: '0.92rem',
                           boxSizing: 'border-box',
                         }}
@@ -873,6 +893,8 @@ export default function CandidateRegisterGatePage() {
                           padding: '10px 14px',
                           borderRadius: 6,
                           border: errors.branch_code ? '1.5px solid #EF4444' : '1px solid #CBD5E1',
+                          backgroundColor: '#FFFFFF',
+                          color: '#0F172A',
                           fontSize: '0.92rem',
                           boxSizing: 'border-box',
                         }}
@@ -906,6 +928,8 @@ export default function CandidateRegisterGatePage() {
                           padding: '10px 14px',
                           borderRadius: 6,
                           border: '1px solid #CBD5E1',
+                          backgroundColor: '#FFFFFF',
+                          color: '#0F172A',
                           fontSize: '0.92rem',
                           boxSizing: 'border-box',
                         }}
@@ -940,15 +964,39 @@ export default function CandidateRegisterGatePage() {
                           padding: '10px 14px',
                           borderRadius: 6,
                           border: '1px solid #CBD5E1',
+                          backgroundColor: '#FFFFFF',
+                          color: '#0F172A',
                           fontSize: '0.92rem',
                           boxSizing: 'border-box',
                         }}
                       >
-                        {availableSections.map((sec) => (
-                          <option key={sec} value={sec}>
-                            {sec.length === 1 ? `Section ${sec}` : sec}
-                          </option>
-                        ))}
+                        {sectionGroups.configured.length > 0 && (
+                          <optgroup label="Configured Campus Sections">
+                            {sectionGroups.configured.map((sec) => (
+                              <option key={`cfg-${sec}`} value={sec}>
+                                {sec.length === 1 ? `Section ${sec}` : sec}
+                              </option>
+                            ))}
+                          </optgroup>
+                        )}
+                        {sectionGroups.standard.length > 0 && (
+                          <optgroup label="Standard Sections">
+                            {sectionGroups.standard.map((sec) => (
+                              <option key={`std-${sec}`} value={sec}>
+                                {`Section ${sec}`}
+                              </option>
+                            ))}
+                          </optgroup>
+                        )}
+                        {sectionGroups.branchPrefixed.length > 0 && (
+                          <optgroup label={`${sectionGroups.branchLabel} Branch Sections`}>
+                            {sectionGroups.branchPrefixed.map((sec) => (
+                              <option key={`br-${sec}`} value={sec}>
+                                {sec}
+                              </option>
+                            ))}
+                          </optgroup>
+                        )}
                       </select>
                     </div>
                   </div>
