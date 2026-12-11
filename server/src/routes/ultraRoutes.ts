@@ -1167,6 +1167,7 @@ router.post(
         section: String(q.section || subject || 'General').trim() || 'General',
         question_type: dbType,
         tags: tagsArr,
+        diagram_url: q.diagram_url ? String(q.diagram_url).trim() : null,
         explanation: q.explanation ? String(q.explanation) : null,
         starter_code: q.starter_code ? String(q.starter_code) : null,
         test_cases: parsedTestCases,
@@ -1224,7 +1225,7 @@ router.post(
         usedAtomicRpc = true;
         savedExamId = (rpcData as any).exam_id ?? savedExamId;
         insertedCount = Number((rpcData as any).questions_count ?? qRows.length);
-      } else if (rpcError && !['PGRST202', '42883'].includes(String(rpcError.code || ''))) {
+      } else if (rpcError && !['PGRST202', '42883', '42804'].includes(String(rpcError.code || ''))) {
         console.error('[CreateExamWizard] atomic RPC failed:', formatDbError(rpcError));
         return res.status(500).json({
           success: false,

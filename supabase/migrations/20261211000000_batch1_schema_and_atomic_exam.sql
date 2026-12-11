@@ -108,18 +108,16 @@ DECLARE
   v_q JSONB;
   v_idx INT := 0;
   v_inserted INT := 0;
-  v_targeted_sections TEXT[];
+  v_targeted_sections JSONB := '[]'::JSONB;
 BEGIN
   IF v_exam_code IS NULL OR v_exam_code = '' THEN
     RAISE EXCEPTION 'exam_code is required';
   END IF;
 
   IF p_exam ? 'section_ids' AND jsonb_typeof(p_exam->'section_ids') = 'array' THEN
-    SELECT COALESCE(ARRAY_AGG(val), ARRAY[]::TEXT[])
-    INTO v_targeted_sections
-    FROM jsonb_array_elements_text(p_exam->'section_ids') AS val;
+    v_targeted_sections := p_exam->'section_ids';
   ELSE
-    v_targeted_sections := ARRAY[]::TEXT[];
+    v_targeted_sections := '[]'::JSONB;
   END IF;
 
   INSERT INTO exam_codes (
