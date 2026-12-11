@@ -663,6 +663,51 @@ input[type="text"], input[type="password"], input[type="email"], input[type="num
   color: var(--color-text-faint);
 }
 
+/* ── Global Native Select & Option Contrast Guard (Prevents white-on-white dropdowns) ── */
+select,
+select.form-input,
+select.form-select {
+  color-scheme: dark;
+  background-color: var(--color-surface, #0A153A);
+  color: var(--color-text, #f8fafc);
+}
+select option,
+select optgroup {
+  background-color: #0B1536;
+  color: #f8fafc;
+}
+[data-theme="light"] select,
+[data-theme="emerald"] select {
+  color-scheme: light;
+  background-color: var(--color-surface, #ffffff);
+  color: var(--color-text, #07134B);
+}
+[data-theme="light"] select option,
+[data-theme="light"] select optgroup,
+[data-theme="emerald"] select option,
+[data-theme="emerald"] select optgroup {
+  background-color: #ffffff;
+  color: #07134B;
+}
+/* Admin consoles always use dark cards/surfaces regardless of theme toggle */
+.admin-layout select,
+.admin-layout select.form-input,
+.admin-layout select.form-select,
+[data-theme="dark"] .admin-layout select,
+[data-theme="light"] .admin-layout select,
+[data-theme="emerald"] .admin-layout select {
+  color-scheme: dark;
+  background-color: #0B1536;
+  color: #f8fafc;
+}
+.admin-layout select option,
+.admin-layout select optgroup,
+[data-theme="light"] .admin-layout select option,
+[data-theme="emerald"] .admin-layout select option {
+  background-color: #0B1536;
+  color: #f8fafc;
+}
+
 /* ============================================================
    NAVBAR — Aerospace premium
    ============================================================ */

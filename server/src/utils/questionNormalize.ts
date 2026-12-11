@@ -1,0 +1,148 @@
+import type { SupabaseClient } from '@supabase/supabase-js';
+
+export type CanonicalDifficulty = 'Easy' | 'Medium' | 'Hard';
+export type DbQuestionType = 'mcq' | 'coding';
+
+const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/**
+ * Normalizes any difficulty string to match Postgres CHECK (difficulty IN ('Easy', 'Medium', 'Hard')).
+ */
+export function normalizeDifficulty(raw: unknown): CanonicalDifficulty {
+  const val = String(raw ?? 'Medium').trim().toLowerCase();
+  if (val === 'easy' || val === 'beginner' || val === 'basic' || val === '1') return 'Easy';
+  if (val === 'hard' || val === 'difficult' || val === 'advanced' || val === '3') return 'Hard';
+  return 'Medium';
+}
+
+/**
+ * Normalizes incoming question_type / type to the DB-safe value ('mcq' | 'coding')
+ * while returning the semantic type label so aptitude/diagram metadata is preserved in tags.
+ */
+export function normalizeQuestionType(raw: unknown): {
+  dbType: DbQuestionType;
+  semanticType: 'mcq' | 'coding' | 'aptitude' | 'diagram';
+} {
+  const val = String(raw ?? 'mcq').trim().toLowerCase();
+  if (val === 'coding' || val === 'code' || val === 'programming' || val === 'dsa') {
+    return { dbType: 'coding', semanticType: 'coding' };
+  }
+  if (val === 'aptitude' || val === 'quant' || val === 'logical' || val === 'logical_reasoning' || val === 'reasoning') {
+    return { dbType: 'mcq', semanticType: 'aptitude' };
+  }
+  if (val === 'diagram' || val === 'image' || val === 'visual') {
+    return { dbType: 'mcq', semanticType: 'diagram' };
+  }
+  return { dbType: 'mcq', semanticType: 'mcq' };
+}
+
+/**
+ * Extracts normalized option_a..option_d and options array from any question shape
+ * (flat option_a..d, array options, or { a, b, c, d } object options).
+ */
+export function extractQuestionOptions(q: Record<string, any>, dbType: DbQuestionType): {
+  option_a: string;
+  option_b: string;
+  option_c: string;
+  option_d: string;
+  optionsArray: string[];
+} {
+  const rawOpts = q.options;
+  let arrOpts: string[] = [];
+  let objOpts: Record<string, any> = {};
+
+  if (Array.isArray(rawOpts)) {
+    arrOpts = rawOpts.map((v) => String(v ?? '').trim());
+  } else if (rawOpts && typeof rawOpts === 'object') {
+    objOpts = rawOpts;
+  }
+
+  let optA = String(q.option_a ?? objOpts.a ?? objOpts.A ?? arrOpts[0] ?? '').trim();
+  let optB = String(q.option_b ?? objOpts.b ?? objOpts.B ?? arrOpts[1] ?? '').trim();
+  let optC = String(q.option_c ?? objOpts.c ?? objOpts.C ?? arrOpts[2] ?? '').trim();
+  let optD = String(q.option_d ?? objOpts.d ?? objOpts.D ?? arrOpts[3] ?? '').trim();
+
+  if (dbType === 'coding') {
+    if (!optA) optA = 'Code Submission';
+    if (!optB) optB = '-';
+    if (!optC) optC = '-';
+    if (!optD) optD = '-';
+  }
+
+  const optionsArray = [optA, optB, optC, optD].filter((o) => o.length > 0);
+  return { option_a: optA, option_b: optB, option_c: optC, option_d: optD, optionsArray };
+}
+
+/**
+ * Normalizes correct_answer for DB storage ('A' | 'B' | 'C' | 'D' for MCQ; safe fallback for coding).
+ */
+export function normalizeCorrectAnswer(raw: unknown, dbType: DbQuestionType): string {
+  const str = String(raw ?? '').trim().toUpperCase();
+  if (str === '0') return 'A';
+  if (str === '1') return 'B';
+  if (str === '2') return 'C';
+  if (str === '3') return 'D';
+  if (['A', 'B', 'C', 'D'].includes(str)) return str;
+  return dbType === 'coding' ? 'A' : (str || 'A');
+}
+
+/**
+ * Formats full Supabase/PostgreSQL error details for server diagnostics.
+ */
+export function formatDbError(err: any): string {
+  if (!err) return 'Unknown database error';
+  const parts = [
+    err.code ? `[code=${err.code}]` : null,
+    err.message || String(err),
+    err.details ? `details: ${err.details}` : null,
+    err.hint ? `hint: ${err.hint}` : null,
+  ].filter(Boolean);
+  return parts.join(' | ');
+}
+
+/**
+ * Resolves a target exam identifier (exam_code or UUID from `exams` table) into a valid
+ * non-UUID exam_code string (<= 30 chars for backward compatibility before migration).
+ */
+export async function resolveImportExamCode(
+  rawTarget: string,
+  db: SupabaseClient
+): Promise<{ examCode: string; resolvedFromUuid: boolean; examTitle?: string }> {
+  const clean = String(rawTarget || '').trim();
+  if (!clean) {
+    return { examCode: 'DEFAULT', resolvedFromUuid: false };
+  }
+
+  if (!UUID_REGEX.test(clean)) {
+    return { examCode: clean.toUpperCase(), resolvedFromUuid: false };
+  }
+
+  // Target is a UUID — look up matching exam in `exams` or `exam_codes`
+  const { data: examRow } = await db
+    .from('exams')
+    .select('id, exam_code, title')
+    .eq('id', clean.toLowerCase())
+    .maybeSingle();
+
+  if (examRow?.exam_code && !UUID_REGEX.test(String(examRow.exam_code))) {
+    return {
+      examCode: String(examRow.exam_code).trim().toUpperCase(),
+      resolvedFromUuid: true,
+      examTitle: examRow.title,
+    };
+  }
+
+  const derivedCode = `LW-${clean.replace(/-/g, '').slice(0, 8).toUpperCase()}`;
+  if (examRow) {
+    try {
+      await db.from('exams').update({ exam_code: derivedCode }).eq('id', examRow.id);
+    } catch { /* non-fatal */ }
+    return {
+      examCode: derivedCode,
+      resolvedFromUuid: true,
+      examTitle: examRow.title,
+    };
+  }
+
+  return { examCode: derivedCode, resolvedFromUuid: true };
+}

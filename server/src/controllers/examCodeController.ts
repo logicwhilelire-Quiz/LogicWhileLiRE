@@ -8,6 +8,14 @@ import { getPrimaryClientOrigin } from '../utils/url';
 import { recordAuditLog } from '../middleware/auditLog';
 import { getCache, setCache, invalidateCache } from '../services/cacheService';
 import {
+  normalizeDifficulty,
+  normalizeQuestionType,
+  extractQuestionOptions,
+  normalizeCorrectAnswer,
+  resolveImportExamCode,
+  formatDbError,
+} from '../utils/questionNormalize';
+import {
   broadcastViolationToMonitor,
   broadcastStudentReleased,
   broadcastStudentRejected,
@@ -195,10 +203,10 @@ export async function getQuestionsForExamCached(examCode: string): Promise<any[]
       if (error) {
         throw new Error(error.message);
       }
-      let list = data || [];
+      let list = [...(data || [])];
 
-      // Fallback bridge: also check `questions` table (via exam_code or linked exams.id)
-      // when an assessment paper was saved directly into the shared question bank.
+      // Only fall back to shared `questions` table when `questions_ec` has 0 rows,
+      // so replaced or deleted questions in `questions` can never resurrect alongside `questions_ec`.
       if (list.length === 0) {
         const { data: bankByCode } = await supabase
           .from('questions')
@@ -206,7 +214,7 @@ export async function getQuestionsForExamCached(examCode: string): Promise<any[]
           .ilike('exam_code', effectiveCode)
           .order('display_order', { ascending: true, nullsFirst: false });
 
-        if (bankByCode && bankByCode.length > 0) {
+        if (Array.isArray(bankByCode) && bankByCode.length > 0) {
           list = bankByCode;
         } else {
           const { data: matchedExam } = await supabase
@@ -219,12 +227,35 @@ export async function getQuestionsForExamCached(examCode: string): Promise<any[]
               .from('questions')
               .select('*')
               .eq('exam_id', matchedExam.id);
-            if (bankByExamId && bankByExamId.length > 0) {
+            if (Array.isArray(bankByExamId) && bankByExamId.length > 0) {
               list = bankByExamId;
             }
           }
         }
       }
+
+      // Deduplicate by id and normalized question text, and hydrate option_a..d from JSONB `options`
+      const deduped: any[] = [];
+      const seenIds = new Set<string>();
+      const seenTexts = new Set<string>();
+      for (const q of list) {
+        const qid = String(q.id || '').trim();
+        const qNorm = String(q.question || q.question_text || '').toLowerCase().replace(/\s+/g, ' ').trim();
+        if ((qid && seenIds.has(qid)) || (qNorm && seenTexts.has(qNorm))) continue;
+        if (qid) seenIds.add(qid);
+        if (qNorm) seenTexts.add(qNorm);
+
+        const { dbType } = normalizeQuestionType(q.question_type || q.type || 'mcq');
+        const extracted = extractQuestionOptions(q, dbType);
+        deduped.push({
+          ...q,
+          option_a: q.option_a ?? (extracted.option_a || null),
+          option_b: q.option_b ?? (extracted.option_b || null),
+          option_c: q.option_c ?? (extracted.option_c || null),
+          option_d: q.option_d ?? (extracted.option_d || null),
+        });
+      }
+      list = deduped;
 
       if (list.length > 0) {
         rawQuestionsCache.set(effectiveCode, { timestamp: Date.now(), questions: list });
@@ -1251,25 +1282,69 @@ export async function replaceQuestionPaper(req: Request, res: Response): Promise
   }
 
   if (Array.isArray(questions) && questions.length > 0) {
+    const formatted = questions.map((q: any, idx: number) => {
+      const { dbType, semanticType } = normalizeQuestionType(q.question_type || q.type || 'mcq');
+      const { option_a, option_b, option_c, option_d, optionsArray } = extractQuestionOptions(q, dbType);
+      const tags: string[] = Array.isArray(q.tags) ? q.tags.map(String) : [];
+      if (semanticType !== 'mcq' && !tags.includes(`type:${semanticType}`)) {
+        tags.push(`type:${semanticType}`);
+      }
+      return {
+        id: crypto.randomUUID(),
+        exam_code: ec.exam_code,
+        question: String(q.question || q.question_text || '').trim(),
+        question_text: String(q.question_text || q.question || '').trim(),
+        options: optionsArray,
+        option_a,
+        option_b,
+        option_c,
+        option_d,
+        correct_answer: normalizeCorrectAnswer(q.correct_answer || q.correct_option, dbType),
+        marks: Number(q.marks || 1) > 0 ? Number(q.marks || 1) : 1,
+        penalty: Number(q.penalty ?? q.negative_marks ?? 0),
+        negative_marks: Number(q.penalty ?? q.negative_marks ?? 0),
+        difficulty: normalizeDifficulty(q.difficulty),
+        topic: String(q.topic || 'General').trim() || 'General',
+        section: String(q.section || 'General').trim() || 'General',
+        question_type: dbType,
+        tags,
+        display_order: q.display_order || idx + 1,
+      };
+    });
+
     await supabase.from('questions_ec').delete().eq('exam_code', ec.exam_code);
+    const { error: repError } = await supabase.from('questions_ec').insert(formatted);
+    if (repError) {
+      console.error('[replaceQuestionPaper] questions_ec insert failed:', formatDbError(repError));
+      res.status(500).json({ success: false, error: `Failed to replace question paper: ${repError.message}` });
+      return;
+    }
 
-    const formatted = questions.map((q: any, idx: number) => ({
-      exam_code: ec.exam_code,
-      question: q.question || q.question_text,
-      option_a: q.option_a,
-      option_b: q.option_b,
-      option_c: q.option_c,
-      option_d: q.option_d,
-      correct_answer: (q.correct_answer || q.correct_option || 'A').toUpperCase(),
-      marks: q.marks || 1,
-      penalty: Number(q.penalty ?? q.negative_marks ?? 0),
-      difficulty: q.difficulty || 'Medium',
-      topic: q.topic || 'General',
-      section: q.section || 'General',
-      display_order: q.display_order || idx + 1,
-    }));
-
-    await supabase.from('questions_ec').insert(formatted);
+    // Keep shared questions table synchronized so old questions never remain
+    try {
+      await supabase.from('questions').delete().eq('exam_code', ec.exam_code);
+      await supabase.from('questions').insert(
+        formatted.map((r: any) => ({
+          id: r.id,
+          exam_code: ec.exam_code,
+          question: r.question,
+          question_text: r.question_text,
+          options: r.options,
+          correct_option: r.correct_answer.toLowerCase(),
+          correct_answer: r.correct_answer,
+          marks: r.marks,
+          penalty: r.penalty,
+          negative_marks: r.negative_marks,
+          topic: r.topic,
+          section: r.section,
+          difficulty: r.difficulty,
+          question_set: 'A',
+          set_number: 1,
+          type: r.question_type,
+          display_order: r.display_order,
+        }))
+      );
+    } catch { }
 
     await supabase.from('exam_codes').update({
       total_questions: formatted.length,
@@ -1277,6 +1352,8 @@ export async function replaceQuestionPaper(req: Request, res: Response): Promise
       updated_at: new Date().toISOString(),
     }).eq('id', ec.id);
   }
+
+  invalidateExamCaches(ec.exam_code);
 
   if ((req as any).admin) {
     recordAuditLog(
@@ -3178,6 +3255,12 @@ export async function importQuestionsForExamCode(req: Request, res: Response): P
     }
     seenNorm.add(normKey);
 
+    const { dbType: normalizedDbType, semanticType } = normalizeQuestionType(qType);
+    const parsedTags = tags ? tags.split(',').map((t) => t.trim()).filter(Boolean) : [];
+    if (semanticType !== 'mcq' && !parsedTags.includes(`type:${semanticType}`)) {
+      parsedTags.push(`type:${semanticType}`);
+    }
+
     validRows.push({
       id: crypto.randomUUID(),
       exam_code: ec.exam_code,
@@ -3188,15 +3271,15 @@ export async function importQuestionsForExamCode(req: Request, res: Response): P
       option_b: optB,
       option_c: optC,
       option_d: optD,
-      correct_answer: correct,
+      correct_answer: normalizeCorrectAnswer(correct, normalizedDbType),
       marks,
       penalty: 0,
       negative_marks: 0,
-      question_type: qType === 'coding' || qType === 'code' ? 'code' : qType === 'aptitude' ? 'aptitude' : 'mcq',
+      question_type: normalizedDbType,
       topic,
       section,
-      tags: tags ? tags.split(',').map((t) => t.trim()) : [],
-      difficulty: ['Easy', 'Medium', 'Hard'].includes(difficulty) ? difficulty : 'Medium',
+      tags: parsedTags,
+      difficulty: normalizeDifficulty(difficulty),
       explanation: explanation || null,
       starter_code: starterCode || null,
       display_order: i + 1,
@@ -3517,10 +3600,20 @@ export async function validateAndPreviewQuestions(req: Request, res: Response): 
       } else {
         rawType = String(norm['type'] || norm['questiontype'] || row['Type'] || '').trim();
         question = String(norm['question'] || norm['questiontext'] || row['Question'] || '').trim();
-        optA = String(norm['optiona'] || norm['option1'] || norm['opt1'] || row['Option A'] || row['OptionA'] || '').trim();
-        optB = String(norm['optionb'] || norm['option2'] || norm['opt2'] || row['Option B'] || row['OptionB'] || '').trim();
-        optC = String(norm['optionc'] || norm['option3'] || norm['opt3'] || row['Option C'] || row['OptionC'] || '').trim();
-        optD = String(norm['optiond'] || norm['option4'] || norm['opt4'] || row['Option D'] || row['OptionD'] || '').trim();
+        const pipeKey = Object.keys(norm).find((k) => k === 'options' || k === 'optionslist' || k === 'optionspipe' || k.includes('option1|option2'));
+        const pipeVal = pipeKey ? norm[pipeKey] : '';
+        if (pipeVal && pipeVal.includes('|')) {
+          const parts = pipeVal.split('|').map((s) => s.trim());
+          optA = parts[0] || '';
+          optB = parts[1] || '';
+          optC = parts[2] || '';
+          optD = parts[3] || '';
+        } else {
+          optA = String(norm['optiona'] || norm['option1'] || norm['opt1'] || row['Option A'] || row['OptionA'] || '').trim();
+          optB = String(norm['optionb'] || norm['option2'] || norm['opt2'] || row['Option B'] || row['OptionB'] || '').trim();
+          optC = String(norm['optionc'] || norm['option3'] || norm['opt3'] || row['Option C'] || row['OptionC'] || '').trim();
+          optD = String(norm['optiond'] || norm['option4'] || norm['opt4'] || row['Option D'] || row['OptionD'] || '').trim();
+        }
         correct = String(norm['correctanswer'] || norm['correct'] || norm['correctoption'] || row['Correct Answer'] || '').trim();
         if (!correct && norm['correctindex'] !== undefined && norm['correctindex'] !== '') {
           const ci = parseInt(norm['correctindex'], 10);
@@ -3822,8 +3915,9 @@ export async function confirmImportQuestions(req: Request, res: Response): Promi
       return;
     }
 
-    const rawTarget = examCode || exam_code || examId || exam_id || 'DEFAULT';
-    const targetCode = String(rawTarget).trim().toUpperCase();
+    const rawTarget = String(examCode || exam_code || examId || exam_id || 'DEFAULT').trim();
+    const resolvedTarget = await resolveImportExamCode(rawTarget, supabase);
+    const targetCode = resolvedTarget.examCode;
 
     // Faculty scope check: ensure faculty owns or is assigned to the target exam
     if (req.admin?.role === 'faculty') {
@@ -3907,16 +4001,15 @@ export async function confirmImportQuestions(req: Request, res: Response): Promi
 
     const rowsToInsert = validQuestions.map((q: any, idx: number) => {
       const qText = String(q.question || q.question_text || q.text || '').trim();
-      const qType = String(q.type || q.question_type || 'mcq').toLowerCase();
-      const dbType = qType === 'coding' || qType === 'code' ? 'code' : qType === 'aptitude' ? 'aptitude' : 'mcq';
+      const { dbType, semanticType } = normalizeQuestionType(q.type || q.question_type || 'mcq');
       const tags: string[] = [];
-      if (q.topic) tags.push(q.topic);
-      if (qType === 'diagram') {
+      if (q.topic) tags.push(String(q.topic).trim());
+      if (semanticType === 'diagram') {
         tags.push('type:diagram');
-        if (q.diagram_url) tags.push(`diagram:${q.diagram_url}`);
-      } else if (qType === 'aptitude') {
+        if (q.diagram_url) tags.push(`diagram:${String(q.diagram_url).trim()}`);
+      } else if (semanticType === 'aptitude') {
         tags.push('type:aptitude');
-      } else if (dbType === 'code') {
+      } else if (dbType === 'coding') {
         tags.push('type:coding');
       }
 
@@ -3928,90 +4021,162 @@ export async function confirmImportQuestions(req: Request, res: Response): Promi
         }
       }
 
-      const optA = String(q.option_a || '').trim() || (dbType === 'code' ? 'Code Submission' : '');
-      const optB = String(q.option_b || '').trim() || (dbType === 'code' ? '-' : '');
-      const optC = String(q.option_c || '').trim() || (dbType === 'code' ? '-' : '');
-      const optD = String(q.option_d || '').trim() || (dbType === 'code' ? '-' : '');
+      const { option_a: optA, option_b: optB, option_c: optC, option_d: optD, optionsArray } = extractQuestionOptions(q, dbType);
+      let parsedTestCases: any[] = [];
+      if (Array.isArray(q.test_cases)) {
+        parsedTestCases = q.test_cases;
+      } else if (typeof q.test_cases === 'string' && q.test_cases.trim()) {
+        try {
+          const parsed = JSON.parse(q.test_cases);
+          if (Array.isArray(parsed)) parsedTestCases = parsed;
+        } catch {
+          parsedTestCases = [];
+        }
+      }
 
       return {
+        _row_number: q.row_number ?? (idx + 2),
+        _display_type: q.type || (semanticType === 'coding' ? 'Coding' : semanticType === 'diagram' ? 'Diagram' : semanticType === 'aptitude' ? 'Aptitude' : 'MCQ'),
         id: crypto.randomUUID(),
         exam_code: targetCode,
         question: qText,
         question_text: qText,
         question_type: dbType,
-        options: [optA, optB, optC, optD].filter(Boolean),
+        options: optionsArray,
         option_a: optA,
         option_b: optB,
         option_c: optC,
         option_d: optD,
-        correct_answer: (q.correct_answer || 'A').trim().toUpperCase(),
-        marks: Number(q.marks || 1),
+        correct_answer: normalizeCorrectAnswer(q.correct_answer || q.correct_option, dbType),
+        marks: Number(q.marks || 1) > 0 ? Number(q.marks || 1) : 1,
         penalty: Number(q.penalty || 0),
         negative_marks: Number(q.penalty || 0),
-        topic: q.topic || 'General',
-        section: q.section || 'General',
-        difficulty: q.difficulty || 'Medium',
+        topic: String(q.topic || 'General').trim() || 'General',
+        section: String(q.section || 'General').trim() || 'General',
+        difficulty: normalizeDifficulty(q.difficulty),
         tags: tags,
-        test_cases: q.test_cases || null,
+        test_cases: parsedTestCases,
         starter_code: starterCode || null,
         display_order: idx + 1,
       };
     });
 
     // Ensure parent exam_codes row exists BEFORE inserting into questions_ec (FK constraint!)
-    try {
-      const { data: existingCode } = await supabase
-        .from('exam_codes')
-        .select('id, exam_code, total_questions')
-        .eq('exam_code', targetCode)
-        .maybeSingle();
+    const { data: existingCode, error: ecLookupErr } = await supabase
+      .from('exam_codes')
+      .select('id, exam_code, total_questions')
+      .eq('exam_code', targetCode)
+      .maybeSingle();
 
-      if (!existingCode) {
-        const now = new Date();
-        await supabase.from('exam_codes').insert({
-          exam_code: targetCode,
-          exam_name: targetCode,
-          subject: (rowsToInsert[0] && rowsToInsert[0].topic) || 'General',
-          total_questions: rowsToInsert.length,
-          duration_minutes: 60,
-          start_time: now.toISOString(),
-          end_time: new Date(now.getTime() + 30 * 24 * 60 * 60 * 1000).toISOString(),
-          is_active: true,
-          is_launched: false,
-          college_id: req.admin?.college_id || 1,
-        });
-      }
-    } catch { }
-
-    const { error } = await supabase.from('questions_ec').insert(rowsToInsert);
-    if (error) {
-      res.status(500).json({ success: false, error: error.message });
-      return;
+    if (ecLookupErr) {
+      console.error('[confirmImportQuestions] exam_codes lookup failed:', formatDbError(ecLookupErr));
     }
 
-    // Mirror to standard questions table using its exact schema (options jsonb + set_number)
+    if (!existingCode) {
+      const now = new Date();
+      const { error: createEcErr } = await supabase.from('exam_codes').insert({
+        exam_code: targetCode,
+        exam_name: resolvedTarget.examTitle || targetCode,
+        subject: (rowsToInsert[0] && rowsToInsert[0].topic) || 'General',
+        total_questions: rowsToInsert.length,
+        duration_minutes: 60,
+        start_time: now.toISOString(),
+        end_time: new Date(now.getTime() + 30 * 24 * 60 * 60 * 1000).toISOString(),
+        is_active: true,
+        is_launched: false,
+        college_id: req.admin?.college_id || 1,
+      });
+      if (createEcErr) {
+        console.error('[confirmImportQuestions] auto-create exam_codes failed:', formatDbError(createEcErr));
+        res.status(500).json({
+          success: false,
+          error: `Target exam code "${targetCode}" could not be initialized: ${createEcErr.message}`,
+          db_error: formatDbError(createEcErr),
+        });
+        return;
+      }
+    }
+
+    const dbPayloadRows = rowsToInsert.map(({ _row_number, _display_type, ...dbRow }: any) => dbRow);
+    const savedRows: any[] = [];
+    const dbRejectedRows: Array<{ row_number: number; question: string; type: string; errors: string[] }> = [];
+
+    const { error: bulkErr } = await supabase.from('questions_ec').insert(dbPayloadRows);
+    if (bulkErr) {
+      console.warn('[confirmImportQuestions] Bulk insert hit error, falling back to per-row insert for row-by-row report:', formatDbError(bulkErr));
+      for (let idx = 0; idx < rowsToInsert.length; idx++) {
+        const metaRow = rowsToInsert[idx];
+        const dbRow = dbPayloadRows[idx];
+        const { error: singleErr } = await supabase.from('questions_ec').insert(dbRow);
+        if (singleErr) {
+          console.error(`[confirmImportQuestions] Row #${metaRow._row_number} rejected:`, formatDbError(singleErr));
+          dbRejectedRows.push({
+            row_number: metaRow._row_number,
+            question: metaRow.question,
+            type: metaRow._display_type,
+            errors: [singleErr.message || 'Database rejected row'],
+          });
+        } else {
+          savedRows.push(metaRow);
+        }
+      }
+      if (savedRows.length === 0) {
+        const report = [
+          ...dbRejectedRows.map((r) => ({
+            row_number: r.row_number,
+            question: r.question,
+            type: r.type,
+            status: 'rejected' as const,
+            reason: r.errors.join('; '),
+          })),
+          ...invalidQuestions.map((q: any) => ({
+            row_number: q.row_number,
+            question: q.question,
+            type: q.type || 'MCQ',
+            status: 'rejected' as const,
+            reason: Array.isArray(q.errors) ? q.errors.join('; ') : 'Failed validation',
+          })),
+        ].sort((a, b) => Number(a.row_number || 0) - Number(b.row_number || 0));
+
+        res.status(500).json({
+          success: false,
+          error: bulkErr.message,
+          db_error: formatDbError(bulkErr),
+          saved_count: 0,
+          rejected_count: report.length,
+          total_rows: report.length,
+          report,
+        });
+        return;
+      }
+    } else {
+      savedRows.push(...rowsToInsert);
+    }
+
+    // Mirror saved rows to standard questions table using its exact schema (options jsonb + set_number)
     try {
-      await supabase.from('questions').insert(
-        rowsToInsert.map((r: any) => ({
-          id: r.id,
-          exam_code: targetCode,
-          question: r.question,
-          question_text: r.question,
-          options: r.options,
-          correct_option: r.correct_answer.toLowerCase(),
-          correct_answer: r.correct_answer,
-          marks: r.marks,
-          penalty: r.penalty,
-          negative_marks: r.negative_marks,
-          topic: r.topic,
-          difficulty: r.difficulty,
-          section: r.section,
-          question_set: 'A',
-          set_number: 1,
-          type: r.question_type,
-          display_order: r.display_order,
-        }))
-      );
+      const mirrorPayload = savedRows.map((r: any) => ({
+        id: r.id,
+        exam_code: targetCode,
+        question: r.question,
+        question_text: r.question,
+        options: r.options,
+        correct_option: r.correct_answer.toLowerCase(),
+        correct_answer: r.correct_answer,
+        marks: r.marks,
+        penalty: r.penalty,
+        negative_marks: r.negative_marks,
+        topic: r.topic,
+        difficulty: r.difficulty,
+        section: r.section,
+        question_set: 'A',
+        set_number: 1,
+        type: r.question_type,
+        display_order: r.display_order,
+      }));
+      if (mirrorPayload.length > 0) {
+        await supabase.from('questions').insert(mirrorPayload);
+      }
     } catch { }
 
     // Sync real question count & clear exam caches
@@ -4024,7 +4189,7 @@ export async function confirmImportQuestions(req: Request, res: Response): Promi
       await supabase
         .from('exam_codes')
         .update({
-          total_questions: realCount ?? rowsToInsert.length,
+          total_questions: realCount ?? savedRows.length,
           is_active: true,
         })
         .eq('exam_code', targetCode);
@@ -4034,19 +4199,45 @@ export async function confirmImportQuestions(req: Request, res: Response): Promi
 
     invalidateExamCaches(targetCode);
 
-    res.json({
-      success: true,
-      imported_count: rowsToInsert.length,
-      invalid_count: invalidQuestions.length,
-      invalid_rows: invalidQuestions.map((q: any) => ({
+    const allRejected = [
+      ...invalidQuestions.map((q: any) => ({
         row_number: q.row_number,
         question: q.question,
-        type: q.type,
-        errors: q.errors,
+        type: q.type || 'MCQ',
+        errors: Array.isArray(q.errors) && q.errors.length > 0 ? q.errors : ['Failed row validation'],
       })),
+      ...dbRejectedRows,
+    ];
+
+    const report = [
+      ...savedRows.map((r: any) => ({
+        row_number: r._row_number,
+        question: r.question,
+        type: r._display_type,
+        status: 'saved' as const,
+        reason: `Saved to ${targetCode}`,
+      })),
+      ...allRejected.map((r: any) => ({
+        row_number: r.row_number,
+        question: r.question,
+        type: r.type || 'MCQ',
+        status: 'rejected' as const,
+        reason: (r.errors || []).join('; '),
+      })),
+    ].sort((a, b) => Number(a.row_number || 0) - Number(b.row_number || 0));
+
+    res.json({
+      success: true,
+      imported_count: savedRows.length,
+      saved_count: savedRows.length,
+      invalid_count: allRejected.length,
+      rejected_count: allRejected.length,
+      total_rows: report.length,
+      invalid_rows: allRejected,
+      report,
       exam_code: targetCode,
-      message: `Successfully imported ${rowsToInsert.length} valid questions for ${targetCode}.${invalidQuestions.length > 0
-        ? ` ${invalidQuestions.length} invalid rows were skipped and reported for correction.`
+      message: `Successfully imported ${savedRows.length} valid questions for ${targetCode}.${allRejected.length > 0
+        ? ` ${allRejected.length} rejected rows were reported with reasons.`
         : ''
         }`,
     });

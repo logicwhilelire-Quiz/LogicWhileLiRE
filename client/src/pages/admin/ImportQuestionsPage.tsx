@@ -161,6 +161,8 @@ export default function ImportQuestionsPage() {
   const [dragging, setDragging] = useState(false);
   const [filterTab, setFilterTab] = useState<'all' | 'valid' | 'invalid'>('all');
   const [skippedRows, setSkippedRows] = useState<Array<{ row_number: number; question: string; errors?: string[] }>>([]);
+  const [importReport, setImportReport] = useState<Array<{ row_number: number; question: string; type?: string; status: 'saved' | 'rejected'; reason: string }>>([]);
+  const [reportFilter, setReportFilter] = useState<'all' | 'saved' | 'rejected'>('all');
 
   // Preview state
   const [previewData, setPreviewData] = useState<{
@@ -204,12 +206,17 @@ export default function ImportQuestionsPage() {
         }
         if (Array.isArray(res.data?.exams)) {
           for (const ex of res.data.exams) {
-            const code = String(ex.exam_code || ex.id || '').toUpperCase();
-            if (code && !ecByCode.has(code)) {
+            const rawCode = String(ex.exam_code || '').trim().toUpperCase();
+            const isUuidLike = /^[0-9A-F]{8}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{12}$/i.test(rawCode);
+            const safeCode = rawCode && !isUuidLike
+              ? rawCode
+              : `LW-${String(ex.id || '').replace(/-/g, '').slice(0, 8).toUpperCase()}`;
+            if (safeCode && !ecByCode.has(safeCode)) {
+              ecByCode.set(safeCode, ex);
               merged.push({
-                id: ex.id,
-                exam_code: code,
-                title: ex.title || code,
+                id: String(ex.id),
+                exam_code: safeCode,
+                title: ex.title || safeCode,
                 branch: ex.branch || null,
                 college_name: ex.college_name || null,
               });
@@ -218,7 +225,7 @@ export default function ImportQuestionsPage() {
         }
         setAvailableExams(merged);
         if (!defaultExamId && merged.length > 0) {
-          setExamCode(merged[0].exam_code || merged[0].id);
+          setExamCode(merged[0].exam_code || '');
         }
       })
       .catch(() => {});
@@ -241,6 +248,7 @@ export default function ImportQuestionsPage() {
     setPreviewData(null);
     setImportSuccess(null);
     setSkippedRows([]);
+    setImportReport([]);
     setGeneralError(null);
     // Auto-parse & preview immediately upon choosing Excel/CSV file
     void validateChosenFile(f);
@@ -365,18 +373,34 @@ export default function ImportQuestionsPage() {
 
     setImporting(true);
     setGeneralError(null);
+    setImportReport([]);
+    setReportFilter('all');
 
     try {
       const res = await confirmImportQuestions({
         examCode: targetCode,
         examId: targetCode,
-        questions: validQuestions,
+        questions: previewData.preview,
       });
 
       if (res.data?.success) {
-        const count = res.data.imported_count ?? validQuestions.length;
-        setLastSavedInfo({ count, examCode: targetCode });
-        setImportSuccess(`Saved ${count} verified question${count === 1 ? '' : 's'} into exam "${targetCode}".`);
+        const count = res.data.saved_count ?? res.data.imported_count ?? validQuestions.length;
+        const resolvedCode = res.data.exam_code || targetCode;
+        setLastSavedInfo({ count, examCode: resolvedCode });
+        setImportSuccess(`Saved ${count} verified question${count === 1 ? '' : 's'} into exam "${resolvedCode}".`);
+        if (Array.isArray(res.data.report) && res.data.report.length > 0) {
+          setImportReport(res.data.report);
+        } else {
+          setImportReport(
+            previewData.preview.map((row) => ({
+              row_number: row.row_number,
+              question: row.question,
+              type: row.type,
+              status: row.valid ? 'saved' : 'rejected',
+              reason: row.valid ? `Saved to ${resolvedCode}` : (row.errors || []).join('; '),
+            }))
+          );
+        }
         if (res.data.invalid_rows && res.data.invalid_rows.length > 0) {
           setSkippedRows(res.data.invalid_rows);
         } else {
@@ -390,6 +414,9 @@ export default function ImportQuestionsPage() {
         setGeneralError(res.data?.error || 'Failed to commit questions to database.');
       }
     } catch (err: any) {
+      if (Array.isArray(err?.response?.data?.report)) {
+        setImportReport(err.response.data.report);
+      }
       setGeneralError(err?.response?.data?.error || err?.message || 'Import failed.');
     } finally {
       setImporting(false);
@@ -515,7 +542,7 @@ export default function ImportQuestionsPage() {
                       <option value="">Choose Exam ({filteredExams.length})</option>
                       {filteredExams.map((ex) => (
                         <option key={ex.id} value={ex.exam_code || ex.id}>
-                          {ex.exam_code || ex.id}{ex.branch ? ` · ${ex.branch}` : ''}
+                          {ex.exam_code || ex.id}{ex.title && ex.title !== ex.exam_code ? ` — ${ex.title}` : ''}{ex.branch ? ` · ${ex.branch}` : ''}
                         </option>
                       ))}
                     </select>
@@ -650,8 +677,67 @@ export default function ImportQuestionsPage() {
             </div>
           </div>
 
-          {/* Skipped Rows Report (if import skipped invalid rows) */}
-          {skippedRows.length > 0 && (
+          {/* Row-by-Row Import Report (Saved & Rejected + Reason) */}
+          {importReport.length > 0 && (
+            <div className="card mb-4 animate-slide-up" style={{ padding: '18px 22px', background: 'rgba(15, 23, 42, 0.85)', border: '1px solid rgba(56, 189, 248, 0.3)' }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 10, marginBottom: 12 }}>
+                <div>
+                  <h3 style={{ margin: 0, fontSize: '1rem', fontWeight: 800, color: '#f8fafc' }}>
+                    Row-by-Row Import Report ({importReport.length} rows processed)
+                  </h3>
+                  <div className="text-muted text-xs" style={{ marginTop: 2 }}>
+                    Saved: <strong style={{ color: '#4ade80' }}>{importReport.filter((r) => r.status === 'saved').length}</strong> &bull; Rejected: <strong style={{ color: '#f87171' }}>{importReport.filter((r) => r.status === 'rejected').length}</strong> (zero rows silently skipped)
+                  </div>
+                </div>
+                <div style={{ display: 'flex', gap: 6 }}>
+                  {(['all', 'saved', 'rejected'] as const).map((tab) => (
+                    <button
+                      key={tab}
+                      type="button"
+                      onClick={() => setReportFilter(tab)}
+                      className={`btn text-xs ${reportFilter === tab ? 'btn-primary' : 'btn-outline'}`}
+                      style={{ padding: '4px 12px', borderRadius: 16 }}
+                    >
+                      {tab === 'all' ? `All (${importReport.length})` : tab === 'saved' ? `Saved (${importReport.filter((r) => r.status === 'saved').length})` : `Rejected (${importReport.filter((r) => r.status === 'rejected').length})`}
+                    </button>
+                  ))}
+                </div>
+              </div>
+              <div style={{ overflowX: 'auto', maxHeight: 320, overflowY: 'auto' }}>
+                <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '0.8rem' }}>
+                  <thead>
+                    <tr style={{ background: 'rgba(15, 23, 42, 0.95)', borderBottom: '1px solid rgba(255,255,255,0.1)' }}>
+                      <th style={{ padding: '8px 12px', textAlign: 'center', width: 70, color: '#94a3b8' }}>Row #</th>
+                      <th style={{ padding: '8px 12px', textAlign: 'center', width: 95, color: '#94a3b8' }}>Status</th>
+                      <th style={{ padding: '8px 12px', textAlign: 'center', width: 90, color: '#94a3b8' }}>Type</th>
+                      <th style={{ padding: '8px 12px', textAlign: 'left', color: '#94a3b8' }}>Question</th>
+                      <th style={{ padding: '8px 12px', textAlign: 'left', color: '#94a3b8' }}>Reason / Result</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {importReport
+                      .filter((r) => reportFilter === 'all' || r.status === reportFilter)
+                      .map((r, idx) => (
+                        <tr key={`${r.row_number}-${idx}`} style={{ borderBottom: '1px solid rgba(255,255,255,0.06)', background: r.status === 'saved' ? 'rgba(34, 197, 94, 0.05)' : 'rgba(239, 68, 68, 0.08)' }}>
+                          <td style={{ padding: '8px 12px', textAlign: 'center', fontWeight: 700, color: '#cbd5e1' }}>#{r.row_number}</td>
+                          <td style={{ padding: '8px 12px', textAlign: 'center' }}>
+                            <span style={{ fontSize: '0.7rem', fontWeight: 800, padding: '2px 8px', borderRadius: 6, color: r.status === 'saved' ? '#4ade80' : '#fca5a5', background: r.status === 'saved' ? 'rgba(34, 197, 94, 0.18)' : 'rgba(239, 68, 68, 0.2)', border: `1px solid ${r.status === 'saved' ? 'rgba(34, 197, 94, 0.4)' : 'rgba(239, 68, 68, 0.4)'}` }}>
+                              {r.status.toUpperCase()}
+                            </span>
+                          </td>
+                          <td style={{ padding: '8px 12px', textAlign: 'center', color: '#93c5fd', fontWeight: 700 }}>{r.type || 'MCQ'}</td>
+                          <td style={{ padding: '8px 12px', color: '#f8fafc', maxWidth: 320, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }} title={r.question}>{r.question || '(Empty question)'}</td>
+                          <td style={{ padding: '8px 12px', color: r.status === 'saved' ? '#86efac' : '#fecaca', fontFamily: 'monospace', fontSize: '0.74rem' }}>{r.reason}</td>
+                        </tr>
+                      ))}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          )}
+
+          {/* Skipped Rows Report (legacy fallback if report not present) */}
+          {importReport.length === 0 && skippedRows.length > 0 && (
             <div className="card mb-4 animate-slide-up" style={{ padding: '18px 22px', background: 'rgba(239, 68, 68, 0.08)', border: '1px solid rgba(239, 68, 68, 0.35)' }}>
               <div style={{ display: 'flex', alignItems: 'center', gap: 8, color: '#f87171', fontWeight: 800, fontSize: '0.96rem', marginBottom: 6 }}>
                 <IconAlert size={14} color="#F59E0B" />

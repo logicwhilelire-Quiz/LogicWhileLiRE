@@ -759,9 +759,9 @@ function Step5QuestionPaper({
           option_d: opts[3] || 'Option D',
           correct_answer: correctLetter,
           marks: Number(marks) || 2,
-          difficulty: 'medium',
+          difficulty: 'Medium',
           topic: form.subject || 'Engineering',
-          question_type: qType === 'code' ? 'code' : 'mcq',
+          question_type: qType === 'code' || qType === 'coding' ? 'coding' : 'mcq',
         })
       }
     }
@@ -775,24 +775,31 @@ function Step5QuestionPaper({
       try {
         const res = await validateAndPreviewQuestions(file, form.code)
         if (res.data?.success && Array.isArray(res.data.preview)) {
-          const mapped: ParsedQuestion[] = res.data.preview.map((row: any) => ({
-            question_text: row.question || '',
-            option_a: row.option_a || '',
-            option_b: row.option_b || '',
-            option_c: row.option_c || '',
-            option_d: row.option_d || '',
-            correct_answer: row.correct_answer || 'A',
-            marks: Number(row.marks || 1),
-            difficulty: String(row.difficulty || 'medium').toLowerCase(),
-            topic: row.topic || form.subject || 'General',
-            question_type: String(row.type || 'mcq').toLowerCase() === 'coding' ? 'code' : String(row.type || 'mcq').toLowerCase(),
-            starter_code: row.starter_code || undefined,
-            diagram_url: row.diagram_url || undefined,
-            row_number: row.row_number,
-            valid: row.valid,
-            duplicate: row.duplicate,
-            errors: row.errors || [],
-          }))
+          const mapped: ParsedQuestion[] = res.data.preview.map((row: any) => {
+            const rawDiff = String(row.difficulty || 'Medium').trim().toLowerCase();
+            const canonicalDiff = rawDiff === 'easy' ? 'Easy' : rawDiff === 'hard' ? 'Hard' : 'Medium';
+            const rawType = String(row.type || 'mcq').trim().toLowerCase();
+            const canonicalType = rawType === 'coding' || rawType === 'code' ? 'coding' : rawType === 'aptitude' ? 'aptitude' : rawType === 'diagram' ? 'diagram' : 'mcq';
+            return {
+              question_text: row.question || '',
+              option_a: row.option_a || '',
+              option_b: row.option_b || '',
+              option_c: row.option_c || '',
+              option_d: row.option_d || '',
+              correct_answer: row.correct_answer || 'A',
+              marks: Number(row.marks || 1),
+              difficulty: canonicalDiff,
+              topic: row.topic || form.subject || 'General',
+              question_type: canonicalType,
+              starter_code: row.starter_code || undefined,
+              diagram_url: row.diagram_url || undefined,
+              test_cases: row.test_cases || undefined,
+              row_number: row.row_number,
+              valid: row.valid,
+              duplicate: row.duplicate,
+              errors: row.errors || [],
+            };
+          })
           setQuestions(prev => [...prev, ...mapped])
           return
         }

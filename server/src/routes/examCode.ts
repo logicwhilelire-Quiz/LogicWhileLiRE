@@ -33,9 +33,11 @@ import {
   validateStudentEligibility,
   getExamByCodeCached,
   getQuestionsForExamCached,
+  invalidateExamCaches,
   getAdminStudentPreview,
   updateExamCodeSettings,
 } from '../controllers/examCodeController';
+import { extractQuestionOptions, normalizeQuestionType } from '../utils/questionNormalize';
 import {
   verifyExamEntry,
   getExamCodeQuestions,
@@ -220,6 +222,10 @@ const handleExamCodeStart = async (req: any, res: any) => {
     }
 
     let questions = await getQuestionsForExamCached(effectiveCode);
+    if (!questions || questions.length === 0 || (Number(exam.total_questions || 0) > questions.length)) {
+      invalidateExamCaches(effectiveCode);
+      questions = await getQuestionsForExamCached(effectiveCode);
+    }
 
     if (!questions || questions.length === 0) {
       return res.status(400).json({
@@ -234,18 +240,22 @@ const handleExamCodeStart = async (req: any, res: any) => {
 
     const formattedQuestions = orderedQuestions.map((q: any) => {
       const studentSeed = `${studentIdentifier}_${q.id}`;
+      const { dbType, semanticType } = normalizeQuestionType(q.question_type || q.type || 'mcq');
+      const extracted = extractQuestionOptions(q, dbType);
       const origOpts = [
-        { key: 'A', text: q.option_a },
-        { key: 'B', text: q.option_b },
-        { key: 'C', text: q.option_c },
-        { key: 'D', text: q.option_d },
+        { key: 'A', text: extracted.option_a },
+        { key: 'B', text: extracted.option_b },
+        { key: 'C', text: extracted.option_c },
+        { key: 'D', text: extracted.option_d },
       ].filter((o) => o.text !== undefined && o.text !== null && String(o.text).trim().length > 0);
       const shuffledOpts = deterministicShuffle(origOpts, studentSeed);
 
-      const rawTypeLower = String(q.question_type || q.type || '').toLowerCase();
-      const rawType = (rawTypeLower === 'coding' || rawTypeLower === 'code' || q.test_cases?.length || q.starter_code)
+      const tagsArr = Array.isArray(q.tags) ? q.tags.map(String) : [];
+      const isCodingByType = dbType === 'coding' || tagsArr.includes('type:coding');
+      const hasRealMcqOpts = origOpts.length >= 2 && !(origOpts[0]?.text === 'Code Submission' && origOpts[1]?.text === '-');
+      const rawType = (isCodingByType || (Array.isArray(q.test_cases) && q.test_cases.length > 0 && !hasRealMcqOpts))
         ? 'code'
-        : rawTypeLower === 'aptitude'
+        : (semanticType === 'aptitude' || tagsArr.includes('type:aptitude'))
           ? 'aptitude'
           : 'mcq';
 

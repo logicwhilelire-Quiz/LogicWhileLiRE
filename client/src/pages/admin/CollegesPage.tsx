@@ -1535,7 +1535,7 @@ export default function CollegesPage() {
                       className="form-input"
                       value={filterCourse}
                       onChange={e => setFilterCourse(e.target.value)}
-                      style={{ width: 'auto', padding: '7px 10px', fontSize: '0.82rem', background: 'rgba(255,255,255,0.04)', border: '1px solid rgba(255,255,255,0.1)' }}
+                      style={{ width: 'auto', padding: '7px 10px', fontSize: '0.82rem', background: '#0B1536', color: '#f8fafc', border: '1px solid rgba(255,255,255,0.18)' }}
                     >
                       <option value="ALL">All Courses</option>
                       {COURSE_OPTIONS.map(c => (
@@ -1548,7 +1548,7 @@ export default function CollegesPage() {
                       className="form-input"
                       value={filterBranch}
                       onChange={e => setFilterBranch(e.target.value)}
-                      style={{ width: 'auto', padding: '7px 10px', fontSize: '0.82rem', background: 'rgba(255,255,255,0.04)', border: '1px solid rgba(255,255,255,0.1)' }}
+                      style={{ width: 'auto', padding: '7px 10px', fontSize: '0.82rem', background: '#0B1536', color: '#f8fafc', border: '1px solid rgba(255,255,255,0.18)' }}
                     >
                       <option value="ALL">All Branches</option>
                       {(inspectCollege.branches || []).map(b => (
@@ -1561,7 +1561,7 @@ export default function CollegesPage() {
                       className="form-input"
                       value={filterSection}
                       onChange={e => setFilterSection(e.target.value)}
-                      style={{ width: 'auto', padding: '7px 10px', fontSize: '0.82rem', background: 'rgba(255,255,255,0.04)', border: '1px solid rgba(255,255,255,0.1)' }}
+                      style={{ width: 'auto', padding: '7px 10px', fontSize: '0.82rem', background: '#0B1536', color: '#f8fafc', border: '1px solid rgba(255,255,255,0.18)' }}
                     >
                       <option value="ALL">All Sections</option>
                       {buildSectionChoices(
@@ -1577,7 +1577,7 @@ export default function CollegesPage() {
                       className="form-input"
                       value={filterPassoutYear}
                       onChange={e => setFilterPassoutYear(e.target.value)}
-                      style={{ width: 'auto', padding: '7px 10px', fontSize: '0.82rem', background: 'rgba(255,255,255,0.04)', border: '1px solid rgba(255,255,255,0.1)' }}
+                      style={{ width: 'auto', padding: '7px 10px', fontSize: '0.82rem', background: '#0B1536', color: '#f8fafc', border: '1px solid rgba(255,255,255,0.18)' }}
                     >
                       <option value="ALL">All Passout Years</option>
                       {[2025, 2026, 2027, 2028, 2029, 2030].map(yr => (
@@ -1590,7 +1590,7 @@ export default function CollegesPage() {
                       className="form-input"
                       value={filterLiveStatus}
                       onChange={e => setFilterLiveStatus(e.target.value)}
-                      style={{ width: 'auto', padding: '7px 10px', fontSize: '0.82rem', background: 'rgba(255,255,255,0.04)', border: '1px solid rgba(255,255,255,0.1)' }}
+                      style={{ width: 'auto', padding: '7px 10px', fontSize: '0.82rem', background: '#0B1536', color: '#f8fafc', border: '1px solid rgba(255,255,255,0.18)' }}
                     >
                       <option value="ALL">All Live Statuses</option>
                       <option value="IN_EXAM">In Exam</option>

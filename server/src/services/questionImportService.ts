@@ -1,6 +1,7 @@
 import * as XLSX from 'xlsx';
 import { z } from 'zod';
 import { supabase } from '../db/supabase';
+import { normalizeDifficulty, normalizeQuestionType } from '../utils/questionNormalize';
 
 export const questionRowSchema = z.object({
   question: z.string().min(1, 'Question text is required'),
@@ -284,13 +285,14 @@ export function parseAndValidateXlsx(buffer: Buffer): ParseResult {
 export async function bulkInsertQuestions(
   examIdOrCode: string,
   rows: QuestionRow[],
-  defaultSetCount: number = 2
+  defaultSetCount: number = 1
 ): Promise<number> {
   const isExamCode = /^(?:LWL|LIRE|GR|LW|DEMO|[A-Z0-9]+-[A-Z0-9]+)/i.test(examIdOrCode);
 
   const insertData = rows.map((row, index) => {
-    const setNumber = row.set && row.set > 0 ? row.set : (index % defaultSetCount) + 1;
+    const setNumber = row.set && row.set > 0 ? row.set : (defaultSetCount > 1 ? (index % defaultSetCount) + 1 : 1);
     const setLetter = String.fromCharCode(64 + (((setNumber - 1) % 26) + 1));
+    const { dbType } = normalizeQuestionType(row.question_type);
 
     return {
       exam_id: isExamCode ? undefined : examIdOrCode,
@@ -307,13 +309,13 @@ export async function bulkInsertQuestions(
       option_c: row.option_c,
       option_d: row.option_d,
       correct_option: row.correct_option,
-      correct_answer: row.correct_option,
+      correct_answer: row.correct_option.toUpperCase(),
       marks: row.marks,
       topic: row.topic,
-      difficulty: row.difficulty,
+      difficulty: normalizeDifficulty(row.difficulty),
       starter_code: row.starter_code || null,
       explanation: row.explanation || null,
-      question_type: row.question_type === 'coding' ? 'coding' : 'mcq',
+      question_type: dbType,
       set_number: setNumber,
       question_set: setLetter,
       display_order: index + 1,

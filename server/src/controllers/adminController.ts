@@ -16,6 +16,7 @@ import {
 } from '../services/bulkEnrollmentService';
 import { getCache, setCache, invalidateCache } from '../services/cacheService';
 import { invalidateExamCaches } from './examCodeController';
+import { normalizeDifficulty, normalizeQuestionType } from '../utils/questionNormalize';
 import { getPrimaryClientOrigin } from '../utils/url';
 import {
   getExamQuestionAnalytics,
@@ -2995,8 +2996,8 @@ export async function updateQuestion(req: Request, res: Response): Promise<void>
       updates.question_text = body.question || body.question_text;
     }
     if (body.question_type) {
-      const rawType = String(body.question_type).toLowerCase();
-      updates.question_type = rawType === 'coding' ? 'code' : rawType;
+      const { dbType } = normalizeQuestionType(body.question_type);
+      updates.question_type = dbType;
     }
     if (body.option_a !== undefined) updates.option_a = body.option_a;
     if (body.option_b !== undefined) updates.option_b = body.option_b;
@@ -3014,8 +3015,7 @@ export async function updateQuestion(req: Request, res: Response): Promise<void>
     if (body.topic !== undefined) updates.topic = body.topic;
     if (body.section !== undefined) updates.section = body.section;
     if (body.difficulty !== undefined) {
-      const d = String(body.difficulty || 'Medium').trim().toLowerCase();
-      updates.difficulty = d === 'easy' ? 'Easy' : d === 'hard' ? 'Hard' : 'Medium';
+      updates.difficulty = normalizeDifficulty(body.difficulty);
     }
     if (body.test_cases !== undefined) updates.test_cases = body.test_cases;
     if (body.starter_code !== undefined) updates.starter_code = body.starter_code;
@@ -3042,21 +3042,37 @@ export async function updateQuestion(req: Request, res: Response): Promise<void>
       return;
     }
 
-    // Sync to standard questions table
+    // Sync to standard questions table using its real schema
     try {
-      await supabase.from('questions').update({
-        question_text: updates.question,
-        option_a: updates.option_a,
-        option_b: updates.option_b,
-        option_c: updates.option_c,
-        option_d: updates.option_d,
-        correct_option: updates.correct_answer ? updates.correct_answer.toLowerCase() : undefined,
-        marks: updates.marks,
-        penalty: updates.penalty,
-        topic: updates.topic,
-        difficulty: updates.difficulty,
-      }).eq('id', id);
+      const syncPayload: Record<string, any> = {};
+      if (updates.question) {
+        syncPayload.question = updates.question;
+        syncPayload.question_text = updates.question;
+      }
+      if (data && (updates.option_a !== undefined || updates.option_b !== undefined || updates.option_c !== undefined || updates.option_d !== undefined)) {
+        syncPayload.options = [data.option_a, data.option_b, data.option_c, data.option_d].filter(Boolean);
+      } else if (updates.options) {
+        syncPayload.options = updates.options;
+      }
+      if (updates.correct_answer) {
+        syncPayload.correct_option = updates.correct_answer.toLowerCase();
+        syncPayload.correct_answer = updates.correct_answer;
+      }
+      if (updates.marks !== undefined) syncPayload.marks = updates.marks;
+      if (updates.penalty !== undefined) {
+        syncPayload.penalty = updates.penalty;
+        syncPayload.negative_marks = updates.penalty;
+      }
+      if (updates.topic !== undefined) syncPayload.topic = updates.topic;
+      if (updates.section !== undefined) syncPayload.section = updates.section;
+      if (updates.difficulty !== undefined) syncPayload.difficulty = updates.difficulty;
+      if (updates.question_type !== undefined) syncPayload.type = updates.question_type;
+      if (Object.keys(syncPayload).length > 0) {
+        await supabase.from('questions').update(syncPayload).eq('id', id);
+      }
     } catch { }
+
+    if (data?.exam_code) invalidateExamCaches(String(data.exam_code));
 
     res.json({ success: true, question: data });
   } catch (err: any) {
@@ -3071,6 +3087,12 @@ export async function updateQuestion(req: Request, res: Response): Promise<void>
 export async function deleteQuestion(req: Request, res: Response): Promise<void> {
   try {
     const { id } = req.params;
+    const { data: existingQ } = await supabase
+      .from('questions_ec')
+      .select('exam_code')
+      .eq('id', id)
+      .maybeSingle();
+
     const { error } = await supabase.from('questions_ec').delete().eq('id', id);
     if (error) {
       res.status(500).json({ success: false, error: error.message });
@@ -3080,6 +3102,20 @@ export async function deleteQuestion(req: Request, res: Response): Promise<void>
     try {
       await supabase.from('questions').delete().eq('id', id);
     } catch { }
+
+    if (existingQ?.exam_code) {
+      const code = String(existingQ.exam_code).toUpperCase();
+      try {
+        const { count } = await supabase
+          .from('questions_ec')
+          .select('id', { count: 'exact', head: true })
+          .eq('exam_code', code);
+        if (typeof count === 'number') {
+          await supabase.from('exam_codes').update({ total_questions: count }).eq('exam_code', code);
+        }
+      } catch { }
+      invalidateExamCaches(code);
+    }
 
     res.json({ success: true, message: 'Question deleted successfully from master question bank' });
   } catch (err: any) {
