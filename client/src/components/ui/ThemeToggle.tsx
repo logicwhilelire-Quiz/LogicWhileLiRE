@@ -20,7 +20,13 @@ const THEMES: ThemeOption[] = [
   { id: 'light', label: 'Gold & Ivory', icon: <IconShield size={15} color="#FF7A00" />, color: '#FF7A00', desc: 'Warm Circuit Gold & Navy' },
 ];
 
-export default function ThemeToggle({ className = '' }: { className?: string }) {
+export default function ThemeToggle({
+  className = '',
+  compact = false,
+}: {
+  className?: string;
+  compact?: boolean;
+}) {
   const [theme, setTheme] = useState<ThemeMode>('dark');
   const [menuOpen, setMenuOpen] = useState(false);
   const containerRef = useRef<HTMLDivElement>(null);
@@ -60,9 +66,12 @@ export default function ThemeToggle({ className = '' }: { className?: string }) 
 
   const currentOption = THEMES.find((t) => t.id === theme) || THEMES[0];
 
+  const isLightMode = theme === 'light' || theme === 'emerald';
+
   return (
-    <div ref={containerRef} style={{ position: 'relative', display: 'inline-block' }}>
+    <div ref={containerRef} style={{ position: 'relative', display: 'inline-block', flexShrink: 0 }}>
       <motion.button
+        type="button"
         whileTap={{ scale: 0.94 }}
         whileHover={{ scale: 1.04 }}
         onClick={() => {
@@ -71,20 +80,32 @@ export default function ThemeToggle({ className = '' }: { className?: string }) 
         }}
         title={`Current Theme: ${currentOption.label}. Click to customize.`}
         aria-label="Customize platform theme"
-        className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl border transition-all text-xs font-semibold ${
-          theme === 'light'
-            ? 'bg-white border-slate-200 text-slate-800 shadow-sm hover:bg-slate-50'
-            : 'bg-slate-900/80 border-slate-700/80 text-slate-200 hover:border-slate-500 hover:bg-slate-800/90'
-        } ${className}`}
+        className={className}
         style={{
+          display: 'inline-flex',
+          alignItems: 'center',
+          gap: compact ? 4 : 6,
+          padding: compact ? '5px 8px' : '6px 11px',
+          borderRadius: 10,
+          border: isLightMode ? '1px solid rgba(15, 23, 42, 0.16)' : '1px solid rgba(148, 163, 184, 0.3)',
+          background: isLightMode ? 'rgba(255, 255, 255, 0.94)' : 'rgba(15, 23, 42, 0.88)',
+          color: isLightMode ? '#0F172A' : '#E2E8F0',
+          fontSize: 12,
+          fontWeight: 700,
+          lineHeight: 1,
+          whiteSpace: 'nowrap',
+          flexShrink: 0,
+          cursor: 'pointer',
           boxShadow: `0 0 12px ${currentOption.color}25`,
         }}
       >
-        <span className="text-sm select-none inline-flex items-center">{currentOption.icon}</span>
-        <span className="hidden sm:inline-block font-mono tracking-tight" style={{ color: currentOption.color }}>
-          {currentOption.label.split(' ')[0]}
-        </span>
-        <span className="text-[10px] opacity-60">▾</span>
+        <span style={{ display: 'inline-flex', alignItems: 'center', flexShrink: 0 }}>{currentOption.icon}</span>
+        {!compact && (
+          <span style={{ fontFamily: 'monospace', letterSpacing: '-0.02em', color: currentOption.color }}>
+            {currentOption.label.split(' ')[0]}
+          </span>
+        )}
+        <span style={{ fontSize: 10, opacity: 0.7, lineHeight: 1 }}>▾</span>
       </motion.button>
 
       {/* Popover Menu */}

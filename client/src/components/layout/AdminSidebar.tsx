@@ -96,9 +96,9 @@ export default function AdminSidebar({ activeTab }: AdminSidebarProps) {
   return (
     <aside className="admin-sidebar" style={{ width: 260, flexShrink: 0 }}>
       {/* Brand & Theme Header */}
-      <div style={{ marginBottom: 20, display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-        <BrandLogo size="sm" />
-        <ThemeToggle />
+      <div style={{ marginBottom: 20, display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+        <BrandLogo size="xs" showTagline={false} />
+        <ThemeToggle compact />
       </div>
 
       {/* Admin / Inspector Identity Badge */}

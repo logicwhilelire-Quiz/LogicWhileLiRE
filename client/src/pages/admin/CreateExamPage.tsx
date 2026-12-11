@@ -167,52 +167,74 @@ const STANDARD_BATCHES = ['All Batches', 'Batch 1', 'Batch 2', 'Batch 3']
 /* ── Step Indicator ───────────────────────────────── */
 function WizardSteps({ current }: { current: number }) {
   return (
-    <div className="wizard-steps" style={{ marginBottom: 32, display: 'flex', alignItems: 'center', overflowX: 'auto', paddingBottom: 8 }}>
-      {STEPS.map((step, i) => (
-        <div key={step.id} className="wizard-step" style={{ flex: '1 0 auto', display: 'flex', alignItems: 'center', minWidth: 120 }}>
-          <motion.div
-            className={`wizard-step-num ${current === step.id ? 'active' : current > step.id ? 'done' : ''}`}
-            animate={current === step.id ? {
-              boxShadow: ['0 0 0 0 rgba(43,127,255,0)', '0 0 0 8px rgba(43,127,255,0.2)', '0 0 0 0 rgba(43,127,255,0)'],
-            } : {}}
-            transition={{ repeat: Infinity, duration: 2 }}
+    <div
+      className="wizard-steps"
+      style={{
+        marginBottom: 28,
+        display: 'grid',
+        gridTemplateColumns: 'repeat(auto-fit, minmax(150px, 1fr))',
+        gap: 8,
+      }}
+    >
+      {STEPS.map((step) => {
+        const isDone = current > step.id
+        const isCurrent = current === step.id
+        return (
+          <div
+            key={step.id}
+            className="wizard-step"
             style={{
-              width: 34, height: 34, borderRadius: '50%',
-              display: 'flex', alignItems: 'center', justifyContent: 'center',
-              fontFamily: 'var(--font-display, sans-serif)', fontSize: '0.85rem', fontWeight: 700,
-              border: '2px solid',
-              borderColor: current > step.id ? '#10B981'
-                : current === step.id ? 'var(--color-primary, #2b7fff)' : 'var(--color-border, #334155)',
-              background: current > step.id ? 'rgba(16,185,129,0.15)'
-                : current === step.id ? 'var(--color-primary, #2b7fff)' : 'transparent',
-              color: current > step.id ? '#10B981'
-                : current === step.id ? '#fff' : 'var(--color-text-faint, #64748b)',
-              flexShrink: 0, transition: 'all 0.3s ease', marginRight: 10,
+              display: 'flex',
+              alignItems: 'center',
+              gap: 8,
+              padding: '9px 10px',
+              borderRadius: 12,
+              background: isCurrent
+                ? 'rgba(43, 127, 255, 0.14)'
+                : isDone
+                ? 'rgba(16, 185, 129, 0.08)'
+                : 'rgba(15, 23, 42, 0.45)',
+              border: isCurrent
+                ? '1px solid rgba(43, 127, 255, 0.55)'
+                : isDone
+                ? '1px solid rgba(16, 185, 129, 0.35)'
+                : '1px solid rgba(148, 163, 184, 0.16)',
             }}
           >
-            {current > step.id ? <IconCheck size={14} color="#10B981" /> : step.icon}
-          </motion.div>
-          <div style={{ flex: 1, minWidth: 70 }}>
-            <div style={{
-              fontSize: '0.78rem', fontWeight: 700,
-              color: current >= step.id ? 'var(--color-text, #f8fafc)' : 'var(--color-text-faint, #64748b)',
-              whiteSpace: 'nowrap'
-            }}>
-              {step.label}
+            <motion.div
+              className={`wizard-step-num ${isCurrent ? 'active' : isDone ? 'done' : ''}`}
+              animate={isCurrent ? {
+                boxShadow: ['0 0 0 0 rgba(43,127,255,0)', '0 0 0 6px rgba(43,127,255,0.22)', '0 0 0 0 rgba(43,127,255,0)'],
+              } : {}}
+              transition={{ repeat: Infinity, duration: 2 }}
+              style={{
+                width: 30, height: 30, borderRadius: '50%',
+                display: 'flex', alignItems: 'center', justifyContent: 'center',
+                fontFamily: 'var(--font-display, sans-serif)', fontSize: '0.8rem', fontWeight: 700,
+                border: '2px solid',
+                borderColor: isDone ? '#10B981' : isCurrent ? 'var(--color-primary, #2b7fff)' : 'var(--color-border, #334155)',
+                background: isDone ? 'rgba(16,185,129,0.18)' : isCurrent ? 'var(--color-primary, #2b7fff)' : 'transparent',
+                color: isDone ? '#10B981' : isCurrent ? '#fff' : 'var(--color-text-faint, #64748b)',
+                flexShrink: 0,
+              }}
+            >
+              {isDone ? <IconCheck size={13} color="#10B981" /> : step.icon}
+            </motion.div>
+            <div style={{ minWidth: 0 }}>
+              <div style={{
+                fontSize: '0.73rem', fontWeight: 700,
+                color: current >= step.id ? '#f8fafc' : '#94a3b8',
+                whiteSpace: 'nowrap',
+              }}>
+                {step.label}
+              </div>
+              <div style={{ fontSize: '0.67rem', color: isCurrent ? '#60A5FA' : isDone ? '#34D399' : '#64748b' }}>
+                Step {step.id}
+              </div>
             </div>
-            <div style={{ fontSize: '0.68rem', color: 'var(--color-text-faint, #64748b)' }}>Step {step.id}</div>
           </div>
-          {i < STEPS.length - 1 && (
-            <div style={{
-              width: 24, height: 2, margin: '0 8px',
-              background: current > step.id
-                ? 'linear-gradient(90deg, #10B981, rgba(16,185,129,0.3))'
-                : 'var(--color-border, #334155)',
-              borderRadius: 999, flexShrink: 0,
-            }} />
-          )}
-        </div>
-      ))}
+        )
+      })}
     </div>
   )
 }
@@ -579,6 +601,43 @@ function Step4SectionBatch({
 }) {
   const sectionChoices = availableSections.length > 0 ? availableSections : STANDARD_SECTIONS
   const isAllSelected = sectionChoices.every(s => selectedSections.includes(s))
+  const standardGroup = sectionChoices.filter(s => /^[A-Z]$/i.test(s.trim()))
+  const customOrBranchGroup = sectionChoices.filter(s => !/^[A-Z]$/i.test(s.trim()))
+
+  const renderSectionButton = (sec: string) => {
+    const isSelected = selectedSections.includes(sec)
+    return (
+      <motion.button
+        key={sec}
+        type="button"
+        whileHover={{ scale: 1.03 }}
+        whileTap={{ scale: 0.97 }}
+        onClick={() => onToggleSection(sec)}
+        style={{
+          height: 58,
+          padding: '0 12px',
+          borderRadius: 12,
+          display: 'flex',
+          flexDirection: 'column',
+          alignItems: 'center',
+          justifyContent: 'center',
+          border: isSelected ? '2px solid #38BDF8' : '1px solid var(--color-border, #334155)',
+          background: isSelected ? 'rgba(43,127,255,0.22)' : 'rgba(15,23,42,0.55)',
+          color: isSelected ? '#F8FAFC' : '#CBD5E1',
+          fontWeight: 800,
+          fontSize: sec.length > 3 ? '0.86rem' : '1.05rem',
+          cursor: 'pointer',
+          boxShadow: isSelected ? '0 0 16px rgba(56,189,248,0.22)' : 'none',
+          transition: 'all 0.2s ease',
+        }}
+      >
+        <span>{sec}</span>
+        <span style={{ fontSize: '0.62rem', fontWeight: 600, color: isSelected ? '#7DD3FC' : '#64748B' }}>
+          Section
+        </span>
+      </motion.button>
+    )
+  }
 
   return (
     <div>
@@ -593,7 +652,7 @@ function Step4SectionBatch({
 
       {/* Section Selection */}
       <div style={{ marginBottom: 24 }}>
-        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12 }}>
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 14 }}>
           <label style={{ fontSize: '0.9rem', fontWeight: 700, color: '#f8fafc' }}>
             Target College Sections *
           </label>
@@ -601,7 +660,7 @@ function Step4SectionBatch({
             type="button"
             onClick={onSelectAllSections}
             style={{
-              background: 'none', border: 'none', color: 'var(--color-primary, #2b7fff)',
+              background: 'none', border: 'none', color: '#38BDF8',
               fontSize: '0.8rem', fontWeight: 700, cursor: 'pointer'
             }}
           >
@@ -609,33 +668,27 @@ function Step4SectionBatch({
           </button>
         </div>
 
-        <div style={{ display: 'flex', gap: 12, flexWrap: 'wrap' }}>
-          {sectionChoices.map(sec => {
-            const isSelected = selectedSections.includes(sec)
-            return (
-              <motion.button
-                key={sec}
-                type="button"
-                whileHover={{ scale: 1.04 }}
-                whileTap={{ scale: 0.96 }}
-                onClick={() => onToggleSection(sec)}
-                style={{
-                  minWidth: 64, height: 58, padding: '0 12px', borderRadius: 12,
-                  display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center',
-                  border: isSelected ? '2px solid var(--color-primary, #2b7fff)' : '1px solid var(--color-border, #334155)',
-                  background: isSelected ? 'rgba(43,127,255,0.2)' : 'rgba(30,41,59,0.4)',
-                  color: isSelected ? 'var(--color-primary, #2b7fff)' : '#f8fafc',
-                  fontWeight: 800, fontSize: sec.length > 3 ? '0.86rem' : '1.1rem', cursor: 'pointer',
-                  boxShadow: isSelected ? '0 0 16px rgba(43,127,255,0.25)' : 'none',
-                  transition: 'all 0.2s ease',
-                }}
-              >
-                <span>{sec}</span>
-                <span style={{ fontSize: '0.62rem', fontWeight: 600, opacity: 0.8 }}>Section</span>
-              </motion.button>
-            )
-          })}
-        </div>
+        {standardGroup.length > 0 && (
+          <div style={{ marginBottom: customOrBranchGroup.length > 0 ? 16 : 0 }}>
+            <div style={{ fontSize: '0.72rem', fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.06em', color: '#64748B', marginBottom: 8 }}>
+              Standard Sections
+            </div>
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(96px, 1fr))', gap: 10 }}>
+              {standardGroup.map(renderSectionButton)}
+            </div>
+          </div>
+        )}
+
+        {customOrBranchGroup.length > 0 && (
+          <div>
+            <div style={{ fontSize: '0.72rem', fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.06em', color: '#64748B', marginBottom: 8 }}>
+              Branch / Campus Sections
+            </div>
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(110px, 1fr))', gap: 10 }}>
+              {customOrBranchGroup.map(renderSectionButton)}
+            </div>
+          </div>
+        )}
       </div>
 
       {/* Batch Selection */}
@@ -1494,7 +1547,7 @@ export default function CreateExamPage() {
 
 
         {/* Main Wizard Area */}
-        <main className="admin-content" style={{ position: 'relative', zIndex: 1, maxWidth: 840, width: '100%', padding: '32px 24px' }}>
+        <main className="admin-content" style={{ position: 'relative', zIndex: 1, maxWidth: 1080, width: '100%', padding: '32px 24px' }}>
           <div style={{ marginBottom: 24 }}>
             <h1 style={{ fontFamily: 'var(--font-display, sans-serif)', fontSize: '1.8rem', fontWeight: 800, marginBottom: 4, color: '#f8fafc' }}>
               <ShimmerText text="Create Section-Targeted Exam" shimmer={false} />
