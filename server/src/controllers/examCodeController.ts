@@ -411,6 +411,20 @@ export async function listColleges(req: Request, res: Response): Promise<void> {
     return getCollegesBreakdown(req, res);
   }
 
+  const regOnly = req.query?.registration === 'true';
+  const scopeRole = req.admin?.role || 'public';
+  const scopeCollege = req.admin?.college_id || req.admin?.staff_id || 'all';
+  const cacheKey = `colleges_list:${scopeRole}:${scopeCollege}:${regOnly ? 'reg' : 'all'}`;
+  const cached = getCache<any>(cacheKey);
+  if (cached) {
+    if (!req.admin) {
+      res.set('Cache-Control', 'public, max-age=15, stale-while-revalidate=30');
+    }
+    res.set('X-Cache', 'HIT');
+    res.json(cached);
+    return;
+  }
+
   let query = supabase
     .from('colleges')
     .select('id, college_name, college_code, city, state, is_active, registration_enabled')
@@ -451,11 +465,17 @@ export async function listColleges(req: Request, res: Response): Promise<void> {
     }));
 
   // Extra guard if query was registration=true
-  const result = req.query?.registration === 'true'
+  const result = regOnly
     ? colleges.filter((c: any) => c.registration_enabled && c.is_active)
     : colleges;
 
-  res.json({ success: true, colleges: result });
+  const payload = { success: true, colleges: result };
+  setCache(cacheKey, payload, 20);
+  if (!req.admin) {
+    res.set('Cache-Control', 'public, max-age=15, stale-while-revalidate=30');
+  }
+  res.set('X-Cache', 'MISS');
+  res.json(payload);
 }
 
 /**
@@ -881,6 +901,7 @@ export async function createCollege(req: Request, res: Response): Promise<void> 
     return;
   }
   invalidateCache('colleges_breakdown');
+  invalidateCache('colleges_list');
   res.status(201).json({ success: true, college: data });
 }
 
@@ -908,6 +929,7 @@ export async function updateCollege(req: Request, res: Response): Promise<void> 
 
   if (error) { res.status(500).json({ success: false, error: error.message }); return; }
   invalidateCache('colleges_breakdown');
+  invalidateCache('colleges_list');
   res.json({ success: true, college: data });
 }
 
@@ -971,6 +993,7 @@ export async function archiveCollege(req: Request, res: Response): Promise<void>
   }
 
   invalidateCache('colleges_breakdown');
+  invalidateCache('colleges_list');
   res.json({
     success: true,
     archived,
@@ -1072,6 +1095,7 @@ export async function deleteCollege(req: Request, res: Response): Promise<void> 
   }
 
   invalidateCache('colleges_breakdown');
+  invalidateCache('colleges_list');
   res.json({ success: true, message: `Empty college "${college.college_name}" permanently deleted.` });
 }
 
@@ -1097,6 +1121,7 @@ export async function bulkImportCollegesHandler(req: Request, res: Response): Pr
     }
     const result = await bulkInsertColleges(parsed.validRows);
     invalidateCache('colleges_breakdown');
+    invalidateCache('colleges_list');
     res.json({
       success: result.valid,
       total: result.total_rows,

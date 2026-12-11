@@ -3,6 +3,7 @@ import axios from 'axios';
 import * as XLSX from 'xlsx';
 import AnimatedPage from '../../components/AnimatedPage';
 import AdminSidebar from '../../components/layout/AdminSidebar';
+import PaginationBar from '../../components/ui/PaginationBar';
 import BrandLogo from '../../components/BrandLogo';
 import { API_BASE_URL } from '../../lib/config';
 import { getHierarchyOverview } from '../../lib/api';
@@ -97,6 +98,8 @@ export default function StudentControl() {
   const [clearModalType, setClearModalType] = useState<'students' | 'attempts' | null>(null);
   const [clearConfirmPhrase, setClearConfirmPhrase] = useState('');
   const [clearProcessing, setClearProcessing] = useState(false);
+  const [studentPage, setStudentPage] = useState(1);
+  const STUDENT_PAGE_SIZE = 25;
 
   const verifyOnServer = async (ids: string[]) => {
     const token = localStorage.getItem('admin_token') || sessionStorage.getItem('admin_token');
@@ -725,6 +728,10 @@ export default function StudentControl() {
       (s.candidate_gate_pass && s.candidate_gate_pass.toLowerCase().includes(search.toLowerCase()));
     return matchesCourse && matchesBranch && matchesCollege && matchesSection && matchesBatch && matchesPassoutYear && matchesLiveStatus && matchesVerification && matchesSearch;
   });
+  const effectiveStudentPage = Math.min(
+    studentPage,
+    Math.max(1, Math.ceil(filtered.length / STUDENT_PAGE_SIZE))
+  );
 
   return (
     <AnimatedPage>
@@ -1468,7 +1475,7 @@ export default function StudentControl() {
                     </td>
                   </tr>
                 )}
-                {filtered.map((s) => (
+                {filtered.slice((effectiveStudentPage - 1) * STUDENT_PAGE_SIZE, effectiveStudentPage * STUDENT_PAGE_SIZE).map((s) => (
                   <tr
                     key={s.id}
                     style={{
@@ -1877,6 +1884,14 @@ export default function StudentControl() {
               </tbody>
             </table>
           </div>
+
+          <PaginationBar
+            page={effectiveStudentPage}
+            pageSize={STUDENT_PAGE_SIZE}
+            totalItems={filtered.length}
+            onPageChange={setStudentPage}
+            itemLabel="students"
+          />
 
           {/* Add Candidate Modal */}
           {isAddModalOpen && (

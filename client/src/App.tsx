@@ -1,6 +1,6 @@
 import { lazy, Suspense } from 'react';
-import { BrowserRouter, Routes, Route, Navigate, useLocation } from 'react-router-dom';
-import { AnimatePresence, MotionConfig, motion } from 'framer-motion';
+import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom';
+import { MotionConfig } from 'framer-motion';
 import ErrorBoundary from './components/ErrorBoundary';
 import PageLoader from './components/PageLoader';
 
@@ -91,20 +91,10 @@ const HierarchyManagementPage = lazyWithRetry(() => import('./pages/admin/Hierar
 const ActivityLogPage = lazyWithRetry(() => import('./pages/admin/ActivityLogPage'));
 const MailLogsPage = lazyWithRetry(() => import('./pages/admin/MailLogsPage'));
 
-function AnimatedRoutes() {
-  const location = useLocation();
-
+function AppRoutes() {
   return (
-    <AnimatePresence mode="wait">
-      <motion.div
-        key={location.pathname}
-        initial={{ opacity: 0, y: 6 }}
-        animate={{ opacity: 1, y: 0 }}
-        exit={{ opacity: 0, y: -6 }}
-        transition={{ duration: 0.24, ease: [0.16, 1, 0.3, 1] }}
-        style={{ width: '100%', minHeight: '100%', display: 'flex', flexDirection: 'column', flex: 1 }}
-      >
-        <Routes location={location}>
+    <div style={{ width: '100%', minHeight: '100%', display: 'flex', flexDirection: 'column', flex: 1 }}>
+      <Routes>
         {/* ── PUBLIC LANDING (Marketing page — default route) ── */}
         <Route path="/" element={<LandingPage />} />
         <Route path="/faculty" element={<FacultyLoginPage />} />
@@ -213,8 +203,7 @@ function AnimatedRoutes() {
         {/* 404 Fallback */}
         <Route path="*" element={<NotFoundPage />} />
       </Routes>
-      </motion.div>
-    </AnimatePresence>
+    </div>
   );
 }
 
@@ -225,7 +214,7 @@ export default function App() {
       <MotionConfig reducedMotion="user">
         <BrowserRouter>
           <Suspense fallback={<PageLoader />}>
-            <AnimatedRoutes />
+            <AppRoutes />
           </Suspense>
         </BrowserRouter>
       </MotionConfig>

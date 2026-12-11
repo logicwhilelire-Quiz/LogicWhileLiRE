@@ -2719,13 +2719,22 @@ export async function listQuestions(req: Request, res: Response): Promise<void> 
     const callerRole = callerAdmin?.role;
     const callerStaffId = callerAdmin?.staff_id || callerAdmin?.id;
 
-    // Fetch exam_codes and colleges map for college/role scoping and metadata enrichment
-    const { data: examCodesList } = await supabase
-      .from('exam_codes')
-      .select('exam_code, college_id, section_id, section_ids, assigned_faculty_id, created_by_staff_id');
-    const { data: collegesList } = await supabase
-      .from('colleges')
-      .select('id, college_name, college_code');
+    // Fetch exam_codes, colleges map, and optional faculty scope in parallel (1 round-trip instead of 3)
+    const [{ data: examCodesList }, { data: collegesList }, staffRes] = await Promise.all([
+      supabase
+        .from('exam_codes')
+        .select('exam_code, college_id, section_id, section_ids, assigned_faculty_id, created_by_staff_id'),
+      supabase
+        .from('colleges')
+        .select('id, college_name, college_code'),
+      callerRole === 'faculty' && callerStaffId
+        ? supabase
+            .from('staff')
+            .select('college_id, section_ids')
+            .eq('id', callerStaffId)
+            .maybeSingle()
+        : Promise.resolve({ data: null }),
+    ]);
 
     const collegeMap = new Map<number, { name: string; code: string }>();
     if (collegesList) {
@@ -2750,16 +2759,10 @@ export async function listQuestions(req: Request, res: Response): Promise<void> 
     if (callerRole === 'faculty') {
       let facCollegeId = callerAdmin?.college_id;
       let facSections: string[] = Array.isArray(callerAdmin?.section_ids) ? callerAdmin.section_ids : [];
-      if (callerStaffId) {
-        const { data: facStaff } = await supabase
-          .from('staff')
-          .select('college_id, section_ids')
-          .eq('id', callerStaffId)
-          .maybeSingle();
-        if (facStaff) {
-          facCollegeId = facStaff.college_id ?? facCollegeId;
-          if (Array.isArray(facStaff.section_ids)) facSections = facStaff.section_ids;
-        }
+      const facStaff = staffRes?.data as any;
+      if (facStaff) {
+        facCollegeId = facStaff.college_id ?? facCollegeId;
+        if (Array.isArray(facStaff.section_ids)) facSections = facStaff.section_ids;
       }
       const normSec = (s: unknown) => String(s || '').trim().toLowerCase().replace(/^section\s*/i, '');
       const allowedSecs = new Set(facSections.map(normSec).filter(Boolean));
@@ -2916,7 +2919,28 @@ export async function listQuestions(req: Request, res: Response): Promise<void> 
       );
     }
 
-    res.json({ success: true, count: results.length, questions: results });
+    const total = results.length;
+    const rawLimit = req.query.limit !== undefined ? parseInt(String(req.query.limit), 10) : 0;
+    const rawPage = req.query.page !== undefined ? parseInt(String(req.query.page), 10) : 1;
+    const page = Number.isFinite(rawPage) && rawPage > 0 ? rawPage : 1;
+    const usePagination = (req.query.page !== undefined || req.query.limit !== undefined) && Number.isFinite(rawLimit) && rawLimit > 0;
+    const limit = usePagination ? Math.min(rawLimit, 500) : Math.max(total, 1);
+    const pagedResults = usePagination
+      ? results.slice((page - 1) * limit, page * limit)
+      : results;
+
+    res.json({
+      success: true,
+      count: pagedResults.length,
+      total,
+      pagination: {
+        page,
+        limit: usePagination ? limit : total,
+        total,
+        total_pages: usePagination ? Math.max(1, Math.ceil(total / limit)) : 1,
+      },
+      questions: pagedResults,
+    });
   } catch (err: any) {
     res.status(500).json({ success: false, error: err.message || 'Failed to list questions' });
   }

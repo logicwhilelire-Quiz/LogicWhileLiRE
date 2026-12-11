@@ -3,6 +3,7 @@ import { useNavigate } from 'react-router-dom';
 import axios from 'axios';
 import AnimatedPage from '../../components/AnimatedPage';
 import AdminSidebar from '../../components/layout/AdminSidebar';
+import PaginationBar from '../../components/ui/PaginationBar';
 import { API_BASE_URL } from '../../lib/config';
 import {
   IconCheck,
@@ -88,6 +89,9 @@ export default function QuestionControl() {
   const [filterDifficulty, setFilterDifficulty] = useState<string>('all');
   const [topicFilter, setTopicFilter] = useState<string>('all');
   const [search, setSearch] = useState('');
+  const [debouncedSearch, setDebouncedSearch] = useState('');
+  const [currentPage, setCurrentPage] = useState(1);
+  const PAGE_SIZE = 25;
 
   // Questions and Colleges
   const [questions, setQuestions] = useState<QuestionItem[]>(INITIAL_FALLBACK_QUESTIONS);
@@ -158,7 +162,7 @@ export default function QuestionControl() {
       difficulty: filterDifficulty !== 'all' ? filterDifficulty : undefined,
       topic: topicFilter !== 'all' ? topicFilter : undefined,
       sector: filterSector !== 'all' ? filterSector : undefined,
-      search: search.trim() ? search.trim() : undefined,
+      search: debouncedSearch.trim() ? debouncedSearch.trim() : undefined,
     })
       .then((res) => {
         if (res.data?.questions && Array.isArray(res.data.questions)) {
@@ -176,8 +180,16 @@ export default function QuestionControl() {
   };
 
   useEffect(() => {
+    const timer = setTimeout(() => {
+      setDebouncedSearch(search);
+    }, 300);
+    return () => clearTimeout(timer);
+  }, [search]);
+
+  useEffect(() => {
+    setCurrentPage(1);
     loadQuestions();
-  }, [filterCollege, filterSector, filterType, filterDifficulty, topicFilter, search]);
+  }, [filterCollege, filterSector, filterType, filterDifficulty, topicFilter, debouncedSearch]);
 
   const handleOpenCreateModal = () => {
     setEditingQuestion(null);
@@ -598,7 +610,8 @@ export default function QuestionControl() {
                 </button>
               </div>
             ) : (
-              questions.map((q, idx) => {
+              questions.slice((currentPage - 1) * PAGE_SIZE, currentPage * PAGE_SIZE).map((q, sliceIdx) => {
+                const idx = (currentPage - 1) * PAGE_SIZE + sliceIdx;
                 const rawType = q.question_type === 'code' ? 'coding' : q.question_type;
                 return (
                   <div
@@ -856,6 +869,14 @@ export default function QuestionControl() {
               })
             )}
           </div>
+
+          <PaginationBar
+            page={currentPage}
+            pageSize={PAGE_SIZE}
+            totalItems={questions.length}
+            onPageChange={setCurrentPage}
+            itemLabel="questions"
+          />
 
           {/* VIEW DETAILS MODAL */}
           {viewingQuestion && (

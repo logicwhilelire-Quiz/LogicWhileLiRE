@@ -1,4 +1,4 @@
-import { useState, useEffect, useRef, useCallback, useMemo } from 'react'
+import { useState, useEffect, useRef, useCallback, useMemo, lazy, Suspense } from 'react'
 import { useParams, useNavigate } from 'react-router-dom'
 import { motion, AnimatePresence } from 'framer-motion'
 import axios from 'axios'
@@ -18,8 +18,9 @@ import MagneticButton from '../../components/3d/MagneticButton'
 import FlightPathLines from '../../components/3d/FlightPathLines'
 import ShimmerText from '../../components/3d/ShimmerText'
 import CandidateViolationTimelineModal from '../../components/CandidateViolationTimelineModal'
-import InspectorRadarMatrix3D from '../../components/3d/InspectorRadarMatrix3D'
 import AdminSidebar from '../../components/layout/AdminSidebar'
+
+const InspectorRadarMatrix3D = lazy(() => import('../../components/3d/InspectorRadarMatrix3D'))
 import {
   IconAlert,
   IconStop,
@@ -1509,12 +1510,14 @@ export default function AdminMonitorPage() {
               exit={{ opacity: 0, height: 0 }}
               style={{ marginBottom: 18 }}
             >
-              <InspectorRadarMatrix3D
-                students={filteredStudents}
-                onSelectStudent={s => setSelectedStudent(s)}
-                selectedId={selectedStudent?.id}
-                height={380}
-              />
+              <Suspense fallback={<div style={{ height: 380, display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#94a3b8' }}>Loading 3D Radar Matrix...</div>}>
+                <InspectorRadarMatrix3D
+                  students={filteredStudents}
+                  onSelectStudent={s => setSelectedStudent(s)}
+                  selectedId={selectedStudent?.id}
+                  height={380}
+                />
+              </Suspense>
             </motion.div>
           )}
         </AnimatePresence>

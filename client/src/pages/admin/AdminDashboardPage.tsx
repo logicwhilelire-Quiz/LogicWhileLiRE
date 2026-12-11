@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, lazy, Suspense } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { listExams, activateExam, adminLogout, getQRUrl } from '../../lib/api';
 import { API_BASE_URL } from '../../lib/config';
@@ -6,9 +6,9 @@ import AdminSidebar from '../../components/layout/AdminSidebar';
 import AnimatedPage from '../../components/AnimatedPage';
 import AnimatedCounter from '../../components/AnimatedCounter';
 import BulkEnrollModal from '../../components/BulkEnrollModal';
-import LiquidBlob from '../../components/3d/LiquidBlob';
-import ParticleField from '../../components/3d/ParticleField';
 import { IconShield, IconLock, IconPlus, IconFileText, IconRadio, IconTrophy, IconDownload, IconUsers } from '../../components/icons/HumanIcons';
+
+const ParticleField = lazy(() => import('../../components/3d/ParticleField'));
 
 interface Exam {
   id: string;
@@ -74,7 +74,9 @@ export default function AdminDashboardPage() {
 
         {/* Main content with Module 16: ParticleField */}
         <main className="admin-content" style={{ position: 'relative', overflow: 'hidden' }}>
-          <ParticleField liveCount={Math.max(1, exams.length * 8)} particleCount={250} color="var(--color-primary, #00d2ff)" />
+          <Suspense fallback={null}>
+            <ParticleField liveCount={Math.max(1, exams.length * 8)} particleCount={250} color="var(--color-primary, #00d2ff)" />
+          </Suspense>
           <div style={{ position: 'relative', zIndex: 2 }}>
             <div style={{ marginBottom: 24 }}>
               <h1 style={{ fontSize: '1.7rem', fontWeight: 800, marginBottom: 4 }}>

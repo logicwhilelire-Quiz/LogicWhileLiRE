@@ -716,7 +716,7 @@ export async function listStudents(req: Request, res: Response): Promise<void> {
 
   const [{ data: students, error }, { data: attempts }] = await Promise.all([
     query,
-    supabase.from('exam_code_attempts').select('hall_ticket_no, exam_code, status, score, max_score, violation_count, answers, created_at, updated_at')
+    supabase.from('exam_code_attempts').select('hall_ticket_no, exam_code, status, score, max_score, violation_count, last_question_index, created_at, updated_at')
   ]);
 
   if (error) {
@@ -755,7 +755,7 @@ export async function listStudents(req: Request, res: Response): Promise<void> {
     if (s.is_blocked) {
       liveStatus = { state: 'blocked', label: '🛑 Blocked by Admin' };
     } else if (attempt && attempt.status === 'in_progress') {
-      const qCount = attempt.answers ? Object.keys(attempt.answers).length : 0;
+      const qCount = Number(attempt.last_question_index ?? 0);
       liveStatus = {
         state: 'in_exam',
         label: `🟢 In Exam: ${attempt.exam_code} (Q${qCount + 1})`,
@@ -801,7 +801,28 @@ export async function listStudents(req: Request, res: Response): Promise<void> {
     );
   }
 
-  res.json({ success: true, count: filtered.length, students: filtered });
+  const total = filtered.length;
+  const rawLimit = req.query.limit !== undefined ? parseInt(String(req.query.limit), 10) : 0;
+  const rawPage = req.query.page !== undefined ? parseInt(String(req.query.page), 10) : 1;
+  const page = Number.isFinite(rawPage) && rawPage > 0 ? rawPage : 1;
+  const usePagination = (req.query.page !== undefined || req.query.limit !== undefined) && Number.isFinite(rawLimit) && rawLimit > 0;
+  const limit = usePagination ? Math.min(rawLimit, 500) : Math.max(total, 1);
+  const pagedStudents = usePagination
+    ? filtered.slice((page - 1) * limit, page * limit)
+    : filtered;
+
+  res.json({
+    success: true,
+    count: pagedStudents.length,
+    total,
+    pagination: {
+      page,
+      limit: usePagination ? limit : total,
+      total,
+      total_pages: usePagination ? Math.max(1, Math.ceil(total / limit)) : 1,
+    },
+    students: pagedStudents,
+  });
 }
 
 export async function createStudent(req: Request, res: Response): Promise<void> {

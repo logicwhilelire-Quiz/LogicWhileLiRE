@@ -190,6 +190,7 @@ const router = Router();
  * Returns complete metadata for all 5 sectors with cohort benchmarks
  */
 router.get('/', (_req: Request, res: Response) => {
+  res.set('Cache-Control', 'public, max-age=300, stale-while-revalidate=600');
   res.json({
     success: true,
     platform: 'LogicWhileLiRE',

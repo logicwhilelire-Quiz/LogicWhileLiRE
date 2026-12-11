@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, lazy, Suspense } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { useNavigate, useLocation } from 'react-router-dom';
 import BrandLogo from '../components/BrandLogo';
@@ -9,8 +9,9 @@ import MagneticButton from '../components/3d/MagneticButton';
 import FlightPathLines from '../components/3d/FlightPathLines';
 import CodeEditorHolo from '../components/3d/CodeEditorHolo';
 import SectorRadar3D, { type SectorScore } from '../components/3d/SectorRadar3D';
-import SectorsUniverse3D from '../components/3d/SectorsUniverse3D';
 import { sound } from '../lib/soundService';
+
+const SectorsUniverse3D = lazy(() => import('../components/3d/SectorsUniverse3D'));
 import {
   IconTarget,
   IconCpu,
@@ -1326,16 +1327,18 @@ export default function PracticeArenaPage() {
         {/* ── TAB 2: FULL 3D SECTORS UNIVERSE ── */}
         {activeTab === 'sectors' && (
           <div style={{ marginTop: 12 }}>
-            <SectorsUniverse3D
-              onSelectSector={(sector) => {
-                const match = DAILY_CHALLENGES.find((c) => c.sectorId === sector.id);
-                if (match) {
-                  setSelectedChallenge(match);
-                  setSectorFilter(sector.id);
-                  setActiveTab('coding');
-                }
-              }}
-            />
+            <Suspense fallback={<div style={{ padding: 48, textAlign: 'center', color: '#94a3b8' }}>Loading 3D Sectors Universe...</div>}>
+              <SectorsUniverse3D
+                onSelectSector={(sector) => {
+                  const match = DAILY_CHALLENGES.find((c) => c.sectorId === sector.id);
+                  if (match) {
+                    setSelectedChallenge(match);
+                    setSectorFilter(sector.id);
+                    setActiveTab('coding');
+                  }
+                }}
+              />
+            </Suspense>
           </div>
         )}
 

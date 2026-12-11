@@ -25,8 +25,14 @@ export default defineConfig({
       output: {
         manualChunks(id) {
           if (id.includes('node_modules')) {
+            if (id.includes('@react-three/drei')) {
+              return 'vendor-three-drei'
+            }
             if (id.includes('@react-three')) {
               return 'vendor-three-react'
+            }
+            if (id.includes('three/examples') || id.includes('three\\examples') || id.includes('three-stdlib')) {
+              return 'vendor-three-extras'
             }
             if (id.includes('/three/') || id.includes('\\three\\')) {
               return 'vendor-three-core'
