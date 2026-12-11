@@ -47,7 +47,20 @@ BEGIN
       ('violations',         'session_id',     'exam_sessions',      'id',        'fk_violations_session_restrict',         FALSE),
       ('violations',         'attempt_id',     'exam_code_attempts', 'id',        'fk_violations_attempt_restrict',         FALSE),
       ('violations',         'participant_id', 'participants',       'id',        'fk_violations_participant_restrict',     FALSE),
-      ('student_roster',     'section_id',     'sections',           'id',        'fk_student_roster_section_restrict',     FALSE)
+      ('participants',       'student_id',     'students',           'id',        'fk_participants_student_restrict',       FALSE),
+      ('cohorts',            'academic_year_id', 'academic_years',   'id',        'fk_cohorts_academic_year_restrict',      FALSE),
+      ('sections',           'cohort_id',      'cohorts',            'id',        'fk_sections_cohort_restrict',            FALSE),
+      ('sections',           'academic_year_id', 'academic_years',   'id',        'fk_sections_academic_year_restrict',     FALSE),
+      ('batches',            'cohort_id',      'cohorts',            'id',        'fk_batches_cohort_restrict',             FALSE),
+      ('batches',            'section_id',     'sections',           'id',        'fk_batches_section_restrict',            FALSE),
+      ('student_roster',     'academic_year_id', 'academic_years',   'id',        'fk_student_roster_year_restrict',        FALSE),
+      ('student_roster',     'cohort_id',      'cohorts',            'id',        'fk_student_roster_cohort_restrict',      FALSE),
+      ('student_roster',     'section_id',     'sections',           'id',        'fk_student_roster_section_restrict',     FALSE),
+      ('student_roster',     'batch_id',       'batches',            'id',        'fk_student_roster_batch_restrict',       FALSE),
+      ('students',           'academic_year_id', 'academic_years',   'id',        'fk_students_year_restrict',              FALSE),
+      ('students',           'cohort_id',      'cohorts',            'id',        'fk_students_cohort_restrict',            FALSE),
+      ('students',           'section_id',     'sections',           'id',        'fk_students_section_restrict',           FALSE),
+      ('students',           'batch_id',       'batches',            'id',        'fk_students_batch_restrict',             FALSE)
     ) AS t(tbl, col, ref_tbl, ref_col, new_name, allow_update_cascade)
   LOOP
     -- Skip safely if either table or column does not exist in this deployment
@@ -106,3 +119,58 @@ BEGIN
     END;
   END LOOP;
 END $$;
+
+-- ─── 3. TRIGGER TO BLOCK DIRECT COLLEGE DELETES WHEN TEXT-TYPED LINKS EXIST ───
+-- academic_years, cohorts, sections, batches, students, and student_roster store
+-- college_id as TEXT while colleges.id is INT, so native FKs cannot span the type mismatch.
+CREATE OR REPLACE FUNCTION public.prevent_college_delete_when_linked()
+RETURNS TRIGGER
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public
+AS $$
+DECLARE
+  tbl_name TEXT;
+  old_id_text TEXT := OLD.id::TEXT;
+  old_alt_id TEXT := NULLIF(to_jsonb(OLD)->>'college_id', '');
+  found_count BIGINT;
+BEGIN
+  FOREACH tbl_name IN ARRAY ARRAY[
+    'students',
+    'student_roster',
+    'academic_years',
+    'cohorts',
+    'sections',
+    'batches',
+    'exam_codes',
+    'exams'
+  ]
+  LOOP
+    IF EXISTS (
+      SELECT 1 FROM information_schema.columns
+      WHERE table_schema = 'public' AND table_name = tbl_name AND column_name = 'college_id'
+    ) THEN
+      EXECUTE format(
+        'SELECT COUNT(*) FROM public.%I WHERE college_id::TEXT = $1 OR ($2 IS NOT NULL AND college_id::TEXT = $2)',
+        tbl_name
+      )
+      INTO found_count
+      USING old_id_text, old_alt_id;
+
+      IF found_count > 0 THEN
+        RAISE EXCEPTION 'Cannot delete college % (%): % linked row(s) still exist in %. Archive the college instead.',
+          OLD.college_name, old_id_text, found_count, tbl_name
+          USING ERRCODE = '23503';
+      END IF;
+    END IF;
+  END LOOP;
+
+  RETURN OLD;
+END;
+$$;
+
+DROP TRIGGER IF EXISTS trg_prevent_college_delete_when_linked ON public.colleges;
+CREATE TRIGGER trg_prevent_college_delete_when_linked
+  BEFORE DELETE ON public.colleges
+  FOR EACH ROW
+  EXECUTE FUNCTION public.prevent_college_delete_when_linked();
