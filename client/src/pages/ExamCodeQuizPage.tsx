@@ -1959,24 +1959,46 @@ export default function QuizPage() {
       {/* Subtle Focus Background */}
       <div style={{ position: 'fixed', inset: 0, zIndex: 0, pointerEvents: 'none', opacity: 0.03, backgroundImage: 'radial-gradient(circle, #EAA812 1px, transparent 1px)', backgroundSize: '24px 24px' }} />
 
-      {/* ─── EXAM HEADER ─── */}
-      <div className="exam-header" style={{ zIndex: 100 }}>
-        {/* Left: Exam info with Elevated Brand Logo */}
-        <div style={{ display: 'flex', alignItems: 'center', gap: 14 }}>
-          <BrandLogo size="sm" variant="standard" showTagline={false} />
-          <div style={{ height: 28, width: 1, background: 'rgba(255, 255, 255, 0.15)' }} />
-          <div>
-            <div className="exam-title">{session.examName}</div>
-            <div style={{ fontSize: '0.78rem', color: 'var(--color-text-faint)', marginTop: 2, display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-              <span>{hallTicket} • {answeredCount}/{session.questions.length} answered</span>
+      {/* ─── EXAM HEADER (SINGLE COMPACT LINE: TITLE + TIMER + STATUS + SUBMIT) ─── */}
+      <div
+        className="exam-header"
+        style={{
+          zIndex: 100,
+          padding: '6px 16px',
+          minHeight: 54,
+          gap: 10,
+          flexWrap: 'wrap',
+        }}
+      >
+        {/* Left: Compact Brand + Exam Info */}
+        <div style={{ display: 'flex', alignItems: 'center', gap: 10, minWidth: 0, flex: '0 1 auto' }}>
+          <BrandLogo size="xs" showTagline={false} />
+          <div style={{ height: 22, width: 1, background: 'rgba(255, 255, 255, 0.15)', flexShrink: 0 }} />
+          <div style={{ minWidth: 0 }}>
+            <div
+              className="exam-title"
+              title={session.examName}
+              style={{
+                fontSize: '0.9rem',
+                lineHeight: 1.18,
+                maxWidth: 230,
+                overflow: 'hidden',
+                textOverflow: 'ellipsis',
+                whiteSpace: 'nowrap',
+              }}
+            >
+              {session.examName}
+            </div>
+            <div style={{ fontSize: '0.7rem', color: 'var(--color-text-faint)', marginTop: 1, display: 'flex', alignItems: 'center', gap: 6, whiteSpace: 'nowrap' }}>
+              <span>{hallTicket} • {answeredCount}/{session.questions.length} Ans</span>
               {session.questions.some(q => q.type === 'code') && (
                 <span
                   style={{
                     display: 'inline-flex',
                     alignItems: 'center',
-                    gap: 5,
-                    fontSize: '0.7rem',
-                    padding: '2px 8px',
+                    gap: 3,
+                    fontSize: '0.64rem',
+                    padding: '1px 6px',
                     borderRadius: 4,
                     background: 'rgba(56, 189, 248, 0.12)',
                     border: '1px solid rgba(56, 189, 248, 0.3)',
@@ -1985,97 +2007,93 @@ export default function QuizPage() {
                   }}
                   title="Coding questions are evaluated manually by instructors; they are not part of the live instant MCQ auto-grade."
                 >
-                  <IconTerminal size={12} color="#38BDF8" />
-                  <span>Coding: Manual Review</span>
+                  <IconTerminal size={10} color="#38BDF8" />
+                  <span>Manual Code</span>
                 </span>
               )}
             </div>
           </div>
         </div>
 
-        {/* Center: Timer */}
-        {/* ── HIGH-VISIBILITY DOMINANT SERVER-AUTHORITATIVE TIMER ── */}
-        <div style={{ display: 'flex', alignItems: 'center', gap: 14 }}>
+        {/* Center: Compact High-Visibility Timer + Strikes + Live Vault Status */}
+        <div style={{ display: 'flex', alignItems: 'center', gap: 7, flexWrap: 'nowrap' }}>
           <motion.div
             style={{
-              display: 'flex', alignItems: 'center', gap: 14,
-              padding: '10px 26px',
+              display: 'flex',
+              alignItems: 'center',
+              gap: 8,
+              padding: '3px 11px',
               background: 'linear-gradient(180deg, rgba(15, 23, 42, 0.95) 0%, rgba(10, 16, 32, 0.98) 100%)',
-              border: `2px solid ${timerColor}`,
-              borderRadius: 14,
-              boxShadow: `0 8px 24px ${timerColor}25, inset 0 0 16px ${timerColor}15`,
-              transition: 'all 0.5s ease',
+              border: `1.5px solid ${timerColor}`,
+              borderRadius: 9,
+              boxShadow: `0 3px 10px ${timerColor}25`,
             }}
             animate={timerStatus === 'critical' ? {
-              boxShadow: [`0 0 18px ${timerColor}30`, `0 0 36px ${timerColor}60`, `0 0 18px ${timerColor}30`],
+              boxShadow: [`0 0 12px ${timerColor}30`, `0 0 24px ${timerColor}60`, `0 0 12px ${timerColor}30`],
             } : {}}
             transition={{ repeat: Infinity, duration: 1 }}
           >
-            <ExamTimerProgress
-              timeLeft={timeLeft}
-              totalTime={session?.duration || 3600}
-            />
-            <div>
+            <div style={{ transform: 'scale(0.72)', transformOrigin: 'center', margin: -6 }}>
+              <ExamTimerProgress
+                timeLeft={timeLeft}
+                totalTime={session?.duration || 3600}
+              />
+            </div>
+            <div style={{ display: 'flex', alignItems: 'baseline', gap: 5 }}>
               <div
                 id="quiz-timer-display"
                 style={{
                   fontFamily: 'var(--font-mono, monospace)',
-                  fontSize: '3.2rem',
+                  fontSize: '1.5rem',
                   fontWeight: 900,
                   color: timerColor,
-                  letterSpacing: '0.06em',
+                  letterSpacing: '0.03em',
                   lineHeight: 1,
-                  textShadow: `0 0 16px ${timerColor}55`,
                 }}
               >
                 {formatTime(timeLeft)}
               </div>
-              <div style={{ display: 'flex', alignItems: 'center', gap: 6, marginTop: 4 }}>
-                <IconClock size={12} color="var(--color-text-faint)" />
-                <span style={{ fontSize: '0.72rem', color: 'var(--color-text-faint)', textTransform: 'uppercase', letterSpacing: '0.08em', fontWeight: 700 }}>
-                  Server Deadline Clock
-                </span>
-              </div>
+              <span style={{ fontSize: '0.62rem', color: 'var(--color-text-faint)', textTransform: 'uppercase', letterSpacing: '0.06em', fontWeight: 700 }}>
+                Left
+              </span>
             </div>
           </motion.div>
 
-          {/* Active Security & Violation Policy Monitor Badge */}
-          <div
-            style={{
-              display: 'flex',
-              flexDirection: 'column',
-              padding: '8px 14px',
-              borderRadius: 10,
-              background: violationCount > 0 ? 'rgba(239, 68, 68, 0.12)' : 'rgba(56, 189, 248, 0.08)',
-              border: `1px solid ${violationCount > 0 ? 'rgba(239, 68, 68, 0.35)' : 'rgba(56, 189, 248, 0.25)'}`,
-            }}
-            title="Inspector configurable tab violation policy"
-          >
-            <div style={{ display: 'flex', alignItems: 'center', gap: 5, fontSize: '0.72rem', color: violationCount > 0 ? '#F87171' : '#38BDF8', fontWeight: 700 }}>
-              {violationCount > 0 ? <IconAlert size={13} color="#F87171" /> : <IconShield size={13} color="#38BDF8" />}
-              <span>{violationCount > 0 ? 'Tab Strikes Logged' : 'Proctor Guard Active'}</span>
-            </div>
-            <div style={{ fontSize: '0.88rem', fontWeight: 900, color: violationCount > 0 ? '#EF4444' : '#F1F5F9', fontFamily: 'monospace', marginTop: 1 }}>
-              {violationCount} / {session?.violationThreshold || 3} Max Strikes
-            </div>
-          </div>
-        </div>
-
-        {/* Right: Sync Status + Font Scale + Actions */}
-        <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
-          {/* Compact Auto-Save Vault Dot */}
+          {/* Strikes & Auto-Save in same bar */}
           <div
             style={{
               display: 'inline-flex',
               alignItems: 'center',
-              gap: 6,
-              padding: '5px 10px',
-              borderRadius: 8,
+              gap: 5,
+              padding: '4px 8px',
+              borderRadius: 7,
+              background: violationCount > 0 ? 'rgba(239, 68, 68, 0.14)' : 'rgba(56, 189, 248, 0.08)',
+              border: `1px solid ${violationCount > 0 ? 'rgba(239, 68, 68, 0.35)' : 'rgba(56, 189, 248, 0.25)'}`,
+              fontSize: '0.7rem',
+              fontWeight: 800,
+              color: violationCount > 0 ? '#FCA5A5' : '#7DD3FC',
+              fontFamily: 'monospace',
+              whiteSpace: 'nowrap',
+            }}
+            title="Proctor tab/window violation strikes"
+          >
+            {violationCount > 0 ? <IconAlert size={12} color="#F87171" /> : <IconShield size={12} color="#38BDF8" />}
+            <span>{violationCount}/{session?.violationThreshold || 3} Strikes</span>
+          </div>
+
+          <div
+            style={{
+              display: 'inline-flex',
+              alignItems: 'center',
+              gap: 4,
+              padding: '4px 8px',
+              borderRadius: 7,
               background: 'rgba(16, 185, 129, 0.12)',
               border: '1px solid rgba(16, 185, 129, 0.35)',
               color: '#34D399',
-              fontSize: '0.72rem',
+              fontSize: '0.68rem',
               fontWeight: 700,
+              whiteSpace: 'nowrap',
             }}
             title="Real-time dual-layer answer auto-save vault active."
           >
@@ -2083,7 +2101,67 @@ export default function QuizPage() {
             <span>Auto-Saved</span>
           </div>
 
-          {/* Readability Font Scaler Controls */}
+          {session?.proctoringMode !== 'webcam' && (
+            <div
+              style={{
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: 5,
+                padding: '5px 9px',
+                borderRadius: 8,
+                fontSize: '0.7rem',
+                fontWeight: 700,
+                background: screenShareActive ? 'rgba(16, 185, 129, 0.14)' : 'rgba(239, 68, 68, 0.14)',
+                border: `1px solid ${screenShareActive ? 'rgba(16, 185, 129, 0.35)' : 'rgba(239, 68, 68, 0.35)'}`,
+                color: screenShareActive ? '#10B981' : '#EF4444',
+                whiteSpace: 'nowrap',
+              }}
+            >
+              <span>{screenShareActive ? 'Screen Live' : 'Screen Off'}</span>
+            </div>
+          )}
+          {isOffline ? (
+            <div
+              style={{
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: 5,
+                padding: '5px 9px',
+                borderRadius: 8,
+                fontSize: '0.7rem',
+                fontWeight: 700,
+                background: 'rgba(234, 88, 12, 0.15)',
+                border: '1px solid rgba(234, 88, 12, 0.4)',
+                color: '#FB923C',
+                whiteSpace: 'nowrap',
+              }}
+            >
+              <span>Offline (Buffered)</span>
+            </div>
+          ) : pendingSyncCount > 0 ? (
+            <div
+              style={{
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: 5,
+                padding: '5px 9px',
+                borderRadius: 8,
+                fontSize: '0.7rem',
+                fontWeight: 700,
+                background: 'rgba(168, 85, 247, 0.15)',
+                border: '1px solid rgba(168, 85, 247, 0.4)',
+                color: '#C084FC',
+                whiteSpace: 'nowrap',
+              }}
+            >
+              <IconRefresh size={12} color="#C084FC" />
+              <span>Syncing ({pendingSyncCount})</span>
+            </div>
+          ) : null}
+        </div>
+
+        {/* Right: Font Scale + Proctor Desk + Sound + Theme + Submit Exam */}
+        <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'nowrap' }}>
           <div
             style={{
               display: 'flex',
@@ -2106,11 +2184,10 @@ export default function QuizPage() {
                   color: fontSizeScale === s ? '#EAA812' : '#94A3B8',
                   borderRadius: 6,
                   padding: '3px 7px',
-                  fontSize: s === 'normal' ? '0.72rem' : s === 'large' ? '0.82rem' : '0.92rem',
+                  fontSize: s === 'normal' ? '0.7rem' : s === 'large' ? '0.8rem' : '0.88rem',
                   fontWeight: 800,
                   cursor: 'pointer',
                   lineHeight: 1,
-                  transition: 'all 0.15s ease',
                 }}
                 title={s === 'normal' ? 'Standard font size' : s === 'large' ? 'Large font size' : 'Extra large font size'}
               >
@@ -2119,9 +2196,8 @@ export default function QuizPage() {
             ))}
           </div>
 
-          <ThemeToggle />
+          <ThemeToggle compact />
 
-          {/* Battery Warning Only When Low */}
           {batteryLevel !== null && batteryLevel <= 25 && (
             <div
               style={{
@@ -2133,7 +2209,7 @@ export default function QuizPage() {
                 background: 'rgba(239, 68, 68, 0.15)',
                 border: '1px solid rgba(239, 68, 68, 0.4)',
                 color: '#F87171',
-                fontSize: '0.72rem',
+                fontSize: '0.7rem',
                 fontWeight: 700,
               }}
               title={`Low Battery Warning: ${batteryLevel}%`}
@@ -2142,142 +2218,77 @@ export default function QuizPage() {
             </div>
           )}
 
-          {/* Invigilator & Audio Controls */}
-          <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-            <button
-              type="button"
-              onClick={() => {
-                setShowProctorDesk(true)
-                setUnreadCommsCount(0)
-              }}
-              style={{
-                background: unreadCommsCount > 0 ? 'rgba(56, 189, 248, 0.2)' : 'rgba(255, 255, 255, 0.06)',
-                border: unreadCommsCount > 0 ? '1px solid #38BDF8' : '1px solid rgba(255, 255, 255, 0.15)',
-                color: unreadCommsCount > 0 ? '#38BDF8' : 'var(--color-text-muted)',
-                borderRadius: 8,
-                padding: '6px 10px',
-                fontSize: '0.76rem',
-                fontWeight: 700,
-                cursor: 'pointer',
-                display: 'flex',
-                alignItems: 'center',
-                gap: 5,
-                position: 'relative',
-              }}
-              title="Open Proctor Communication Desk"
-            >
-              <IconChat size={14} color={unreadCommsCount > 0 ? '#38BDF8' : 'var(--color-text-muted)'} />
-              <span>Proctor Desk</span>
-              {unreadCommsCount > 0 && (
-                <span
-                  style={{
-                    background: '#EF4444',
-                    color: '#FFF',
-                    borderRadius: 10,
-                    fontSize: '0.62rem',
-                    fontWeight: 800,
-                    padding: '1px 5px',
-                  }}
-                >
-                  {unreadCommsCount}
-                </span>
-              )}
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                const next = !soundEnabled
-                setSoundEnabled(next)
-                soundFx.setEnabled(next)
-              }}
-              style={{
-                background: 'rgba(255, 255, 255, 0.06)',
-                border: '1px solid rgba(255, 255, 255, 0.15)',
-                color: soundEnabled ? '#34D399' : 'var(--color-text-faint)',
-                borderRadius: 8,
-                padding: '6px 9px',
-                fontSize: '0.72rem',
-                fontWeight: 700,
-                cursor: 'pointer',
-              }}
-              title={soundEnabled ? 'Mute Proctor Chimes' : 'Unmute Proctor Chimes'}
-            >
-              {soundEnabled ? 'Sound On' : 'Muted'}
-            </button>
-          </div>
+          <button
+            type="button"
+            onClick={() => {
+              setShowProctorDesk(true)
+              setUnreadCommsCount(0)
+            }}
+            style={{
+              background: unreadCommsCount > 0 ? 'rgba(56, 189, 248, 0.2)' : 'rgba(255, 255, 255, 0.06)',
+              border: unreadCommsCount > 0 ? '1px solid #38BDF8' : '1px solid rgba(255, 255, 255, 0.15)',
+              color: unreadCommsCount > 0 ? '#38BDF8' : 'var(--color-text-muted)',
+              borderRadius: 7,
+              padding: '4px 8px',
+              fontSize: '0.7rem',
+              fontWeight: 700,
+              cursor: 'pointer',
+              display: 'flex',
+              alignItems: 'center',
+              gap: 4,
+              whiteSpace: 'nowrap',
+            }}
+            title="Open Proctor Communication Desk"
+          >
+            <IconChat size={12} color={unreadCommsCount > 0 ? '#38BDF8' : 'var(--color-text-muted)'} />
+            <span>Proctor</span>
+            {unreadCommsCount > 0 && (
+              <span
+                style={{
+                  background: '#EF4444',
+                  color: '#FFF',
+                  borderRadius: 10,
+                  fontSize: '0.62rem',
+                  fontWeight: 800,
+                  padding: '1px 5px',
+                }}
+              >
+                {unreadCommsCount}
+              </span>
+            )}
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              const next = !soundEnabled
+              setSoundEnabled(next)
+              soundFx.setEnabled(next)
+            }}
+            style={{
+              background: 'rgba(255, 255, 255, 0.06)',
+              border: '1px solid rgba(255, 255, 255, 0.15)',
+              color: soundEnabled ? '#34D399' : 'var(--color-text-faint)',
+              borderRadius: 7,
+              padding: '4px 8px',
+              fontSize: '0.7rem',
+              fontWeight: 700,
+              cursor: 'pointer',
+              whiteSpace: 'nowrap',
+            }}
+            title={soundEnabled ? 'Mute Proctor Chimes' : 'Unmute Proctor Chimes'}
+          >
+            {soundEnabled ? 'Sound On' : 'Muted'}
+          </button>
 
           <button
             id="open-submit-modal-btn"
-            className="btn btn-secondary btn-sm"
+            className="btn btn-primary btn-sm"
             onClick={() => setShowSubmitModal(true)}
-            style={{ fontWeight: 800 }}
+            style={{ fontWeight: 800, padding: '5px 12px', fontSize: '0.76rem', whiteSpace: 'nowrap' }}
           >
             Submit Exam
           </button>
-
-          <div style={{ position: 'relative', display: 'flex', alignItems: 'center', gap: 10, paddingBottom: 28 }}>
-            {session?.proctoringMode !== 'webcam' && (
-              <div
-                style={{
-                  display: 'flex',
-                  alignItems: 'center',
-                  gap: 6,
-                  padding: '6px 12px',
-                  borderRadius: 999,
-                  fontSize: '0.74rem',
-                  fontWeight: 700,
-                  letterSpacing: '0.04em',
-                  background: screenShareActive ? 'rgba(16, 185, 129, 0.15)' : 'rgba(239, 68, 68, 0.15)',
-                  border: `1px solid ${screenShareActive ? 'rgba(16, 185, 129, 0.35)' : 'rgba(239, 68, 68, 0.35)'}`,
-                  color: screenShareActive ? '#10B981' : '#EF4444',
-                  whiteSpace: 'nowrap',
-                }}
-              >
-                <span>{screenShareActive ? 'Screen Live' : 'Screen Off'}</span>
-              </div>
-            )}
-            {isOffline ? (
-              <div
-                style={{
-                  display: 'flex',
-                  alignItems: 'center',
-                  gap: 6,
-                  padding: '6px 12px',
-                  borderRadius: 999,
-                  fontSize: '0.74rem',
-                  fontWeight: 700,
-                  letterSpacing: '0.04em',
-                  background: 'rgba(234, 88, 12, 0.15)',
-                  border: '1px solid rgba(234, 88, 12, 0.4)',
-                  color: '#FB923C',
-                  whiteSpace: 'nowrap',
-                }}
-              >
-                <span>Offline (Buffered)</span>
-              </div>
-            ) : pendingSyncCount > 0 ? (
-              <div
-                style={{
-                  display: 'flex',
-                  alignItems: 'center',
-                  gap: 6,
-                  padding: '6px 12px',
-                  borderRadius: 999,
-                  fontSize: '0.74rem',
-                  fontWeight: 700,
-                  letterSpacing: '0.04em',
-                  background: 'rgba(168, 85, 247, 0.15)',
-                  border: '1px solid rgba(168, 85, 247, 0.4)',
-                  color: '#C084FC',
-                  whiteSpace: 'nowrap',
-                }}
-              >
-                <IconRefresh size={12} color="#C084FC" />
-                <span>Syncing ({pendingSyncCount})</span>
-              </div>
-            ) : null}
-            <ExamFaceMonitor onStatusChange={handleFaceStatus} size={52} />
-          </div>
         </div>
       </div>
 
@@ -2420,15 +2431,15 @@ export default function QuizPage() {
       <div style={{
         flex: 1, position: 'relative', zIndex: 1,
         display: 'grid',
-        gridTemplateColumns: isCode ? '1fr 1fr' : '1fr 320px',
-        gap: 16, padding: '12px 20px 16px', maxWidth: 1400, margin: '0 auto', width: '100%',
+        gridTemplateColumns: isCode ? '1fr 1fr' : 'minmax(0, 1fr) 280px',
+        gap: 14, padding: '10px 18px 12px', maxWidth: 1480, margin: '0 auto', width: '100%',
         minHeight: 0,
         overflow: 'hidden',
         boxSizing: 'border-box',
       }}>
 
-        {/* ── Left Column: Question Content ── */}
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 14, minHeight: 0, height: '100%', overflowY: 'auto', paddingRight: 8, paddingBottom: 56 }}>
+        {/* ── Left Column: Question & Answer Viewport (Occupies maximum space) ── */}
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 10, minHeight: 0, height: '100%', overflowY: 'auto', paddingRight: 4, paddingBottom: 12 }}>
           <ExamQuestionCard
             question={currentQuestion}
             questionIndex={currentQ}
@@ -2452,20 +2463,20 @@ export default function QuizPage() {
             fontSizeScale={fontSizeScale}
           />
 
-          {/* When in MCQ mode, navigation sits in Left Column */}
+          {/* When in MCQ mode, compact navigation sits immediately below options */}
           {!isCode && (
             <div style={{
               display: 'flex',
               justifyContent: 'space-between',
               alignItems: 'center',
-              gap: 12,
-              marginTop: 6,
-              padding: '12px 18px',
+              gap: 10,
+              marginTop: 2,
+              padding: '10px 14px',
               background: 'rgba(15, 23, 42, 0.85)',
               border: '1px solid rgba(234, 168, 18, 0.25)',
-              borderRadius: 14,
+              borderRadius: 12,
               backdropFilter: 'blur(16px)',
-              boxShadow: '0 8px 24px rgba(0, 0, 0, 0.35)',
+              boxShadow: '0 6px 18px rgba(0, 0, 0, 0.3)',
             }}>
               <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
                 <button
@@ -2558,28 +2569,33 @@ export default function QuizPage() {
             </div>
           )}
 
-          {/* In Coding mode: Palette is under question on left */}
+          {/* In Coding mode: enlarged camera face + compact checklist */}
           {isCode && (
-            <div className="glow-card" style={{ padding: 14, marginTop: 'auto' }}>
-              <div style={{ fontSize: '0.74rem', fontWeight: 700, color: 'var(--color-text-muted)', marginBottom: 8, textTransform: 'uppercase', letterSpacing: '0.06em' }}>
-                Question Palette
+            <div style={{ display: 'grid', gridTemplateColumns: '190px 1fr', gap: 10, marginTop: 'auto', alignItems: 'start' }}>
+              <div className="glow-card" style={{ padding: 10 }}>
+                <ExamFaceMonitor onStatusChange={handleFaceStatus} shape="card" width={170} height={116} />
               </div>
-              <div style={{ display: 'flex', flexWrap: 'wrap', gap: 5 }}>
-                {session.questions.map((q, i) => {
-                  const isAns = q.type === 'code' ? !!codeAnswers[q.id] : answers[q.id] !== undefined
-                  const isFlag = flagged.has(q.id)
-                  const isCurr = i === currentQ
-                  return (
-                    <button
-                      key={q.id}
-                      className={`q-nav-btn ${isCurr ? 'current' : isAns ? 'answered' : isFlag ? 'flagged' : ''}`}
-                      onClick={() => setCurrentQ(i)}
-                      style={{ width: 28, height: 28, fontSize: '0.72rem' }}
-                    >
-                      {isFlag ? '•' : i + 1}
-                    </button>
-                  )
-                })}
+              <div className="glow-card" style={{ padding: 12 }}>
+                <div style={{ fontSize: '0.72rem', fontWeight: 700, color: 'var(--color-text-muted)', marginBottom: 8, textTransform: 'uppercase', letterSpacing: '0.06em' }}>
+                  Question Checklist
+                </div>
+                <div style={{ display: 'flex', flexWrap: 'wrap', gap: 5 }}>
+                  {session.questions.map((q, i) => {
+                    const isAns = q.type === 'code' ? !!codeAnswers[q.id] : answers[q.id] !== undefined
+                    const isFlag = flagged.has(q.id)
+                    const isCurr = i === currentQ
+                    return (
+                      <button
+                        key={q.id}
+                        className={`q-nav-btn ${isCurr ? 'current' : isAns ? 'answered' : isFlag ? 'flagged' : ''}`}
+                        onClick={() => setCurrentQ(i)}
+                        style={{ width: 28, height: 28, fontSize: '0.72rem' }}
+                      >
+                        {isFlag ? '•' : i + 1}
+                      </button>
+                    )
+                  })}
+                </div>
               </div>
             </div>
           )}
@@ -2653,8 +2669,19 @@ export default function QuizPage() {
             </div>
           </div>
         ) : (
-          /* Right Column in MCQ Mode: Section Switcher, Palette & Stats */
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 12, minHeight: 0, height: '100%', overflowY: 'auto' }}>
+          /* Right Column in MCQ Mode: Enlarged Camera Face Preview + Compact Question Checklist */
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 10, minHeight: 0, height: '100%', overflowY: 'auto' }}>
+            {/* Enlarged Live Face Monitor Card */}
+            <div className="glow-card" style={{ padding: 12 }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8 }}>
+                <span style={{ fontSize: '0.7rem', fontWeight: 800, color: '#38BDF8', textTransform: 'uppercase', letterSpacing: '0.07em' }}>
+                  Proctor Camera Monitor
+                </span>
+                <span style={{ fontSize: '0.68rem', color: '#94A3B8', fontWeight: 600 }}>Keep Face Centered</span>
+              </div>
+              <ExamFaceMonitor onStatusChange={handleFaceStatus} shape="card" width={256} height={154} />
+            </div>
+
             {/* Dynamic Exam Section Switcher */}
             {(() => {
               const secMap = new Map<string, number[]>()
@@ -2710,15 +2737,15 @@ export default function QuizPage() {
               )
             })()}
 
-            <div className="glow-card" style={{ padding: 16 }}>
-              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 10 }}>
+            <div className="glow-card" style={{ padding: 14 }}>
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 8 }}>
                 <h4 style={{
                   fontFamily: 'var(--font-display)',
-                  fontSize: '0.82rem', fontWeight: 700,
+                  fontSize: '0.78rem', fontWeight: 700,
                   letterSpacing: '0.08em', textTransform: 'uppercase',
                   color: 'var(--color-text-muted)', margin: 0,
                 }}>
-                  Question Palette
+                  Question Checklist
                 </h4>
                 <span style={{ fontSize: '0.72rem', color: '#EAA812', fontWeight: 700 }}>
                   {Math.round((answeredCount / (session.questions.length || 1)) * 100)}% Done

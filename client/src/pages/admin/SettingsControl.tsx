@@ -180,7 +180,7 @@ export default function SettingsControl() {
     return {
       platformName: 'LogicWhileLiRE',
       tagline: 'Elevating Coding Knowledge',
-      engineBrand: 'Li: Live • R: Real • E: Engine',
+      engineBrand: 'LI: Live • R: Rank • E: Engine',
       institutionName: 'Aerospace Engineering & Tech Partner',
       primaryColor: '#FFBE00',
       electricBlue: '#2B7FFF',

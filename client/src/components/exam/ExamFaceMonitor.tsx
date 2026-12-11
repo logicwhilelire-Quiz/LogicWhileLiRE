@@ -6,14 +6,24 @@ export type FaceStatus = 'ok' | 'no_face' | 'multiple' | 'looking_away' | 'loadi
 interface ExamFaceMonitorProps {
   onStatusChange?: (status: FaceStatus) => void
   size?: number
+  width?: number
+  height?: number
+  shape?: 'circle' | 'card'
   className?: string
 }
 
 /**
  * ExamFaceMonitor — High-efficiency webcam proctoring widget with 0% Three.js/WebGL overhead.
- * Analyzes video stream and provides visual status feedback.
+ * Supports enlarged rectangular 'card' view for accurate face framing as well as compact 'circle'.
  */
-export default function ExamFaceMonitor({ onStatusChange, size = 52, className = '' }: ExamFaceMonitorProps) {
+export default function ExamFaceMonitor({
+  onStatusChange,
+  size = 52,
+  width,
+  height,
+  shape = 'circle',
+  className = '',
+}: ExamFaceMonitorProps) {
   const videoRef = useRef<HTMLVideoElement>(null)
   const canvasRef = useRef<HTMLCanvasElement>(null)
   const [status, setStatus] = useState<FaceStatus>('loading')
@@ -22,19 +32,23 @@ export default function ExamFaceMonitor({ onStatusChange, size = 52, className =
   const frameRef = useRef(0)
   const lastSampleTimeRef = useRef(0)
 
+  const renderW = width ?? size
+  const renderH = height ?? size
+  const isCard = shape === 'card'
+
   const getStatusConfig = (s: FaceStatus) => {
     switch (s) {
       case 'ok':
-        return { color: '#10B981', label: '1 Face Verified', glow: 'rgba(16,185,129,0.3)' }
+        return { color: '#10B981', label: '1 Face Verified', glow: 'rgba(16,185,129,0.35)' }
       case 'no_face':
-        return { color: '#F59E0B', label: 'No Face Detected', glow: 'rgba(245,158,11,0.3)' }
+        return { color: '#F59E0B', label: 'No Face Detected', glow: 'rgba(245,158,11,0.35)' }
       case 'multiple':
-        return { color: '#EF4444', label: 'Multiple Faces', glow: 'rgba(239,68,68,0.4)' }
+        return { color: '#EF4444', label: 'Multiple Faces', glow: 'rgba(239,68,68,0.45)' }
       case 'looking_away':
-        return { color: '#F97316', label: 'Gaze Deviation', glow: 'rgba(249,115,22,0.3)' }
+        return { color: '#F97316', label: 'Look at Screen', glow: 'rgba(249,115,22,0.35)' }
       case 'loading':
       default:
-        return { color: '#2B7FFF', label: 'Active', glow: 'rgba(43,127,255,0.3)' }
+        return { color: '#2B7FFF', label: 'Camera Active', glow: 'rgba(43,127,255,0.35)' }
     }
   }
 
@@ -43,7 +57,6 @@ export default function ExamFaceMonitor({ onStatusChange, size = 52, className =
     onStatusChangeRef.current = onStatusChange
   }, [onStatusChange])
 
-  // Fire onStatusChange asynchronously after render completes
   useEffect(() => {
     const fn = onStatusChangeRef.current
     if (!fn) return
@@ -59,7 +72,7 @@ export default function ExamFaceMonitor({ onStatusChange, size = 52, className =
     const init = async () => {
       try {
         const stream = await navigator.mediaDevices.getUserMedia({
-          video: { width: 240, height: 240, facingMode: 'user' },
+          video: { width: { ideal: 480 }, height: { ideal: 360 }, facingMode: 'user' },
         })
         if (cancelled) {
           stream.getTracks().forEach((t) => t.stop())
@@ -105,7 +118,7 @@ export default function ExamFaceMonitor({ onStatusChange, size = 52, className =
                 if (count === 1 && (faces[0] as any)?.box) {
                   const box = (faces[0] as any).box
                   const centerX = box.xMin + box.width / 2
-                  const videoWidth = videoRef.current.videoWidth || 240
+                  const videoWidth = videoRef.current.videoWidth || 320
                   if (Math.abs(centerX - videoWidth / 2) > videoWidth * 0.35) {
                     newStatus = 'looking_away'
                   }
@@ -125,9 +138,17 @@ export default function ExamFaceMonitor({ onStatusChange, size = 52, className =
           if (canvasRef.current && videoRef.current && videoRef.current.readyState >= 2) {
             const ctx = canvasRef.current.getContext('2d')
             if (ctx) {
+              const vw = videoRef.current.videoWidth || renderW
+              const vh = videoRef.current.videoHeight || renderH
+              const scale = Math.max(renderW / vw, renderH / vh)
+              const drawW = vw * scale
+              const drawH = vh * scale
+              const offsetX = (renderW - drawW) / 2
+              const offsetY = (renderH - drawH) / 2
               ctx.save()
+              ctx.translate(renderW, 0)
               ctx.scale(-1, 1)
-              ctx.drawImage(videoRef.current, -size, 0, size, size)
+              ctx.drawImage(videoRef.current, offsetX, offsetY, drawW, drawH)
               ctx.restore()
             }
           }
@@ -148,9 +169,94 @@ export default function ExamFaceMonitor({ onStatusChange, size = 52, className =
       if (animRef.current) cancelAnimationFrame(animRef.current)
       if (streamRef.current) streamRef.current.getTracks().forEach((t) => t.stop())
     }
-  }, [size])
+  }, [renderW, renderH])
 
   const cfg = getStatusConfig(status)
+
+  if (isCard) {
+    return (
+      <div
+        className={className}
+        style={{
+          width: '100%',
+          display: 'flex',
+          flexDirection: 'column',
+          gap: 6,
+        }}
+      >
+        <div
+          style={{
+            position: 'relative',
+            width: '100%',
+            height: renderH,
+            borderRadius: 12,
+            overflow: 'hidden',
+            background: '#050814',
+            border: `2px solid ${cfg.color}`,
+            boxShadow: `0 0 18px ${cfg.glow}`,
+            transition: 'border-color 0.25s ease, box-shadow 0.25s ease',
+          }}
+        >
+          <video ref={videoRef} style={{ display: 'none' }} muted playsInline />
+          <canvas
+            ref={canvasRef}
+            width={renderW}
+            height={renderH}
+            style={{ width: '100%', height: '100%', objectFit: 'cover', display: 'block' }}
+          />
+          {/* Subtle face alignment reticle */}
+          <div
+            aria-hidden="true"
+            style={{
+              position: 'absolute',
+              inset: 12,
+              border: `1px dashed ${cfg.color}55`,
+              borderRadius: 10,
+              pointerEvents: 'none',
+            }}
+          />
+          {/* Live camera indicator badge */}
+          <div
+            style={{
+              position: 'absolute',
+              top: 8,
+              left: 8,
+              display: 'inline-flex',
+              alignItems: 'center',
+              gap: 5,
+              padding: '2px 8px',
+              borderRadius: 999,
+              background: 'rgba(5, 8, 20, 0.78)',
+              border: `1px solid ${cfg.color}66`,
+              fontSize: '0.66rem',
+              fontWeight: 800,
+              color: cfg.color,
+              letterSpacing: '0.03em',
+            }}
+          >
+            <span style={{ width: 6, height: 6, borderRadius: '50%', background: cfg.color, boxShadow: `0 0 6px ${cfg.color}` }} />
+            <span>CAM LIVE</span>
+          </div>
+          <div
+            style={{
+              position: 'absolute',
+              bottom: 8,
+              right: 8,
+              padding: '2px 9px',
+              borderRadius: 999,
+              background: 'rgba(5, 8, 20, 0.82)',
+              border: `1px solid ${cfg.color}66`,
+              fontSize: '0.68rem',
+              fontWeight: 700,
+              color: cfg.color,
+            }}
+          >
+            {cfg.label}
+          </div>
+        </div>
+      </div>
+    )
+  }
 
   return (
     <div

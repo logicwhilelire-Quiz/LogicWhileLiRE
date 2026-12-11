@@ -288,7 +288,7 @@ export default function LogicWhileLiREIntro({ onComplete }: { onComplete?: () =>
                   letterSpacing="0.12em"
                   fill="#FFD000"
                 >
-                  Li: Live  •  R: Real  •  E: Engine
+                  LI: Live  •  R: Rank  •  E: Engine
                 </text>
 
                 <text

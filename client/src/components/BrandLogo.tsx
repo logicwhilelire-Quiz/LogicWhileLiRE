@@ -18,7 +18,7 @@ export interface BrandLogoProps {
  *  - "Logic" with Vibrant Amber L, Deep Cyan/Blue Slashed 0 (Ø), Amber g, i, c
  *  - "Whi1e" with Deep Blue Wh, i, e and Vibrant Amber '1'
  *  - Boxed "LiRE" with Deep Blue Li, E and Amber R
- *  - Sub-brand: "Li: Live • R: Real • E: Engine"
+ *  - Sub-brand: "LI: Live • R: Rank • E: Engine"
  *  - Tagline: "Elevating Coding Knowledge"
  */
 export default function BrandLogo({
@@ -172,7 +172,7 @@ export default function BrandLogo({
             }}
           >
             <span style={{ display: 'inline-block', width: 6, height: 6, borderRadius: '50%', background: orangeColor, boxShadow: `0 0 6px ${orangeColor}` }} />
-            <span>LOGICWHILE › LiRE DIVISION</span>
+            <span>LOGICWHILE › LIRE DIVISION</span>
           </div>
 
           <img
@@ -212,7 +212,7 @@ export default function BrandLogo({
                 <svg width="8" height="8" viewBox="0 0 24 24" fill="#FF7A00" aria-hidden="true"><polygon points="12,2 15,9 22,12 15,15 12,22 9,15 2,12 9,9" /></svg>
               </span>
               <span style={{ fontSize: '0.68rem', color: isDark ? '#FDBA74' : '#EA580C', fontFamily: 'monospace', fontWeight: 700 }}>
-                Li: Live • R: Real • E: Engine
+                LI: Live • R: Rank • E: Engine
               </span>
             </div>
           )}
@@ -293,9 +293,9 @@ export default function BrandLogo({
 
           <span style={{ width: Math.round(dims.fontSize * 0.36) }} />
 
-          {/* Elevated Boxed LiRE Sub-Branch Badge */}
+          {/* Elevated Boxed LIRE Sub-Branch Badge */}
           <span
-            title="LiRE — Assessment Sub-Branch of LogicWhile"
+            title="LIRE — Assessment Sub-Branch of LogicWhile"
             style={{
               display: 'inline-flex',
               alignItems: 'center',
@@ -312,7 +312,7 @@ export default function BrandLogo({
               color: navyAccent,
             }}
           >
-            <span>Li</span>
+            <span>LI</span>
             <span style={{ color: orangeColor }}>R</span>
             <span>E</span>
           </span>
@@ -344,9 +344,9 @@ export default function BrandLogo({
                   boxShadow: `0 0 8px ${orangeColor}`,
                 }}
               />
-              <span style={{ color: isDark ? '#FDBA74' : '#EA580C', fontWeight: 800 }}>Li: Live</span>
+              <span style={{ color: isDark ? '#FDBA74' : '#EA580C', fontWeight: 800 }}>LI: Live</span>
               <span style={{ color: isDark ? '#64748B' : '#94A3B8' }}>•</span>
-              <span style={{ color: isDark ? '#FFD000' : '#0A1C68', fontWeight: 800 }}>R: Real</span>
+              <span style={{ color: isDark ? '#FFD000' : '#0A1C68', fontWeight: 800 }}>R: Rank</span>
               <span style={{ color: isDark ? '#64748B' : '#94A3B8' }}>•</span>
               <span style={{ color: isDark ? '#FDBA74' : '#EA580C', fontWeight: 800 }}>E: Engine</span>
             </div>

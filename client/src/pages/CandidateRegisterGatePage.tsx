@@ -187,32 +187,32 @@ export default function CandidateRegisterGatePage() {
     return list;
   })();
 
-  // College-scoped sections cleanly separated from branch-prefixed fallbacks
+  // Streamlined 4 unified sections (A–D) or campus-configured sections when defined
   const sectionGroups = (() => {
     const collegeSecs = allSections.filter(
       (sec) => sec.college_id && form.college_id && String(sec.college_id) === String(form.college_id)
     );
-    const seen = new Set<string>();
-    const dedupe = (items: string[]) =>
-      items.filter((v) => {
+    const dedupe = (items: string[]) => {
+      const seen = new Set<string>();
+      return items.filter((v) => {
         const clean = v.trim();
         const key = clean.toUpperCase();
         if (!clean || seen.has(key)) return false;
         seen.add(key);
         return true;
       });
+    };
 
     const configured = dedupe(collegeSecs.map((s) => String(s.name || '').trim()));
-    const standard = dedupe(DEFAULT_SECTION_PRESETS);
-    const branchClean = form.branch_code && form.branch_code !== 'ALL' ? form.branch_code.trim().toUpperCase() : '';
-    const branchPrefixed = branchClean ? dedupe(['A', 'B', 'C', 'D'].map((l) => `${branchClean}-${l}`)) : [];
+    const baseSections = dedupe(DEFAULT_SECTION_PRESETS.slice(0, 4)); // Unified Section A–D
+    const unified = configured.length >= 2
+      ? configured
+      : dedupe([...configured, ...baseSections]);
 
     return {
-      configured,
-      standard,
-      branchPrefixed,
-      branchLabel: branchClean || 'Branch',
-      all: [...configured, ...standard, ...branchPrefixed],
+      configured: unified,
+      standard: baseSections,
+      all: unified,
     };
   })();
 
@@ -970,33 +970,11 @@ export default function CandidateRegisterGatePage() {
                           boxSizing: 'border-box',
                         }}
                       >
-                        {sectionGroups.configured.length > 0 && (
-                          <optgroup label="Configured Campus Sections">
-                            {sectionGroups.configured.map((sec) => (
-                              <option key={`cfg-${sec}`} value={sec}>
-                                {sec.length === 1 ? `Section ${sec}` : sec}
-                              </option>
-                            ))}
-                          </optgroup>
-                        )}
-                        {sectionGroups.standard.length > 0 && (
-                          <optgroup label="Standard Sections">
-                            {sectionGroups.standard.map((sec) => (
-                              <option key={`std-${sec}`} value={sec}>
-                                {`Section ${sec}`}
-                              </option>
-                            ))}
-                          </optgroup>
-                        )}
-                        {sectionGroups.branchPrefixed.length > 0 && (
-                          <optgroup label={`${sectionGroups.branchLabel} Branch Sections`}>
-                            {sectionGroups.branchPrefixed.map((sec) => (
-                              <option key={`br-${sec}`} value={sec}>
-                                {sec}
-                              </option>
-                            ))}
-                          </optgroup>
-                        )}
+                        {sectionGroups.all.map((sec) => (
+                          <option key={`sec-${sec}`} value={sec}>
+                            {sec.length === 1 ? `Section ${sec}` : sec}
+                          </option>
+                        ))}
                       </select>
                     </div>
                   </div>
@@ -1005,9 +983,14 @@ export default function CandidateRegisterGatePage() {
 
               {/* Section 3: Contact & Security Credentials */}
               <div style={{ marginBottom: 32 }}>
-                <h3 style={{ fontSize: '1rem', fontWeight: 800, color: '#002147', marginBottom: 16, borderBottom: '1px solid #E2E8F0', paddingBottom: 8 }}>
-                  3. Contact Information &amp; Login Security
-                </h3>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', flexWrap: 'wrap', gap: 8, marginBottom: 16, borderBottom: '1px solid #E2E8F0', paddingBottom: 8 }}>
+                  <h3 style={{ fontSize: '1rem', fontWeight: 800, color: '#002147', margin: 0 }}>
+                    3. Contact Information &amp; Portal Password
+                  </h3>
+                  <span style={{ fontSize: '0.76rem', color: '#475569', fontWeight: 600 }}>
+                    One unified password across Student Sign-In &amp; Exam Verification
+                  </span>
+                </div>
 
                 <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(240px, 1fr))', gap: 16, marginBottom: 16 }}>
                   <div>

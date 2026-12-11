@@ -203,7 +203,7 @@ function QuestionCodeSnippet({ code, language }: { code: string; language: strin
   return (
     <div
       style={{
-        margin: '18px 0 24px 0',
+        margin: '10px 0 14px 0',
         borderRadius: 12,
         background: 'linear-gradient(180deg, #090D16 0%, #060911 100%)',
         border: '1.5px solid rgba(234, 168, 18, 0.28)',
@@ -277,11 +277,11 @@ function QuestionCodeSnippet({ code, language }: { code: string; language: strin
       <div
         style={{
           display: 'flex',
-          padding: '14px 0',
+          padding: '10px 0',
           fontFamily: 'ui-monospace, SFMono-Regular, "JetBrains Mono", Menlo, Consolas, monospace',
-          fontSize: '0.92rem',
-          lineHeight: 1.65,
-          maxHeight: 280,
+          fontSize: '0.88rem',
+          lineHeight: 1.55,
+          maxHeight: 205,
           overflowY: 'auto',
           overflowX: 'auto',
           borderRadius: '0 0 12px 12px',
@@ -388,8 +388,8 @@ export default function ExamQuestionCard({
             style={{
               background: 'linear-gradient(145deg, rgba(15, 23, 42, 0.98), rgba(0, 33, 71, 0.95))',
               border: '1.5px solid rgba(234, 168, 18, 0.35)',
-              borderRadius: 16,
-              padding: '24px 28px 28px',
+              borderRadius: 14,
+              padding: '16px 22px 18px',
               boxShadow: '0 15px 35px rgba(0, 0, 0, 0.4), inset 0 1px 0 rgba(234, 168, 18, 0.15)',
               position: 'relative',
               width: '100%',
@@ -403,7 +403,7 @@ export default function ExamQuestionCard({
                 alignItems: 'center',
                 justifyContent: 'space-between',
                 gap: 10,
-                marginBottom: 18,
+                marginBottom: 10,
               }}
             >
               <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
@@ -498,12 +498,12 @@ export default function ExamQuestionCard({
             {/* Question text / Prompt */}
             <p
               style={{
-                fontSize: fontSizeScale === 'xl' ? '1.32rem' : fontSizeScale === 'large' ? '1.22rem' : '1.12rem',
+                fontSize: fontSizeScale === 'xl' ? '1.24rem' : fontSizeScale === 'large' ? '1.14rem' : '1.05rem',
                 fontWeight: 600,
-                lineHeight: 1.65,
+                lineHeight: 1.5,
                 color: '#FFFFFF',
                 letterSpacing: '-0.01em',
-                marginBottom: parsed.codeSnippet ? 12 : 24,
+                marginBottom: parsed.codeSnippet ? 8 : 14,
                 fontFamily: 'var(--font-body, "Inter", sans-serif)',
                 WebkitFontSmoothing: 'antialiased',
                 whiteSpace: 'pre-line',
@@ -518,9 +518,9 @@ export default function ExamQuestionCard({
             {(question.diagram_url || question.image_url) && (
               <div
                 style={{
-                  margin: '0 0 18px 0',
-                  padding: 12,
-                  borderRadius: 12,
+                  margin: '0 0 12px 0',
+                  padding: 8,
+                  borderRadius: 10,
                   background: 'rgba(10, 15, 30, 0.85)',
                   border: '1px solid rgba(56, 189, 248, 0.25)',
                   textAlign: 'center',
@@ -531,7 +531,7 @@ export default function ExamQuestionCard({
                   alt={`Diagram for Question ${questionIndex + 1}`}
                   style={{
                     maxWidth: '100%',
-                    maxHeight: 340,
+                    maxHeight: 240,
                     borderRadius: 8,
                     objectFit: 'contain',
                     display: 'block',
@@ -551,7 +551,7 @@ export default function ExamQuestionCard({
 
             {/* Options list */}
             {question.options && (
-              <div style={{ display: 'flex', flexDirection: 'column', gap: 12, marginTop: 16 }}>
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 9, marginTop: 10 }}>
                 {question.options.map((opt, idx) => {
                   const isSelected = selectedOption === idx
 
@@ -566,10 +566,10 @@ export default function ExamQuestionCard({
                       style={{
                         cursor: 'pointer',
                         display: 'flex',
-                        alignItems: 'flex-start',
-                        gap: 14,
-                        padding: '14px 18px',
-                        borderRadius: 12,
+                        alignItems: 'center',
+                        gap: 12,
+                        padding: '10px 15px',
+                        borderRadius: 10,
                         background: isSelected
                           ? 'linear-gradient(135deg, rgba(234, 168, 18, 0.18), rgba(0, 33, 71, 0.6))'
                           : 'rgba(255, 255, 255, 0.03)',

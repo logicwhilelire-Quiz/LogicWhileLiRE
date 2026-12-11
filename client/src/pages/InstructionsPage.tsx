@@ -467,6 +467,54 @@ export default function InstructionsPage() {
             </div>
           )}
 
+          {/* Clear Candidate Action Guide: What You Can Do vs What Ends the Exam */}
+          <div
+            style={{
+              display: 'grid',
+              gridTemplateColumns: 'repeat(auto-fit, minmax(280px, 1fr))',
+              gap: 14,
+              marginBottom: 20,
+            }}
+          >
+            <div
+              style={{
+                background: 'rgba(16, 185, 129, 0.06)',
+                border: '1px solid rgba(16, 185, 129, 0.28)',
+                borderRadius: 14,
+                padding: '18px 20px',
+              }}
+            >
+              <div style={{ fontSize: '0.84rem', fontWeight: 800, color: '#34D399', textTransform: 'uppercase', letterSpacing: '0.05em', marginBottom: 10 }}>
+                What You Can Do During the Exam
+              </div>
+              <ul style={{ margin: 0, paddingLeft: 18, color: '#CBD5E1', fontSize: '0.82rem', lineHeight: 1.65 }}>
+                <li>Navigate freely between questions and exam sections using the checklist.</li>
+                <li>Flag questions for later review, clear choices, and adjust reading font size.</li>
+                <li>Every answer auto-saves continuously (even during brief network drops).</li>
+                <li>Run test cases in the coding editor or message the Proctor Desk for help.</li>
+              </ul>
+            </div>
+
+            <div
+              style={{
+                background: 'rgba(239, 68, 68, 0.06)',
+                border: '1px solid rgba(239, 68, 68, 0.3)',
+                borderRadius: 14,
+                padding: '18px 20px',
+              }}
+            >
+              <div style={{ fontSize: '0.84rem', fontWeight: 800, color: '#F87171', textTransform: 'uppercase', letterSpacing: '0.05em', marginBottom: 10 }}>
+                What Triggers Strikes or Ends the Exam
+              </div>
+              <ul style={{ margin: 0, paddingLeft: 18, color: '#FECACA', fontSize: '0.82rem', lineHeight: 1.65 }}>
+                <li>Switching tabs, opening other windows, or exiting fullscreen logs a strike.</li>
+                <li>Reaching <strong>{currentMaxViolations} violations</strong> automatically submits &amp; locks the exam.</li>
+                <li>Keep your face centered in the webcam; multiple faces or leaving camera logs a strike.</li>
+                <li>When the server deadline clock hits <strong>00:00</strong>, your exam submits automatically.</li>
+              </ul>
+            </div>
+          </div>
+
           {/* Rules */}
           <div
             style={{

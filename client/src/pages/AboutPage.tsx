@@ -57,7 +57,7 @@ export default function AboutPage() {
                 margin: '0 auto',
               }}
             >
-              <strong>LiRE (Live • Real • Engine)</strong> is the specialized autonomous examination and engineering assessment sub-branch of <strong>LogicWhile</strong>, built for institutional scale, algorithmic fairness, and uncompromising proctoring integrity.
+              <strong>LIRE (Live • Rank • Engine)</strong> is the specialized autonomous examination and engineering assessment sub-branch of <strong>LogicWhile</strong>, built for institutional scale, algorithmic fairness, and uncompromising proctoring integrity.
             </p>
           </div>
 

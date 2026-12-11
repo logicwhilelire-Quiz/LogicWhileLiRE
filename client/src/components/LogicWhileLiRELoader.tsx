@@ -320,11 +320,11 @@ export default function LogicWhileLiRELoaderDefault({
             letterSpacing="0.06em"
             fill="#F8FAFC"
           >
-            <tspan fill="#FFB400">LiRE</tspan>
+            <tspan fill="#FFB400">LIRE</tspan>
             <tspan fill="#94A3B8"> • </tspan>
-            <tspan fill="#FDBA74">Li: Live</tspan>
+            <tspan fill="#FDBA74">LI: Live</tspan>
             <tspan fill="#64748B"> · </tspan>
-            <tspan fill="#FFD000">R: Real</tspan>
+            <tspan fill="#FFD000">R: Rank</tspan>
             <tspan fill="#64748B"> · </tspan>
             <tspan fill="#FDBA74">E: Engine</tspan>
           </text>
