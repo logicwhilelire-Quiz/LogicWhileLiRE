@@ -122,6 +122,9 @@ import {
   downloadSystemBackup,
   getBackupHistory,
   getGoogleDriveStatusHandler,
+  getGoogleDriveAuthUrl,
+  googleDriveOAuthCallback,
+  disconnectGoogleDriveHandler,
   inspectorStartExam,
   inspectorEndExam,
   getInspectorDashboardData,
@@ -151,6 +154,9 @@ router.post('/logout', adminLogout);
 // ——— 2FA enrollment (pre-auth — accessible via enrollment_token issued at login) ———
 router.post('/2fa/enroll-init', setup2fa);
 router.post('/2fa/enroll-confirm', verifyAndEnable2fa);
+
+// ——— Google OAuth2 callback (authenticated via signed state JWT, triggered by Google redirect) ———
+router.get('/backup/google/callback', googleDriveOAuthCallback);
 
 // ——— All routes below require staff authentication (super_admin, faculty, or inspector) ———
 router.use(adminAuth);
@@ -437,6 +443,8 @@ router.post('/backup', requireRole('super_admin'), auditLog('RUN_SYSTEM_BACKUP',
 router.get('/backup/download', requireRole('super_admin'), auditLog('DOWNLOAD_SYSTEM_BACKUP', 'system'), downloadSystemBackup);
 router.get('/backup/history', requireRole('super_admin'), getBackupHistory);
 router.get('/backup/drive-status', requireRole('super_admin'), getGoogleDriveStatusHandler);
+router.get('/backup/google/auth-url', requireRole('super_admin'), getGoogleDriveAuthUrl);
+router.post('/backup/google/disconnect', requireRole('super_admin'), auditLog('DISCONNECT_GOOGLE_DRIVE_OAUTH', 'system'), disconnectGoogleDriveHandler);
 
 // ——— Inspector Exam Controls & Dashboard (inspector only lands on live leaderboard & waiting queue; starts/ends exams) ———
 router.get('/inspector/dashboard-data', requireRole('super_admin', 'inspector', 'college_admin'), getInspectorDashboardData);

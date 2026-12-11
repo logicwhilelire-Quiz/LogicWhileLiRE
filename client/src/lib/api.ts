@@ -565,6 +565,14 @@ export const getBackupHistory = () =>
 export const getGoogleDriveStatus = () =>
   api.get('/api/admin/backup/drive-status');
 
+export const getGoogleDriveAuthUrl = (returnOrigin?: string) =>
+  api.get<{ success: boolean; auth_url: string; redirect_uri: string }>(
+    `/api/admin/backup/google/auth-url${returnOrigin ? `?return_origin=${encodeURIComponent(returnOrigin)}` : ''}`
+  );
+
+export const disconnectGoogleDrive = () =>
+  api.post<{ success: boolean; message: string }>('/api/admin/backup/google/disconnect');
+
 export const downloadSystemBackupZip = (id?: string) =>
   api.get(`/api/admin/backup/download${id ? `?id=${encodeURIComponent(id)}` : ''}`, { responseType: 'blob' });
 

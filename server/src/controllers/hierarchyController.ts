@@ -17,7 +17,14 @@ import {
 } from '../services/mailService';
 import { executeSystemBackup, BACKUP_DIR } from '../services/backupService';
 import { executeGoogleDriveBackup, getBackupHistoryList } from '../services/driveBackupService';
-import { getGoogleDrivePublicStatus } from '../services/googleDriveService';
+import {
+  getGoogleDrivePublicStatus,
+  refreshGoogleDriveConnectionFromDb,
+  resolveGoogleOAuthRedirectUri,
+  buildGoogleOAuthAuthorizeUrl,
+  exchangeGoogleOAuthCode,
+  disconnectGoogleOAuth,
+} from '../services/googleDriveService';
 import {
   generateTotpSecret,
   generateTotpQrDataUrl,
@@ -2026,10 +2033,25 @@ export async function disable2fa(req: Request, res: Response): Promise<void> {
 
 // ── 12. RUN SYSTEM & GOOGLE DRIVE BACKUPS (SUPER ADMIN ONLY) ──
 
+function getRequestOrigin(req: Request): string | null {
+  try {
+    const host = typeof req?.get === 'function' ? req.get('host') : null;
+    if (!host) return null;
+    const proto =
+      (typeof req.get === 'function' ? req.get('x-forwarded-proto') : null) ||
+      req.protocol ||
+      'https';
+    return `${String(proto).split(',')[0].trim()}://${host}`;
+  } catch {
+    return null;
+  }
+}
+
 export async function getBackupHistory(req: Request, res: Response): Promise<void> {
   try {
+    await refreshGoogleDriveConnectionFromDb();
     const history = getBackupHistoryList();
-    const driveStatus = getGoogleDrivePublicStatus();
+    const driveStatus = getGoogleDrivePublicStatus(getRequestOrigin(req));
     res.json({
       success: true,
       history,
@@ -2042,10 +2064,114 @@ export async function getBackupHistory(req: Request, res: Response): Promise<voi
 
 export async function getGoogleDriveStatusHandler(req: Request, res: Response): Promise<void> {
   try {
-    const driveStatus = getGoogleDrivePublicStatus();
+    await refreshGoogleDriveConnectionFromDb();
+    const driveStatus = getGoogleDrivePublicStatus(getRequestOrigin(req));
     res.json({ success: true, drive: driveStatus });
   } catch (err: any) {
     res.status(500).json({ success: false, error: err?.message || 'Failed to check Google Drive status' });
+  }
+}
+
+export async function getGoogleDriveAuthUrl(req: Request, res: Response): Promise<void> {
+  try {
+    const redirectUri = resolveGoogleOAuthRedirectUri(getRequestOrigin(req));
+    const returnOrigin =
+      (typeof req.query?.return_origin === 'string' && req.query.return_origin.startsWith('http')
+        ? req.query.return_origin
+        : null) ||
+      process.env.FRONTEND_URL ||
+      process.env.CLIENT_ORIGIN ||
+      'https://logicwhilelire.com';
+
+    const state = jwt.sign(
+      {
+        purpose: 'gdrive_oauth',
+        sub: req.admin?.sub || 'super_admin',
+        return_origin: returnOrigin.replace(/\/+$/, ''),
+        redirect_uri: redirectUri,
+        nonce: crypto.randomBytes(12).toString('hex'),
+      },
+      getAdminJwtSecret(),
+      { expiresIn: '10m' }
+    );
+
+    const authUrl = buildGoogleOAuthAuthorizeUrl({ state, redirectUri });
+    res.json({ success: true, auth_url: authUrl, redirect_uri: redirectUri });
+  } catch (err: any) {
+    res.status(400).json({
+      success: false,
+      error: err?.message || 'Google OAuth client credentials are not configured on the server.',
+    });
+  }
+}
+
+export async function googleDriveOAuthCallback(req: Request, res: Response): Promise<void> {
+  const defaultOrigin = (process.env.FRONTEND_URL || process.env.CLIENT_ORIGIN || 'https://logicwhilelire.com').replace(/\/+$/, '');
+  const code = typeof req.query?.code === 'string' ? req.query.code : '';
+  const stateToken = typeof req.query?.state === 'string' ? req.query.state : '';
+  const oauthError = typeof req.query?.error === 'string' ? req.query.error : '';
+
+  let returnOrigin = defaultOrigin;
+  let redirectUri = resolveGoogleOAuthRedirectUri(getRequestOrigin(req));
+  let connectedBy = 'super_admin';
+
+  try {
+    if (!stateToken) {
+      throw new Error('Missing OAuth state parameter.');
+    }
+    const decoded = jwt.verify(stateToken, getAdminJwtSecret()) as any;
+    if (decoded?.purpose !== 'gdrive_oauth') {
+      throw new Error('Invalid OAuth state purpose.');
+    }
+    if (decoded.return_origin && String(decoded.return_origin).startsWith('http')) {
+      returnOrigin = String(decoded.return_origin).replace(/\/+$/, '');
+    }
+    if (decoded.redirect_uri) {
+      redirectUri = String(decoded.redirect_uri);
+    }
+    if (decoded.sub) {
+      connectedBy = String(decoded.sub);
+    }
+
+    if (oauthError) {
+      res.redirect(`${returnOrigin}/admin/settings?gdrive_error=${encodeURIComponent(oauthError)}`);
+      return;
+    }
+    if (!code) {
+      throw new Error('Google did not return an authorization code.');
+    }
+
+    const result = await exchangeGoogleOAuthCode({
+      code,
+      redirectUri,
+      connectedBy,
+    });
+
+    await recordAuditLog(
+      { sub: connectedBy, role: 'super_admin', username: connectedBy },
+      'CONNECT_GOOGLE_DRIVE_OAUTH',
+      'google_drive_connections',
+      'default',
+      { connected_email: result.connectedEmail || null },
+      req
+    ).catch(() => {});
+
+    res.redirect(
+      `${returnOrigin}/admin/settings?gdrive=connected&email=${encodeURIComponent(result.connectedEmail || '')}`
+    );
+  } catch (err: any) {
+    res.redirect(
+      `${returnOrigin}/admin/settings?gdrive_error=${encodeURIComponent(err?.message || 'Google Drive connection failed')}`
+    );
+  }
+}
+
+export async function disconnectGoogleDriveHandler(req: Request, res: Response): Promise<void> {
+  try {
+    await disconnectGoogleOAuth();
+    res.json({ success: true, message: 'Google Drive OAuth connection disconnected.' });
+  } catch (err: any) {
+    res.status(500).json({ success: false, error: err?.message || 'Failed to disconnect Google Drive' });
   }
 }
 

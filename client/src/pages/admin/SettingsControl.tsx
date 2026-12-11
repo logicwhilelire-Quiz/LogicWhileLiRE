@@ -5,7 +5,8 @@ import {
   downloadSystemBackupZip,
   triggerBackupNow,
   getBackupHistory,
-  getGoogleDriveStatus,
+  getGoogleDriveAuthUrl,
+  disconnectGoogleDrive,
 } from '../../lib/api';
 import {
   IconCheck,
@@ -42,7 +43,16 @@ export default function SettingsControl() {
   const [backupLoading, setBackupLoading] = useState(false);
   const [backupMsg, setBackupMsg] = useState<{ text: string; type: 'success' | 'error' } | null>(null);
   const [backupHistory, setBackupHistory] = useState<any[]>([]);
-  const [driveConfig, setDriveConfig] = useState<{ configured: boolean; service_account_email: string | null; root_folder_id: string | null } | null>(null);
+  const [driveConnecting, setDriveConnecting] = useState(false);
+  const [driveConfig, setDriveConfig] = useState<{
+    configured: boolean;
+    auth_mode?: 'oauth2' | 'service_account' | 'none';
+    oauth_client_configured?: boolean;
+    connected_email?: string | null;
+    service_account_email: string | null;
+    root_folder_id: string | null;
+    redirect_uri?: string | null;
+  } | null>(null);
 
   const fetchBackupHistory = () => {
     getBackupHistory()
@@ -55,7 +65,61 @@ export default function SettingsControl() {
 
   useEffect(() => {
     fetchBackupHistory();
+    const params = new URLSearchParams(window.location.search);
+    const gdriveStatus = params.get('gdrive');
+    const gdriveErr = params.get('gdrive_error');
+    const connectedEmail = params.get('email');
+    if (gdriveStatus === 'connected') {
+      setBackupMsg({
+        type: 'success',
+        text: `Google Drive connected successfully${connectedEmail ? ` (${connectedEmail})` : ''}. Future scheduled and manual backups will sync to your Google Drive.`,
+      });
+      window.history.replaceState({}, '', window.location.pathname);
+    } else if (gdriveErr) {
+      setBackupMsg({
+        type: 'error',
+        text: `Google Drive connection failed: ${gdriveErr}`,
+      });
+      window.history.replaceState({}, '', window.location.pathname);
+    }
   }, []);
+
+  const handleConnectGoogleDrive = async () => {
+    setDriveConnecting(true);
+    setBackupMsg(null);
+    try {
+      const res = await getGoogleDriveAuthUrl(window.location.origin);
+      if (res.data?.auth_url) {
+        window.location.href = res.data.auth_url;
+        return;
+      }
+      setBackupMsg({ type: 'error', text: 'Failed to generate Google OAuth authorization URL.' });
+    } catch (err: any) {
+      setBackupMsg({
+        type: 'error',
+        text: err.response?.data?.error || 'Google OAuth credentials are not configured on the server yet.',
+      });
+    } finally {
+      setDriveConnecting(false);
+    }
+  };
+
+  const handleDisconnectGoogleDrive = async () => {
+    setDriveConnecting(true);
+    setBackupMsg(null);
+    try {
+      await disconnectGoogleDrive();
+      fetchBackupHistory();
+      setBackupMsg({ type: 'success', text: 'Google Drive OAuth connection removed.' });
+    } catch (err: any) {
+      setBackupMsg({
+        type: 'error',
+        text: err.response?.data?.error || 'Failed to disconnect Google Drive.',
+      });
+    } finally {
+      setDriveConnecting(false);
+    }
+  };
 
   const handleBackupNow = async () => {
     setBackupLoading(true);
@@ -729,7 +793,7 @@ export default function SettingsControl() {
             {/* Cloud Drive Status Banner */}
             <div
               style={{
-                padding: '12px 18px',
+                padding: '14px 18px',
                 borderRadius: 8,
                 background: driveConfig?.configured ? 'rgba(16, 185, 129, 0.08)' : 'rgba(234, 179, 8, 0.08)',
                 border: driveConfig?.configured ? '1px solid rgba(16, 185, 129, 0.25)' : '1px solid rgba(234, 179, 8, 0.25)',
@@ -742,32 +806,77 @@ export default function SettingsControl() {
                 fontSize: '0.84rem',
               }}
             >
-              <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 10, flex: '1 1 360px' }}>
                 {driveConfig?.configured ? <IconCheck size={18} color="#10B981" /> : <IconAlert size={18} color="#EAB308" />}
                 <div>
                   <strong style={{ color: driveConfig?.configured ? '#10B981' : '#FDE047' }}>
                     Google Drive Cloud Storage:{' '}
-                    {driveConfig?.configured ? 'Active (Service Account Connected)' : 'Local Mode (Drive Credentials in Server Env)'}
-                  </strong>
-                  <div style={{ color: 'var(--color-text-muted)', fontSize: '0.76rem', marginTop: 2 }}>
                     {driveConfig?.configured
-                      ? `Target Folder: ${driveConfig.root_folder_id || 'Root'} • Account: ${driveConfig.service_account_email} • Credentials kept strictly in server env`
-                      : 'To sync to Google Drive, configure GOOGLE_SERVICE_ACCOUNT_EMAIL, GOOGLE_PRIVATE_KEY, and GOOGLE_DRIVE_FOLDER_ID in server environment'}
+                      ? driveConfig.auth_mode === 'oauth2'
+                        ? 'Active (Google Account OAuth Connected)'
+                        : 'Active (Service Account Connected)'
+                      : driveConfig?.oauth_client_configured
+                      ? 'Ready to Connect Google Account'
+                      : 'Local Mode (OAuth Credentials Needed in Server Env)'}
+                  </strong>
+                  <div style={{ color: 'var(--color-text-muted)', fontSize: '0.76rem', marginTop: 3, lineHeight: 1.5 }}>
+                    {driveConfig?.configured ? (
+                      <>
+                        Folder: <code>{driveConfig.root_folder_id || 'LogicWhileLiRE Backups'}</code> • Account:{' '}
+                        <code>{driveConfig.connected_email || driveConfig.service_account_email || 'Configured'}</code> • Tokens kept encrypted server-side
+                      </>
+                    ) : driveConfig?.oauth_client_configured ? (
+                      <>
+                        Click <strong>Connect Google Drive</strong> to authorize <code>logicwhilelire@gmail.com</code>. Registered Redirect URI:{' '}
+                        <code>{driveConfig.redirect_uri}</code>
+                      </>
+                    ) : (
+                      <>
+                        Add <code>GOOGLE_OAUTH_CLIENT_ID</code> and <code>GOOGLE_OAUTH_CLIENT_SECRET</code> in Render environment (Callback URI:{' '}
+                        <code>{driveConfig?.redirect_uri || 'https://logicwhilelire-api.onrender.com/api/admin/backup/google/callback'}</code>), then connect here.
+                      </>
+                    )}
                   </div>
                 </div>
               </div>
-              <span
-                style={{
-                  padding: '4px 10px',
-                  borderRadius: 6,
-                  fontSize: '0.72rem',
-                  fontWeight: 700,
-                  background: driveConfig?.configured ? 'rgba(16, 185, 129, 0.2)' : 'rgba(234, 179, 8, 0.2)',
-                  color: driveConfig?.configured ? '#10B981' : '#EAB308',
-                }}
-              >
-                {driveConfig?.configured ? 'GOOGLE DRIVE SYNC ON' : 'LOCAL ARCHIVE ACTIVE'}
-              </span>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                {driveConfig?.oauth_client_configured && driveConfig?.auth_mode !== 'oauth2' && (
+                  <button
+                    id="btn-connect-google-drive"
+                    type="button"
+                    onClick={handleConnectGoogleDrive}
+                    disabled={driveConnecting}
+                    className="btn btn-primary btn-sm"
+                    style={{ fontWeight: 700 }}
+                  >
+                    {driveConnecting ? 'Redirecting...' : 'Connect Google Drive'}
+                  </button>
+                )}
+                {driveConfig?.auth_mode === 'oauth2' && (
+                  <button
+                    id="btn-disconnect-google-drive"
+                    type="button"
+                    onClick={handleDisconnectGoogleDrive}
+                    disabled={driveConnecting}
+                    className="btn btn-ghost btn-sm"
+                    style={{ border: '1px solid rgba(239,68,68,0.35)', color: '#FCA5A5' }}
+                  >
+                    {driveConnecting ? 'Disconnecting...' : 'Disconnect Drive'}
+                  </button>
+                )}
+                <span
+                  style={{
+                    padding: '4px 10px',
+                    borderRadius: 6,
+                    fontSize: '0.72rem',
+                    fontWeight: 700,
+                    background: driveConfig?.configured ? 'rgba(16, 185, 129, 0.2)' : 'rgba(234, 179, 8, 0.2)',
+                    color: driveConfig?.configured ? '#10B981' : '#EAB308',
+                  }}
+                >
+                  {driveConfig?.configured ? 'GOOGLE DRIVE SYNC ON' : 'LOCAL ARCHIVE ACTIVE'}
+                </span>
+              </div>
             </div>
 
             {backupMsg && (

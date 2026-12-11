@@ -15,10 +15,11 @@ import {
 import {
   isGoogleDriveConfigured,
   getGoogleDriveConfig,
-  getGoogleServiceAccountToken,
+  getGoogleDriveAccessToken,
+  ensureRootBackupFolder,
+  refreshGoogleDriveConnectionFromDb,
   createDriveFolder,
   uploadDirectoryToDrive,
-  getGoogleDrivePublicStatus,
 } from './googleDriveService';
 
 // ============================================================================
@@ -347,19 +348,21 @@ export async function executeGoogleDriveBackup(options: {
   // 5. Apply 30-day retention
   pruneOldBackups(30);
 
-  // 6. Google Drive Cloud Sync (if configured via env vars)
+  // 6. Google Drive Cloud Sync (OAuth 2.0 or Service Account)
   let driveStatus: BackupHistoryItem['drive_status'] = 'local_archived';
   let driveFolderId: string | null = null;
   let driveFolderUrl: string | null = null;
   let backupError: string | null = null;
 
+  await refreshGoogleDriveConnectionFromDb();
   if (isGoogleDriveConfigured()) {
     try {
       const cfg = getGoogleDriveConfig();
-      const token = await getGoogleServiceAccountToken();
+      const { token } = await getGoogleDriveAccessToken();
+      const parentRootId = await ensureRootBackupFolder(token, cfg.rootFolderId);
 
-      // Create dated folder inside configured root folder
-      const rootFolder = await createDriveFolder(token, `LogicWhileLiRE_${dateStr}_${backupId}`, cfg.rootFolderId);
+      // Create dated folder inside configured/auto-created root folder
+      const rootFolder = await createDriveFolder(token, `LogicWhileLiRE_${dateStr}_${backupId}`, parentRootId);
       driveFolderId = rootFolder.id;
       driveFolderUrl = `https://drive.google.com/drive/folders/${driveFolderId}`;
 
