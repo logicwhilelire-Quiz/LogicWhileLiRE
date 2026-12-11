@@ -21,7 +21,6 @@ import {
   markAnswersSynced,
   clearAnswerBuffer,
 } from '../lib/offlineAnswerStore'
-import AntiLeakWatermark from '../components/AntiLeakWatermark'
 import HoloProctorDeskModal, { type ProctorCommsMessage } from '../components/HoloProctorDeskModal'
 import { soundFx } from '../lib/synthAudio'
 import {
@@ -1904,7 +1903,7 @@ export default function QuizPage() {
   const isFlagged = flagged.has(currentQuestion.id)
 
   return (
-    <div style={{ height: '100vh', maxHeight: '100vh', overflow: 'hidden', background: 'var(--color-bg)', display: 'flex', flexDirection: 'column', position: 'relative', userSelect: 'none', WebkitUserSelect: 'none' }}>
+    <div style={{ height: '100vh', maxHeight: '100vh', overflow: 'hidden', background: '#080E1E', display: 'flex', flexDirection: 'column', position: 'relative', userSelect: 'none', WebkitUserSelect: 'none' }}>
 
       {/* ── Anti-Screenshot & Print Shield ── */}
       <style>{`
@@ -1915,49 +1914,6 @@ export default function QuizPage() {
           }
         }
       `}</style>
-
-      {/* ── Dynamic Forensic Anti-Leak Watermark Grid ── */}
-      <div
-        aria-hidden="true"
-        style={{
-          position: 'fixed',
-          inset: 0,
-          zIndex: 95,
-          pointerEvents: 'none',
-          userSelect: 'none',
-          overflow: 'hidden',
-          display: 'grid',
-          gridTemplateColumns: 'repeat(auto-fill, minmax(280px, 1fr))',
-          gridAutoRows: '150px',
-          opacity: 0.032,
-          transform: 'rotate(-14deg) scale(1.15)',
-        }}
-      >
-        {Array.from({ length: 48 }).map((_, i) => (
-          <div
-            key={i}
-            style={{
-              display: 'flex',
-              flexDirection: 'column',
-              justifyContent: 'center',
-              alignItems: 'center',
-              fontFamily: 'monospace',
-              fontSize: '0.72rem',
-              fontWeight: 800,
-              color: '#FFFFFF',
-              letterSpacing: '0.08em',
-              textTransform: 'uppercase',
-            }}
-          >
-            <span>LOGICWHILE PROCTORING</span>
-            <span>{hallTicket || 'OFFICIAL CANDIDATE'}</span>
-            <span>{session.examName}</span>
-          </div>
-        ))}
-      </div>
-
-      {/* Subtle Focus Background */}
-      <div style={{ position: 'fixed', inset: 0, zIndex: 0, pointerEvents: 'none', opacity: 0.03, backgroundImage: 'radial-gradient(circle, #EAA812 1px, transparent 1px)', backgroundSize: '24px 24px' }} />
 
       {/* ─── EXAM HEADER (SINGLE COMPACT LINE: TITLE + TIMER + STATUS + SUBMIT) ─── */}
       <div
@@ -2021,40 +1977,39 @@ export default function QuizPage() {
             style={{
               display: 'flex',
               alignItems: 'center',
-              gap: 8,
-              padding: '3px 11px',
-              background: 'linear-gradient(180deg, rgba(15, 23, 42, 0.95) 0%, rgba(10, 16, 32, 0.98) 100%)',
-              border: `1.5px solid ${timerColor}`,
-              borderRadius: 9,
-              boxShadow: `0 3px 10px ${timerColor}25`,
+              gap: 10,
+              padding: '5px 14px',
+              background: '#081022',
+              border: `1.8px solid ${timerColor}`,
+              borderRadius: 10,
+              boxShadow: `0 2px 12px ${timerColor}30`,
             }}
             animate={timerStatus === 'critical' ? {
               boxShadow: [`0 0 12px ${timerColor}30`, `0 0 24px ${timerColor}60`, `0 0 12px ${timerColor}30`],
             } : {}}
             transition={{ repeat: Infinity, duration: 1 }}
           >
-            <div style={{ transform: 'scale(0.72)', transformOrigin: 'center', margin: -6 }}>
-              <ExamTimerProgress
-                timeLeft={timeLeft}
-                totalTime={session?.duration || 3600}
-              />
-            </div>
-            <div style={{ display: 'flex', alignItems: 'baseline', gap: 5 }}>
+            <ExamTimerProgress
+              timeLeft={timeLeft}
+              totalTime={session?.duration || 3600}
+            />
+            <div style={{ display: 'flex', alignItems: 'baseline', gap: 6 }}>
               <div
                 id="quiz-timer-display"
                 style={{
                   fontFamily: 'var(--font-mono, monospace)',
-                  fontSize: '1.5rem',
+                  fontVariantNumeric: 'tabular-nums',
+                  fontSize: '1.65rem',
                   fontWeight: 900,
-                  color: timerColor,
-                  letterSpacing: '0.03em',
+                  color: timerStatus === 'ok' ? '#6EE7B7' : timerStatus === 'warning' ? '#FDE047' : '#FCA5A5',
+                  letterSpacing: '0.04em',
                   lineHeight: 1,
                 }}
               >
                 {formatTime(timeLeft)}
               </div>
-              <span style={{ fontSize: '0.62rem', color: 'var(--color-text-faint)', textTransform: 'uppercase', letterSpacing: '0.06em', fontWeight: 700 }}>
-                Left
+              <span style={{ fontSize: '0.68rem', color: '#E2E8F0', textTransform: 'uppercase', letterSpacing: '0.07em', fontWeight: 800 }}>
+                LEFT
               </span>
             </div>
           </motion.div>
@@ -3214,13 +3169,6 @@ export default function QuizPage() {
           </motion.div>
         )}
       </AnimatePresence>
-
-      {/* ─── DYNAMIC ANTI-LEAK SECURITY WATERMARK ─── */}
-      <AntiLeakWatermark
-        hallTicket={hallTicket}
-        candidateName={session?.candidateId}
-        examCode={examCode}
-      />
 
       {/* ─── INVIGILATOR DESK & AI SENTINEL MODAL ─── */}
       <HoloProctorDeskModal

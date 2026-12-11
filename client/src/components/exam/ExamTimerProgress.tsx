@@ -11,36 +11,36 @@ interface ExamTimerProgressProps {
  */
 export default function ExamTimerProgress({ timeLeft, totalTime }: ExamTimerProgressProps) {
   const pct = Math.max(0, Math.min(100, (timeLeft / (totalTime || 1)) * 100))
-  const circumference = 2 * Math.PI * 52
+  const r = 14
+  const circumference = 2 * Math.PI * r
   const offset = circumference - (pct / 100) * circumference
-  const color = pct > 50 ? '#10B981' : pct > 15 ? '#F59E0B' : '#EF4444'
+  const color = pct > 50 ? '#34D399' : pct > 15 ? '#FBBF24' : '#F87171'
 
   return (
-    <div style={{ width: 80, height: 80, position: 'relative' }}>
+    <div style={{ width: 36, height: 36, position: 'relative', flexShrink: 0 }} aria-hidden="true">
       <svg
         style={{ transform: 'rotate(-90deg)', width: '100%', height: '100%' }}
-        viewBox="-20 -20 120 120"
+        viewBox="0 0 36 36"
       >
         <circle
-          cx="40"
-          cy="40"
-          r="52"
+          cx="18"
+          cy="18"
+          r={r}
           fill="none"
-          stroke="rgba(255,255,255,0.08)"
-          strokeWidth="6"
+          stroke="rgba(255,255,255,0.16)"
+          strokeWidth="3.2"
         />
         <motion.circle
-          cx="40"
-          cy="40"
-          r="52"
+          cx="18"
+          cy="18"
+          r={r}
           fill="none"
           stroke={color}
-          strokeWidth="6"
+          strokeWidth="3.2"
           strokeLinecap="round"
           strokeDasharray={circumference}
           animate={{ strokeDashoffset: offset }}
-          transition={{ duration: 0.8, ease: 'easeOut' }}
-          style={{ filter: `drop-shadow(0 0 6px ${color}80)` }}
+          transition={{ duration: 0.6, ease: 'easeOut' }}
         />
       </svg>
       <div
@@ -48,31 +48,18 @@ export default function ExamTimerProgress({ timeLeft, totalTime }: ExamTimerProg
           position: 'absolute',
           inset: 0,
           display: 'flex',
-          flexDirection: 'column',
           alignItems: 'center',
           justifyContent: 'center',
         }}
       >
         <span
           style={{
-            fontSize: '9px',
-            color: 'rgba(255,255,255,0.5)',
-            fontFamily: 'var(--font-mono, monospace)',
-            letterSpacing: '0.05em',
+            width: 7,
+            height: 7,
+            borderRadius: '50%',
+            background: color,
           }}
-        >
-          TIME
-        </span>
-        <span
-          style={{
-            color,
-            fontSize: '0.85rem',
-            fontWeight: 700,
-            fontFamily: 'var(--font-mono, monospace)',
-          }}
-        >
-          {Math.floor(timeLeft / 60)}:{String(timeLeft % 60).padStart(2, '0')}
-        </span>
+        />
       </div>
     </div>
   )
