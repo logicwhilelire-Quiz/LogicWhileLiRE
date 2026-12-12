@@ -10,18 +10,24 @@ import {
   getHierarchyOverview,
   listAcademicYears,
   createAcademicYear,
-  deleteAcademicYear,
+  updateAcademicYear,
+  archiveAcademicYear,
   listCohorts,
   createCohort,
-  deleteCohort,
+  updateCohort,
+  archiveCohort,
   listSections,
   createSection,
-  deleteSection,
+  updateSection,
+  archiveSection,
   listBatches,
   createBatch,
-  deleteBatch,
+  updateBatch,
+  archiveBatch,
   listHierarchyStudents,
   createHierarchyStudent,
+  updateAdminStudent,
+  archiveAdminStudent,
   bulkImportStudents,
   previewHierarchyImport,
   exportBatchStudentsUrl,
@@ -40,6 +46,7 @@ import {
 import AnimatedPage from '../../components/AnimatedPage';
 import AdminSidebar from '../../components/layout/AdminSidebar';
 import BrandLogo from '../../components/BrandLogo';
+import LiveExamConfirmModal, { type AffectedLiveExamItem } from '../../components/admin/LiveExamConfirmModal';
 import {
   IconCheck,
   IconCross,
@@ -53,6 +60,8 @@ import {
   IconSearch,
   IconAlert,
   IconRefresh,
+  IconEye,
+  IconEdit,
 } from '../../components/icons/HumanIcons';
 
 
@@ -71,19 +80,49 @@ export default function HierarchyManagementPage() {
     return Number(currentUser.college_id) || 1;
   });
   const [academicYears, setAcademicYears] = useState<AcademicYear[]>([]);
-  const [selectedYearId, setSelectedYearId] = useState<number | null>(null);
+  const [selectedYearId, setSelectedYearId] = useState<string | number | null>(null);
   const [cohorts, setCohorts] = useState<Cohort[]>([]);
-  const [selectedCohortId, setSelectedCohortId] = useState<number | null>(null);
+  const [selectedCohortId, setSelectedCohortId] = useState<string | number | null>(null);
   const [sections, setSections] = useState<Section[]>([]);
-  const [selectedSectionId, setSelectedSectionId] = useState<number | null>(null);
+  const [selectedSectionId, setSelectedSectionId] = useState<string | number | null>(null);
   const [batches, setBatches] = useState<Batch[]>([]);
-  const [selectedBatchId, setSelectedBatchId] = useState<number | null>(null);
+  const [selectedBatchId, setSelectedBatchId] = useState<string | number | null>(null);
 
   // State: Students in active selection
   const [students, setStudents] = useState<HierarchyStudent[]>([]);
   const [searchStudent, setSearchStudent] = useState('');
   const [loading, setLoading] = useState(true);
   const [message, setMessage] = useState<{ text: string; type: 'success' | 'error' | 'info' } | null>(null);
+  const [showArchived, setShowArchived] = useState(false);
+
+  // View / Edit Modals for Hierarchy Entities (Year / Department-Cohort / Section / Batch) & Students
+  const [viewingNode, setViewingNode] = useState<{ kind: 'year' | 'department' | 'section' | 'batch'; item: any } | null>(null);
+  const [editingNode, setEditingNode] = useState<{
+    kind: 'year' | 'department' | 'section' | 'batch';
+    id: string | number;
+    name: string;
+    degree?: string;
+    branch?: string;
+    yop?: number;
+    capacity?: number;
+  } | null>(null);
+  const [viewingStudent, setViewingStudent] = useState<HierarchyStudent | null>(null);
+  const [editingStudent, setEditingStudent] = useState<{
+    id: string;
+    name: string;
+    roll_number: string;
+    email: string;
+    phone: string;
+    branch: string;
+    passout_year: number;
+  } | null>(null);
+  const [liveConfirm, setLiveConfirm] = useState<{
+    actionTitle: string;
+    actionDescription: string;
+    affectedExams: AffectedLiveExamItem[];
+    onProceed: () => Promise<void>;
+  } | null>(null);
+  const [liveConfirmLoading, setLiveConfirmLoading] = useState(false);
 
   // Modals
   const [showAddYearModal, setShowAddYearModal] = useState(false);
@@ -180,7 +219,7 @@ export default function HierarchyManagementPage() {
     }
   }
 
-  async function loadCohortsForYear(cid: number, yid: number) {
+  async function loadCohortsForYear(cid: string | number, yid: string | number) {
     try {
       const res = await listCohorts({ college_id: cid, academic_year_id: yid });
       const chs = res.data.cohorts || [];
@@ -201,7 +240,7 @@ export default function HierarchyManagementPage() {
     }
   }
 
-  async function loadSectionsForCohort(chid: number) {
+  async function loadSectionsForCohort(chid: string | number) {
     try {
       const res = await listSections(chid);
       const secs = res.data.sections || [];
@@ -220,7 +259,7 @@ export default function HierarchyManagementPage() {
     }
   }
 
-  async function loadBatchesForSection(secId: number) {
+  async function loadBatchesForSection(secId: string | number) {
     try {
       const res = await listBatches(secId);
       const bts = res.data.batches || [];
@@ -237,7 +276,7 @@ export default function HierarchyManagementPage() {
     }
   }
 
-  async function loadStudents(secId?: number, batchId?: number) {
+  async function loadStudents(secId?: string | number, batchId?: string | number) {
     try {
       const res = await listHierarchyStudents({
         college_id: selectedCollegeId,
@@ -257,25 +296,25 @@ export default function HierarchyManagementPage() {
   }
 
   // Handle Year Change
-  async function handleSelectYear(yid: number) {
+  async function handleSelectYear(yid: string | number) {
     setSelectedYearId(yid);
     await loadCohortsForYear(selectedCollegeId, yid);
   }
 
   // Handle Cohort Change
-  async function handleSelectCohort(chid: number) {
+  async function handleSelectCohort(chid: string | number) {
     setSelectedCohortId(chid);
     await loadSectionsForCohort(chid);
   }
 
   // Handle Section Change
-  async function handleSelectSection(secId: number) {
+  async function handleSelectSection(secId: string | number) {
     setSelectedSectionId(secId);
     await loadBatchesForSection(secId);
   }
 
   // Handle Batch Change
-  async function handleSelectBatch(batchId: number) {
+  async function handleSelectBatch(batchId: string | number) {
     setSelectedBatchId(batchId);
     if (selectedSectionId) {
       await loadStudents(selectedSectionId, batchId);
@@ -425,6 +464,144 @@ export default function HierarchyManagementPage() {
     }
   }
 
+  async function submitEditNode(confirmLiveExam = false) {
+    if (!editingNode || !editingNode.name.trim()) return;
+    try {
+      const extra = confirmLiveExam ? { confirm_live_exam: true } : {};
+      if (editingNode.kind === 'year') {
+        await updateAcademicYear(editingNode.id, { year_name: editingNode.name.trim(), ...extra });
+        await loadYearsForCollege(selectedCollegeId);
+      } else if (editingNode.kind === 'department') {
+        await updateCohort(editingNode.id, {
+          name: editingNode.name.trim(),
+          cohort_name: editingNode.name.trim(),
+          degree: editingNode.degree || 'B.Tech',
+          branch: editingNode.branch || 'CSE',
+          yop: Number(editingNode.yop) || new Date().getFullYear(),
+          ...extra,
+        });
+        if (selectedYearId) await loadCohortsForYear(selectedCollegeId, selectedYearId);
+      } else if (editingNode.kind === 'section') {
+        await updateSection(editingNode.id, {
+          name: editingNode.name.trim(),
+          section_name: editingNode.name.trim(),
+          ...extra,
+        } as any);
+        if (selectedCohortId) await loadSectionsForCohort(selectedCohortId);
+      } else if (editingNode.kind === 'batch') {
+        await updateBatch(editingNode.id, {
+          name: editingNode.name.trim(),
+          batch_name: editingNode.name.trim(),
+          capacity: Number(editingNode.capacity || 40),
+          ...extra,
+        } as any);
+        if (selectedSectionId) await loadBatchesForSection(selectedSectionId);
+      }
+      setEditingNode(null);
+      setMessage({ text: 'Updated successfully.', type: 'success' });
+    } catch (err: any) {
+      const data = err?.response?.data;
+      if (err?.response?.status === 409 && data?.code === 'LIVE_EXAM_CONFIRMATION_REQUIRED') {
+        setLiveConfirm({
+          actionTitle: `Confirm Update to ${editingNode.kind.toUpperCase()}`,
+          actionDescription: 'Editing this academic structure item affects one or more currently live exams.',
+          affectedExams: data.affected_live_exams || [],
+          onProceed: async () => submitEditNode(true),
+        });
+      } else {
+        setMessage({ text: data?.error || 'Failed to update item', type: 'error' });
+      }
+    }
+  }
+
+  async function handleArchiveNode(
+    kind: 'year' | 'department' | 'section' | 'batch',
+    item: any,
+    archived: boolean,
+    confirmLiveExam = false
+  ) {
+    try {
+      const extra = confirmLiveExam ? { confirm_live_exam: true } : undefined;
+      if (kind === 'year') {
+        await archiveAcademicYear(item.id, archived, extra);
+        await loadYearsForCollege(selectedCollegeId);
+      } else if (kind === 'department') {
+        await archiveCohort(item.id, archived, extra);
+        if (selectedYearId) await loadCohortsForYear(selectedCollegeId, selectedYearId);
+      } else if (kind === 'section') {
+        await archiveSection(item.id, archived, extra);
+        if (selectedCohortId) await loadSectionsForCohort(selectedCohortId);
+      } else if (kind === 'batch') {
+        await archiveBatch(item.id, archived, extra);
+        if (selectedSectionId) await loadBatchesForSection(selectedSectionId);
+      }
+      setMessage({ text: archived ? `${kind} archived safely.` : `${kind} restored.`, type: 'success' });
+    } catch (err: any) {
+      const data = err?.response?.data;
+      if (err?.response?.status === 409 && data?.code === 'LIVE_EXAM_CONFIRMATION_REQUIRED') {
+        setLiveConfirm({
+          actionTitle: `${archived ? 'Archive' : 'Restore'} ${kind}`,
+          actionDescription: 'This action impacts one or more live exams currently active for students.',
+          affectedExams: data.affected_live_exams || [],
+          onProceed: async () => handleArchiveNode(kind, item, archived, true),
+        });
+      } else {
+        setMessage({ text: data?.error || `Failed to ${archived ? 'archive' : 'restore'} ${kind}`, type: 'error' });
+      }
+    }
+  }
+
+  async function submitEditStudent(confirmLiveExam = false) {
+    if (!editingStudent) return;
+    try {
+      await updateAdminStudent(editingStudent.id, {
+        name: editingStudent.name.trim(),
+        roll_number: editingStudent.roll_number.trim().toUpperCase(),
+        hall_ticket: editingStudent.roll_number.trim().toUpperCase(),
+        email: editingStudent.email.trim().toLowerCase(),
+        phone: editingStudent.phone.trim(),
+        branch: editingStudent.branch.trim().toUpperCase(),
+        passout_year: Number(editingStudent.passout_year),
+        ...(confirmLiveExam ? { confirm_live_exam: true } : {}),
+      });
+      setEditingStudent(null);
+      setMessage({ text: 'Student details updated successfully.', type: 'success' });
+      await loadStudents(selectedSectionId ?? undefined, selectedBatchId ?? undefined);
+    } catch (err: any) {
+      const data = err?.response?.data;
+      if (err?.response?.status === 409 && data?.code === 'LIVE_EXAM_CONFIRMATION_REQUIRED') {
+        setLiveConfirm({
+          actionTitle: `Confirm Update to Student ${editingStudent.name}`,
+          actionDescription: 'Updating this student affects an active or launched live exam.',
+          affectedExams: data.affected_live_exams || [],
+          onProceed: async () => submitEditStudent(true),
+        });
+      } else {
+        setMessage({ text: data?.error || 'Failed to update student', type: 'error' });
+      }
+    }
+  }
+
+  async function handleArchiveStudent(student: HierarchyStudent, archived: boolean, confirmLiveExam = false) {
+    try {
+      const res = await archiveAdminStudent(student.id, archived, confirmLiveExam ? { confirm_live_exam: true } : undefined);
+      setMessage({ text: res.data?.message || (archived ? 'Student archived.' : 'Student restored.'), type: 'success' });
+      await loadStudents(selectedSectionId ?? undefined, selectedBatchId ?? undefined);
+    } catch (err: any) {
+      const data = err?.response?.data;
+      if (err?.response?.status === 409 && data?.code === 'LIVE_EXAM_CONFIRMATION_REQUIRED') {
+        setLiveConfirm({
+          actionTitle: `${archived ? 'Archive' : 'Restore'} Student ${student.name}`,
+          actionDescription: 'Archiving or restoring this candidate affects one or more live exams.',
+          affectedExams: data.affected_live_exams || [],
+          onProceed: async () => handleArchiveStudent(student, archived, true),
+        });
+      } else {
+        setMessage({ text: data?.error || 'Failed to update student archive state', type: 'error' });
+      }
+    }
+  }
+
   // Preview Bulk Import & Duplicate Detection
   async function handlePreview() {
     if (!importFile) {
@@ -529,7 +706,13 @@ export default function HierarchyManagementPage() {
     }
   }
 
+  const visibleYears = academicYears.filter((y) => (showArchived ? true : !y.is_archived));
+  const visibleCohorts = cohorts.filter((c) => (showArchived ? true : !c.is_archived));
+  const visibleSections = sections.filter((s) => (showArchived ? true : !s.is_archived));
+  const visibleBatches = batches.filter((b) => (showArchived ? true : !b.is_archived));
+
   const filteredStudents = students.filter((s) => {
+    if (!showArchived && s.is_archived) return false;
     if (!searchStudent) return true;
     const q = searchStudent.toLowerCase();
     return (
@@ -560,6 +743,20 @@ export default function HierarchyManagementPage() {
             </div>
 
             <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>
+              <button
+                type="button"
+                onClick={() => setShowArchived((v) => !v)}
+                className="btn btn-secondary"
+                style={{
+                  padding: '8px 14px',
+                  borderRadius: 8,
+                  fontSize: '0.84rem',
+                  borderColor: showArchived ? '#FBBF24' : undefined,
+                  color: showArchived ? '#FBBF24' : undefined,
+                }}
+              >
+                {showArchived ? 'Showing Archived + Active' : 'Show Archived'}
+              </button>
               <button
                 onClick={handleOpen2fa}
                 className="btn btn-secondary"
@@ -734,35 +931,61 @@ export default function HierarchyManagementPage() {
                   + Add Year
                 </button>
               </div>
-              <div style={{ display: 'flex', flexDirection: 'column', gap: 6, maxHeight: 160, overflowY: 'auto' }}>
-                {academicYears.map((y) => (
-                  <button
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 6, maxHeight: 190, overflowY: 'auto' }}>
+                {visibleYears.map((y) => (
+                  <div
                     key={y.id}
-                    onClick={() => handleSelectYear(y.id)}
                     style={{
-                      padding: '8px 12px',
+                      padding: '6px 10px',
                       borderRadius: 8,
-                      textAlign: 'left',
-                      fontSize: '0.84rem',
-                      fontWeight: selectedYearId === y.id ? 700 : 500,
                       background: selectedYearId === y.id ? 'rgba(234, 168, 18, 0.2)' : 'rgba(30, 41, 59, 0.3)',
-                      color: selectedYearId === y.id ? '#FFFFFF' : 'var(--color-text-muted)',
                       border: selectedYearId === y.id ? '1px solid #EAA812' : '1px solid transparent',
-                      cursor: 'pointer',
                       display: 'flex',
                       justifyContent: 'space-between',
                       alignItems: 'center',
+                      gap: 6,
+                      opacity: y.is_archived ? 0.65 : 1,
                     }}
                   >
-                    <span>{y.year_name}</span>
-                    {y.is_current && <span style={{ fontSize: '0.65rem', background: '#10B981', color: '#000', padding: '1px 6px', borderRadius: 8, fontWeight: 700 }}>Active</span>}
-                  </button>
+                    <button
+                      type="button"
+                      onClick={() => handleSelectYear(y.id)}
+                      style={{
+                        flex: 1,
+                        background: 'transparent',
+                        border: 'none',
+                        padding: 0,
+                        textAlign: 'left',
+                        fontSize: '0.84rem',
+                        fontWeight: selectedYearId === y.id ? 700 : 500,
+                        color: selectedYearId === y.id ? '#FFFFFF' : 'var(--color-text-muted)',
+                        cursor: 'pointer',
+                        display: 'flex',
+                        alignItems: 'center',
+                        gap: 6,
+                      }}
+                    >
+                      <span>{y.year_name}</span>
+                      {y.is_archived ? (
+                        <span style={{ fontSize: '0.62rem', background: 'rgba(245,158,11,0.2)', color: '#FBBF24', padding: '1px 5px', borderRadius: 6, fontWeight: 700 }}>Archived</span>
+                      ) : y.is_current ? (
+                        <span style={{ fontSize: '0.62rem', background: '#10B981', color: '#000', padding: '1px 5px', borderRadius: 6, fontWeight: 700 }}>Active</span>
+                      ) : null}
+                    </button>
+                    {isSuperAdmin && (
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
+                        <button type="button" title="View Academic Year" onClick={() => setViewingNode({ kind: 'year', item: y })} style={{ background: 'none', border: 'none', color: '#38BDF8', cursor: 'pointer', padding: 2 }}><IconEye size={13} /></button>
+                        <button type="button" title="Edit Academic Year" onClick={() => setEditingNode({ kind: 'year', id: y.id, name: y.year_name })} style={{ background: 'none', border: 'none', color: '#FBBF24', cursor: 'pointer', padding: 2 }}><IconEdit size={13} /></button>
+                        <button type="button" title={y.is_archived ? 'Restore Year' : 'Archive Year'} onClick={() => handleArchiveNode('year', y, !y.is_archived)} style={{ background: 'none', border: 'none', color: y.is_archived ? '#34D399' : '#FB923C', fontSize: '0.68rem', fontWeight: 700, cursor: 'pointer', padding: '1px 4px' }}>{y.is_archived ? 'Rest' : 'Arch'}</button>
+                      </div>
+                    )}
+                  </div>
                 ))}
-                {academicYears.length === 0 && <div style={{ fontSize: '0.78rem', color: 'var(--color-text-faint)' }}>No academic years defined yet.</div>}
+                {visibleYears.length === 0 && <div style={{ fontSize: '0.78rem', color: 'var(--color-text-faint)' }}>No academic years defined yet.</div>}
               </div>
             </div>
 
-            {/* 2. Cohort (YOP) */}
+            {/* 2. Department / Cohort (YOP) */}
             <div
               className="card"
               style={{
@@ -774,7 +997,7 @@ export default function HierarchyManagementPage() {
             >
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12 }}>
                 <span style={{ fontSize: '0.74rem', textTransform: 'uppercase', fontWeight: 800, color: '#A78BFA', letterSpacing: '0.05em' }}>
-                  2. Cohort (YOP)
+                  2. Dept / Cohort (YOP)
                 </span>
                 <button
                   disabled={!selectedYearId}
@@ -791,42 +1014,61 @@ export default function HierarchyManagementPage() {
                     fontWeight: 700,
                   }}
                 >
-                  + Add Cohort
+                  + Add Dept/Cohort
                 </button>
               </div>
-              <div style={{ display: 'flex', flexDirection: 'column', gap: 6, maxHeight: 160, overflowY: 'auto' }}>
-                {cohorts.map((c) => (
-                  <button
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 6, maxHeight: 190, overflowY: 'auto' }}>
+                {visibleCohorts.map((c) => (
+                  <div
                     key={c.id}
-                    onClick={() => handleSelectCohort(c.id)}
                     style={{
-                      padding: '8px 12px',
+                      padding: '6px 10px',
                       borderRadius: 8,
-                      textAlign: 'left',
-                      fontSize: '0.84rem',
-                      fontWeight: selectedCohortId === c.id ? 700 : 500,
                       background: selectedCohortId === c.id ? 'rgba(139, 92, 246, 0.2)' : 'rgba(30, 41, 59, 0.3)',
-                      color: selectedCohortId === c.id ? '#FFFFFF' : 'var(--color-text-muted)',
                       border: selectedCohortId === c.id ? '1px solid #8B5CF6' : '1px solid transparent',
-                      cursor: 'pointer',
                       display: 'flex',
                       justifyContent: 'space-between',
                       alignItems: 'center',
-                      gap: 8,
+                      gap: 6,
+                      opacity: c.is_archived ? 0.65 : 1,
                     }}
                   >
-                    <div style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
-                      <span>{c.cohort_name}</span>
-                      {(c.degree || c.branch) && (
-                        <span style={{ fontSize: '0.7rem', color: '#94A3B8' }}>
-                          {c.degree || 'B.Tech'}{c.branch ? ` • ${c.branch}` : ''}
-                        </span>
-                      )}
-                    </div>
-                    <span style={{ fontSize: '0.72rem', color: '#C4B5FD', fontWeight: 700, whiteSpace: 'nowrap' }}>YOP {c.yop}</span>
-                  </button>
+                    <button
+                      type="button"
+                      onClick={() => handleSelectCohort(c.id)}
+                      style={{
+                        flex: 1,
+                        background: 'transparent',
+                        border: 'none',
+                        padding: 0,
+                        textAlign: 'left',
+                        fontSize: '0.84rem',
+                        fontWeight: selectedCohortId === c.id ? 700 : 500,
+                        color: selectedCohortId === c.id ? '#FFFFFF' : 'var(--color-text-muted)',
+                        cursor: 'pointer',
+                        display: 'flex',
+                        flexDirection: 'column',
+                        gap: 2,
+                      }}
+                    >
+                      <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+                        <span>{c.cohort_name}</span>
+                        {c.is_archived && <span style={{ fontSize: '0.62rem', background: 'rgba(245,158,11,0.2)', color: '#FBBF24', padding: '1px 5px', borderRadius: 6, fontWeight: 700 }}>Archived</span>}
+                      </span>
+                      <span style={{ fontSize: '0.7rem', color: '#94A3B8' }}>
+                        {c.degree || 'B.Tech'} • {c.branch || 'CSE'} • YOP {c.yop}
+                      </span>
+                    </button>
+                    {isSuperAdmin && (
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
+                        <button type="button" title="View Department/Cohort" onClick={() => setViewingNode({ kind: 'department', item: c })} style={{ background: 'none', border: 'none', color: '#38BDF8', cursor: 'pointer', padding: 2 }}><IconEye size={13} /></button>
+                        <button type="button" title="Edit Department/Cohort" onClick={() => setEditingNode({ kind: 'department', id: c.id, name: c.cohort_name || c.name || '', degree: c.degree || 'B.Tech', branch: c.branch || 'CSE', yop: c.yop || 2026 })} style={{ background: 'none', border: 'none', color: '#FBBF24', cursor: 'pointer', padding: 2 }}><IconEdit size={13} /></button>
+                        <button type="button" title={c.is_archived ? 'Restore Dept' : 'Archive Dept'} onClick={() => handleArchiveNode('department', c, !c.is_archived)} style={{ background: 'none', border: 'none', color: c.is_archived ? '#34D399' : '#FB923C', fontSize: '0.68rem', fontWeight: 700, cursor: 'pointer', padding: '1px 4px' }}>{c.is_archived ? 'Rest' : 'Arch'}</button>
+                      </div>
+                    )}
+                  </div>
                 ))}
-                {cohorts.length === 0 && <div style={{ fontSize: '0.78rem', color: 'var(--color-text-faint)' }}>Select a year to view cohorts.</div>}
+                {visibleCohorts.length === 0 && <div style={{ fontSize: '0.78rem', color: 'var(--color-text-faint)' }}>Select a year to view departments/cohorts.</div>}
               </div>
             </div>
 
@@ -862,27 +1104,53 @@ export default function HierarchyManagementPage() {
                   + Add Section
                 </button>
               </div>
-              <div style={{ display: 'flex', flexDirection: 'column', gap: 6, maxHeight: 160, overflowY: 'auto' }}>
-                {sections.map((s) => (
-                  <button
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 6, maxHeight: 190, overflowY: 'auto' }}>
+                {visibleSections.map((s) => (
+                  <div
                     key={s.id}
-                    onClick={() => handleSelectSection(s.id)}
                     style={{
-                      padding: '8px 12px',
+                      padding: '6px 10px',
                       borderRadius: 8,
-                      textAlign: 'left',
-                      fontSize: '0.84rem',
-                      fontWeight: selectedSectionId === s.id ? 700 : 500,
                       background: selectedSectionId === s.id ? 'rgba(236, 72, 153, 0.2)' : 'rgba(30, 41, 59, 0.3)',
-                      color: selectedSectionId === s.id ? '#FFFFFF' : 'var(--color-text-muted)',
                       border: selectedSectionId === s.id ? '1px solid #EC4899' : '1px solid transparent',
-                      cursor: 'pointer',
+                      display: 'flex',
+                      justifyContent: 'space-between',
+                      alignItems: 'center',
+                      gap: 6,
+                      opacity: s.is_archived ? 0.65 : 1,
                     }}
                   >
-                    Section {s.section_name}
-                  </button>
+                    <button
+                      type="button"
+                      onClick={() => handleSelectSection(s.id)}
+                      style={{
+                        flex: 1,
+                        background: 'transparent',
+                        border: 'none',
+                        padding: 0,
+                        textAlign: 'left',
+                        fontSize: '0.84rem',
+                        fontWeight: selectedSectionId === s.id ? 700 : 500,
+                        color: selectedSectionId === s.id ? '#FFFFFF' : 'var(--color-text-muted)',
+                        cursor: 'pointer',
+                        display: 'inline-flex',
+                        alignItems: 'center',
+                        gap: 6,
+                      }}
+                    >
+                      <span>Section {s.section_name}</span>
+                      {s.is_archived && <span style={{ fontSize: '0.62rem', background: 'rgba(245,158,11,0.2)', color: '#FBBF24', padding: '1px 5px', borderRadius: 6, fontWeight: 700 }}>Archived</span>}
+                    </button>
+                    {isSuperAdmin && (
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
+                        <button type="button" title="View Section" onClick={() => setViewingNode({ kind: 'section', item: s })} style={{ background: 'none', border: 'none', color: '#38BDF8', cursor: 'pointer', padding: 2 }}><IconEye size={13} /></button>
+                        <button type="button" title="Edit Section" onClick={() => setEditingNode({ kind: 'section', id: s.id, name: s.section_name || s.name || '' })} style={{ background: 'none', border: 'none', color: '#FBBF24', cursor: 'pointer', padding: 2 }}><IconEdit size={13} /></button>
+                        <button type="button" title={s.is_archived ? 'Restore Section' : 'Archive Section'} onClick={() => handleArchiveNode('section', s, !s.is_archived)} style={{ background: 'none', border: 'none', color: s.is_archived ? '#34D399' : '#FB923C', fontSize: '0.68rem', fontWeight: 700, cursor: 'pointer', padding: '1px 4px' }}>{s.is_archived ? 'Rest' : 'Arch'}</button>
+                      </div>
+                    )}
+                  </div>
                 ))}
-                {sections.length === 0 && <div style={{ fontSize: '0.78rem', color: 'var(--color-text-faint)' }}>Select a cohort to view sections.</div>}
+                {visibleSections.length === 0 && <div style={{ fontSize: '0.78rem', color: 'var(--color-text-faint)' }}>Select a cohort to view sections.</div>}
               </div>
             </div>
 
@@ -918,27 +1186,53 @@ export default function HierarchyManagementPage() {
                   + Add Batch
                 </button>
               </div>
-              <div style={{ display: 'flex', flexDirection: 'column', gap: 6, maxHeight: 160, overflowY: 'auto' }}>
-                {batches.map((b) => (
-                  <button
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 6, maxHeight: 190, overflowY: 'auto' }}>
+                {visibleBatches.map((b) => (
+                  <div
                     key={b.id}
-                    onClick={() => handleSelectBatch(b.id)}
                     style={{
-                      padding: '8px 12px',
+                      padding: '6px 10px',
                       borderRadius: 8,
-                      textAlign: 'left',
-                      fontSize: '0.84rem',
-                      fontWeight: selectedBatchId === b.id ? 700 : 500,
                       background: selectedBatchId === b.id ? 'rgba(16, 185, 129, 0.2)' : 'rgba(30, 41, 59, 0.3)',
-                      color: selectedBatchId === b.id ? '#FFFFFF' : 'var(--color-text-muted)',
                       border: selectedBatchId === b.id ? '1px solid #10B981' : '1px solid transparent',
-                      cursor: 'pointer',
+                      display: 'flex',
+                      justifyContent: 'space-between',
+                      alignItems: 'center',
+                      gap: 6,
+                      opacity: b.is_archived ? 0.65 : 1,
                     }}
                   >
-                    Batch {b.batch_name}
-                  </button>
+                    <button
+                      type="button"
+                      onClick={() => handleSelectBatch(b.id)}
+                      style={{
+                        flex: 1,
+                        background: 'transparent',
+                        border: 'none',
+                        padding: 0,
+                        textAlign: 'left',
+                        fontSize: '0.84rem',
+                        fontWeight: selectedBatchId === b.id ? 700 : 500,
+                        color: selectedBatchId === b.id ? '#FFFFFF' : 'var(--color-text-muted)',
+                        cursor: 'pointer',
+                        display: 'inline-flex',
+                        alignItems: 'center',
+                        gap: 6,
+                      }}
+                    >
+                      <span>Batch {b.batch_name}</span>
+                      {b.is_archived && <span style={{ fontSize: '0.62rem', background: 'rgba(245,158,11,0.2)', color: '#FBBF24', padding: '1px 5px', borderRadius: 6, fontWeight: 700 }}>Archived</span>}
+                    </button>
+                    {isSuperAdmin && (
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
+                        <button type="button" title="View Batch" onClick={() => setViewingNode({ kind: 'batch', item: b })} style={{ background: 'none', border: 'none', color: '#38BDF8', cursor: 'pointer', padding: 2 }}><IconEye size={13} /></button>
+                        <button type="button" title="Edit Batch" onClick={() => setEditingNode({ kind: 'batch', id: b.id, name: b.batch_name || b.name || '', capacity: b.capacity || b.max_students || 40 })} style={{ background: 'none', border: 'none', color: '#FBBF24', cursor: 'pointer', padding: 2 }}><IconEdit size={13} /></button>
+                        <button type="button" title={b.is_archived ? 'Restore Batch' : 'Archive Batch'} onClick={() => handleArchiveNode('batch', b, !b.is_archived)} style={{ background: 'none', border: 'none', color: b.is_archived ? '#34D399' : '#FB923C', fontSize: '0.68rem', fontWeight: 700, cursor: 'pointer', padding: '1px 4px' }}>{b.is_archived ? 'Rest' : 'Arch'}</button>
+                      </div>
+                    )}
+                  </div>
                 ))}
-                {batches.length === 0 && <div style={{ fontSize: '0.78rem', color: 'var(--color-text-faint)' }}>Select a section to view batches.</div>}
+                {visibleBatches.length === 0 && <div style={{ fontSize: '0.78rem', color: 'var(--color-text-faint)' }}>Select a section to view batches.</div>}
               </div>
             </div>
           </div>
@@ -1061,21 +1355,89 @@ export default function HierarchyManagementPage() {
                         )}
                       </td>
                       <td style={{ padding: '12px 14px', textAlign: 'right' }}>
-                        <button
-                          onClick={() => handleResetStudentPassword(st)}
-                          style={{
-                            padding: '4px 10px',
-                            borderRadius: 6,
-                            background: 'rgba(239, 68, 68, 0.15)',
-                            border: '1px solid rgba(239, 68, 68, 0.3)',
-                            color: '#F87171',
-                            fontSize: '0.76rem',
-                            fontWeight: 600,
-                            cursor: 'pointer',
-                          }}
-                        >
-                          Reset Password
-                        </button>
+                        <div style={{ display: 'flex', gap: 6, justifyContent: 'flex-end', flexWrap: 'wrap' }}>
+                          <button
+                            type="button"
+                            onClick={() => setViewingStudent(st)}
+                            style={{
+                              padding: '4px 8px',
+                              borderRadius: 6,
+                              background: 'rgba(56, 189, 248, 0.14)',
+                              border: '1px solid rgba(56, 189, 248, 0.3)',
+                              color: '#38BDF8',
+                              fontSize: '0.74rem',
+                              fontWeight: 700,
+                              cursor: 'pointer',
+                              display: 'inline-flex',
+                              alignItems: 'center',
+                              gap: 4,
+                            }}
+                          >
+                            <IconEye size={12} /> View
+                          </button>
+                          {isSuperAdmin && (
+                            <>
+                              <button
+                                type="button"
+                                onClick={() => setEditingStudent({
+                                  id: st.id,
+                                  name: st.name || '',
+                                  roll_number: st.roll_number || st.hall_ticket || '',
+                                  email: st.email || '',
+                                  phone: st.phone || (st as any).contact_number || '',
+                                  branch: (st as any).branch || (st as any).branch_code || 'CSE',
+                                  passout_year: Number((st as any).passout_year || (st as any).year_of_passing || 2026),
+                                })}
+                                style={{
+                                  padding: '4px 8px',
+                                  borderRadius: 6,
+                                  background: 'rgba(234, 179, 8, 0.14)',
+                                  border: '1px solid rgba(234, 179, 8, 0.35)',
+                                  color: '#FBBF24',
+                                  fontSize: '0.74rem',
+                                  fontWeight: 700,
+                                  cursor: 'pointer',
+                                  display: 'inline-flex',
+                                  alignItems: 'center',
+                                  gap: 4,
+                                }}
+                              >
+                                <IconEdit size={12} /> Edit
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => handleArchiveStudent(st, !st.is_archived)}
+                                style={{
+                                  padding: '4px 8px',
+                                  borderRadius: 6,
+                                  background: st.is_archived ? 'rgba(16, 185, 129, 0.14)' : 'rgba(249, 115, 22, 0.14)',
+                                  border: st.is_archived ? '1px solid rgba(16, 185, 129, 0.35)' : '1px solid rgba(249, 115, 22, 0.35)',
+                                  color: st.is_archived ? '#34D399' : '#FB923C',
+                                  fontSize: '0.74rem',
+                                  fontWeight: 700,
+                                  cursor: 'pointer',
+                                }}
+                              >
+                                {st.is_archived ? 'Restore' : 'Archive'}
+                              </button>
+                              <button
+                                onClick={() => handleResetStudentPassword(st)}
+                                style={{
+                                  padding: '4px 10px',
+                                  borderRadius: 6,
+                                  background: 'rgba(239, 68, 68, 0.15)',
+                                  border: '1px solid rgba(239, 68, 68, 0.3)',
+                                  color: '#F87171',
+                                  fontSize: '0.74rem',
+                                  fontWeight: 600,
+                                  cursor: 'pointer',
+                                }}
+                              >
+                                Reset Pass
+                              </button>
+                            </>
+                          )}
+                        </div>
                       </td>
                     </tr>
                   ))}
@@ -1582,6 +1944,171 @@ export default function HierarchyManagementPage() {
               </div>
             </div>
           )}
+
+          {/* Modal: View Hierarchy Node (Year / Department-Cohort / Section / Batch) */}
+          {viewingNode && (
+            <div className="modal-backdrop" style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.75)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 1100 }} onClick={() => setViewingNode(null)}>
+              <div className="card" style={{ width: 440, padding: 24, borderRadius: 12, background: '#0F172A', border: '1px solid rgba(56, 189, 248, 0.4)' }} onClick={(e) => e.stopPropagation()}>
+                <div style={{ fontSize: '0.72rem', fontWeight: 800, color: '#38BDF8', textTransform: 'uppercase', marginBottom: 4 }}>
+                  View {viewingNode.kind}
+                </div>
+                <h3 style={{ margin: '0 0 14px', fontSize: '1.15rem', color: '#FFF' }}>
+                  {viewingNode.item.cohort_name || viewingNode.item.year_name || viewingNode.item.section_name || viewingNode.item.batch_name || viewingNode.item.name}
+                </h3>
+                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10, fontSize: '0.82rem', marginBottom: 16 }}>
+                  <div style={{ padding: 10, borderRadius: 8, background: 'rgba(30,41,59,0.5)' }}>
+                    <div style={{ color: '#94A3B8', fontSize: '0.72rem' }}>ID</div>
+                    <div style={{ color: '#F8FAFC', fontFamily: 'monospace', wordBreak: 'break-all' }}>{String(viewingNode.item.id)}</div>
+                  </div>
+                  <div style={{ padding: 10, borderRadius: 8, background: 'rgba(30,41,59,0.5)' }}>
+                    <div style={{ color: '#94A3B8', fontSize: '0.72rem' }}>Archive Status</div>
+                    <div style={{ color: viewingNode.item.is_archived ? '#FBBF24' : '#34D399', fontWeight: 700 }}>{viewingNode.item.is_archived ? 'Archived' : 'Active'}</div>
+                  </div>
+                  {viewingNode.kind === 'department' && (
+                    <>
+                      <div style={{ padding: 10, borderRadius: 8, background: 'rgba(30,41,59,0.5)' }}>
+                        <div style={{ color: '#94A3B8', fontSize: '0.72rem' }}>Course / Branch</div>
+                        <div style={{ color: '#F8FAFC', fontWeight: 700 }}>{viewingNode.item.degree || 'B.Tech'} • {viewingNode.item.branch || 'CSE'}</div>
+                      </div>
+                      <div style={{ padding: 10, borderRadius: 8, background: 'rgba(30,41,59,0.5)' }}>
+                        <div style={{ color: '#94A3B8', fontSize: '0.72rem' }}>Passout Year (YOP)</div>
+                        <div style={{ color: '#C4B5FD', fontWeight: 700 }}>{viewingNode.item.yop || '—'}</div>
+                      </div>
+                    </>
+                  )}
+                </div>
+                <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8 }}>
+                  <button type="button" className="btn btn-primary btn-sm" onClick={() => setViewingNode(null)}>Close</button>
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* Modal: Edit Hierarchy Node (Year / Department-Cohort / Section / Batch) */}
+          {editingNode && (
+            <div className="modal-backdrop" style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.75)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 1100 }} onClick={() => setEditingNode(null)}>
+              <div className="card" style={{ width: 440, padding: 24, borderRadius: 12, background: '#0F172A', border: '1px solid rgba(234, 179, 8, 0.45)' }} onClick={(e) => e.stopPropagation()}>
+                <h3 style={{ margin: '0 0 14px', fontSize: '1.15rem', color: '#FFF' }}>Edit {editingNode.kind.toUpperCase()}</h3>
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 12, marginBottom: 18 }}>
+                  <div>
+                    <label style={{ display: 'block', fontSize: '0.8rem', color: 'var(--color-text-muted)', marginBottom: 4 }}>Name *</label>
+                    <input
+                      type="text"
+                      value={editingNode.name}
+                      onChange={(e) => setEditingNode({ ...editingNode, name: e.target.value })}
+                      style={{ width: '100%', padding: 10, borderRadius: 8, background: '#1E293B', color: '#FFF', border: '1px solid var(--color-border)' }}
+                    />
+                  </div>
+                  {editingNode.kind === 'department' && (
+                    <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 0.8fr', gap: 8 }}>
+                      <div>
+                        <label style={{ display: 'block', fontSize: '0.78rem', color: 'var(--color-text-muted)', marginBottom: 4 }}>Course</label>
+                        <input
+                          type="text"
+                          value={editingNode.degree || ''}
+                          onChange={(e) => setEditingNode({ ...editingNode, degree: e.target.value })}
+                          style={{ width: '100%', padding: 8, borderRadius: 8, background: '#1E293B', color: '#FFF', border: '1px solid var(--color-border)' }}
+                        />
+                      </div>
+                      <div>
+                        <label style={{ display: 'block', fontSize: '0.78rem', color: 'var(--color-text-muted)', marginBottom: 4 }}>Branch</label>
+                        <input
+                          type="text"
+                          value={editingNode.branch || ''}
+                          onChange={(e) => setEditingNode({ ...editingNode, branch: e.target.value })}
+                          style={{ width: '100%', padding: 8, borderRadius: 8, background: '#1E293B', color: '#FFF', border: '1px solid var(--color-border)' }}
+                        />
+                      </div>
+                      <div>
+                        <label style={{ display: 'block', fontSize: '0.78rem', color: 'var(--color-text-muted)', marginBottom: 4 }}>YOP</label>
+                        <input
+                          type="number"
+                          value={editingNode.yop || 2026}
+                          onChange={(e) => setEditingNode({ ...editingNode, yop: Number(e.target.value) })}
+                          style={{ width: '100%', padding: 8, borderRadius: 8, background: '#1E293B', color: '#FFF', border: '1px solid var(--color-border)' }}
+                        />
+                      </div>
+                    </div>
+                  )}
+                  {editingNode.kind === 'batch' && (
+                    <div>
+                      <label style={{ display: 'block', fontSize: '0.8rem', color: 'var(--color-text-muted)', marginBottom: 4 }}>Capacity</label>
+                      <input
+                        type="number"
+                        value={editingNode.capacity || 40}
+                        onChange={(e) => setEditingNode({ ...editingNode, capacity: Number(e.target.value) })}
+                        style={{ width: '100%', padding: 10, borderRadius: 8, background: '#1E293B', color: '#FFF', border: '1px solid var(--color-border)' }}
+                      />
+                    </div>
+                  )}
+                </div>
+                <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 10 }}>
+                  <button type="button" className="btn btn-secondary" onClick={() => setEditingNode(null)}>Cancel</button>
+                  <button type="button" className="btn btn-primary" onClick={() => submitEditNode(false)}>Save Changes</button>
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* Modal: View Student */}
+          {viewingStudent && (
+            <div className="modal-backdrop" style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.75)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 1100 }} onClick={() => setViewingStudent(null)}>
+              <div className="card" style={{ width: 460, padding: 24, borderRadius: 12, background: '#0F172A', border: '1px solid rgba(56, 189, 248, 0.4)' }} onClick={(e) => e.stopPropagation()}>
+                <h3 style={{ margin: '0 0 12px', fontSize: '1.15rem', color: '#FFF' }}>{viewingStudent.name}</h3>
+                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10, fontSize: '0.82rem', marginBottom: 16 }}>
+                  <div style={{ padding: 10, borderRadius: 8, background: 'rgba(30,41,59,0.5)' }}><div style={{ color: '#94A3B8', fontSize: '0.72rem' }}>Roll / Hall Ticket</div><div style={{ color: '#60A5FA', fontWeight: 700, fontFamily: 'monospace' }}>{viewingStudent.roll_number || viewingStudent.hall_ticket}</div></div>
+                  <div style={{ padding: 10, borderRadius: 8, background: 'rgba(30,41,59,0.5)' }}><div style={{ color: '#94A3B8', fontSize: '0.72rem' }}>Email</div><div style={{ color: '#F8FAFC', wordBreak: 'break-word' }}>{viewingStudent.email}</div></div>
+                  <div style={{ padding: 10, borderRadius: 8, background: 'rgba(30,41,59,0.5)' }}><div style={{ color: '#94A3B8', fontSize: '0.72rem' }}>Phone</div><div style={{ color: '#F8FAFC' }}>{viewingStudent.phone || '—'}</div></div>
+                  <div style={{ padding: 10, borderRadius: 8, background: 'rgba(30,41,59,0.5)' }}><div style={{ color: '#94A3B8', fontSize: '0.72rem' }}>Status</div><div style={{ color: viewingStudent.is_archived ? '#FBBF24' : '#34D399', fontWeight: 700 }}>{viewingStudent.is_archived ? 'Archived' : 'Active'}</div></div>
+                </div>
+                <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
+                  <button type="button" className="btn btn-primary btn-sm" onClick={() => setViewingStudent(null)}>Close</button>
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* Modal: Edit Student */}
+          {editingStudent && (
+            <div className="modal-backdrop" style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.75)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 1100 }} onClick={() => setEditingStudent(null)}>
+              <div className="card" style={{ width: 460, padding: 24, borderRadius: 12, background: '#0F172A', border: '1px solid rgba(234, 179, 8, 0.45)' }} onClick={(e) => e.stopPropagation()}>
+                <h3 style={{ margin: '0 0 14px', fontSize: '1.15rem', color: '#FFF' }}>Edit Student</h3>
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 10, marginBottom: 16 }}>
+                  <input type="text" placeholder="Full Name" value={editingStudent.name} onChange={(e) => setEditingStudent({ ...editingStudent, name: e.target.value })} style={{ width: '100%', padding: 10, borderRadius: 8, background: '#1E293B', color: '#FFF', border: '1px solid var(--color-border)' }} />
+                  <input type="text" placeholder="Roll / Hall Ticket" value={editingStudent.roll_number} onChange={(e) => setEditingStudent({ ...editingStudent, roll_number: e.target.value })} style={{ width: '100%', padding: 10, borderRadius: 8, background: '#1E293B', color: '#FFF', border: '1px solid var(--color-border)' }} />
+                  <input type="email" placeholder="Email" value={editingStudent.email} onChange={(e) => setEditingStudent({ ...editingStudent, email: e.target.value })} style={{ width: '100%', padding: 10, borderRadius: 8, background: '#1E293B', color: '#FFF', border: '1px solid var(--color-border)' }} />
+                  <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 0.8fr', gap: 8 }}>
+                    <input type="text" placeholder="Phone" value={editingStudent.phone} onChange={(e) => setEditingStudent({ ...editingStudent, phone: e.target.value })} style={{ width: '100%', padding: 10, borderRadius: 8, background: '#1E293B', color: '#FFF', border: '1px solid var(--color-border)' }} />
+                    <input type="text" placeholder="Branch" value={editingStudent.branch} onChange={(e) => setEditingStudent({ ...editingStudent, branch: e.target.value })} style={{ width: '100%', padding: 10, borderRadius: 8, background: '#1E293B', color: '#FFF', border: '1px solid var(--color-border)' }} />
+                    <input type="number" placeholder="YOP" value={editingStudent.passout_year} onChange={(e) => setEditingStudent({ ...editingStudent, passout_year: Number(e.target.value) })} style={{ width: '100%', padding: 10, borderRadius: 8, background: '#1E293B', color: '#FFF', border: '1px solid var(--color-border)' }} />
+                  </div>
+                </div>
+                <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 10 }}>
+                  <button type="button" className="btn btn-secondary" onClick={() => setEditingStudent(null)}>Cancel</button>
+                  <button type="button" className="btn btn-primary" onClick={() => submitEditStudent(false)}>Save Student</button>
+                </div>
+              </div>
+            </div>
+          )}
+
+          <LiveExamConfirmModal
+            open={Boolean(liveConfirm)}
+            actionTitle={liveConfirm?.actionTitle || ''}
+            actionDescription={liveConfirm?.actionDescription}
+            affectedExams={liveConfirm?.affectedExams || []}
+            loading={liveConfirmLoading}
+            onCancel={() => !liveConfirmLoading && setLiveConfirm(null)}
+            onConfirm={async () => {
+              if (!liveConfirm) return;
+              setLiveConfirmLoading(true);
+              try {
+                await liveConfirm.onProceed();
+                setLiveConfirm(null);
+              } finally {
+                setLiveConfirmLoading(false);
+              }
+            }}
+          />
         </main>
       </div>
     </AnimatedPage>

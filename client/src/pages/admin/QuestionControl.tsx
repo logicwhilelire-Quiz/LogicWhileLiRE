@@ -28,9 +28,10 @@ import {
   listQuestionBank,
   createQuestionBankItem,
   updateQuestionBankItem,
-  deleteQuestionBankItem,
+  archiveQuestionBankItem,
   listColleges,
 } from '../../lib/api';
+import LiveExamConfirmModal, { type AffectedLiveExamItem } from '../../components/admin/LiveExamConfirmModal';
 
 interface TestCase {
   id?: string;
@@ -66,6 +67,8 @@ interface QuestionItem {
   diagram_url?: string;
   tags?: string[];
   test_cases?: any;
+  is_archived?: boolean;
+  archived_at?: string | null;
 }
 
 const SECTOR_OPTIONS = [
@@ -104,6 +107,14 @@ export default function QuestionControl() {
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [editingQuestion, setEditingQuestion] = useState<QuestionItem | null>(null);
   const [viewingQuestion, setViewingQuestion] = useState<QuestionItem | null>(null);
+  const [archiveFilter, setArchiveFilter] = useState<'active' | 'archived' | 'all'>('active');
+  const [liveConfirm, setLiveConfirm] = useState<{
+    actionTitle: string;
+    actionDescription: string;
+    affectedExams: AffectedLiveExamItem[];
+    onProceed: () => Promise<void>;
+  } | null>(null);
+  const [liveConfirmLoading, setLiveConfirmLoading] = useState(false);
 
   // Form State
   const [form, setForm] = useState({
@@ -254,8 +265,7 @@ export default function QuestionControl() {
     setIsModalOpen(true);
   };
 
-  const handleSaveQuestion = async (e: React.FormEvent) => {
-    e.preventDefault();
+  const submitQuestionForm = async (confirmLiveExam = false) => {
     if (!form.question.trim()) return;
 
     const payload: any = {
@@ -269,6 +279,7 @@ export default function QuestionControl() {
       sector: form.sector,
       exam_code: form.exam_code || 'CS2026',
       tags: form.tags.split(',').map((t) => t.trim()).filter(Boolean),
+      ...(confirmLiveExam ? { confirm_live_exam: true } : {}),
     };
 
     if (form.question_type === 'mcq' || form.question_type === 'aptitude' || form.question_type === 'diagram') {
@@ -296,44 +307,62 @@ export default function QuestionControl() {
     try {
       if (editingQuestion) {
         await updateQuestionBankItem(editingQuestion.id, payload);
-        setActionMsg(`Question updated successfully.`);
+        setActionMsg('Question updated successfully.');
       } else {
         await createQuestionBankItem(payload);
-        setActionMsg(`Question created and added to master bank.`);
+        setActionMsg('Question created and added to master bank.');
       }
       setIsModalOpen(false);
       setEditingQuestion(null);
       loadQuestions();
-    } catch {
-      // Local fallback for offline mode
-      if (editingQuestion) {
-        setQuestions((prev) =>
-          prev.map((item) => (item.id === editingQuestion.id ? { ...item, ...payload } : item))
-        );
+      setTimeout(() => setActionMsg(''), 4000);
+    } catch (err: any) {
+      const data = err?.response?.data;
+      if (err?.response?.status === 409 && data?.code === 'LIVE_EXAM_CONFIRMATION_REQUIRED') {
+        setLiveConfirm({
+          actionTitle: `Confirm Edit to Question (${form.exam_code || editingQuestion?.exam_code || 'Live Exam'})`,
+          actionDescription: 'This question belongs to an active or launched live exam. Confirm before applying updates.',
+          affectedExams: data.affected_live_exams || [],
+          onProceed: async () => submitQuestionForm(true),
+        });
       } else {
-        setQuestions((prev) => [{ id: `q-${Date.now()}`, ...payload }, ...prev]);
+        setActionMsg(`[ERROR] ${data?.error || err?.message || 'Failed to save question.'}`);
+        setTimeout(() => setActionMsg(''), 5000);
       }
-      setIsModalOpen(false);
-      setEditingQuestion(null);
-      setActionMsg(`Question saved.`);
     }
-
-    setTimeout(() => setActionMsg(''), 4000);
   };
 
-  const handleDelete = async (id: string) => {
-    if (!window.confirm('Are you sure you want to delete this question from the master question bank?')) {
-      return;
-    }
+  const handleSaveQuestion = async (e: React.FormEvent) => {
+    e.preventDefault();
+    await submitQuestionForm(false);
+  };
+
+  const handleArchiveQuestion = async (q: QuestionItem, archived = true, confirmLiveExam = false) => {
     try {
-      await deleteQuestionBankItem(id);
-      setActionMsg('Question deleted from database.');
+      const res = await archiveQuestionBankItem(
+        q.id,
+        archived,
+        confirmLiveExam ? { confirm_live_exam: true } : undefined
+      );
+      setActionMsg(res.data?.message || (archived ? 'Question archived safely.' : 'Question restored.'));
       loadQuestions();
-    } catch {
-      setQuestions((prev) => prev.filter((q) => q.id !== id));
-      setActionMsg('Question removed.');
+      setTimeout(() => setActionMsg(''), 4000);
+    } catch (err: any) {
+      const data = err?.response?.data;
+      if (err?.response?.status === 409 && data?.code === 'LIVE_EXAM_CONFIRMATION_REQUIRED') {
+        setLiveConfirm({
+          actionTitle: `${archived ? 'Archive' : 'Restore'} Question (${q.exam_code || 'Live Exam'})`,
+          actionDescription: archived
+            ? 'Archiving removes this question from active future fetches while preserving all student answers and scores.'
+            : 'Restoring returns this question to the active question bank.',
+          affectedExams: data.affected_live_exams || [],
+          onProceed: async () => handleArchiveQuestion(q, archived, true),
+        });
+      } else {
+        setActionMsg(`[ERROR] ${data?.error || 'Failed to update question archive state'}`);
+        setTimeout(() => setActionMsg(''), 5000);
+      }
     }
-    setTimeout(() => setActionMsg(''), 4000);
   };
 
   // Distinct Topics for topic filter dropdown
@@ -569,6 +598,17 @@ export default function QuestionControl() {
                   {tab.label}
                 </button>
               ))}
+              <select
+                aria-label="Filter questions by archive status"
+                className="form-input"
+                value={archiveFilter}
+                onChange={(e) => { setArchiveFilter(e.target.value as 'active' | 'archived' | 'all'); setCurrentPage(1); }}
+                style={{ width: 'auto', minWidth: 150, marginLeft: 'auto', fontSize: '0.8rem', padding: '5px 10px' }}
+              >
+                <option value="active">Active Questions</option>
+                <option value="archived">Archived Only</option>
+                <option value="all">All Questions</option>
+              </select>
             </div>
           </div>
 
@@ -609,8 +649,20 @@ export default function QuestionControl() {
                   Reset All Filters
                 </button>
               </div>
-            ) : (
-              questions.slice((currentPage - 1) * PAGE_SIZE, currentPage * PAGE_SIZE).map((q, sliceIdx) => {
+            ) : (() => {
+              const visibleQuestions = questions.filter((q) => {
+                if (archiveFilter === 'active' && q.is_archived) return false;
+                if (archiveFilter === 'archived' && !q.is_archived) return false;
+                return true;
+              });
+              if (visibleQuestions.length === 0) {
+                return (
+                  <div className="card" style={{ padding: 32, textAlign: 'center', background: 'rgba(15, 23, 42, 0.5)', border: '1px dashed rgba(255, 255, 255, 0.15)', color: '#94A3B8' }}>
+                    No {archiveFilter === 'archived' ? 'archived' : 'active'} questions match the current filters.
+                  </div>
+                );
+              }
+              return visibleQuestions.slice((currentPage - 1) * PAGE_SIZE, currentPage * PAGE_SIZE).map((q, sliceIdx) => {
                 const idx = (currentPage - 1) * PAGE_SIZE + sliceIdx;
                 const rawType = q.question_type === 'code' ? 'coding' : q.question_type;
                 return (
@@ -854,20 +906,24 @@ export default function QuestionControl() {
                         </button>
 
                         <button
-                          onClick={() => handleDelete(q.id)}
+                          onClick={() => handleArchiveQuestion(q, !q.is_archived)}
                           className="btn btn-ghost btn-sm"
-                          style={{ color: '#EF4444', border: '1px solid rgba(239, 68, 68, 0.25)', padding: '6px 10px', display: 'inline-flex', alignItems: 'center', justifyContent: 'center' }}
-                          title="Delete Question"
-                          aria-label="Delete Question"
+                          style={{
+                            color: q.is_archived ? '#34D399' : '#FB923C',
+                            border: `1px solid ${q.is_archived ? 'rgba(52, 211, 153, 0.35)' : 'rgba(249, 115, 22, 0.35)'}`,
+                            padding: '6px 10px',
+                            fontWeight: 700,
+                          }}
+                          title={q.is_archived ? 'Restore archived question' : 'Archive Question safely (preserves student history)'}
                         >
-                          <IconTrash size={14} color="#EF4444" />
+                          {q.is_archived ? 'Restore' : 'Archive'}
                         </button>
                       </div>
                     </div>
                   </div>
                 );
-              })
-            )}
+              });
+            })()}
           </div>
 
           <PaginationBar
@@ -1251,6 +1307,25 @@ export default function QuestionControl() {
               </div>
             </div>
           )}
+
+          <LiveExamConfirmModal
+            open={Boolean(liveConfirm)}
+            actionTitle={liveConfirm?.actionTitle || ''}
+            actionDescription={liveConfirm?.actionDescription}
+            affectedExams={liveConfirm?.affectedExams || []}
+            loading={liveConfirmLoading}
+            onCancel={() => !liveConfirmLoading && setLiveConfirm(null)}
+            onConfirm={async () => {
+              if (!liveConfirm) return;
+              setLiveConfirmLoading(true);
+              try {
+                await liveConfirm.onProceed();
+                setLiveConfirm(null);
+              } finally {
+                setLiveConfirmLoading(false);
+              }
+            }}
+          />
         </main>
       </div>
     </AnimatedPage>

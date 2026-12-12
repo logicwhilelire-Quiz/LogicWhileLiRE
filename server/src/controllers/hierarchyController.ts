@@ -36,6 +36,23 @@ import {
 import { recordAuditLog } from '../middleware/auditLog';
 import { isStrongPassword } from '../middleware/validate';
 import { broadcastExamStarted, resetExamStartedState, stopLeaderboardStream } from '../services/socketService';
+import { enforceLiveExamConfirmation } from '../utils/liveExamGuard';
+
+async function applyArchiveUpdate(
+  table: 'academic_years' | 'cohorts' | 'sections' | 'batches' | 'students',
+  id: string,
+  archived: boolean
+) {
+  const payload: Record<string, any> = archived
+    ? { is_archived: true, archived_at: new Date().toISOString(), is_active: false }
+    : { is_archived: false, archived_at: null, is_active: true };
+
+  let res = await supabase.from(table).update(payload).eq('id', id).select().maybeSingle();
+  if (res.error && (res.error.code === 'PGRST204' || /archived/i.test(String(res.error.message || '')))) {
+    res = await supabase.from(table).update({ is_active: !archived }).eq('id', id).select().maybeSingle();
+  }
+  return res;
+}
 
 // ─────────────────────────────────────────────────────────────────────────────
 // DATA MODEL HIERARCHY: College -> Academic Year -> Cohort -> Section -> Batch
@@ -121,8 +138,22 @@ export async function createAcademicYear(req: Request, res: Response): Promise<v
 }
 
 export async function updateAcademicYear(req: Request, res: Response): Promise<void> {
-  const { id } = req.params;
+  const id = String(req.params.id);
   const { year, year_name, start_date, end_date, is_active } = req.body;
+
+  const { data: existingAy } = await supabase.from('academic_years').select('*').eq('id', id).maybeSingle();
+  if (!existingAy) {
+    res.status(404).json({ success: false, error: 'Academic year not found' });
+    return;
+  }
+
+  const allowed = await enforceLiveExamConfirmation(
+    req,
+    res,
+    { collegeId: existingAy.college_id, academicYearId: id },
+    'update academic year settings'
+  );
+  if (!allowed) return;
 
   const updatePayload: Record<string, unknown> = {};
   const effectiveYear = year !== undefined ? year : year_name;
@@ -142,6 +173,7 @@ export async function updateAcademicYear(req: Request, res: Response): Promise<v
     res.status(404).json({ success: false, error: 'Academic year not found' });
     return;
   }
+  invalidateHierarchyOverviewCache();
   res.json({
     success: true,
     academic_year: {
@@ -152,28 +184,49 @@ export async function updateAcademicYear(req: Request, res: Response): Promise<v
   });
 }
 
-export async function deleteAcademicYear(req: Request, res: Response): Promise<void> {
-  const { id } = req.params;
-  const [cohRes, secRes, stuRes] = await Promise.all([
-    supabase.from('cohorts').select('id', { count: 'exact', head: true }).eq('academic_year_id', id),
-    supabase.from('sections').select('id', { count: 'exact', head: true }).eq('academic_year_id', id),
-    supabase.from('students').select('id', { count: 'exact', head: true }).eq('academic_year_id', id),
-  ]);
-  const linkedTotal = (cohRes.count || 0) + (secRes.count || 0) + (stuRes.count || 0);
-  if (linkedTotal > 0) {
-    res.status(409).json({
-      success: false,
-      code: 'LINKED_RECORDS_EXIST',
-      error: `Cannot delete academic year while ${cohRes.count || 0} cohort(s), ${secRes.count || 0} section(s), or ${stuRes.count || 0} student(s) are linked.`,
-    });
+export async function archiveAcademicYear(req: Request, res: Response): Promise<void> {
+  const id = String(req.params.id);
+  const archived = req.body?.archived !== false;
+  const { data: existingAy } = await supabase.from('academic_years').select('*').eq('id', id).maybeSingle();
+  if (!existingAy) {
+    res.status(404).json({ success: false, error: 'Academic year not found' });
     return;
   }
-  const { error } = await supabase.from('academic_years').delete().eq('id', id);
+
+  const allowed = await enforceLiveExamConfirmation(
+    req,
+    res,
+    { collegeId: existingAy.college_id, academicYearId: id },
+    archived ? 'archive this academic year' : 'restore this academic year'
+  );
+  if (!allowed) return;
+
+  const { data, error } = await applyArchiveUpdate('academic_years', id, archived);
   if (error) {
-    res.status(error.code === '23503' ? 409 : 500).json({ success: false, error: error.message });
+    res.status(500).json({ success: false, error: error.message });
     return;
   }
-  res.json({ success: true, message: 'Academic year deleted' });
+  invalidateHierarchyOverviewCache();
+  res.json({
+    success: true,
+    archived,
+    academic_year: {
+      ...(data || existingAy),
+      is_archived: archived,
+      year_name: (data || existingAy).year || (data || existingAy).year_name,
+      is_current: Boolean((data || existingAy).is_active),
+    },
+    message: archived ? 'Academic year archived safely.' : 'Academic year restored.',
+  });
+}
+
+export async function deleteAcademicYear(_req: Request, res: Response): Promise<void> {
+  res.status(409).json({
+    success: false,
+    code: 'HARD_DELETE_DISABLED',
+    can_archive: true,
+    error: 'Hard and cascading deletes are disabled. Archive the academic year instead.',
+  });
 }
 
 // ── 2. COHORTS (YOP COHORTS) ──
@@ -249,8 +302,27 @@ export async function createCohort(req: Request, res: Response): Promise<void> {
 }
 
 export async function updateCohort(req: Request, res: Response): Promise<void> {
-  const { id } = req.params;
+  const id = String(req.params.id);
   const { name, cohort_name, yop, academic_year_id, degree, branch, is_active } = req.body;
+
+  const { data: existingCoh } = await supabase.from('cohorts').select('*').eq('id', id).maybeSingle();
+  if (!existingCoh) {
+    res.status(404).json({ success: false, error: 'Department / Cohort not found' });
+    return;
+  }
+
+  const allowed = await enforceLiveExamConfirmation(
+    req,
+    res,
+    {
+      collegeId: existingCoh.college_id,
+      cohortId: id,
+      branch: existingCoh.branch,
+      passoutYear: existingCoh.yop || existingCoh.year_of_passing,
+    },
+    'update department / cohort details'
+  );
+  if (!allowed) return;
 
   const updatePayload: Record<string, unknown> = {
     updated_at: new Date().toISOString(),
@@ -274,6 +346,7 @@ export async function updateCohort(req: Request, res: Response): Promise<void> {
     res.status(404).json({ success: false, error: 'Cohort not found' });
     return;
   }
+  invalidateHierarchyOverviewCache();
   res.json({
     success: true,
     cohort: {
@@ -283,26 +356,53 @@ export async function updateCohort(req: Request, res: Response): Promise<void> {
   });
 }
 
-export async function deleteCohort(req: Request, res: Response): Promise<void> {
-  const { id } = req.params;
-  const [secRes, stuRes] = await Promise.all([
-    supabase.from('sections').select('id', { count: 'exact', head: true }).eq('cohort_id', id),
-    supabase.from('students').select('id', { count: 'exact', head: true }).eq('cohort_id', id),
-  ]);
-  if ((secRes.count || 0) > 0 || (stuRes.count || 0) > 0) {
-    res.status(409).json({
-      success: false,
-      code: 'LINKED_RECORDS_EXIST',
-      error: `Cannot delete cohort while ${secRes.count || 0} section(s) or ${stuRes.count || 0} student(s) are linked.`,
-    });
+export async function archiveCohort(req: Request, res: Response): Promise<void> {
+  const id = String(req.params.id);
+  const archived = req.body?.archived !== false;
+  const { data: existingCoh } = await supabase.from('cohorts').select('*').eq('id', id).maybeSingle();
+  if (!existingCoh) {
+    res.status(404).json({ success: false, error: 'Department / Cohort not found' });
     return;
   }
-  const { error } = await supabase.from('cohorts').delete().eq('id', id);
+
+  const allowed = await enforceLiveExamConfirmation(
+    req,
+    res,
+    {
+      collegeId: existingCoh.college_id,
+      cohortId: id,
+      branch: existingCoh.branch,
+      passoutYear: existingCoh.yop || existingCoh.year_of_passing,
+    },
+    archived ? 'archive this department / cohort' : 'restore this department / cohort'
+  );
+  if (!allowed) return;
+
+  const { data, error } = await applyArchiveUpdate('cohorts', id, archived);
   if (error) {
-    res.status(error.code === '23503' ? 409 : 500).json({ success: false, error: error.message });
+    res.status(500).json({ success: false, error: error.message });
     return;
   }
-  res.json({ success: true, message: 'Cohort deleted' });
+  invalidateHierarchyOverviewCache();
+  res.json({
+    success: true,
+    archived,
+    cohort: {
+      ...(data || existingCoh),
+      is_archived: archived,
+      cohort_name: (data || existingCoh).name || (data || existingCoh).cohort_name,
+    },
+    message: archived ? 'Department / cohort archived safely.' : 'Department / cohort restored.',
+  });
+}
+
+export async function deleteCohort(_req: Request, res: Response): Promise<void> {
+  res.status(409).json({
+    success: false,
+    code: 'HARD_DELETE_DISABLED',
+    can_archive: true,
+    error: 'Hard and cascading deletes are disabled. Archive the department / cohort instead.',
+  });
 }
 
 // ── 3. SECTIONS ──
@@ -401,6 +501,24 @@ export async function updateSection(req: Request, res: Response): Promise<void> 
   const { id } = req.params;
   const { name, section_name, is_active } = req.body;
 
+  const { data: existingSec } = await supabase.from('sections').select('*').eq('id', id).maybeSingle();
+  if (!existingSec) {
+    res.status(404).json({ success: false, error: 'Section not found' });
+    return;
+  }
+
+  const allowed = await enforceLiveExamConfirmation(
+    req,
+    res,
+    {
+      collegeId: existingSec.college_id,
+      sectionId: existingSec.id,
+      section: existingSec.name || existingSec.section_name,
+    },
+    'update this section'
+  );
+  if (!allowed) return;
+
   const updatePayload: Record<string, unknown> = {};
   const effectiveName = name !== undefined ? name : section_name;
   if (effectiveName !== undefined) {
@@ -415,6 +533,7 @@ export async function updateSection(req: Request, res: Response): Promise<void> 
     res.status(404).json({ success: false, error: 'Section not found' });
     return;
   }
+  invalidateHierarchyOverviewCache();
   res.json({
     success: true,
     section: {
@@ -424,29 +543,52 @@ export async function updateSection(req: Request, res: Response): Promise<void> 
   });
 }
 
-export async function deleteSection(req: Request, res: Response): Promise<void> {
-  const { id } = req.params;
-  const [batRes, stuRes, rosRes, ecRes] = await Promise.all([
-    supabase.from('batches').select('id', { count: 'exact', head: true }).eq('section_id', id),
-    supabase.from('students').select('id', { count: 'exact', head: true }).eq('section_id', id),
-    supabase.from('student_roster').select('id', { count: 'exact', head: true }).eq('section_id', id),
-    supabase.from('exam_codes').select('id', { count: 'exact', head: true }).eq('section_id', id),
-  ]);
-  const linked = (batRes.count || 0) + (stuRes.count || 0) + (rosRes.count || 0) + (ecRes.count || 0);
-  if (linked > 0) {
-    res.status(409).json({
-      success: false,
-      code: 'LINKED_RECORDS_EXIST',
-      error: `Cannot delete section while batches (${batRes.count || 0}), students (${(stuRes.count || 0) + (rosRes.count || 0)}), or exam codes (${ecRes.count || 0}) are linked.`,
-    });
+export async function archiveSection(req: Request, res: Response): Promise<void> {
+  const id = String(req.params.id);
+  const archived = req.body?.archived !== false;
+  const { data: existingSec } = await supabase.from('sections').select('*').eq('id', id).maybeSingle();
+  if (!existingSec) {
+    res.status(404).json({ success: false, error: 'Section not found' });
     return;
   }
-  const { error } = await supabase.from('sections').delete().eq('id', id);
+
+  const allowed = await enforceLiveExamConfirmation(
+    req,
+    res,
+    {
+      collegeId: existingSec.college_id,
+      sectionId: existingSec.id,
+      section: existingSec.name || existingSec.section_name,
+    },
+    archived ? 'archive this section' : 'restore this section'
+  );
+  if (!allowed) return;
+
+  const { data, error } = await applyArchiveUpdate('sections', id, archived);
   if (error) {
-    res.status(error.code === '23503' ? 409 : 500).json({ success: false, error: error.message });
+    res.status(500).json({ success: false, error: error.message });
     return;
   }
-  res.json({ success: true, message: 'Section deleted' });
+  invalidateHierarchyOverviewCache();
+  res.json({
+    success: true,
+    archived,
+    section: {
+      ...(data || existingSec),
+      is_archived: archived,
+      section_name: (data || existingSec).name || (data || existingSec).section_name,
+    },
+    message: archived ? 'Section archived safely.' : 'Section restored.',
+  });
+}
+
+export async function deleteSection(_req: Request, res: Response): Promise<void> {
+  res.status(409).json({
+    success: false,
+    code: 'HARD_DELETE_DISABLED',
+    can_archive: true,
+    error: 'Hard and cascading deletes are disabled. Archive the section instead.',
+  });
 }
 
 // ── 4. BATCHES ──
@@ -529,6 +671,20 @@ export async function updateBatch(req: Request, res: Response): Promise<void> {
   const { id } = req.params;
   const { name, batch_name, capacity, is_active } = req.body;
 
+  const { data: existingBat } = await supabase.from('batches').select('*').eq('id', id).maybeSingle();
+  if (!existingBat) {
+    res.status(404).json({ success: false, error: 'Batch not found' });
+    return;
+  }
+
+  const allowed = await enforceLiveExamConfirmation(
+    req,
+    res,
+    { collegeId: existingBat.college_id, sectionId: existingBat.section_id },
+    'update this batch'
+  );
+  if (!allowed) return;
+
   const updatePayload: Record<string, unknown> = {};
   const effectiveName = name !== undefined ? name : batch_name;
   if (effectiveName !== undefined) updatePayload.name = String(effectiveName).trim();
@@ -540,6 +696,7 @@ export async function updateBatch(req: Request, res: Response): Promise<void> {
     res.status(404).json({ success: false, error: 'Batch not found' });
     return;
   }
+  invalidateHierarchyOverviewCache();
   res.json({
     success: true,
     batch: {
@@ -549,23 +706,48 @@ export async function updateBatch(req: Request, res: Response): Promise<void> {
   });
 }
 
-export async function deleteBatch(req: Request, res: Response): Promise<void> {
-  const { id } = req.params;
-  const { count: stuCount } = await supabase.from('students').select('id', { count: 'exact', head: true }).eq('batch_id', id);
-  if ((stuCount || 0) > 0) {
-    res.status(409).json({
-      success: false,
-      code: 'LINKED_RECORDS_EXIST',
-      error: `Cannot delete batch while ${stuCount} student(s) are assigned to it.`,
-    });
+export async function archiveBatch(req: Request, res: Response): Promise<void> {
+  const id = String(req.params.id);
+  const archived = req.body?.archived !== false;
+  const { data: existingBat } = await supabase.from('batches').select('*').eq('id', id).maybeSingle();
+  if (!existingBat) {
+    res.status(404).json({ success: false, error: 'Batch not found' });
     return;
   }
-  const { error } = await supabase.from('batches').delete().eq('id', id);
+
+  const allowed = await enforceLiveExamConfirmation(
+    req,
+    res,
+    { collegeId: existingBat.college_id, sectionId: existingBat.section_id },
+    archived ? 'archive this batch' : 'restore this batch'
+  );
+  if (!allowed) return;
+
+  const { data, error } = await applyArchiveUpdate('batches', id, archived);
   if (error) {
-    res.status(error.code === '23503' ? 409 : 500).json({ success: false, error: error.message });
+    res.status(500).json({ success: false, error: error.message });
     return;
   }
-  res.json({ success: true, message: 'Batch deleted' });
+  invalidateHierarchyOverviewCache();
+  res.json({
+    success: true,
+    archived,
+    batch: {
+      ...(data || existingBat),
+      is_archived: archived,
+      batch_name: (data || existingBat).name || (data || existingBat).batch_name,
+    },
+    message: archived ? 'Batch archived safely.' : 'Batch restored.',
+  });
+}
+
+export async function deleteBatch(_req: Request, res: Response): Promise<void> {
+  res.status(409).json({
+    success: false,
+    code: 'HARD_DELETE_DISABLED',
+    can_archive: true,
+    error: 'Hard and cascading deletes are disabled. Archive the batch instead.',
+  });
 }
 
 // ── 5. HIERARCHY OVERVIEW TREE (College -> Academic Year -> Cohort -> Section -> Batch) ──
@@ -786,6 +968,8 @@ export async function listStudents(req: Request, res: Response): Promise<void> {
       contact_number: s.contact_number || s.mobile || '',
       student_gate_pass: s.student_gate_pass || null,
       candidate_gate_pass: s.candidate_gate_pass || null,
+      is_archived: Boolean(s.is_archived),
+      archived_at: s.archived_at || null,
       live_status: liveStatus,
     };
   });
@@ -2572,13 +2756,44 @@ export async function getInspectorDashboardData(req: Request, res: Response): Pr
  */
 export async function updateStudent(req: Request, res: Response): Promise<void> {
   const { id } = req.params;
+  const { data: existingStu } = await supabase.from('students').select('*').eq('id', id).maybeSingle();
+  if (!existingStu) {
+    res.status(404).json({ success: false, error: 'Student not found' });
+    return;
+  }
+
+  const allowed = await enforceLiveExamConfirmation(
+    req,
+    res,
+    {
+      collegeId: existingStu.college_id,
+      hallTicket: existingStu.hall_ticket || existingStu.roll_number,
+      section: existingStu.section,
+      sectionId: existingStu.section_id,
+      branch: existingStu.branch_code || existingStu.branch,
+      passoutYear: existingStu.year_of_passing || existingStu.passout_year,
+    },
+    `update student "${existingStu.name || existingStu.hall_ticket}"`
+  );
+  if (!allowed) return;
+
   const updates: any = { ...req.body };
   delete updates.id;
   delete updates.password_hash;
+  delete updates.confirm_live_exam;
 
   if (updates.roll_number) updates.roll_number = String(updates.roll_number).trim().toUpperCase();
   if (updates.hall_ticket) updates.hall_ticket = String(updates.hall_ticket).trim().toUpperCase();
+  if (updates.roll_number && !updates.hall_ticket) updates.hall_ticket = updates.roll_number;
+  if (updates.hall_ticket && !updates.roll_number) updates.roll_number = updates.hall_ticket;
   if (updates.email) updates.email = String(updates.email).trim().toLowerCase();
+  if (updates.branch !== undefined) {
+    updates.branch_code = String(updates.branch).trim().toUpperCase();
+  }
+  if (updates.passout_year !== undefined) {
+    updates.year_of_passing = Number(updates.passout_year);
+    delete updates.passout_year;
+  }
   updates.updated_at = new Date().toISOString();
 
   const { data: student, error } = await supabase
@@ -2597,176 +2812,83 @@ export async function updateStudent(req: Request, res: Response): Promise<void> 
 }
 
 /**
- * DELETE /api/admin/students/:id
+ * POST /api/admin/students/:id/archive
+ * Archives or restores a student account without deleting attempts or results.
  */
-export async function deleteStudent(req: Request, res: Response): Promise<void> {
-  const { id } = req.params;
-  const { data: student } = await supabase.from('students').select('id, hall_ticket, roll_number, name').eq('id', id).maybeSingle();
+export async function archiveStudent(req: Request, res: Response): Promise<void> {
+  const id = String(req.params.id);
+  const archived = req.body?.archived !== false;
+
+  const { data: student } = await supabase.from('students').select('*').eq('id', id).maybeSingle();
   if (!student) {
     res.status(404).json({ success: false, error: 'Student not found' });
     return;
   }
 
-  const ht = String(student.hall_ticket || student.roll_number || '').toUpperCase();
-  const [attRes, partRes] = await Promise.all([
-    ht ? supabase.from('exam_code_attempts').select('id', { count: 'exact', head: true }).eq('hall_ticket_no', ht) : Promise.resolve({ count: 0 }),
-    supabase.from('participants').select('id', { count: 'exact', head: true }).eq('student_id', id),
-  ]);
-  if ((attRes.count || 0) > 0 || (partRes.count || 0) > 0) {
-    res.status(409).json({
-      success: false,
-      code: 'STUDENT_HAS_ATTEMPTS',
-      error: `Cannot delete student "${student.name}" (${ht}) because exam attempts or registrations already exist. Deactivate or block the student instead to preserve exam records.`,
-    });
-    return;
-  }
+  const allowed = await enforceLiveExamConfirmation(
+    req,
+    res,
+    {
+      collegeId: student.college_id,
+      hallTicket: student.hall_ticket || student.roll_number,
+      section: student.section,
+      sectionId: student.section_id,
+      branch: student.branch_code || student.branch,
+      passoutYear: student.year_of_passing || student.passout_year,
+    },
+    archived ? `archive student "${student.name}"` : `restore student "${student.name}"`
+  );
+  if (!allowed) return;
 
-  const { error } = await supabase.from('students').delete().eq('id', id);
-  if (error) {
-    res.status(error.code === '23503' ? 409 : 500).json({ success: false, error: error.message });
-    return;
-  }
-  res.json({ success: true, message: 'Student deleted successfully' });
-}
-
-/**
- * POST /api/admin/students/clear-all
- * Clear student roster records with optional college/section/batch scope.
- * Exam attempt records are preserved separately unless explicitly requested.
- */
-export async function clearAllStudents(req: Request, res: Response): Promise<void> {
-  const { college_id, section, batch, passout_year, confirm_phrase } = req.body || {};
-  if (String(confirm_phrase || '').trim() !== 'CLEAR STUDENTS') {
-    res.status(400).json({
-      success: false,
-      error: 'Typed confirmation required: send confirm_phrase="CLEAR STUDENTS" to proceed.',
-      code: 'CONFIRMATION_REQUIRED',
-    });
-    return;
-  }
-
-  let backupId: string | null = null;
-  try {
-    const backup = await executeSystemBackup({
-      trigger: 'admin',
-      adminId: (req as any).admin?.staff_id || 'admin',
-      createZip: true,
-    });
-    backupId = backup.backupId;
-  } catch (backupErr: any) {
-    console.error('[ClearRoster] Pre-clear backup failed; aborting delete:', backupErr);
-    res.status(500).json({
-      success: false,
-      error: `Automatic pre-clear backup failed (${backupErr?.message || 'unknown error'}). Zero student records were deleted.`,
-      code: 'BACKUP_REQUIRED_FAILED',
-    });
-    return;
-  }
-
-  let query = supabase.from('students').delete();
-
-  if (college_id) {
-    query = query.eq('college_id', college_id);
-  }
-  if (section) {
-    query = query.eq('section', section);
-  }
-  if (batch) {
-    query = query.eq('batch', batch);
-  }
-  if (passout_year) {
-    query = query.eq('year_of_passing', passout_year);
-  }
-  if (!college_id && !section && !batch && !passout_year) {
-    query = (query as any).not('id', 'is', null);
-  }
-
-  const { error } = await query;
+  const { data, error } = await applyArchiveUpdate('students', id, archived);
   if (error) {
     res.status(500).json({ success: false, error: error.message });
     return;
   }
 
-  if ((req as any).admin) {
-    recordAuditLog(
-      (req as any).admin,
-      'CLEAR_STUDENT_ROSTER',
-      'students',
-      'all',
-      { college_id, section, batch, passout_year, backupId },
-      req
-    ).catch((err) => console.warn('[AuditLog] CLEAR_STUDENT_ROSTER failed:', err));
-  }
-
   res.json({
     success: true,
-    backupId,
-    message: `Backup created (${backupId}) and candidate roster cleared cleanly from database.`,
+    archived,
+    student: { ...(data || student), is_archived: archived },
+    message: archived
+      ? `Student "${student.name}" archived safely. Exam history and results remain preserved.`
+      : `Student "${student.name}" restored from archive.`,
+  });
+}
+
+/**
+ * DELETE /api/admin/students/:id
+ */
+export async function deleteStudent(_req: Request, res: Response): Promise<void> {
+  res.status(409).json({
+    success: false,
+    code: 'HARD_DELETE_DISABLED',
+    can_archive: true,
+    error: 'Hard and cascading deletes are disabled. Archive the student instead to preserve exam records.',
+  });
+}
+
+/**
+ * POST /api/admin/students/clear-all
+ */
+export async function clearAllStudents(_req: Request, res: Response): Promise<void> {
+  res.status(409).json({
+    success: false,
+    code: 'HARD_DELETE_DISABLED',
+    can_archive: true,
+    error: 'Bulk hard-delete is disabled to prevent accidental data loss. Archive individual students instead.',
   });
 }
 
 /**
  * POST /api/admin/attempts/clear-all
- * Clear exam attempts without wiping student accounts (requires typed confirmation + pre-clear backup).
  */
-export async function clearExamAttempts(req: Request, res: Response): Promise<void> {
-  const { exam_code, confirm_phrase } = req.body || {};
-  if (String(confirm_phrase || '').trim() !== 'CLEAR ATTEMPTS') {
-    res.status(400).json({
-      success: false,
-      error: 'Typed confirmation required: send confirm_phrase="CLEAR ATTEMPTS" to proceed.',
-      code: 'CONFIRMATION_REQUIRED',
-    });
-    return;
-  }
-
-  let backupId: string | null = null;
-  try {
-    const backup = await executeSystemBackup({
-      trigger: 'admin',
-      adminId: (req as any).admin?.staff_id || 'admin',
-      createZip: true,
-    });
-    backupId = backup.backupId;
-  } catch (backupErr: any) {
-    console.error('[ClearAttempts] Pre-clear backup failed; aborting delete:', backupErr);
-    res.status(500).json({
-      success: false,
-      error: `Automatic pre-clear backup failed (${backupErr?.message || 'unknown error'}). Zero exam attempts were deleted.`,
-      code: 'BACKUP_REQUIRED_FAILED',
-    });
-    return;
-  }
-
-  let query = supabase.from('exam_code_attempts').delete();
-
-  if (exam_code) {
-    query = query.eq('exam_code', exam_code.toUpperCase());
-  } else {
-    query = query.neq('id', '00000000-0000-0000-0000-000000000000');
-  }
-
-  const { error } = await query;
-  if (error) {
-    res.status(500).json({ success: false, error: error.message });
-    return;
-  }
-
-  if ((req as any).admin) {
-    recordAuditLog(
-      (req as any).admin,
-      'CLEAR_EXAM_ATTEMPTS',
-      'exam_code_attempts',
-      exam_code || 'all',
-      { exam_code, backupId },
-      req
-    ).catch((err) => console.warn('[AuditLog] CLEAR_EXAM_ATTEMPTS failed:', err));
-  }
-
-  res.json({
-    success: true,
-    backupId,
-    message: `Backup created (${backupId}) and exam attempt sessions cleared cleanly from database.`,
+export async function clearExamAttempts(_req: Request, res: Response): Promise<void> {
+  res.status(409).json({
+    success: false,
+    code: 'HARD_DELETE_DISABLED',
+    can_archive: true,
+    error: 'Bulk deletion of exam attempts is disabled to protect assessment audit trails.',
   });
 }
 

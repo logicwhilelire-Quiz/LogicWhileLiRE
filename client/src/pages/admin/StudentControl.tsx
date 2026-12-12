@@ -6,8 +6,9 @@ import AdminSidebar from '../../components/layout/AdminSidebar';
 import PaginationBar from '../../components/ui/PaginationBar';
 import BrandLogo from '../../components/BrandLogo';
 import { API_BASE_URL } from '../../lib/config';
-import { getHierarchyOverview } from '../../lib/api';
+import { getHierarchyOverview, updateAdminStudent, archiveAdminStudent } from '../../lib/api';
 import { getStaffSessionUser } from '../../lib/staffSession';
+import LiveExamConfirmModal, { type AffectedLiveExamItem } from '../../components/admin/LiveExamConfirmModal';
 import {
   COURSE_OPTIONS,
   getBranchesForCourse,
@@ -29,6 +30,8 @@ import {
   IconShield,
   IconKey,
   IconCross,
+  IconEye,
+  IconEdit,
 } from '../../components/icons/HumanIcons';
 import {
   generateSystemBackupArchive,
@@ -59,6 +62,8 @@ interface StudentRosterItem {
   is_verified?: boolean;
   is_blocked: boolean;
   block_reason?: string | null;
+  is_archived?: boolean;
+  archived_at?: string | null;
   attempts_used: number;
   allowed_attempts: number;
   extra_time_mins: number;
@@ -95,9 +100,32 @@ export default function StudentControl() {
   const [copiedPass, setCopiedPass] = useState<string | null>(null);
   const [copiedCreds, setCopiedCreds] = useState<string | null>(null);
   const [previewEmailStudent, setPreviewEmailStudent] = useState<StudentRosterItem | null>(null);
-  const [clearModalType, setClearModalType] = useState<'students' | 'attempts' | null>(null);
-  const [clearConfirmPhrase, setClearConfirmPhrase] = useState('');
-  const [clearProcessing, setClearProcessing] = useState(false);
+  const [archiveFilter, setArchiveFilter] = useState<'active' | 'archived' | 'all'>('active');
+  const [viewingStudent, setViewingStudent] = useState<StudentRosterItem | null>(null);
+  const [editingStudent, setEditingStudent] = useState<{
+    id: string;
+    name: string;
+    hall_ticket: string;
+    email: string;
+    phone: string;
+    college_id: string | number;
+    college_name: string;
+    branch: string;
+    section: string;
+    batch: string;
+    passout_year: number;
+    allowed_attempts: number;
+    extra_time_mins: number;
+    is_verified: boolean;
+  } | null>(null);
+  const [editSaving, setEditSaving] = useState(false);
+  const [liveConfirm, setLiveConfirm] = useState<{
+    actionTitle: string;
+    actionDescription: string;
+    affectedExams: AffectedLiveExamItem[];
+    onProceed: () => Promise<void>;
+  } | null>(null);
+  const [liveConfirmLoading, setLiveConfirmLoading] = useState(false);
   const [studentPage, setStudentPage] = useState(1);
   const STUDENT_PAGE_SIZE = 25;
 
@@ -165,53 +193,6 @@ export default function StudentControl() {
     URL.revokeObjectURL(url);
     setUploadMsg('[EXPORT] Student roster exported to CSV.');
     setTimeout(() => setUploadMsg(''), 5000);
-  };
-
-  const handleClearRosterFresh = () => {
-    setClearConfirmPhrase('');
-    setClearModalType('students');
-  };
-
-  const handleFlushAttemptsFresh = () => {
-    setClearConfirmPhrase('');
-    setClearModalType('attempts');
-  };
-
-  const executeConfirmedClear = async () => {
-    if (!clearModalType) return;
-    const expectedPhrase = clearModalType === 'students' ? 'CLEAR STUDENTS' : 'CLEAR ATTEMPTS';
-    if (clearConfirmPhrase.trim() !== expectedPhrase) {
-      setUploadMsg(`[REQUIRED] Please type "${expectedPhrase}" exactly to confirm.`);
-      return;
-    }
-    setClearProcessing(true);
-    const token = localStorage.getItem('admin_token') || sessionStorage.getItem('admin_token');
-    try {
-      // Download local CSV backup copy first + server also creates full ZIP backup before deletion
-      handleExportRosterCsv();
-      const endpoint =
-        clearModalType === 'students'
-          ? `${API_BASE_URL}/api/admin/students/clear-all`
-          : `${API_BASE_URL}/api/admin/attempts/clear-all`;
-      const res = await axios.post(
-        endpoint,
-        { confirm_phrase: expectedPhrase },
-        { headers: token ? { Authorization: `Bearer ${token}` } : {} }
-      );
-      if (clearModalType === 'students') {
-        setStudents([]);
-        setUploadMsg(`[CLEARED] Backup created (${res.data?.backupId || 'archived'}) and all candidate roster records cleared.`);
-      } else {
-        setUploadMsg(`[PURGED] Backup created (${res.data?.backupId || 'archived'}) and all exam attempts flushed cleanly.`);
-      }
-      setClearModalType(null);
-      setClearConfirmPhrase('');
-    } catch (err: any) {
-      setUploadMsg(`[FAILED] Clear aborted: ${err?.response?.data?.error || err.message}`);
-    } finally {
-      setClearProcessing(false);
-    }
-    setTimeout(() => setUploadMsg(''), 6000);
   };
 
   const currentUser = getStaffSessionUser();
@@ -336,6 +317,8 @@ export default function StudentControl() {
             is_verified: s.is_verified !== false,
             is_blocked: Boolean(s.is_blocked),
             block_reason: s.block_reason,
+            is_archived: Boolean(s.is_archived),
+            archived_at: s.archived_at || null,
             live_status: s.live_status || {
               state: s.is_verified !== false ? 'cleared' : 'pending',
               label: s.is_verified !== false ? 'Cleared & Ready' : 'Pending Clearance',
@@ -428,32 +411,157 @@ export default function StudentControl() {
     }
   };
 
-  const handleToggleBlock = async (id: string) => {
+  const handleToggleBlock = async (id: string, confirmLiveExam = false) => {
     const token = localStorage.getItem('admin_token') || sessionStorage.getItem('admin_token');
     const student = students.find((s) => s.id === id);
     if (!student) return;
 
     const nextBlocked = !student.is_blocked;
-    setStudents((prev) =>
-      prev.map((s) => {
-        if (s.id === id) {
-          return {
-            ...s,
-            is_blocked: nextBlocked,
-            block_reason: nextBlocked ? 'Blocked by administrative authority.' : undefined,
-          };
-        }
-        return s;
-      })
-    );
-
     try {
       await axios.patch(
         `${API_BASE_URL}/api/admin/students/${id}/block`,
-        { is_blocked: nextBlocked },
+        { is_blocked: nextBlocked, ...(confirmLiveExam ? { confirm_live_exam: true } : {}) },
         { headers: token ? { Authorization: `Bearer ${token}` } : {} }
       );
-    } catch {}
+      setStudents((prev) =>
+        prev.map((s) =>
+          s.id === id
+            ? {
+                ...s,
+                is_blocked: nextBlocked,
+                block_reason: nextBlocked ? 'Blocked by administrative authority.' : undefined,
+              }
+            : s
+        )
+      );
+    } catch (err: any) {
+      const data = err?.response?.data;
+      if (err?.response?.status === 409 && data?.code === 'LIVE_EXAM_CONFIRMATION_REQUIRED') {
+        setLiveConfirm({
+          actionTitle: `${nextBlocked ? 'Block' : 'Unblock'} ${student.name} (${student.hall_ticket})`,
+          actionDescription: 'Changing block status affects an active or launched live exam.',
+          affectedExams: data.affected_live_exams || [],
+          onProceed: async () => handleToggleBlock(id, true),
+        });
+      } else {
+        setUploadMsg(`[FAILED] ${data?.error || 'Could not update block status'}`);
+      }
+    }
+  };
+
+  const openEditStudentModal = (s: StudentRosterItem) => {
+    setEditingStudent({
+      id: s.id,
+      name: s.name || '',
+      hall_ticket: s.hall_ticket || '',
+      email: s.email || '',
+      phone: s.contact_number || s.mobile || '',
+      college_id: s.college_id || colleges.find((c) => c.college_name === s.college_name)?.id || '',
+      college_name: s.college_name || '',
+      branch: s.branch || 'CSE',
+      section: s.section || 'A',
+      batch: s.batch || 'Batch 1',
+      passout_year: Number(s.passout_year || 2026),
+      allowed_attempts: Number(s.allowed_attempts || 1),
+      extra_time_mins: Number(s.extra_time_mins || 0),
+      is_verified: s.is_verified !== false,
+    });
+  };
+
+  const submitEditStudent = async (confirmLiveExam = false) => {
+    if (!editingStudent) return;
+    setEditSaving(true);
+    try {
+      const matchedCol = colleges.find((c) => String(c.id) === String(editingStudent.college_id));
+      const payload: Record<string, any> = {
+        name: editingStudent.name.trim(),
+        roll_number: editingStudent.hall_ticket.trim().toUpperCase(),
+        hall_ticket: editingStudent.hall_ticket.trim().toUpperCase(),
+        email: editingStudent.email.trim().toLowerCase(),
+        phone: editingStudent.phone.trim(),
+        college_id: editingStudent.college_id ? Number(editingStudent.college_id) : undefined,
+        college_name: matchedCol?.college_name || editingStudent.college_name,
+        branch: editingStudent.branch.trim().toUpperCase(),
+        section: editingStudent.section.trim().toUpperCase(),
+        batch: editingStudent.batch.trim(),
+        passout_year: Number(editingStudent.passout_year),
+        allowed_attempts: Number(editingStudent.allowed_attempts),
+        extra_time_mins: Number(editingStudent.extra_time_mins),
+        is_verified: editingStudent.is_verified,
+        ...(confirmLiveExam ? { confirm_live_exam: true } : {}),
+      };
+      await updateAdminStudent(editingStudent.id, payload);
+      setStudents((prev) =>
+        prev.map((s) =>
+          s.id === editingStudent.id
+            ? {
+                ...s,
+                name: payload.name,
+                hall_ticket: payload.hall_ticket,
+                email: payload.email,
+                contact_number: payload.phone,
+                college_id: payload.college_id,
+                college_name: payload.college_name,
+                branch: payload.branch,
+                section: payload.section,
+                batch: payload.batch,
+                passout_year: payload.passout_year,
+                allowed_attempts: payload.allowed_attempts,
+                extra_time_mins: payload.extra_time_mins,
+                is_verified: payload.is_verified,
+              }
+            : s
+        )
+      );
+      setEditingStudent(null);
+      setUploadMsg(`[UPDATED] Saved changes for ${payload.name} (${payload.hall_ticket}).`);
+      setTimeout(() => setUploadMsg(''), 4000);
+    } catch (err: any) {
+      const data = err?.response?.data;
+      if (err?.response?.status === 409 && data?.code === 'LIVE_EXAM_CONFIRMATION_REQUIRED') {
+        setLiveConfirm({
+          actionTitle: `Confirm Update to ${editingStudent.name}`,
+          actionDescription: 'Updating this student affects one or more live exams currently active or launched.',
+          affectedExams: data.affected_live_exams || [],
+          onProceed: async () => submitEditStudent(true),
+        });
+      } else {
+        setUploadMsg(`[FAILED] ${data?.error || 'Failed to update student'}`);
+      }
+    } finally {
+      setEditSaving(false);
+    }
+  };
+
+  const handleArchiveStudent = async (student: StudentRosterItem, archived: boolean, confirmLiveExam = false) => {
+    try {
+      const res = await archiveAdminStudent(
+        student.id,
+        archived,
+        confirmLiveExam ? { confirm_live_exam: true } : undefined
+      );
+      setStudents((prev) =>
+        prev.map((s) =>
+          s.id === student.id
+            ? { ...s, is_archived: archived, archived_at: archived ? new Date().toISOString() : null }
+            : s
+        )
+      );
+      setUploadMsg(`[ARCHIVED] ${res.data?.message || (archived ? 'Student archived safely.' : 'Student restored.')}`);
+      setTimeout(() => setUploadMsg(''), 4000);
+    } catch (err: any) {
+      const data = err?.response?.data;
+      if (err?.response?.status === 409 && data?.code === 'LIVE_EXAM_CONFIRMATION_REQUIRED') {
+        setLiveConfirm({
+          actionTitle: `${archived ? 'Archive' : 'Restore'} ${student.name}`,
+          actionDescription: 'This action impacts one or more live exams currently running.',
+          affectedExams: data.affected_live_exams || [],
+          onProceed: async () => handleArchiveStudent(student, archived, true),
+        });
+      } else {
+        setUploadMsg(`[FAILED] ${data?.error || 'Could not update archive status'}`);
+      }
+    }
   };
 
   const handleAddExtraTime = (id: string, mins: number) => {
@@ -700,6 +808,8 @@ export default function StudentControl() {
   };
 
   const filtered = students.filter((s) => {
+    if (archiveFilter === 'active' && s.is_archived) return false;
+    if (archiveFilter === 'archived' && !s.is_archived) return false;
     const matchesCourse = courseFilter === 'ALL' || inferCourseFromBranch(s.branch) === courseFilter;
     const matchesBranch = branchFilter === 'ALL' || s.branch === branchFilter;
     const matchesCollege = collegeFilter === 'ALL' || (s.college_name && s.college_name.includes(collegeFilter));
@@ -1008,50 +1118,6 @@ export default function StudentControl() {
                       <IconFileText size={14} color="#E2E8F0" />
                       <span>Export Roster (.CSV)</span>
                     </button>
-
-                    <button
-                      type="button"
-                      onClick={handleClearRosterFresh}
-                      className="btn btn-sm"
-                      style={{
-                        background: '#dc2626',
-                        border: 'none',
-                        color: '#FFFFFF',
-                        fontWeight: 800,
-                        padding: '9px 14px',
-                        borderRadius: 8,
-                        display: 'flex',
-                        alignItems: 'center',
-                        gap: 6,
-                        boxShadow: '0 4px 14px rgba(220, 38, 38, 0.35)',
-                      }}
-                      title="Clear all student records for a clean fresh institutional deployment"
-                    >
-                      <IconRefresh size={14} color="#FFFFFF" />
-                      <span>Clear Roster (Start Fresh)</span>
-                    </button>
-
-                    <button
-                      type="button"
-                      onClick={handleFlushAttemptsFresh}
-                      className="btn btn-sm"
-                      style={{
-                        background: '#b91c1c',
-                        border: 'none',
-                        color: '#FFFFFF',
-                        fontWeight: 800,
-                        padding: '9px 14px',
-                        borderRadius: 8,
-                        display: 'flex',
-                        alignItems: 'center',
-                        gap: 6,
-                        boxShadow: '0 4px 14px rgba(185, 28, 28, 0.35)',
-                      }}
-                      title="Flush all previous test attempts and session scores from database"
-                    >
-                      <IconFlash size={14} color="#FFFFFF" />
-                      <span>Flush Exam Attempts</span>
-                    </button>
                   </div>
                 </div>
               </div>
@@ -1304,6 +1370,22 @@ export default function StudentControl() {
                 <option value="ALL">All Accounts</option>
                 <option value="VERIFIED">Verified Only</option>
                 <option value="UNVERIFIED">Pending Verification</option>
+              </select>
+            </div>
+
+            {/* Archive Filter */}
+            <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+              <span style={{ fontSize: '0.76rem', color: '#FBBF24', fontWeight: 700 }}>ARCHIVE:</span>
+              <select
+                aria-label="Filter students by archive state"
+                className="form-input"
+                style={{ fontSize: '0.84rem', padding: '6px 10px' }}
+                value={archiveFilter}
+                onChange={(e) => setArchiveFilter(e.target.value as 'active' | 'archived' | 'all')}
+              >
+                <option value="active">Active Students</option>
+                <option value="archived">Archived Only</option>
+                <option value="all">All Records</option>
               </select>
             </div>
           </div>
@@ -1779,11 +1861,88 @@ export default function StudentControl() {
                     </td>
                     <td style={{ padding: '14px 16px', textAlign: 'right' }}>
                       {!isSuperAdmin ? (
-                        <span style={{ fontSize: '0.75rem', color: 'var(--color-text-faint)', fontStyle: 'italic' }}>
-                          Read Only (Faculty)
-                        </span>
+                        <button
+                          type="button"
+                          onClick={() => setViewingStudent(s)}
+                          title="View Student Details"
+                          style={{
+                            padding: '4px 8px',
+                            borderRadius: 4,
+                            background: 'rgba(56, 189, 248, 0.15)',
+                            color: '#38BDF8',
+                            border: '1px solid rgba(56, 189, 248, 0.3)',
+                            fontSize: '0.72rem',
+                            fontWeight: 700,
+                            cursor: 'pointer',
+                            display: 'inline-flex',
+                            alignItems: 'center',
+                            gap: 4,
+                          }}
+                        >
+                          <IconEye size={12} /> View
+                        </button>
                       ) : (
                         <div style={{ display: 'flex', gap: 6, justifyContent: 'flex-end', flexWrap: 'wrap' }}>
+                          <button
+                            type="button"
+                            onClick={() => setViewingStudent(s)}
+                            title="View Full Student Profile"
+                            style={{
+                              padding: '4px 8px',
+                              borderRadius: 4,
+                              background: 'rgba(56, 189, 248, 0.14)',
+                              color: '#38BDF8',
+                              border: '1px solid rgba(56, 189, 248, 0.3)',
+                              fontSize: '0.72rem',
+                              fontWeight: 700,
+                              cursor: 'pointer',
+                              display: 'inline-flex',
+                              alignItems: 'center',
+                              gap: 4,
+                            }}
+                          >
+                            <IconEye size={12} /> View
+                          </button>
+
+                          <button
+                            type="button"
+                            onClick={() => openEditStudentModal(s)}
+                            title="Edit Student Details"
+                            style={{
+                              padding: '4px 8px',
+                              borderRadius: 4,
+                              background: 'rgba(234, 179, 8, 0.14)',
+                              color: '#FBBF24',
+                              border: '1px solid rgba(234, 179, 8, 0.35)',
+                              fontSize: '0.72rem',
+                              fontWeight: 700,
+                              cursor: 'pointer',
+                              display: 'inline-flex',
+                              alignItems: 'center',
+                              gap: 4,
+                            }}
+                          >
+                            <IconEdit size={12} /> Edit
+                          </button>
+
+                          <button
+                            type="button"
+                            onClick={() => handleArchiveStudent(s, !s.is_archived)}
+                            title={s.is_archived ? 'Restore archived student' : 'Archive student safely (preserves results)'}
+                            style={{
+                              padding: '4px 8px',
+                              borderRadius: 4,
+                              background: s.is_archived ? 'rgba(16, 185, 129, 0.14)' : 'rgba(249, 115, 22, 0.14)',
+                              color: s.is_archived ? '#34D399' : '#FB923C',
+                              border: s.is_archived ? '1px solid rgba(16, 185, 129, 0.35)' : '1px solid rgba(249, 115, 22, 0.35)',
+                              fontSize: '0.72rem',
+                              fontWeight: 700,
+                              cursor: 'pointer',
+                            }}
+                          >
+                            {s.is_archived ? 'Restore' : 'Archive'}
+                          </button>
+
                           <button
                             onClick={() => handleCopyCredentials(s)}
                             title="Copy Login ID, Hall Ticket & Password to clipboard"
@@ -2341,50 +2500,136 @@ export default function StudentControl() {
             </div>
           )}
 
-          {/* Typed-Confirmation + Automatic Pre-Clear Backup Modal */}
-          {clearModalType && (
-            <div style={{ position: 'fixed', inset: 0, zIndex: 10000, background: 'rgba(2, 6, 23, 0.85)', display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 16 }}>
-              <div style={{ width: '100%', maxWidth: 460, background: '#0F172A', border: '1px solid #EF4444', borderRadius: 14, padding: 24, color: '#F8FAFC' }}>
-                <h3 style={{ margin: '0 0 8px', color: '#FCA5A5', fontSize: '1.15rem', fontWeight: 800 }}>
-                  {clearModalType === 'students' ? 'Confirm Clear Student Roster' : 'Confirm Flush Exam Attempts'}
-                </h3>
-                <p style={{ margin: '0 0 14px', fontSize: '0.86rem', color: '#CBD5E1', lineHeight: 1.55 }}>
-                  A full system backup (CSV + ZIP archive) will be created and exported first before removing records.
-                  Type <strong style={{ color: '#FBBF24' }}>{clearModalType === 'students' ? 'CLEAR STUDENTS' : 'CLEAR ATTEMPTS'}</strong> below to confirm.
-                </p>
-                <input
-                  id="typed-clear-confirm-input"
-                  type="text"
-                  value={clearConfirmPhrase}
-                  onChange={(e) => setClearConfirmPhrase(e.target.value)}
-                  placeholder={clearModalType === 'students' ? 'CLEAR STUDENTS' : 'CLEAR ATTEMPTS'}
-                  className="input"
-                  style={{ width: '100%', marginBottom: 16 }}
-                  disabled={clearProcessing}
-                />
-                <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 10 }}>
-                  <button
-                    type="button"
-                    className="btn btn-ghost btn-sm"
-                    onClick={() => { setClearModalType(null); setClearConfirmPhrase(''); }}
-                    disabled={clearProcessing}
-                  >
-                    Cancel
-                  </button>
-                  <button
-                    id="btn-confirm-typed-clear"
-                    type="button"
-                    className="btn btn-sm"
-                    onClick={executeConfirmedClear}
-                    disabled={clearProcessing || clearConfirmPhrase.trim() !== (clearModalType === 'students' ? 'CLEAR STUDENTS' : 'CLEAR ATTEMPTS')}
-                    style={{ background: '#DC2626', color: '#FFFFFF', border: 'none', fontWeight: 800, padding: '8px 16px', borderRadius: 8 }}
-                  >
-                    {clearProcessing ? 'Backing up & Clearing...' : 'Backup & Confirm Clear'}
-                  </button>
+          {/* View Student Modal */}
+          {viewingStudent && (
+            <div style={{ position: 'fixed', inset: 0, zIndex: 10000, background: 'rgba(2, 6, 23, 0.84)', display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 16 }} onClick={() => setViewingStudent(null)}>
+              <div className="card" data-testid="view-student-modal" style={{ width: '100%', maxWidth: 520, background: '#0B1226', border: '1px solid rgba(56, 189, 248, 0.4)', borderRadius: 16, padding: 24, color: '#F8FAFC' }} onClick={(e) => e.stopPropagation()}>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 14 }}>
+                  <div>
+                    <div style={{ fontSize: '0.72rem', color: '#38BDF8', fontWeight: 800, textTransform: 'uppercase' }}>Candidate Profile</div>
+                    <h3 style={{ margin: '2px 0 0', fontSize: '1.18rem', fontWeight: 800 }}>{viewingStudent.name}</h3>
+                  </div>
+                  <button type="button" onClick={() => setViewingStudent(null)} style={{ background: 'none', border: 'none', color: '#94A3B8', cursor: 'pointer' }}><IconCross size={18} /></button>
+                </div>
+                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10, fontSize: '0.84rem', marginBottom: 16 }}>
+                  <div style={{ padding: 10, borderRadius: 8, background: 'rgba(15, 23, 42, 0.7)' }}><div style={{ color: '#94A3B8', fontSize: '0.72rem' }}>Roll / Hall Ticket</div><div style={{ color: '#60A5FA', fontWeight: 700, fontFamily: 'monospace' }}>{viewingStudent.hall_ticket}</div></div>
+                  <div style={{ padding: 10, borderRadius: 8, background: 'rgba(15, 23, 42, 0.7)' }}><div style={{ color: '#94A3B8', fontSize: '0.72rem' }}>College</div><div style={{ fontWeight: 600 }}>{viewingStudent.college_name || '—'}</div></div>
+                  <div style={{ padding: 10, borderRadius: 8, background: 'rgba(15, 23, 42, 0.7)' }}><div style={{ color: '#94A3B8', fontSize: '0.72rem' }}>Email</div><div style={{ wordBreak: 'break-word' }}>{viewingStudent.email}</div></div>
+                  <div style={{ padding: 10, borderRadius: 8, background: 'rgba(15, 23, 42, 0.7)' }}><div style={{ color: '#94A3B8', fontSize: '0.72rem' }}>Department / YOP</div><div style={{ fontWeight: 700 }}>{viewingStudent.branch} • {viewingStudent.passout_year || '—'}</div></div>
+                  <div style={{ padding: 10, borderRadius: 8, background: 'rgba(15, 23, 42, 0.7)' }}><div style={{ color: '#94A3B8', fontSize: '0.72rem' }}>Section &amp; Batch</div><div style={{ fontWeight: 600 }}>{viewingStudent.section || '—'} • {viewingStudent.batch || '—'}</div></div>
+                  <div style={{ padding: 10, borderRadius: 8, background: 'rgba(15, 23, 42, 0.7)' }}><div style={{ color: '#94A3B8', fontSize: '0.72rem' }}>Status</div><div style={{ fontWeight: 700, color: viewingStudent.is_archived ? '#FBBF24' : viewingStudent.is_blocked ? '#F87171' : '#34D399' }}>{viewingStudent.is_archived ? 'Archived' : viewingStudent.is_blocked ? 'Blocked' : viewingStudent.is_verified !== false ? 'Verified & Active' : 'Pending Clearance'}</div></div>
+                </div>
+                <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8 }}>
+                  {isSuperAdmin && (
+                    <button type="button" className="btn btn-secondary btn-sm" onClick={() => { const st = viewingStudent; setViewingStudent(null); openEditStudentModal(st); }}>
+                      <IconEdit size={13} /> Edit Student
+                    </button>
+                  )}
+                  <button type="button" className="btn btn-primary btn-sm" onClick={() => setViewingStudent(null)}>Close</button>
                 </div>
               </div>
             </div>
           )}
+
+          {/* Edit Student Modal */}
+          {editingStudent && (
+            <div style={{ position: 'fixed', inset: 0, zIndex: 10000, background: 'rgba(2, 6, 23, 0.84)', display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 16 }} onClick={() => !editSaving && setEditingStudent(null)}>
+              <div className="card" data-testid="edit-student-modal" style={{ width: '100%', maxWidth: 540, background: '#0B1226', border: '1px solid rgba(234, 179, 8, 0.45)', borderRadius: 16, padding: 24, color: '#F8FAFC' }} onClick={(e) => e.stopPropagation()}>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 16 }}>
+                  <h3 style={{ margin: 0, fontSize: '1.15rem', fontWeight: 800 }}>Edit Student Details</h3>
+                  <button type="button" onClick={() => setEditingStudent(null)} style={{ background: 'none', border: 'none', color: '#94A3B8', cursor: 'pointer' }}><IconCross size={18} /></button>
+                </div>
+                <form
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    submitEditStudent(false);
+                  }}
+                  style={{ display: 'flex', flexDirection: 'column', gap: 12 }}
+                >
+                  <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
+                    <div>
+                      <label className="form-label">Full Name *</label>
+                      <input className="form-input" required value={editingStudent.name} onChange={(e) => setEditingStudent({ ...editingStudent, name: e.target.value })} />
+                    </div>
+                    <div>
+                      <label className="form-label">Hall Ticket *</label>
+                      <input className="form-input" required value={editingStudent.hall_ticket} onChange={(e) => setEditingStudent({ ...editingStudent, hall_ticket: e.target.value.toUpperCase() })} />
+                    </div>
+                  </div>
+                  <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
+                    <div>
+                      <label className="form-label">Email *</label>
+                      <input className="form-input" type="email" required value={editingStudent.email} onChange={(e) => setEditingStudent({ ...editingStudent, email: e.target.value })} />
+                    </div>
+                    <div>
+                      <label className="form-label">Phone</label>
+                      <input className="form-input" value={editingStudent.phone} onChange={(e) => setEditingStudent({ ...editingStudent, phone: e.target.value })} />
+                    </div>
+                  </div>
+                  <div>
+                    <label className="form-label">College</label>
+                    <select className="form-input" value={String(editingStudent.college_id)} onChange={(e) => {
+                      const col = colleges.find((c) => String(c.id) === e.target.value);
+                      setEditingStudent({ ...editingStudent, college_id: e.target.value, college_name: col?.college_name || editingStudent.college_name });
+                    }}>
+                      {colleges.map((c) => <option key={c.id} value={c.id}>{c.college_name} ({c.college_code})</option>)}
+                    </select>
+                  </div>
+                  <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 0.8fr', gap: 10 }}>
+                    <div>
+                      <label className="form-label">Department / Branch</label>
+                      <input className="form-input" value={editingStudent.branch} onChange={(e) => setEditingStudent({ ...editingStudent, branch: e.target.value.toUpperCase() })} />
+                    </div>
+                    <div>
+                      <label className="form-label">Section</label>
+                      <input className="form-input" value={editingStudent.section} onChange={(e) => setEditingStudent({ ...editingStudent, section: e.target.value.toUpperCase() })} />
+                    </div>
+                    <div>
+                      <label className="form-label">Passout Year</label>
+                      <input className="form-input" type="number" value={editingStudent.passout_year} onChange={(e) => setEditingStudent({ ...editingStudent, passout_year: Number(e.target.value) })} />
+                    </div>
+                  </div>
+                  <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: 10 }}>
+                    <div>
+                      <label className="form-label">Batch</label>
+                      <input className="form-input" value={editingStudent.batch} onChange={(e) => setEditingStudent({ ...editingStudent, batch: e.target.value })} />
+                    </div>
+                    <div>
+                      <label className="form-label">Allowed Attempts</label>
+                      <input className="form-input" type="number" min={1} value={editingStudent.allowed_attempts} onChange={(e) => setEditingStudent({ ...editingStudent, allowed_attempts: Number(e.target.value) })} />
+                    </div>
+                    <div>
+                      <label className="form-label">Extra Time (mins)</label>
+                      <input className="form-input" type="number" min={0} value={editingStudent.extra_time_mins} onChange={(e) => setEditingStudent({ ...editingStudent, extra_time_mins: Number(e.target.value) })} />
+                    </div>
+                  </div>
+                  <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 10, marginTop: 8 }}>
+                    <button type="button" className="btn btn-secondary" onClick={() => setEditingStudent(null)} disabled={editSaving}>Cancel</button>
+                    <button type="submit" className="btn btn-primary" disabled={editSaving}>{editSaving ? 'Saving...' : 'Save Student Changes'}</button>
+                  </div>
+                </form>
+              </div>
+            </div>
+          )}
+
+          <LiveExamConfirmModal
+            open={Boolean(liveConfirm)}
+            actionTitle={liveConfirm?.actionTitle || ''}
+            actionDescription={liveConfirm?.actionDescription}
+            affectedExams={liveConfirm?.affectedExams || []}
+            loading={liveConfirmLoading}
+            onCancel={() => !liveConfirmLoading && setLiveConfirm(null)}
+            onConfirm={async () => {
+              if (!liveConfirm) return;
+              setLiveConfirmLoading(true);
+              try {
+                await liveConfirm.onProceed();
+                setLiveConfirm(null);
+              } finally {
+                setLiveConfirmLoading(false);
+              }
+            }}
+          />
         </main>
       </div>
     </AnimatedPage>

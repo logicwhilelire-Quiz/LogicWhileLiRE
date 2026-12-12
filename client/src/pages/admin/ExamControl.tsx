@@ -1,11 +1,12 @@
 import { useState, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
 import axios from 'axios';
-import { listExams, activateExam, createExam, startExam, updateExamSettings, deleteExamById, archiveExamById } from '../../lib/api';
+import { listExams, activateExam, createExam, startExam, updateExamSettings, archiveExamById } from '../../lib/api';
 import { API_BASE_URL } from '../../lib/config';
 import AnimatedPage from '../../components/AnimatedPage';
 import AdminSidebar from '../../components/layout/AdminSidebar';
 import BrandLogo from '../../components/BrandLogo';
+import LiveExamConfirmModal, { type AffectedLiveExamItem } from '../../components/admin/LiveExamConfirmModal';
 import { getStaffSessionUser } from '../../lib/staffSession';
 import { generateSystemBackupArchive, exportRosterCsvString } from '../../lib/adminRosterStore';
 import {
@@ -22,7 +23,6 @@ import {
   IconDownload,
   IconChart,
   IconEdit,
-  IconTrash,
   IconRadio,
   IconClipboard,
   IconCamera,
@@ -54,6 +54,10 @@ interface ExamItem {
   passing_percentage?: number;
   is_active: boolean;
   is_launched?: boolean;
+  is_archived?: boolean;
+  archived_at?: string | null;
+  passout_year?: number | null;
+  section_id?: string | null;
   results_published?: boolean;
   proctoring_enabled?: boolean;
   leaderboard_enabled?: boolean;
@@ -71,9 +75,18 @@ export default function ExamControl() {
   const [loadError, setLoadError] = useState<string | null>(null);
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [editingExam, setEditingExam] = useState<ExamItem | null>(null);
+  const [viewingExam, setViewingExam] = useState<ExamItem | null>(null);
   const [previewStudentExam, setPreviewStudentExam] = useState<{ code: string; name: string } | null>(null);
   const [courseFilter, setCourseFilter] = useState<string>('ALL');
   const [branchFilter, setBranchFilter] = useState<string>('ALL');
+  const [archiveFilter, setArchiveFilter] = useState<'active' | 'archived' | 'all'>('active');
+  const [liveConfirm, setLiveConfirm] = useState<{
+    actionTitle: string;
+    actionDescription: string;
+    affectedExams: AffectedLiveExamItem[];
+    onProceed: () => Promise<void>;
+  } | null>(null);
+  const [liveConfirmLoading, setLiveConfirmLoading] = useState(false);
 
   // Master Exam Command State
   const [selectedControlCode, setSelectedControlCode] = useState<string>('');
@@ -323,10 +336,10 @@ export default function ExamControl() {
     loadExams();
   }, [navigate]);
 
-  const handleToggleLaunch = async (exam: ExamItem) => {
+  const handleToggleLaunch = async (exam: ExamItem, confirmLiveExam = false) => {
     const nextState = !exam.is_active;
     try {
-      await activateExam(exam.id, nextState);
+      await activateExam(exam.id, nextState, confirmLiveExam ? { confirm_live_exam: true } : undefined);
       setExams((prev) =>
         prev.map((e) =>
           e.id === exam.id ? { ...e, is_active: nextState, is_launched: nextState } : e
@@ -335,21 +348,44 @@ export default function ExamControl() {
       setCommandFeedback(`Exam ${exam.exam_code || exam.title} ${nextState ? 'activated' : 'deactivated'} cleanly.`);
       setTimeout(() => setCommandFeedback(null), 4000);
     } catch (err: any) {
-      setCommandFeedback(`[ERROR] Failed to update exam activation: ${err?.response?.data?.error || err.message}`);
+      const data = err?.response?.data;
+      if (err?.response?.status === 409 && data?.code === 'LIVE_EXAM_CONFIRMATION_REQUIRED') {
+        setLiveConfirm({
+          actionTitle: `${nextState ? 'Activate' : 'Deactivate'} Live Exam (${exam.exam_code || exam.title})`,
+          actionDescription: 'Changing the activation state of this live exam immediately impacts student access.',
+          affectedExams: data.affected_live_exams || [],
+          onProceed: async () => handleToggleLaunch(exam, true),
+        });
+      } else {
+        setCommandFeedback(`[ERROR] Failed to update exam activation: ${data?.error || err.message}`);
+      }
     }
   };
 
-  const handleToggleOption = async (examId: string, field: keyof ExamItem) => {
+  const handleToggleOption = async (examId: string, field: keyof ExamItem, confirmLiveExam = false) => {
     const target = exams.find((e) => e.id === examId);
     if (!target) return;
     const nextVal = !target[field];
     try {
-      await updateExamSettings(examId, { [field]: nextVal });
+      await updateExamSettings(examId, {
+        [field]: nextVal,
+        ...(confirmLiveExam ? { confirm_live_exam: true } : {}),
+      });
       setExams((prev) =>
         prev.map((e) => (e.id === examId ? { ...e, [field]: nextVal } : e))
       );
     } catch (err: any) {
-      setCommandFeedback(`[ERROR] Failed to save setting ${String(field)}: ${err?.response?.data?.error || err.message}`);
+      const data = err?.response?.data;
+      if (err?.response?.status === 409 && data?.code === 'LIVE_EXAM_CONFIRMATION_REQUIRED') {
+        setLiveConfirm({
+          actionTitle: `Confirm Change to Live Exam (${target.exam_code || target.title})`,
+          actionDescription: `Toggling "${String(field)}" affects a currently live exam.`,
+          affectedExams: data.affected_live_exams || [],
+          onProceed: async () => handleToggleOption(examId, field, true),
+        });
+      } else {
+        setCommandFeedback(`[ERROR] Failed to save setting ${String(field)}: ${data?.error || err.message}`);
+      }
     }
   };
 
@@ -408,31 +444,35 @@ export default function ExamControl() {
     }
   };
 
-  const handleArchiveExam = async (examId: string, archived = true) => {
+  const handleArchiveExam = async (exam: ExamItem, archived = true, confirmLiveExam = false) => {
     try {
-      const res = await archiveExamById(examId, archived);
-      setExams((prev) => prev.map((e) => (e.id === examId ? { ...e, is_active: !archived } : e)));
+      const res = await archiveExamById(exam.id, archived, confirmLiveExam ? { confirm_live_exam: true } : undefined);
+      setExams((prev) =>
+        prev.map((e) =>
+          e.id === exam.id
+            ? { ...e, is_archived: archived, is_active: !archived, is_launched: archived ? false : e.is_launched }
+            : e
+        )
+      );
       setCommandFeedback(res.data?.message || (archived ? 'Exam archived safely.' : 'Exam restored.'));
     } catch (err: any) {
-      setCommandFeedback(`[ERROR] Failed to archive exam: ${err?.response?.data?.error || err.message}`);
+      const data = err?.response?.data;
+      if (err?.response?.status === 409 && data?.code === 'LIVE_EXAM_CONFIRMATION_REQUIRED') {
+        setLiveConfirm({
+          actionTitle: `${archived ? 'Archive' : 'Restore'} Live Exam (${exam.exam_code || exam.title})`,
+          actionDescription: archived
+            ? 'Archiving this live exam stops active access while preserving all questions, attempts, and student results.'
+            : 'Restoring this exam makes it available again.',
+          affectedExams: data.affected_live_exams || [],
+          onProceed: async () => handleArchiveExam(exam, archived, true),
+        });
+      } else {
+        setCommandFeedback(`[ERROR] Failed to archive exam: ${data?.error || err.message}`);
+      }
     }
   };
 
-  const handleDelete = async (examId: string) => {
-    if (!window.confirm('Delete this empty exam? Exams with questions, attempts, or results are protected and must be archived instead.')) {
-      return;
-    }
-    try {
-      await deleteExamById(examId);
-      setExams((prev) => prev.filter((e) => e.id !== examId));
-      setCommandFeedback('Empty exam deleted from database.');
-    } catch (err: any) {
-      setCommandFeedback(`[BLOCKED] ${err?.response?.data?.error || err.message}`);
-    }
-  };
-
-  const handleSaveExam = async (e: React.FormEvent) => {
-    e.preventDefault();
+  const submitSaveExam = async (confirmLiveExam = false) => {
     if (!form.title.trim()) return;
 
     if (editingExam) {
@@ -449,6 +489,7 @@ export default function ExamControl() {
           fullscreen_lock: form.fullscreen_lock,
           tab_switch_detection: form.tab_switch_detection,
           results_published: form.results_published,
+          ...(confirmLiveExam ? { confirm_live_exam: true } : {}),
         });
         setExams((prev) =>
           prev.map((item) =>
@@ -474,7 +515,17 @@ export default function ExamControl() {
         setEditingExam(null);
         setCommandFeedback(`Exam "${form.title}" updated and saved to database.`);
       } catch (err: any) {
-        setCommandFeedback(`[ERROR] Failed to save exam changes: ${err?.response?.data?.error || err.message}`);
+        const data = err?.response?.data;
+        if (err?.response?.status === 409 && data?.code === 'LIVE_EXAM_CONFIRMATION_REQUIRED') {
+          setLiveConfirm({
+            actionTitle: `Confirm Update to Live Exam (${editingExam.exam_code || editingExam.title})`,
+            actionDescription: 'Updating options on a live exam immediately affects connected candidates.',
+            affectedExams: data.affected_live_exams || [],
+            onProceed: async () => submitSaveExam(true),
+          });
+        } else {
+          setCommandFeedback(`[ERROR] Failed to save exam changes: ${data?.error || err.message}`);
+        }
       }
       return;
     }
@@ -1041,9 +1092,22 @@ export default function ExamControl() {
                       <option key={b.code} value={b.code}>{b.code} — {b.label.split('(')[0].trim()}</option>
                     ))}
                   </select>
+                  <select
+                    aria-label="Filter exams by archive status"
+                    className="form-input form-input-sm"
+                    value={archiveFilter}
+                    onChange={(e) => setArchiveFilter(e.target.value as 'active' | 'archived' | 'all')}
+                    style={{ minWidth: 140 }}
+                  >
+                    <option value="active">Active Exams</option>
+                    <option value="archived">Archived Only</option>
+                    <option value="all">All Exams</option>
+                  </select>
                 </div>
                 <span style={{ fontSize: '0.78rem', color: '#94A3B8', fontVariantNumeric: 'tabular-nums' }}>
                   Showing {exams.filter((exam) => {
+                    if (archiveFilter === 'active' && exam.is_archived) return false;
+                    if (archiveFilter === 'archived' && !exam.is_archived) return false;
                     if (courseFilter !== 'ALL' && inferCourseFromBranch(exam.branch) !== courseFilter) return false;
                     if (branchFilter !== 'ALL' && (exam.branch || '').toUpperCase() !== branchFilter.toUpperCase()) return false;
                     return true;
@@ -1053,6 +1117,8 @@ export default function ExamControl() {
 
               {exams
                 .filter((exam) => {
+                  if (archiveFilter === 'active' && exam.is_archived) return false;
+                  if (archiveFilter === 'archived' && !exam.is_archived) return false;
                   if (courseFilter !== 'ALL' && inferCourseFromBranch(exam.branch) !== courseFilter) return false;
                   if (branchFilter !== 'ALL' && (exam.branch || '').toUpperCase() !== branchFilter.toUpperCase()) return false;
                   return true;
@@ -1105,6 +1171,24 @@ export default function ExamControl() {
                     <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
                       {isSuperAdmin ? (
                         <>
+                          <button
+                            onClick={() => setViewingExam(exam)}
+                            className="btn btn-sm"
+                            style={{
+                              background: 'rgba(56, 189, 248, 0.14)',
+                              color: '#38BDF8',
+                              border: '1px solid rgba(56, 189, 248, 0.4)',
+                              fontWeight: 700,
+                              padding: '8px 12px',
+                              display: 'inline-flex',
+                              alignItems: 'center',
+                              gap: 4,
+                            }}
+                            title="View Full Exam Details"
+                          >
+                            <IconEye size={13} color="#38BDF8" /><span>View</span>
+                          </button>
+
                           {/* EDIT ALL OPTIONS BUTTON */}
                           <button
                             onClick={() => handleOpenEditModal(exam)}
@@ -1182,21 +1266,15 @@ export default function ExamControl() {
                           </button>
 
                           <button
-                            onClick={() => handleArchiveExam(exam.id, exam.is_active !== false)}
+                            onClick={() => handleArchiveExam(exam, !exam.is_archived)}
                             className="btn btn-ghost btn-sm"
-                            style={{ color: '#FBBF24', border: '1px solid rgba(251,191,36,0.28)' }}
-                            title="Archive Exam (preserves questions, attempts, and results)"
+                            style={{
+                              color: exam.is_archived ? '#34D399' : '#FBBF24',
+                              border: `1px solid ${exam.is_archived ? 'rgba(52,211,153,0.35)' : 'rgba(251,191,36,0.28)'}`,
+                            }}
+                            title={exam.is_archived ? 'Restore archived exam' : 'Archive Exam safely (preserves questions, attempts, and results)'}
                           >
-                            Archive
-                          </button>
-
-                          <button
-                            onClick={() => handleDelete(exam.id)}
-                            className="btn btn-ghost btn-sm"
-                            style={{ color: '#EF4444', border: '1px solid rgba(239,68,68,0.2)' }}
-                            title="Delete Empty Exam"
-                          >
-                            Delete
+                            {exam.is_archived ? 'Restore' : 'Archive'}
                           </button>
                         </>
                       ) : (
@@ -1348,7 +1426,7 @@ export default function ExamControl() {
                   </button>
                 </div>
 
-                <form onSubmit={handleSaveExam} style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
+                <form onSubmit={(e) => { e.preventDefault(); submitSaveExam(false); }} style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
                   <div>
                     <label className="form-label">Exam Title</label>
                     <input
@@ -1471,6 +1549,53 @@ export default function ExamControl() {
           onClose={() => setPreviewStudentExam(null)}
         />
       )}
+
+      {/* View Exam Details Modal */}
+      {viewingExam && (
+        <div
+          style={{ position: 'fixed', inset: 0, zIndex: 10000, background: 'rgba(2, 6, 23, 0.84)', display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 16 }}
+          onClick={() => setViewingExam(null)}
+        >
+          <div className="card" data-testid="view-exam-modal" style={{ width: '100%', maxWidth: 540, background: '#0B1226', border: '1px solid rgba(56, 189, 248, 0.45)', borderRadius: 16, padding: 24, color: '#F8FAFC' }} onClick={(e) => e.stopPropagation()}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 14 }}>
+              <div>
+                <div style={{ fontSize: '0.72rem', color: '#38BDF8', fontWeight: 800, textTransform: 'uppercase' }}>Exam Details</div>
+                <h3 style={{ margin: '2px 0 0', fontSize: '1.18rem', fontWeight: 800 }}>{viewingExam.title}</h3>
+              </div>
+              <button type="button" onClick={() => setViewingExam(null)} style={{ background: 'none', border: 'none', color: '#94A3B8', cursor: 'pointer' }}><IconCross size={18} /></button>
+            </div>
+            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10, fontSize: '0.84rem', marginBottom: 16 }}>
+              <div style={{ padding: 10, borderRadius: 8, background: 'rgba(15,23,42,0.7)' }}><div style={{ color: '#94A3B8', fontSize: '0.72rem' }}>Exam Code</div><div style={{ color: '#FFC200', fontWeight: 800, fontFamily: 'monospace' }}>{viewingExam.exam_code || viewingExam.id}</div></div>
+              <div style={{ padding: 10, borderRadius: 8, background: 'rgba(15,23,42,0.7)' }}><div style={{ color: '#94A3B8', fontSize: '0.72rem' }}>Status</div><div style={{ fontWeight: 700, color: viewingExam.is_archived ? '#FBBF24' : viewingExam.is_active ? '#34D399' : '#94A3B8' }}>{viewingExam.is_archived ? 'Archived' : viewingExam.is_launched || viewingExam.is_active ? 'Live / Active' : 'Draft'}</div></div>
+              <div style={{ padding: 10, borderRadius: 8, background: 'rgba(15,23,42,0.7)' }}><div style={{ color: '#94A3B8', fontSize: '0.72rem' }}>Duration / Pass %</div><div style={{ fontWeight: 700 }}>{viewingExam.duration_minutes} mins • {viewingExam.passing_percentage ?? 40}%</div></div>
+              <div style={{ padding: 10, borderRadius: 8, background: 'rgba(15,23,42,0.7)' }}><div style={{ color: '#94A3B8', fontSize: '0.72rem' }}>College / Scope</div><div style={{ fontWeight: 600 }}>{viewingExam.college_name || 'All'} {viewingExam.branch ? `• ${viewingExam.branch}` : ''}</div></div>
+            </div>
+            <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8 }}>
+              <button type="button" className="btn btn-secondary btn-sm" onClick={() => { const ex = viewingExam; setViewingExam(null); handleOpenEditModal(ex); }}><IconEdit size={13} /> Edit Options</button>
+              <button type="button" className="btn btn-primary btn-sm" onClick={() => setViewingExam(null)}>Close</button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      <LiveExamConfirmModal
+        open={Boolean(liveConfirm)}
+        actionTitle={liveConfirm?.actionTitle || ''}
+        actionDescription={liveConfirm?.actionDescription}
+        affectedExams={liveConfirm?.affectedExams || []}
+        loading={liveConfirmLoading}
+        onCancel={() => !liveConfirmLoading && setLiveConfirm(null)}
+        onConfirm={async () => {
+          if (!liveConfirm) return;
+          setLiveConfirmLoading(true);
+          try {
+            await liveConfirm.onProceed();
+            setLiveConfirm(null);
+          } finally {
+            setLiveConfirmLoading(false);
+          }
+        }}
+      />
     </AnimatedPage>
   );
 }

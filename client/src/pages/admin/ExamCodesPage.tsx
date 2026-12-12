@@ -4,8 +4,9 @@ import { motion, AnimatePresence } from 'framer-motion';
 import axios from 'axios';
 import AdminSidebar from '../../components/layout/AdminSidebar';
 import { API_BASE_URL } from '../../lib/config';
-import { getHierarchyOverview, validateAndPreviewQuestions, confirmImportQuestions } from '../../lib/api';
+import { getHierarchyOverview, validateAndPreviewQuestions, confirmImportQuestions, archiveExamById } from '../../lib/api';
 import StudentPreviewModal from '../../components/exam/StudentPreviewModal';
+import LiveExamConfirmModal, { type AffectedLiveExamItem } from '../../components/admin/LiveExamConfirmModal';
 import {
   COURSE_OPTIONS,
   getBranchesForCourse,
@@ -26,6 +27,7 @@ import {
   IconCheck,
   IconPlus,
   IconEye,
+  IconEdit,
   IconTrash,
   IconCode,
 } from '../../components/icons/HumanIcons';
@@ -70,6 +72,11 @@ interface ExamCode {
   start_time: string;
   end_time: string;
   is_active: boolean;
+  is_launched?: boolean;
+  is_archived?: boolean;
+  proctoring_enabled?: boolean;
+  negative_marking?: number;
+  max_violations?: number;
   created_at: string;
   college: { college_name: string; college_code: string };
 }
@@ -104,6 +111,28 @@ export default function ExamCodesPage() {
     preview: any[];
   } | null>(null);
   const [previewStudentExam, setPreviewStudentExam] = useState<{ code: string; name: string } | null>(null);
+  const [archiveFilter, setArchiveFilter] = useState<'active' | 'archived' | 'all'>('active');
+  const [viewingCode, setViewingCode] = useState<ExamCode | null>(null);
+  const [editingCode, setEditingCode] = useState<{
+    exam_code: string;
+    exam_name: string;
+    subject: string;
+    duration_minutes: number;
+    branch: string;
+    passout_year: string;
+    section_ids: string[];
+    proctoring_enabled: boolean;
+    negative_marking: number;
+    max_violations: number;
+  } | null>(null);
+  const [editSaving, setEditSaving] = useState(false);
+  const [liveConfirm, setLiveConfirm] = useState<{
+    actionTitle: string;
+    actionDescription: string;
+    affectedExams: AffectedLiveExamItem[];
+    onProceed: () => Promise<void>;
+  } | null>(null);
+  const [liveConfirmLoading, setLiveConfirmLoading] = useState(false);
   const fileRef = useRef<HTMLInputElement>(null);
 
   const [form, setForm] = useState({
@@ -191,12 +220,94 @@ export default function ExamCodesPage() {
     }
   }
 
-  async function handleToggle(ec: ExamCode) {
+  async function handleToggle(ec: ExamCode, confirmLiveExam = false) {
     try {
-      await api(`/api/admin/exam-codes/${ec.id}/toggle`, { method: 'PATCH', data: { is_active: !ec.is_active } });
+      await api(`/api/admin/exam-codes/${ec.id}/toggle`, {
+        method: 'PATCH',
+        data: { is_active: !ec.is_active, ...(confirmLiveExam ? { confirm_live_exam: true } : {}) },
+      });
       setExamCodes(prev => prev.map(c => c.id === ec.id ? { ...c, is_active: !c.is_active } : c));
-    } catch {
-      setError('Failed to update status');
+    } catch (err: any) {
+      const data = err?.response?.data;
+      if (err?.response?.status === 409 && data?.code === 'LIVE_EXAM_CONFIRMATION_REQUIRED') {
+        setLiveConfirm({
+          actionTitle: `${ec.is_active ? 'Turn Off' : 'Turn On'} Live Exam Code (${ec.exam_code})`,
+          actionDescription: 'Changing activation status immediately affects students writing or waiting for this live exam.',
+          affectedExams: data.affected_live_exams || [],
+          onProceed: async () => handleToggle(ec, true),
+        });
+      } else {
+        setError(data?.error || 'Failed to update status');
+      }
+    }
+  }
+
+  async function submitEditExamCode(confirmLiveExam = false) {
+    if (!editingCode) return;
+    setEditSaving(true);
+    setError('');
+    try {
+      await api(`/api/admin/exam-codes/${encodeURIComponent(editingCode.exam_code)}/settings`, {
+        method: 'PATCH',
+        data: {
+          exam_name: editingCode.exam_name.trim(),
+          subject: editingCode.subject.trim(),
+          duration_minutes: Number(editingCode.duration_minutes),
+          branch: editingCode.branch.trim() || null,
+          passout_year: editingCode.passout_year ? Number(editingCode.passout_year) : null,
+          section_ids: editingCode.section_ids,
+          section_id: editingCode.section_ids[0] || null,
+          proctoring_enabled: editingCode.proctoring_enabled,
+          negative_marking: Number(editingCode.negative_marking || 0),
+          max_violations: Number(editingCode.max_violations || 5),
+          ...(confirmLiveExam ? { confirm_live_exam: true } : {}),
+        },
+      });
+      setEditingCode(null);
+      setSuccess(`Updated exam code ${editingCode.exam_code} successfully.`);
+      load();
+    } catch (err: any) {
+      const data = err?.response?.data;
+      if (err?.response?.status === 409 && data?.code === 'LIVE_EXAM_CONFIRMATION_REQUIRED') {
+        setLiveConfirm({
+          actionTitle: `Confirm Update to Live Exam (${editingCode.exam_code})`,
+          actionDescription: 'Editing settings on this live exam immediately impacts connected students.',
+          affectedExams: data.affected_live_exams || [],
+          onProceed: async () => submitEditExamCode(true),
+        });
+      } else {
+        setError(data?.error || 'Failed to update exam code settings');
+      }
+    } finally {
+      setEditSaving(false);
+    }
+  }
+
+  async function handleArchiveExamCode(ec: ExamCode, archived: boolean, confirmLiveExam = false) {
+    try {
+      const res = await archiveExamById(
+        ec.exam_code || String(ec.id),
+        archived,
+        confirmLiveExam ? { confirm_live_exam: true } : undefined
+      );
+      setExamCodes(prev =>
+        prev.map(c => c.id === ec.id ? { ...c, is_archived: archived, is_active: !archived } : c)
+      );
+      setSuccess(res.data?.message || (archived ? `Archived ${ec.exam_code}.` : `Restored ${ec.exam_code}.`));
+    } catch (err: any) {
+      const data = err?.response?.data;
+      if (err?.response?.status === 409 && data?.code === 'LIVE_EXAM_CONFIRMATION_REQUIRED') {
+        setLiveConfirm({
+          actionTitle: `${archived ? 'Archive' : 'Restore'} Live Exam (${ec.exam_code})`,
+          actionDescription: archived
+            ? 'Archiving stops active exam entry while preserving all questions, attempts, and scores.'
+            : 'Restoring re-enables exam code access.',
+          affectedExams: data.affected_live_exams || [],
+          onProceed: async () => handleArchiveExamCode(ec, archived, true),
+        });
+      } else {
+        setError(data?.error || 'Archive action failed');
+      }
     }
   }
 
@@ -334,6 +445,24 @@ export default function ExamCodesPage() {
           {success && <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} className="alert alert-success" style={{ marginBottom: 16 }} onClick={() => setSuccess('')}>{success}</motion.div>}
         </AnimatePresence>
 
+        {/* Stats + Archive Filter */}
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12, gap: 10, flexWrap: 'wrap' }}>
+          <div style={{ fontSize: '0.82rem', color: '#94A3B8' }}>
+            Showing {examCodes.filter(e => archiveFilter === 'active' ? !e.is_archived : archiveFilter === 'archived' ? Boolean(e.is_archived) : true).length} exam code(s)
+          </div>
+          <select
+            aria-label="Filter exam codes by archive status"
+            className="form-input"
+            value={archiveFilter}
+            onChange={(e) => setArchiveFilter(e.target.value as 'active' | 'archived' | 'all')}
+            style={{ width: 'auto', minWidth: 150, background: 'var(--color-surface-2)', color: 'var(--color-text)' }}
+          >
+            <option value="active">Active Exam Codes</option>
+            <option value="archived">Archived Only</option>
+            <option value="all">All Exam Codes</option>
+          </select>
+        </div>
+
         {/* Stats */}
         <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(150px, 1fr))', gap: 14, marginBottom: 24 }}>
           {[
@@ -380,8 +509,10 @@ export default function ExamCodesPage() {
                 </tr>
               </thead>
               <tbody>
-                {examCodes.map(ec => {
-                  const status = getStatus(ec);
+                {examCodes
+                  .filter(ec => archiveFilter === 'active' ? !ec.is_archived : archiveFilter === 'archived' ? Boolean(ec.is_archived) : true)
+                  .map(ec => {
+                  const status = ec.is_archived ? { label: 'Archived', color: '#FBBF24' } : getStatus(ec);
                   return (
                     <tr key={ec.id}>
                       <td>
@@ -425,6 +556,25 @@ export default function ExamCodesPage() {
                       </td>
                       <td>
                         <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                          <button id={`view-ec-${ec.id}`} className="btn btn-secondary btn-sm" onClick={() => setViewingCode(ec)} title="View Exam Details" style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
+                            <IconEye size={13} />
+                            <span>View</span>
+                          </button>
+                          <button id={`edit-ec-${ec.id}`} className="btn btn-secondary btn-sm" onClick={() => setEditingCode({
+                            exam_code: ec.exam_code,
+                            exam_name: ec.exam_name || '',
+                            subject: ec.subject || '',
+                            duration_minutes: ec.duration_minutes || 60,
+                            branch: ec.branch || '',
+                            passout_year: ec.passout_year ? String(ec.passout_year) : '',
+                            section_ids: Array.isArray(ec.section_ids) ? ec.section_ids : (ec.section_id ? [ec.section_id] : []),
+                            proctoring_enabled: ec.proctoring_enabled !== false,
+                            negative_marking: Number(ec.negative_marking || 0),
+                            max_violations: Number(ec.max_violations || 5),
+                          })} title="Edit Exam Details" style={{ display: 'inline-flex', alignItems: 'center', gap: 4, borderColor: 'rgba(234,179,8,0.35)', color: '#FBBF24' }}>
+                            <IconEdit size={13} />
+                            <span>Edit</span>
+                          </button>
                           <button id={`monitor-ec-${ec.id}`} className="btn btn-primary btn-sm" onClick={() => navigate(`/admin/monitor/${ec.exam_code}`)} title="Live Monitor & Waiting Lobby" style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
                             <IconFlash size={13} />
                             <span>Lobby</span>
@@ -446,6 +596,9 @@ export default function ExamCodesPage() {
                           </button>
                           <button id={`toggle-ec-${ec.id}`} className={`btn btn-sm ${ec.is_active ? 'btn-danger' : 'btn-primary'}`} onClick={() => handleToggle(ec)}>
                             {ec.is_active ? 'Off' : 'On'}
+                          </button>
+                          <button id={`archive-ec-${ec.id}`} className="btn btn-ghost btn-sm" onClick={() => handleArchiveExamCode(ec, !ec.is_archived)} style={{ color: ec.is_archived ? '#34D399' : '#FB923C', border: '1px solid currentColor' }} title={ec.is_archived ? 'Restore exam code' : 'Archive exam code'}>
+                            {ec.is_archived ? 'Restore' : 'Archive'}
                           </button>
                         </div>
                       </td>
@@ -776,6 +929,95 @@ export default function ExamCodesPage() {
           onClose={() => setPreviewStudentExam(null)}
         />
       )}
+
+      {/* View Exam Code Modal */}
+      {viewingCode && (
+        <div className="modal-overlay" onClick={() => setViewingCode(null)}>
+          <div className="modal" data-testid="view-exam-code-modal" style={{ maxWidth: 520 }} onClick={e => e.stopPropagation()}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 14 }}>
+              <div>
+                <div style={{ fontSize: '0.72rem', color: '#38BDF8', fontWeight: 800, textTransform: 'uppercase' }}>Exam Code Profile</div>
+                <h3 style={{ margin: '2px 0 0', fontWeight: 800 }}>{viewingCode.exam_name}</h3>
+              </div>
+              <button type="button" className="btn btn-ghost btn-sm" onClick={() => setViewingCode(null)}><IconCross size={16} /></button>
+            </div>
+            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10, fontSize: '0.84rem', marginBottom: 16 }}>
+              <div style={{ padding: 10, borderRadius: 8, background: 'rgba(15,23,42,0.7)' }}><div style={{ color: '#94A3B8', fontSize: '0.72rem' }}>Code</div><div style={{ fontWeight: 800, color: '#A29BFE', fontFamily: 'monospace' }}>{viewingCode.exam_code}</div></div>
+              <div style={{ padding: 10, borderRadius: 8, background: 'rgba(15,23,42,0.7)' }}><div style={{ color: '#94A3B8', fontSize: '0.72rem' }}>College</div><div style={{ fontWeight: 600 }}>{viewingCode.college?.college_name || '—'}</div></div>
+              <div style={{ padding: 10, borderRadius: 8, background: 'rgba(15,23,42,0.7)' }}><div style={{ color: '#94A3B8', fontSize: '0.72rem' }}>Branch / YOP</div><div style={{ fontWeight: 700 }}>{viewingCode.branch || 'All'} • {viewingCode.passout_year || 'All Years'}</div></div>
+              <div style={{ padding: 10, borderRadius: 8, background: 'rgba(15,23,42,0.7)' }}><div style={{ color: '#94A3B8', fontSize: '0.72rem' }}>Duration / Qs</div><div style={{ fontWeight: 700 }}>{viewingCode.duration_minutes} mins • {viewingCode.total_questions} Qs</div></div>
+            </div>
+            <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
+              <button type="button" className="btn btn-primary btn-sm" onClick={() => setViewingCode(null)}>Close</button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Edit Exam Code Modal */}
+      {editingCode && (
+        <div className="modal-overlay" onClick={() => !editSaving && setEditingCode(null)}>
+          <div className="modal" data-testid="edit-exam-code-modal" style={{ maxWidth: 540 }} onClick={e => e.stopPropagation()}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 14 }}>
+              <h3 style={{ margin: 0, fontWeight: 800 }}>Edit Exam — {editingCode.exam_code}</h3>
+              <button type="button" className="btn btn-ghost btn-sm" onClick={() => setEditingCode(null)}><IconCross size={16} /></button>
+            </div>
+            <form onSubmit={(e) => { e.preventDefault(); submitEditExamCode(false); }} style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+              <div className="form-group" style={{ margin: 0 }}>
+                <label className="form-label">Exam Name *</label>
+                <input className="form-input" required value={editingCode.exam_name} onChange={e => setEditingCode({ ...editingCode, exam_name: e.target.value })} />
+              </div>
+              <div style={{ display: 'grid', gridTemplateColumns: '1fr 0.7fr', gap: 10 }}>
+                <div className="form-group" style={{ margin: 0 }}>
+                  <label className="form-label">Subject</label>
+                  <input className="form-input" value={editingCode.subject} onChange={e => setEditingCode({ ...editingCode, subject: e.target.value })} />
+                </div>
+                <div className="form-group" style={{ margin: 0 }}>
+                  <label className="form-label">Duration (mins)</label>
+                  <input className="form-input" type="number" min={5} value={editingCode.duration_minutes} onChange={e => setEditingCode({ ...editingCode, duration_minutes: Number(e.target.value) })} />
+                </div>
+              </div>
+              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: 10 }}>
+                <div className="form-group" style={{ margin: 0 }}>
+                  <label className="form-label">Branch</label>
+                  <input className="form-input" value={editingCode.branch} onChange={e => setEditingCode({ ...editingCode, branch: e.target.value.toUpperCase() })} placeholder="CSE" />
+                </div>
+                <div className="form-group" style={{ margin: 0 }}>
+                  <label className="form-label">Passout Year</label>
+                  <input className="form-input" type="number" value={editingCode.passout_year} onChange={e => setEditingCode({ ...editingCode, passout_year: e.target.value })} placeholder="2026" />
+                </div>
+                <div className="form-group" style={{ margin: 0 }}>
+                  <label className="form-label">Max Strikes</label>
+                  <input className="form-input" type="number" min={1} value={editingCode.max_violations} onChange={e => setEditingCode({ ...editingCode, max_violations: Number(e.target.value) })} />
+                </div>
+              </div>
+              <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 10, marginTop: 8 }}>
+                <button type="button" className="btn btn-secondary" onClick={() => setEditingCode(null)} disabled={editSaving}>Cancel</button>
+                <button type="submit" className="btn btn-primary" disabled={editSaving}>{editSaving ? 'Saving...' : 'Save Changes'}</button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      <LiveExamConfirmModal
+        open={Boolean(liveConfirm)}
+        actionTitle={liveConfirm?.actionTitle || ''}
+        actionDescription={liveConfirm?.actionDescription}
+        affectedExams={liveConfirm?.affectedExams || []}
+        loading={liveConfirmLoading}
+        onCancel={() => !liveConfirmLoading && setLiveConfirm(null)}
+        onConfirm={async () => {
+          if (!liveConfirm) return;
+          setLiveConfirmLoading(true);
+          try {
+            await liveConfirm.onProceed();
+            setLiveConfirm(null);
+          } finally {
+            setLiveConfirmLoading(false);
+          }
+        }}
+      />
     </div>
   );
 }

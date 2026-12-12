@@ -64,6 +64,7 @@ import {
   listQuestions,
   createQuestion,
   updateQuestion,
+  archiveQuestion,
   deleteQuestion,
   listCurriculum,
   createCurriculum,
@@ -90,23 +91,28 @@ import {
   listAcademicYears,
   createAcademicYear,
   updateAcademicYear,
+  archiveAcademicYear,
   deleteAcademicYear,
   listCohorts,
   createCohort,
   updateCohort,
+  archiveCohort,
   deleteCohort,
   listSections,
   createSection,
   updateSection,
+  archiveSection,
   deleteSection,
   listBatches,
   createBatch,
   updateBatch,
+  archiveBatch,
   deleteBatch,
   getHierarchyOverview,
   listStudents,
   createStudent,
   updateStudent,
+  archiveStudent,
   deleteStudent,
   regenerateStudentGatePass,
   bulkImportStudents,
@@ -142,6 +148,7 @@ import {
   deleteCollege,
 } from '../controllers/examCodeController';
 import { systemAlertAgent } from '../services/systemAlertService';
+import { getLiveExamImpactHandler } from '../utils/liveExamGuard';
 
 const router = Router();
 
@@ -160,6 +167,9 @@ router.get('/backup/google/callback', googleDriveOAuthCallback);
 
 // ——— All routes below require staff authentication (super_admin, faculty, or inspector) ———
 router.use(adminAuth);
+
+// Live exam impact preflight check for edit/archive confirmation modals
+router.get('/live-exam-impact', requireRole('super_admin', 'inspector', 'paper_setter'), getLiveExamImpactHandler);
 
 // ——— Staff Management (super_admin has full CRUD & permission matrix control) ———
 router.get('/staff', requireRole('super_admin'), listStaff);
@@ -222,6 +232,7 @@ router.get('/questions', listQuestions);
 router.post('/questions', requireRole('super_admin', 'inspector', 'paper_setter'), auditLog('CREATE_QUESTION', 'questions'), createQuestion);
 router.patch('/questions/:id', requireRole('super_admin', 'inspector', 'paper_setter'), auditLog('UPDATE_QUESTION', 'questions'), updateQuestion);
 router.put('/questions/:id', requireRole('super_admin', 'inspector', 'paper_setter'), auditLog('UPDATE_QUESTION', 'questions'), updateQuestion);
+router.post('/questions/:id/archive', requireRole('super_admin', 'inspector', 'paper_setter'), auditLog('ARCHIVE_QUESTION', 'questions'), archiveQuestion);
 router.delete('/questions/:id', requireRole('super_admin', 'inspector', 'paper_setter'), auditLog('DELETE_QUESTION', 'questions'), deleteQuestion);
 router.post(
   '/exams/:examId/import-questions',
@@ -319,13 +330,15 @@ router.get('/academic-years', requireRole('super_admin', 'inspector', 'faculty')
 router.post('/academic-years', requireRole('super_admin'), auditLog('CREATE_ACADEMIC_YEAR', 'academic_years'), createAcademicYear);
 router.patch('/academic-years/:id', requireRole('super_admin'), auditLog('UPDATE_ACADEMIC_YEAR', 'academic_years'), updateAcademicYear);
 router.put('/academic-years/:id', requireRole('super_admin'), auditLog('UPDATE_ACADEMIC_YEAR', 'academic_years'), updateAcademicYear);
+router.post('/academic-years/:id/archive', requireRole('super_admin'), auditLog('ARCHIVE_ACADEMIC_YEAR', 'academic_years'), archiveAcademicYear);
 router.delete('/academic-years/:id', requireRole('super_admin'), auditLog('DELETE_ACADEMIC_YEAR', 'academic_years'), deleteAcademicYear);
 
-// Cohorts (YOP Cohorts)
+// Cohorts (YOP Cohorts / Departments)
 router.get('/cohorts', requireRole('super_admin', 'inspector', 'faculty'), listCohorts);
 router.post('/cohorts', requireRole('super_admin'), auditLog('CREATE_COHORT', 'cohorts'), createCohort);
 router.patch('/cohorts/:id', requireRole('super_admin'), auditLog('UPDATE_COHORT', 'cohorts'), updateCohort);
 router.put('/cohorts/:id', requireRole('super_admin'), auditLog('UPDATE_COHORT', 'cohorts'), updateCohort);
+router.post('/cohorts/:id/archive', requireRole('super_admin'), auditLog('ARCHIVE_COHORT', 'cohorts'), archiveCohort);
 router.delete('/cohorts/:id', requireRole('super_admin'), auditLog('DELETE_COHORT', 'cohorts'), deleteCohort);
 
 // Sections
@@ -333,6 +346,7 @@ router.get('/sections', requireRole('super_admin', 'inspector', 'faculty'), list
 router.post('/sections', requireRole('super_admin'), auditLog('CREATE_SECTION', 'sections'), createSection);
 router.patch('/sections/:id', requireRole('super_admin'), auditLog('UPDATE_SECTION', 'sections'), updateSection);
 router.put('/sections/:id', requireRole('super_admin'), auditLog('UPDATE_SECTION', 'sections'), updateSection);
+router.post('/sections/:id/archive', requireRole('super_admin'), auditLog('ARCHIVE_SECTION', 'sections'), archiveSection);
 router.delete('/sections/:id', requireRole('super_admin'), auditLog('DELETE_SECTION', 'sections'), deleteSection);
 
 // Batches
@@ -340,6 +354,7 @@ router.get('/batches', requireRole('super_admin', 'inspector', 'faculty'), listB
 router.post('/batches', requireRole('super_admin'), auditLog('CREATE_BATCH', 'batches'), createBatch);
 router.patch('/batches/:id', requireRole('super_admin'), auditLog('UPDATE_BATCH', 'batches'), updateBatch);
 router.put('/batches/:id', requireRole('super_admin'), auditLog('UPDATE_BATCH', 'batches'), updateBatch);
+router.post('/batches/:id/archive', requireRole('super_admin'), auditLog('ARCHIVE_BATCH', 'batches'), archiveBatch);
 router.delete('/batches/:id', requireRole('super_admin'), auditLog('DELETE_BATCH', 'batches'), deleteBatch);
 
 // Full Hierarchy Tree
@@ -351,6 +366,7 @@ router.get('/students', requireRole('super_admin', 'inspector', 'faculty'), list
 router.post('/students', requireRole('super_admin'), auditLog('CREATE_STUDENT', 'students'), createStudent);
 router.patch('/students/:id', requireRole('super_admin'), auditLog('UPDATE_STUDENT', 'students'), updateStudent);
 router.put('/students/:id', requireRole('super_admin'), auditLog('UPDATE_STUDENT', 'students'), updateStudent);
+router.post('/students/:id/archive', requireRole('super_admin'), auditLog('ARCHIVE_STUDENT', 'students'), archiveStudent);
 router.delete('/students/:id', requireRole('super_admin'), auditLog('DELETE_STUDENT', 'students'), deleteStudent);
 router.post('/students/clear-all', requireRole('super_admin'), auditLog('CLEAR_STUDENT_ROSTER', 'students'), clearAllStudents);
 router.post('/attempts/clear-all', requireRole('super_admin'), auditLog('CLEAR_EXAM_ATTEMPTS', 'exam_code_attempts'), clearExamAttempts);

@@ -17,6 +17,7 @@ import {
   preserveFormattedText,
 } from '../utils/questionNormalize';
 import { buildExamSectionSummary } from '../utils/examSections';
+import { enforceLiveExamConfirmation } from '../utils/liveExamGuard';
 import {
   broadcastViolationToMonitor,
   broadcastStudentReleased,
@@ -241,6 +242,8 @@ export async function getQuestionsForExamCached(examCode: string): Promise<any[]
       const seenIds = new Set<string>();
       const seenTexts = new Set<string>();
       for (const q of list) {
+        const qTags: string[] = Array.isArray(q.tags) ? q.tags : [];
+        if (q.is_archived === true || qTags.includes('status:archived')) continue;
         const qid = String(q.id || '').trim();
         const qNorm = String(q.question || q.question_text || '').toLowerCase().replace(/\s+/g, ' ').trim();
         if ((qid && seenIds.has(qid)) || (qNorm && seenTexts.has(qNorm))) continue;
@@ -913,7 +916,16 @@ export async function createCollege(req: Request, res: Response): Promise<void> 
 export async function updateCollege(req: Request, res: Response): Promise<void> {
   const { id } = req.params;
   const { college_name, city, state, contact_email, contact_phone, is_active, registration_enabled } = req.body;
-  const updates: any = {};
+
+  const allowed = await enforceLiveExamConfirmation(
+    req,
+    res,
+    { collegeId: String(id) },
+    'update college settings'
+  );
+  if (!allowed) return;
+
+  const updates: any = { updated_at: new Date().toISOString() };
   if (college_name !== undefined) updates.college_name = college_name;
   if (city !== undefined) updates.city = city;
   if (state !== undefined) updates.state = state;
@@ -942,6 +954,14 @@ export async function updateCollege(req: Request, res: Response): Promise<void> 
 export async function archiveCollege(req: Request, res: Response): Promise<void> {
   const { id } = req.params;
   const archived = req.body?.archived !== false;
+
+  const allowed = await enforceLiveExamConfirmation(
+    req,
+    res,
+    { collegeId: String(id) },
+    archived ? 'archive this college' : 'restore this college'
+  );
+  if (!allowed) return;
 
   const { data: existing, error: findErr } = await supabase
     .from('colleges')
@@ -1013,92 +1033,18 @@ export async function archiveCollege(req: Request, res: Response): Promise<void>
  */
 export async function deleteCollege(req: Request, res: Response): Promise<void> {
   const { id } = req.params;
-
-  const { data: college, error: findErr } = await supabase
-    .from('colleges')
-    .select('*')
-    .eq('id', id)
-    .maybeSingle();
-
-  if (findErr || !college) {
+  const { data: college } = await supabase.from('colleges').select('id, college_name').eq('id', id).maybeSingle();
+  if (!college) {
     res.status(404).json({ success: false, error: 'College not found' });
     return;
   }
 
-  // 1. Block deletion if ANY exams, students, roster, or hierarchy nodes exist
-  const [ecRes, exRes, stuRes, rosterRes, cohRes, secRes, ayRes] = await Promise.all([
-    supabase.from('exam_codes').select('id', { count: 'exact', head: true }).eq('college_id', college.id),
-    supabase.from('exams').select('id', { count: 'exact', head: true }).eq('college_id', college.id),
-    supabase.from('students').select('id', { count: 'exact', head: true }).eq('college_id', String(college.id)),
-    supabase.from('student_roster').select('id', { count: 'exact', head: true }).eq('college_id', college.id),
-    supabase.from('cohorts').select('id', { count: 'exact', head: true }).eq('college_id', college.id),
-    supabase.from('sections').select('id', { count: 'exact', head: true }).eq('college_id', college.id),
-    supabase.from('academic_years').select('id', { count: 'exact', head: true }).eq('college_id', college.id),
-  ]);
-
-  const linkedCounts = {
-    exam_codes: ecRes.count || 0,
-    exams: exRes.count || 0,
-    students: stuRes.count || 0,
-    student_roster: rosterRes.count || 0,
-    cohorts: cohRes.count || 0,
-    sections: secRes.count || 0,
-    academic_years: ayRes.count || 0,
-  };
-  const totalLinked =
-    linkedCounts.exam_codes +
-    linkedCounts.exams +
-    linkedCounts.students +
-    linkedCounts.student_roster +
-    linkedCounts.cohorts +
-    linkedCounts.sections +
-    linkedCounts.academic_years;
-
-  if (totalLinked > 0) {
-    res.status(409).json({
-      success: false,
-      code: 'COLLEGE_HAS_LINKED_DATA',
-      can_archive: true,
-      linked: linkedCounts,
-      error: `Cannot delete "${college.college_name}" because it has linked records (${linkedCounts.exam_codes + linkedCounts.exams} exam(s), ${linkedCounts.students + linkedCounts.student_roster} student(s), ${linkedCounts.cohorts + linkedCounts.sections + linkedCounts.academic_years} hierarchy item(s)). Archive the college instead to preserve all exams, questions, attempts, and results.`,
-    });
-    return;
-  }
-
-  // 2. Require typed confirmation matching the exact college name to delete even an empty college
-  const typedName = String(
-    req.body?.confirm_name ?? req.query?.confirm_name ?? req.headers['x-confirm-name'] ?? ''
-  ).trim();
-  const expectedName = String(college.college_name || '').trim();
-
-  if (!typedName || typedName !== expectedName) {
-    res.status(400).json({
-      success: false,
-      code: 'TYPED_NAME_REQUIRED',
-      expected_name: expectedName,
-      error: `To permanently delete empty college "${expectedName}", type its exact name in confirm_name.`,
-    });
-    return;
-  }
-
-  const { error } = await supabase.from('colleges').delete().eq('id', college.id);
-  if (error) {
-    if (error.code === '23503') {
-      res.status(409).json({
-        success: false,
-        code: 'COLLEGE_HAS_LINKED_DATA',
-        can_archive: true,
-        error: `Database blocked deleting "${college.college_name}" because related exams, students, or results still reference it. Archive the college instead.`,
-      });
-      return;
-    }
-    res.status(500).json({ success: false, error: error.message });
-    return;
-  }
-
-  invalidateCache('colleges_breakdown');
-  invalidateCache('colleges_list');
-  res.json({ success: true, message: `Empty college "${college.college_name}" permanently deleted.` });
+  res.status(409).json({
+    success: false,
+    code: 'HARD_DELETE_DISABLED',
+    can_archive: true,
+    error: `Hard and cascading deletes are disabled. Archive "${college.college_name}" instead to preserve all exams, questions, students, and results.`,
+  });
 }
 
 /**
@@ -1570,6 +1516,22 @@ export async function replaceQuestionPaper(req: Request, res: Response): Promise
 export async function toggleExamCode(req: Request, res: Response): Promise<void> {
   const { id } = req.params;
   const { is_active } = req.body;
+  const { data: existingEc } = await supabase
+    .from('exam_codes')
+    .select('id, exam_code')
+    .eq('id', id)
+    .maybeSingle();
+
+  if (existingEc) {
+    const allowed = await enforceLiveExamConfirmation(
+      req,
+      res,
+      { examId: existingEc.id, examCode: existingEc.exam_code },
+      is_active ? 'activate this live exam code' : 'disable this live exam code'
+    );
+    if (!allowed) return;
+  }
+
   const { data, error } = await supabase
     .from('exam_codes')
     .update({ is_active })
@@ -1577,6 +1539,7 @@ export async function toggleExamCode(req: Request, res: Response): Promise<void>
     .select()
     .single();
   if (error) { res.status(500).json({ success: false, error: error.message }); return; }
+  if (data?.exam_code) invalidateExamCaches(String(data.exam_code));
   res.json({ success: true, exam_code: data });
 }
 
@@ -5708,6 +5671,9 @@ export async function updateExamCodeSettings(req: Request, res: Response): Promi
     'section_ids',
     'branch',
     'passout_year',
+    'course',
+    'start_time',
+    'end_time',
   ];
 
   const ecUpdates: Record<string, any> = { updated_at: new Date().toISOString() };
@@ -5741,6 +5707,14 @@ export async function updateExamCodeSettings(req: Request, res: Response): Promi
     res.status(403).json({ success: false, error: 'Forbidden: Inspector cannot modify an exam belonging to another college' });
     return;
   }
+
+  const allowed = await enforceLiveExamConfirmation(
+    req,
+    res,
+    { examId: existing.id, examCode: existing.exam_code },
+    'update settings for this live exam'
+  );
+  if (!allowed) return;
 
   const { data: updated, error: updErr } = await supabase
     .from('exam_codes')

@@ -246,14 +246,20 @@ export const createExam = (data: {
   admin_email?: string;
   is_leaderboard_public?: boolean;
 }) => api.post('/api/admin/exams', data);
-export const activateExam = (id: string, is_active: boolean) =>
-  api.patch(`/api/admin/exams/${id}/activate`, { is_active });
+export const activateExam = (id: string, is_active: boolean, extra?: { confirm_live_exam?: boolean }) =>
+  api.patch(`/api/admin/exams/${id}/activate`, { is_active, ...(extra || {}) });
 export const updateExamSettings = (id: string, data: Record<string, any>) =>
   api.patch(`/api/admin/exams/${encodeURIComponent(id)}/settings`, data);
 export const deleteExamById = (id: string) =>
   api.delete(`/api/admin/exams/${encodeURIComponent(id)}`);
-export const archiveExamById = (id: string, archived = true) =>
-  api.post(`/api/admin/exams/${encodeURIComponent(id)}/archive`, { archived });
+export const archiveExamById = (id: string, archived = true, extra?: { confirm_live_exam?: boolean }) =>
+  api.post(`/api/admin/exams/${encodeURIComponent(id)}/archive`, { archived, ...(extra || {}) });
+export const getLiveExamImpact = (params: Record<string, string | number | undefined>) =>
+  api.get<{
+    success: boolean;
+    affects_live_exam: boolean;
+    affected_live_exams: Array<{ exam_code: string; title: string; active_attempts: number; reason?: string }>;
+  }>('/api/admin/live-exam-impact', { params });
 export const getQRUrl = (examId: string) => `${BASE_URL}/api/admin/exams/${examId}/qr`;
 export const importQuestions = (examId: string, file: File) => {
   const form = new FormData();
@@ -300,6 +306,9 @@ export const createQuestionBankItem = (data: any) =>
 
 export const updateQuestionBankItem = (id: string, data: any) =>
   api.patch(`/api/admin/questions/${id}`, data);
+
+export const archiveQuestionBankItem = (id: string, archived = true, extra?: { confirm_live_exam?: boolean }) =>
+  api.post(`/api/admin/questions/${id}/archive`, { archived, ...(extra || {}) });
 
 export const deleteQuestionBankItem = (id: string) =>
   api.delete(`/api/admin/questions/${id}`);
@@ -366,38 +375,49 @@ export const deleteStaff = (id: string) =>
 
 // ——— Hierarchy Management ———
 export interface AcademicYear {
-  id: number;
-  college_id: number;
+  id: string | number;
+  college_id: string | number;
   year_name: string;
   start_date?: string;
   end_date?: string;
   is_current: boolean;
+  is_archived?: boolean;
+  archived_at?: string | null;
 }
 
 export interface Cohort {
-  id: number;
-  college_id: number;
-  academic_year_id: number;
+  id: string | number;
+  college_id: string | number;
+  academic_year_id: string | number;
   cohort_name: string;
   name?: string;
   yop: number;
   year_of_passing?: number;
   degree?: string;
   branch?: string;
+  is_archived?: boolean;
+  archived_at?: string | null;
 }
 
 export interface Section {
-  id: number;
-  cohort_id: number;
+  id: string | number;
+  cohort_id: string | number;
   section_name: string;
+  name?: string;
   capacity?: number;
+  is_archived?: boolean;
+  archived_at?: string | null;
 }
 
 export interface Batch {
-  id: number;
-  section_id: number;
+  id: string | number;
+  section_id: string | number;
   batch_name: string;
+  name?: string;
   max_students?: number;
+  capacity?: number;
+  is_archived?: boolean;
+  archived_at?: string | null;
 }
 
 export interface HierarchyStudent {
@@ -407,11 +427,13 @@ export interface HierarchyStudent {
   name: string;
   email: string;
   phone?: string;
-  college_id?: number;
-  academic_year_id?: number;
-  cohort_id?: number;
-  section_id: number;
-  batch_id: number;
+  college_id?: string | number;
+  academic_year_id?: string | number;
+  cohort_id?: string | number;
+  section_id: string | number;
+  batch_id: string | number;
+  is_archived?: boolean;
+  archived_at?: string | null;
   must_change_password?: boolean;
   created_at?: string;
 }
@@ -426,55 +448,73 @@ export const getHierarchyOverview = () =>
     batches?: Batch[];
   }>('/api/admin/hierarchy/overview');
 
-export const listAcademicYears = (collegeId?: number) =>
+export const listAcademicYears = (collegeId?: string | number) =>
   api.get<{ success: boolean; academic_years: AcademicYear[] }>('/api/admin/academic-years', { params: { college_id: collegeId } });
 
 export const createAcademicYear = (data: Partial<AcademicYear>) =>
   api.post<{ success: boolean; academic_year: AcademicYear }>('/api/admin/academic-years', data);
 
-export const updateAcademicYear = (id: number, data: Partial<AcademicYear>) =>
+export const updateAcademicYear = (id: string | number, data: Partial<AcademicYear> & { confirm_live_exam?: boolean }) =>
   api.put<{ success: boolean; academic_year: AcademicYear }>(`/api/admin/academic-years/${id}`, data);
 
-export const deleteAcademicYear = (id: number) =>
+export const archiveAcademicYear = (id: string | number, archived = true, extra?: { confirm_live_exam?: boolean }) =>
+  api.post<{ success: boolean; archived: boolean; academic_year: AcademicYear; message: string }>(`/api/admin/academic-years/${id}/archive`, { archived, ...(extra || {}) });
+
+export const deleteAcademicYear = (id: string | number) =>
   api.delete<{ success: boolean }>(`/api/admin/academic-years/${id}`);
 
-export const listCohorts = (params?: { college_id?: number; academic_year_id?: number }) =>
+export const listCohorts = (params?: { college_id?: string | number; academic_year_id?: string | number }) =>
   api.get<{ success: boolean; cohorts: Cohort[] }>('/api/admin/cohorts', { params });
 
 export const createCohort = (data: Partial<Cohort>) =>
   api.post<{ success: boolean; cohort: Cohort }>('/api/admin/cohorts', data);
 
-export const updateCohort = (id: number, data: Partial<Cohort>) =>
+export const updateCohort = (id: string | number, data: Partial<Cohort> & { confirm_live_exam?: boolean }) =>
   api.put<{ success: boolean; cohort: Cohort }>(`/api/admin/cohorts/${id}`, data);
 
-export const deleteCohort = (id: number) =>
+export const archiveCohort = (id: string | number, archived = true, extra?: { confirm_live_exam?: boolean }) =>
+  api.post<{ success: boolean; archived: boolean; cohort: Cohort; message: string }>(`/api/admin/cohorts/${id}/archive`, { archived, ...(extra || {}) });
+
+export const deleteCohort = (id: string | number) =>
   api.delete<{ success: boolean }>(`/api/admin/cohorts/${id}`);
 
-export const listSections = (cohortId?: number) =>
+export const listSections = (cohortId?: string | number) =>
   api.get<{ success: boolean; sections: Section[] }>('/api/admin/sections', { params: { cohort_id: cohortId } });
 
 export const createSection = (data: Partial<Section>) =>
   api.post<{ success: boolean; section: Section }>('/api/admin/sections', data);
 
-export const updateSection = (id: number, data: Partial<Section>) =>
+export const updateSection = (id: string | number, data: Partial<Section> & { confirm_live_exam?: boolean }) =>
   api.put<{ success: boolean; section: Section }>(`/api/admin/sections/${id}`, data);
 
-export const deleteSection = (id: number) =>
+export const archiveSection = (id: string | number, archived = true, extra?: { confirm_live_exam?: boolean }) =>
+  api.post<{ success: boolean; archived: boolean; section: Section; message: string }>(`/api/admin/sections/${id}/archive`, { archived, ...(extra || {}) });
+
+export const deleteSection = (id: string | number) =>
   api.delete<{ success: boolean }>(`/api/admin/sections/${id}`);
 
-export const listBatches = (sectionId?: number) =>
+export const listBatches = (sectionId?: string | number) =>
   api.get<{ success: boolean; batches: Batch[] }>('/api/admin/batches', { params: { section_id: sectionId } });
 
 export const createBatch = (data: Partial<Batch>) =>
   api.post<{ success: boolean; batch: Batch }>('/api/admin/batches', data);
 
-export const updateBatch = (id: number, data: Partial<Batch>) =>
+export const updateBatch = (id: string | number, data: Partial<Batch> & { confirm_live_exam?: boolean }) =>
   api.put<{ success: boolean; batch: Batch }>(`/api/admin/batches/${id}`, data);
 
-export const deleteBatch = (id: number) =>
+export const archiveBatch = (id: string | number, archived = true, extra?: { confirm_live_exam?: boolean }) =>
+  api.post<{ success: boolean; archived: boolean; batch: Batch; message: string }>(`/api/admin/batches/${id}/archive`, { archived, ...(extra || {}) });
+
+export const deleteBatch = (id: string | number) =>
   api.delete<{ success: boolean }>(`/api/admin/batches/${id}`);
 
-export const listHierarchyStudents = (params?: { section_id?: number; batch_id?: number; college_id?: number; search?: string }) =>
+export const updateAdminStudent = (id: string, data: Record<string, any>) =>
+  api.patch<{ success: boolean; student: any; message: string }>(`/api/admin/students/${id}`, data);
+
+export const archiveAdminStudent = (id: string, archived = true, extra?: { confirm_live_exam?: boolean }) =>
+  api.post<{ success: boolean; archived: boolean; student: any; message: string }>(`/api/admin/students/${id}/archive`, { archived, ...(extra || {}) });
+
+export const listHierarchyStudents = (params?: { section_id?: string | number; batch_id?: string | number; college_id?: string | number; search?: string }) =>
   api.get<{ success: boolean; students: HierarchyStudent[] }>('/api/admin/students', { params });
 
 export const createHierarchyStudent = (data: {
@@ -482,18 +522,18 @@ export const createHierarchyStudent = (data: {
   name: string;
   email: string;
   phone?: string;
-  college_id?: number;
-  academic_year_id?: number;
-  cohort_id?: number;
-  section_id: number;
-  batch_id: number;
+  college_id?: string | number;
+  academic_year_id?: string | number;
+  cohort_id?: string | number;
+  section_id: string | number;
+  batch_id: string | number;
   branch_code?: string;
   year_of_passing?: number;
   section?: string;
   batch?: string;
 }) => api.post<{ success: boolean; message: string; student: HierarchyStudent; temporaryPassword?: string }>('/api/admin/students', data);
 
-export const bulkImportStudents = (file: File, options?: { college_id?: number; section_id?: number; batch_id?: number }) => {
+export const bulkImportStudents = (file: File, options?: { college_id?: string | number; section_id?: string | number; batch_id?: string | number }) => {
   const form = new FormData();
   form.append('file', file);
   if (options?.college_id) form.append('college_id', String(options.college_id));
@@ -537,8 +577,8 @@ export const bulkImportHierarchy = (file: File) => {
   });
 };
 
-export const exportBatchStudentsUrl = (batchId: number, format: 'xlsx' | 'csv' = 'xlsx') =>
-  `${BASE_URL}/api/admin/students/export?batch_id=${batchId}&format=${format}`;
+export const exportBatchStudentsUrl = (batchId: string | number, format: 'xlsx' | 'csv' = 'xlsx') =>
+  `${BASE_URL}/api/admin/students/export?batch_id=${encodeURIComponent(String(batchId))}&format=${format}`;
 
 export const resetStudentPassword = (id: string) =>
   api.post<{ success: boolean; message: string; temporaryPassword?: string }>(`/api/admin/students/${id}/reset-password`);
