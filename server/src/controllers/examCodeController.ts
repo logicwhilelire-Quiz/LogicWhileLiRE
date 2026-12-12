@@ -14,6 +14,7 @@ import {
   normalizeCorrectAnswer,
   resolveImportExamCode,
   formatDbError,
+  preserveFormattedText,
 } from '../utils/questionNormalize';
 import { buildExamSectionSummary } from '../utils/examSections';
 import {
@@ -3338,10 +3339,11 @@ export async function importQuestionsForExamCode(req: Request, res: Response): P
   const { data: ec } = await supabase.from('exam_codes').select('exam_code').eq('id', id).single();
   if (!ec) { res.status(404).json({ success: false, error: 'Exam code not found' }); return; }
 
-  // Parse Excel
+  // Parse Excel preserving raw formatting, line breaks, and code indentation
   const workbook = XLSX.read(req.file.buffer, { type: 'buffer' });
-  const sheet = workbook.Sheets[workbook.SheetNames[0]];
-  const rows = XLSX.utils.sheet_to_json<Record<string, string>>(sheet, { defval: '' });
+  const sheetName = workbook.SheetNames.includes('Questions') ? 'Questions' : workbook.SheetNames[0];
+  const sheet = workbook.Sheets[sheetName];
+  const rows = XLSX.utils.sheet_to_json<Record<string, any>>(sheet, { defval: '', raw: true });
 
   if (rows.length === 0) {
     res.status(400).json({ success: false, error: 'Excel file is empty' });
@@ -3351,37 +3353,39 @@ export async function importQuestionsForExamCode(req: Request, res: Response): P
   // Fetch existing questions for duplicate detection
   const { data: existingDbQuestions } = await supabase
     .from('questions_ec')
-    .select('question')
+    .select('question, question_text')
     .eq('exam_code', ec.exam_code);
 
   const seenNorm = new Set<string>(
     (existingDbQuestions || []).map((q: any) =>
-      String(q.question || '').toLowerCase().replace(/[^a-z0-9]/g, '')
+      String(q.question || q.question_text || '').toLowerCase().replace(/[^a-z0-9]/g, '')
     )
   );
 
   const validRows: any[] = [];
   const errors: string[] = [];
   const duplicates: string[] = [];
+  const report: Array<{ row_number: number; question: string; type: string; status: 'saved' | 'rejected'; reason: string }> = [];
 
   for (let i = 0; i < rows.length; i++) {
     const row = rows[i];
     const rowNum = i + 2; // Excel row (header=1)
 
-    // Normalize keys
-    const norm: Record<string, string> = {};
+    const normRaw: Record<string, string> = {};
+    const normTrim: Record<string, string> = {};
     for (const [k, v] of Object.entries(row)) {
-      norm[k.trim().toLowerCase().replace(/[\s_]/g, '')] = String(v ?? '').trim();
+      const keyNorm = k.trim().toLowerCase().replace(/[\s_-]/g, '');
+      normRaw[keyNorm] = preserveFormattedText(v);
+      normTrim[keyNorm] = String(v ?? '').trim();
     }
 
-    const question = String(
-      norm['questiontext'] || norm['question'] || row['Question'] || row['question'] || ''
-    ).trim();
+    const question = preserveFormattedText(
+      normRaw['questiontext'] || normRaw['question'] || normRaw['prompt'] || row['Question'] || row['question'] || ''
+    );
 
-    // Check pipe options (Col C: option1 | option2 | option3 | option4)
-    const optionsPipe = String(
-      norm['options'] || norm['option1option2option3option4'] || norm['optionslist'] || ''
-    ).trim();
+    const optionsPipe = preserveFormattedText(
+      normRaw['options'] || normRaw['option1option2option3option4'] || normRaw['optionslist'] || ''
+    );
 
     let optA = '';
     let optB = '';
@@ -3389,73 +3393,111 @@ export async function importQuestionsForExamCode(req: Request, res: Response): P
     let optD = '';
 
     if (optionsPipe && optionsPipe.includes('|')) {
-      const parts = optionsPipe.split('|').map((s) => s.trim());
+      const parts = optionsPipe.split('|').map((s) => preserveFormattedText(s));
       optA = parts[0] || '';
       optB = parts[1] || '';
       optC = parts[2] || '';
       optD = parts[3] || '';
     } else {
-      optA = String(norm['optiona'] ?? row['OptionA'] ?? row['Option A'] ?? row['option_a'] ?? '').trim();
-      optB = String(norm['optionb'] ?? row['OptionB'] ?? row['Option B'] ?? row['option_b'] ?? '').trim();
-      optC = String(norm['optionc'] ?? row['OptionC'] ?? row['Option C'] ?? row['option_c'] ?? '').trim();
-      optD = String(norm['optiond'] ?? row['OptionD'] ?? row['Option D'] ?? row['option_d'] ?? '').trim();
+      optA = preserveFormattedText(normRaw['optiona'] ?? normRaw['option1'] ?? normRaw['opt1'] ?? row['Option A'] ?? row['OptionA'] ?? '');
+      optB = preserveFormattedText(normRaw['optionb'] ?? normRaw['option2'] ?? normRaw['opt2'] ?? row['Option B'] ?? row['OptionB'] ?? '');
+      optC = preserveFormattedText(normRaw['optionc'] ?? normRaw['option3'] ?? normRaw['opt3'] ?? row['Option C'] ?? row['OptionC'] ?? '');
+      optD = preserveFormattedText(normRaw['optiond'] ?? normRaw['option4'] ?? normRaw['opt4'] ?? row['Option D'] ?? row['OptionD'] ?? '');
     }
 
-    let starterCode = String(
-      norm['startercode'] || norm['samplecode'] || norm['code'] || norm['codesnippet'] || norm['snippet'] ||
+    let starterCode = preserveFormattedText(
+      normRaw['startercode'] || normRaw['samplecode'] || normRaw['code'] || normRaw['codesnippet'] || normRaw['snippet'] ||
       row['Starter Code'] || row['Sample Code'] || row['Code'] || ''
-    ).trim();
+    );
     if (!starterCode && question.includes('\n')) {
       const parts = question.split(/\n\s*\n/);
       if (parts.length > 1) {
-        starterCode = parts.slice(1).join('\n\n').trim();
+        starterCode = preserveFormattedText(parts.slice(1).join('\n\n'));
       }
     }
 
-    const qType = String(norm['type'] || norm['questiontype'] || 'mcq').toLowerCase();
-    if (qType === 'code' && (!optA || !optB)) {
-      optA = 'Submission';
+    const rawQType = normTrim['questiontype'] || normTrim['type'] || normTrim['qtype'] || 'mcq';
+    const qTypeLower = rawQType.toLowerCase();
+    const isCodeType = qTypeLower === 'code' || qTypeLower === 'coding' || qTypeLower === 'programming';
+    if (isCodeType && (!optA || !optB)) {
+      optA = 'Code Submission';
       optB = '-';
       optC = '-';
       optD = '-';
     }
 
-    let correctRaw = String(
-      norm['correctindex'] || norm['correct'] || norm['correctoption'] || norm['correctanswer'] || row['Correct'] || row['correct'] || row['CorrectAnswer'] || ''
-    ).trim().toUpperCase();
+    let correctRaw = isCodeType
+      ? preserveFormattedText(normRaw['correctanswer'] || normRaw['correct'] || normRaw['correctoption'] || row['Correct Answer'] || '')
+      : String(normTrim['correctindex'] || normTrim['correct'] || normTrim['correctoption'] || normTrim['correctanswer'] || row['Correct'] || row['CorrectAnswer'] || '').toUpperCase();
 
-    if (correctRaw === '0') correctRaw = 'A';
-    else if (correctRaw === '1') correctRaw = 'B';
-    else if (correctRaw === '2') correctRaw = 'C';
-    else if (correctRaw === '3') correctRaw = 'D';
+    if (!isCodeType) {
+      if (correctRaw === '0') correctRaw = 'A';
+      else if (correctRaw === '1') correctRaw = 'B';
+      else if (correctRaw === '2') correctRaw = 'C';
+      else if (correctRaw === '3') correctRaw = 'D';
+    }
 
-    const correct = correctRaw;
-    const marks = parseFloat(String(norm['marks'] || row['Marks'] || row['marks'] || '1'));
-    const topic = String(norm['topic'] || row['Topic'] || row['topic'] || 'General').trim();
-    const section = String(norm['section'] || row['Section'] || row['section'] || topic).trim();
-    const tags = String(norm['tags'] || row['Tags'] || row['tags'] || '').trim();
-    const difficulty = String(norm['difficulty'] || row['Difficulty'] || row['difficulty'] || 'Medium').trim();
-    const explanation = String(norm['explanation'] || row['Explanation'] || row['explanation'] || '').trim();
+    const marksRaw = normTrim['marks'] || normTrim['score'] || normTrim['points'] || String(row['Marks'] ?? '').trim();
+    const marks = marksRaw === '' ? 1 : Number(marksRaw);
+    const college = normTrim['college'] || normTrim['collegecode'] || normTrim['collegename'] || normTrim['campus'] || '';
+    const department = normTrim['department'] || normTrim['dept'] || normTrim['branch'] || normTrim['branchcode'] || '';
+    const year = normTrim['year'] || normTrim['passoutyear'] || normTrim['academicyear'] || normTrim['batch'] || '';
+    const category = normTrim['category'] || normTrim['module'] || normTrim['modulename'] || normTrim['domain'] || '';
+    const topic = normTrim['topic'] || normTrim['subject'] || category || 'General';
+    const section = normTrim['section'] || normTrim['sectionname'] || normTrim['sectionid'] || topic || 'General';
+    const tagsRaw = normTrim['tags'] || '';
+    const difficulty = normTrim['difficulty'] || 'Medium';
+    const explanation = preserveFormattedText(normRaw['explanation'] || normRaw['solution'] || '');
+    const testCasesRaw = preserveFormattedText(normRaw['testcases'] || normRaw['testcase'] || '');
 
-    if (!question) { errors.push(`Row ${rowNum}: Question is empty`); continue; }
-    if (!optA || !optB || !optC || !optD) { errors.push(`Row ${rowNum}: Missing options`); continue; }
-    if (!['A', 'B', 'C', 'D'].includes(correct)) { errors.push(`Row ${rowNum}: Correct answer must be A, B, C, or D`); continue; }
-    if (isNaN(marks) || marks <= 0) { errors.push(`Row ${rowNum}: Invalid marks value`); continue; }
+    const rowErrs: string[] = [];
+    if (!question.trim()) rowErrs.push('Question is empty');
+    if (!isCodeType && (!optA.trim() || !optB.trim() || !optC.trim() || !optD.trim())) {
+      rowErrs.push('Options A, B, C, and D are required');
+    }
+    if (!isCodeType && !['A', 'B', 'C', 'D'].includes(correctRaw)) {
+      rowErrs.push('Correct Answer must be A, B, C, or D');
+    }
+    if (isCodeType && !correctRaw.trim()) {
+      rowErrs.push('Correct Answer / reference solution is required for Coding question');
+    }
+    if (isNaN(marks) || marks <= 0) {
+      rowErrs.push('Marks must be a positive number');
+    }
 
     const normKey = question.toLowerCase().replace(/[^a-z0-9]/g, '');
-    if (seenNorm.has(normKey)) {
-      duplicates.push(`Row ${rowNum}: "${question.slice(0, 45)}..." is a duplicate.`);
+    if (normKey && seenNorm.has(normKey)) {
+      duplicates.push(`Row ${rowNum}: Duplicate question`);
+      rowErrs.push('Duplicate question already exists in file or exam');
+    }
+
+    if (rowErrs.length > 0) {
+      const reason = rowErrs.join('; ');
+      errors.push(`Row ${rowNum}: ${reason}`);
+      report.push({ row_number: rowNum, question: question || '(Empty)', type: rawQType || 'MCQ', status: 'rejected', reason });
       continue;
     }
-    seenNorm.add(normKey);
 
-    const { dbType: normalizedDbType, semanticType } = normalizeQuestionType(qType);
-    const parsedTags = tags ? tags.split(',').map((t) => t.trim()).filter(Boolean) : [];
-    if (semanticType !== 'mcq' && !parsedTags.includes(`type:${semanticType}`)) {
-      parsedTags.push(`type:${semanticType}`);
+    if (normKey) seenNorm.add(normKey);
+
+    const { dbType: normalizedDbType, semanticType } = normalizeQuestionType(rawQType);
+    const parsedTags = tagsRaw ? tagsRaw.split(',').map((t) => t.trim()).filter(Boolean) : [];
+    if (semanticType !== 'mcq' && !parsedTags.includes(`type:${semanticType}`)) parsedTags.push(`type:${semanticType}`);
+    if (college) parsedTags.push(`college:${college}`);
+    if (department) parsedTags.push(`department:${department}`);
+    if (year) parsedTags.push(`year:${year}`);
+    if (category) parsedTags.push(`category:${category}`);
+    if (section) parsedTags.push(`section:${section}`);
+
+    let parsedTestCases: any[] = [];
+    if (testCasesRaw) {
+      try {
+        const parsed = JSON.parse(testCasesRaw);
+        if (Array.isArray(parsed)) parsedTestCases = parsed;
+      } catch { /* non-JSON test cases left as empty */ }
     }
 
-    validRows.push({
+    const rowObj = {
       id: crypto.randomUUID(),
       exam_code: ec.exam_code,
       question,
@@ -3465,19 +3507,23 @@ export async function importQuestionsForExamCode(req: Request, res: Response): P
       option_b: optB,
       option_c: optC,
       option_d: optD,
-      correct_answer: normalizeCorrectAnswer(correct, normalizedDbType),
+      correct_answer: isCodeType ? correctRaw : normalizeCorrectAnswer(correctRaw, normalizedDbType),
       marks,
       penalty: 0,
       negative_marks: 0,
       question_type: normalizedDbType,
       topic,
       section,
+      module_name: category || null,
       tags: parsedTags,
       difficulty: normalizeDifficulty(difficulty),
       explanation: explanation || null,
       starter_code: starterCode || null,
+      test_cases: parsedTestCases,
       display_order: i + 1,
-    });
+    };
+    validRows.push(rowObj);
+    report.push({ row_number: rowNum, question, type: rawQType || 'MCQ', status: 'saved', reason: `Saved to ${ec.exam_code}` });
   }
 
   if (validRows.length === 0) {
@@ -3486,17 +3532,22 @@ export async function importQuestionsForExamCode(req: Request, res: Response): P
       error: 'No valid rows found',
       row_errors: errors,
       duplicates,
+      report,
     });
     return;
   }
 
-  const { error: insertError } = await supabase.from('questions_ec').insert(validRows);
+  let { error: insertError } = await supabase.from('questions_ec').insert(validRows);
+  if (insertError && (String(insertError.code || '') === '42703' || String(insertError.code || '') === 'PGRST204')) {
+    const compatRows = validRows.map(({ module_name: _m, ...rest }: any) => rest);
+    const retry = await supabase.from('questions_ec').insert(compatRows);
+    insertError = retry.error;
+  }
   if (insertError) {
     res.status(500).json({ success: false, error: insertError.message });
     return;
   }
 
-  // Automatically keep exam_codes total_questions count and questions table in sync
   try {
     const { count: totalQ } = await supabase
       .from('questions_ec')
@@ -3514,7 +3565,7 @@ export async function importQuestionsForExamCode(req: Request, res: Response): P
         question: r.question,
         question_text: r.question,
         options: r.options,
-        correct_option: r.correct_answer.toLowerCase(),
+        correct_option: String(r.correct_answer || '').toLowerCase(),
         correct_answer: r.correct_answer,
         marks: r.marks,
         penalty: 0,
@@ -3540,6 +3591,7 @@ export async function importQuestionsForExamCode(req: Request, res: Response): P
     skipped_count: rows.length - validRows.length,
     duplicates,
     validation_errors: errors,
+    report,
     message: `${validRows.length} questions imported for exam code ${ec.exam_code}.`,
   });
 }
@@ -3557,10 +3609,16 @@ export async function downloadSampleQuestionsTemplate(req: Request, res: Respons
   try {
     const wb = XLSX.utils.book_new();
 
-    // Sheet 1: Questions
+    // Sheet 1: Questions (All institutional columns + indented code sample)
     const sampleQuestions = [
       {
-        'Type': 'MCQ',
+        'College': 'VRSEC',
+        'Department': 'CSE',
+        'Year': '2026',
+        'Section': 'Section 1 · DSA & Algorithms',
+        'Category': 'Data Structures',
+        'Topic': 'Hash Tables',
+        'Question Type': 'MCQ',
         'Question': 'What is the average time complexity of searching in a Hash Map with uniform hashing?',
         'Option A': 'O(1)',
         'Option B': 'O(n)',
@@ -3569,32 +3627,45 @@ export async function downloadSampleQuestionsTemplate(req: Request, res: Respons
         'Correct Answer': 'A',
         'Marks': 2,
         'Penalty': 0.5,
-        'Topic': 'Data Structures & Algorithms',
         'Difficulty': 'Easy',
+        'Starter Code': '',
         'Diagram URL': '',
         'Test Cases': '',
+        'Explanation': 'Uniform hashing distributes keys evenly across buckets for O(1) expected lookup.',
       },
       {
-        'Type': 'Coding',
-        'Question': 'Write a function isPalindrome(s) that returns true if the input string is a palindrome, ignoring non-alphanumeric characters and casing.',
+        'College': 'VRSEC',
+        'Department': 'CSE',
+        'Year': '2026',
+        'Section': 'Section 2 · Coding Challenge',
+        'Category': 'Algorithms & Two Pointers',
+        'Topic': 'Strings',
+        'Question Type': 'Coding',
+        'Question': 'Write a program to count characters where a <= b && c != \'!\' in a palindrome check:\n  - Ignore spaces and punctuation\n  - Preserve indentation & line breaks below',
         'Option A': '',
         'Option B': '',
         'Option C': '',
         'Option D': '',
-        'Correct Answer': 'def isPalindrome(s):\\n    cleaned = [c.lower() for c in s if c.isalnum()]\\n    return cleaned == cleaned[::-1]',
+        'Correct Answer': 'def isPalindrome(s):\n    cleaned = [c.lower() for c in s if c.isalnum()]\n    return cleaned == cleaned[::-1]\n\nprint("true" if isPalindrome(input()) else "false")',
         'Marks': 10,
         'Penalty': 0,
-        'Topic': 'Algorithms & Two Pointers',
         'Difficulty': 'Medium',
+        'Starter Code': 'def isPalindrome(s):\n    # Write your solution here\n    return True\n\nprint("true" if isPalindrome(input()) else "false")',
         'Diagram URL': '',
         'Test Cases': JSON.stringify([
-          { input: '"A man, a plan, a canal: Panama"', output: 'true' },
-          { input: '"race a car"', output: 'false' },
-          { input: '"0P"', output: 'false' },
+          { input: 'A man, a plan, a canal: Panama', output: 'true' },
+          { input: 'race a car', output: 'false' },
         ]),
+        'Explanation': 'Filter alphanumeric characters, normalize case, and compare forward vs reverse.',
       },
       {
-        'Type': 'Diagram',
+        'College': 'VRSEC',
+        'Department': 'CSE',
+        'Year': '2026',
+        'Section': 'Section 3 · Architecture',
+        'Category': 'Cloud & Systems',
+        'Topic': 'API Gateway',
+        'Question Type': 'Diagram',
         'Question': 'In the microservices network diagram below, which service acts as the API Gateway enforcing token verification?',
         'Option A': 'Service Alpha (Auth Proxy)',
         'Option B': 'Service Beta (Worker Node)',
@@ -3603,13 +3674,20 @@ export async function downloadSampleQuestionsTemplate(req: Request, res: Respons
         'Correct Answer': 'C',
         'Marks': 3,
         'Penalty': 0.75,
-        'Topic': 'Distributed Architecture',
         'Difficulty': 'Hard',
+        'Starter Code': '',
         'Diagram URL': 'https://images.unsplash.com/photo-1558494949-ef010cbdcc31?w=800',
         'Test Cases': '',
+        'Explanation': 'Ingress Envoy terminates TLS and validates JWT bearer tokens at the edge.',
       },
       {
-        'Type': 'Aptitude',
+        'College': 'VRSEC',
+        'Department': 'ECE',
+        'Year': '2026',
+        'Section': 'Section 4 · Quantitative Aptitude',
+        'Category': 'Aptitude',
+        'Topic': 'Time & Distance',
+        'Question Type': 'Aptitude',
         'Question': 'A train traveling at 72 km/h crosses a 180-meter long platform in 15 seconds. What is the length of the train in meters?',
         'Option A': '100 m',
         'Option B': '120 m',
@@ -3618,16 +3696,23 @@ export async function downloadSampleQuestionsTemplate(req: Request, res: Respons
         'Correct Answer': 'B',
         'Marks': 2,
         'Penalty': 0,
-        'Topic': 'Quantitative Aptitude & Velocity',
         'Difficulty': 'Medium',
+        'Starter Code': '',
         'Diagram URL': '',
         'Test Cases': '',
+        'Explanation': '72 km/h = 20 m/s. Distance covered in 15s = 300 m. Train length = 300 - 180 = 120 m.',
       },
     ];
 
     const wsQuestions = XLSX.utils.json_to_sheet(sampleQuestions, {
       header: [
-        'Type',
+        'College',
+        'Department',
+        'Year',
+        'Section',
+        'Category',
+        'Topic',
+        'Question Type',
         'Question',
         'Option A',
         'Option B',
@@ -3636,10 +3721,11 @@ export async function downloadSampleQuestionsTemplate(req: Request, res: Respons
         'Correct Answer',
         'Marks',
         'Penalty',
-        'Topic',
         'Difficulty',
+        'Starter Code',
         'Diagram URL',
         'Test Cases',
+        'Explanation',
       ],
     });
     XLSX.utils.book_append_sheet(wb, wsQuestions, 'Questions');
@@ -3648,24 +3734,24 @@ export async function downloadSampleQuestionsTemplate(req: Request, res: Respons
     const instructionsData = [
       ['LOGICWHILE QUIZ (LIRE) - EXCEL QUESTION IMPORTER SPECIFICATION', ''],
       ['', ''],
-      ['COLUMN NAME', 'REQUIRED?', 'SUPPORTED VALUES / SYNTAX', 'DETAILS & EXAMPLES'],
-      ['Type', 'YES', 'MCQ | Coding | Aptitude | Diagram', 'The classification category for the question.'],
-      ['Question', 'YES', 'Text string', 'The full question statement or code prompt.'],
-      ['Option A', 'Conditional', 'Text string', 'Required for MCQ and Diagram questions. Leave blank for Coding.'],
-      ['Option B', 'Conditional', 'Text string', 'Required for MCQ and Diagram questions. Leave blank for Coding.'],
-      ['Option C', 'Conditional', 'Text string', 'Required for MCQ and Diagram questions. Leave blank for Coding.'],
-      ['Option D', 'Conditional', 'Text string', 'Required for MCQ and Diagram questions. Leave blank for Coding.'],
-      ['Correct Answer', 'YES', 'A / B / C / D for MCQ & Diagram; canonical output/solution for Coding; value for Aptitude', 'Canonical answer. MCQ & Diagram must be A, B, C, or D.'],
-      ['Marks', 'NO', 'Positive Number (default: 1)', 'Score awarded on correct response.'],
-      ['Penalty', 'NO', 'Non-negative Number (default: 0)', 'Score deducted on incorrect response.'],
-      ['Topic', 'NO', 'Text string (e.g. Data Structures, Web, Quant)', 'Subject matter or syllabus topic.'],
-      ['Difficulty', 'NO', 'Easy | Medium | Hard (default: Medium)', 'Difficulty tier.'],
-      ['Diagram URL', 'Conditional', 'Valid HTTP or HTTPS image URL', 'Required for Diagram questions. Must start with http:// or https://.'],
-      ['Test Cases', 'Conditional', 'JSON array or Input/Output pairs', 'Required for Coding questions. Syntax: [{"input":"...","output":"..."}] or "Input: 2 3; Output: 5"'],
-      ['', ''],
-      ['TEST CASE SYNTAX GUIDE FOR CODING QUESTIONS:', ''],
-      ['Option 1: JSON Array (Recommended)', '[{"input": "2 3", "output": "5"}, {"input": "10 20", "output": "30"}]'],
-      ['Option 2: Input/Output Pairs', 'Input: 2 3; Output: 5 | Input: 10 20; Output: 30'],
+      ['COLUMN NAME', 'REQUIRED?', 'SUPPORTED VALUES / ALIASES', 'DETAILS & FORMATTING NOTES'],
+      ['College', 'Optional', 'College Code or Name (e.g. VRSEC)', 'Metadata tag for college scoping (aliases: College Code, Campus).'],
+      ['Department', 'Optional', 'Department / Branch (e.g. CSE, ECE)', 'Aliases: Dept, Branch, Branch Code, Cohort.'],
+      ['Year', 'Optional', 'Passout or Study Year (e.g. 2026)', 'Aliases: Passout Year, Batch, Academic Year.'],
+      ['Section', 'Optional', 'Section label (e.g. Section 1 · DSA)', 'Groups questions into exam sections; defaults to Topic/General.'],
+      ['Category', 'Optional', 'Module or Category (e.g. Data Structures)', 'Aliases: Module, Module Name, Domain.'],
+      ['Topic', 'Optional', 'Specific syllabus topic (e.g. Hash Tables)', 'Used in analytics & default section grouping.'],
+      ['Question Type', 'YES', 'MCQ | Coding | Aptitude | Diagram', 'Also accepts alias "Type". Legacy 5-col sheets default to MCQ.'],
+      ['Question', 'YES', 'Multi-line text allowed', 'Preserves line breaks, symbols (<, >, &, &&), and indentation.'],
+      ['Option A - Option D', 'Conditional', 'Required for MCQ & Diagram', 'Aliases: Option 1-4 or pipe-separated "Options". Blank for Coding.'],
+      ['Correct Answer', 'YES', 'A/B/C/D for MCQ & Diagram; code/output for Coding', 'Multi-line & indentation preserved for Coding answers.'],
+      ['Marks', 'YES (or default 1)', 'Positive Number (> 0)', 'Invalid non-numeric or <= 0 marks flag the row in preview.'],
+      ['Penalty', 'Optional', 'Non-negative Number (>= 0)', 'Negative marks deducted on wrong MCQ answer (default: 0).'],
+      ['Difficulty', 'Optional', 'Easy | Medium | Hard', 'Case-insensitive; defaults to Medium.'],
+      ['Starter Code', 'Optional', 'Pre-filled Coding boilerplate', 'Leading spaces/tabs, newlines, and symbols preserved verbatim.'],
+      ['Diagram URL', 'Conditional', 'HTTP/HTTPS image URL', 'Required when Question Type is Diagram.'],
+      ['Test Cases', 'Conditional', 'JSON array or Input/Output pairs', 'Required for Coding: [{"input":"2 3","output":"5"}] or "Input: 2 3; Output: 5".'],
+      ['Explanation', 'Optional', 'Solution explanation text', 'Preserved multi-line explanation stored with the question.'],
     ];
 
     const wsInstructions = XLSX.utils.aoa_to_sheet(instructionsData);
@@ -3673,7 +3759,7 @@ export async function downloadSampleQuestionsTemplate(req: Request, res: Respons
 
     const buffer = XLSX.write(wb, { type: 'buffer', bookType: 'xlsx' });
     res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
-    res.setHeader('Content-Disposition', 'attachment; filename="LogicWhileLiRE_Questions_Template.xlsx"');
+    res.setHeader('Content-Disposition', 'attachment; filename="LogicWhileLIRE_Questions_Template.xlsx"');
     res.send(buffer);
   } catch (err: any) {
     res.status(500).json({ success: false, error: err.message || 'Failed to generate template' });
@@ -3692,7 +3778,7 @@ export async function validateAndPreviewQuestions(req: Request, res: Response): 
       const workbook = XLSX.read(req.file.buffer, { type: 'buffer' });
       const sheetName = workbook.SheetNames.includes('Questions') ? 'Questions' : workbook.SheetNames[0];
       const sheet = workbook.Sheets[sheetName];
-      rows = XLSX.utils.sheet_to_json<Record<string, any>>(sheet, { defval: '' });
+      rows = XLSX.utils.sheet_to_json<Record<string, any>>(sheet, { defval: '', raw: true });
     } else if (Array.isArray(req.body.questions)) {
       rows = req.body.questions;
     } else if (Array.isArray(req.body.rows)) {
@@ -3750,21 +3836,24 @@ export async function validateAndPreviewQuestions(req: Request, res: Response): 
       const rowNum = i + 2;
       const rowErrors: string[] = [];
 
-      const norm: Record<string, string> = {};
+      const normRaw: Record<string, string> = {};
+      const normTrim: Record<string, string> = {};
       const keys = Object.keys(row);
       for (const k of keys) {
-        norm[k.trim().toLowerCase().replace(/[\s_]/g, '')] = String(row[k] ?? '').trim();
+        const cleanKey = k.trim().toLowerCase().replace(/[\s_-]/g, '');
+        normRaw[cleanKey] = preserveFormattedText(row[k]);
+        normTrim[cleanKey] = String(row[k] ?? '').trim();
       }
 
       // Positional 5-column legacy format detection
       const isPositional5Col =
         keys.length >= 5 &&
-        !norm['type'] &&
-        !norm['questiontype'] &&
-        !norm['question'] &&
-        !norm['questiontext'] &&
-        !norm['diagramurl'] &&
-        !norm['testcases'];
+        !normTrim['type'] &&
+        !normTrim['questiontype'] &&
+        !normTrim['question'] &&
+        !normTrim['questiontext'] &&
+        !normTrim['diagramurl'] &&
+        !normTrim['testcases'];
 
       let rawType = '';
       let question = '';
@@ -3775,63 +3864,103 @@ export async function validateAndPreviewQuestions(req: Request, res: Response): 
       let correct = '';
       let marks = 1;
       let penalty = 0;
+      let marksInvalidReason = '';
+      let penaltyInvalidReason = '';
+      let college = '';
+      let department = '';
+      let year = '';
       let section = 'General';
+      let category = '';
       let topic = 'General';
       let difficulty = 'Medium';
       let diagramUrl = '';
       let testCases = '';
+      let explanation = '';
+      let tags = '';
 
       if (isPositional5Col) {
         rawType = 'MCQ';
-        question = String(row[keys[0]] ?? '').trim();
-        optA = String(row[keys[1]] ?? '').trim();
-        optB = String(row[keys[2]] ?? '').trim();
-        optC = String(row[keys[3]] ?? '').trim();
-        optD = String(row[keys[4]] ?? '').trim();
+        question = preserveFormattedText(row[keys[0]]);
+        optA = preserveFormattedText(row[keys[1]]);
+        optB = preserveFormattedText(row[keys[2]]);
+        optC = preserveFormattedText(row[keys[3]]);
+        optD = preserveFormattedText(row[keys[4]]);
         if (keys.length > 5) correct = String(row[keys[5]] ?? '').trim().toUpperCase();
-        if (keys.length > 6) marks = parseFloat(String(row[keys[6]])) || 1;
-        if (keys.length > 7) penalty = parseFloat(String(row[keys[7]])) || 0;
+        if (keys.length > 6 && String(row[keys[6]] ?? '').trim() !== '') {
+          const m = Number(String(row[keys[6]]).trim());
+          if (isNaN(m) || m <= 0) marksInvalidReason = 'Marks must be a positive number greater than 0';
+          else marks = m;
+        }
+        if (keys.length > 7 && String(row[keys[7]] ?? '').trim() !== '') {
+          const p = Number(String(row[keys[7]]).trim());
+          if (isNaN(p) || p < 0) penaltyInvalidReason = 'Penalty must be a non-negative number (>= 0)';
+          else penalty = p;
+        }
       } else {
-        rawType = String(norm['type'] || norm['questiontype'] || row['Type'] || '').trim();
-        question = String(norm['question'] || norm['questiontext'] || row['Question'] || '').trim();
-        const pipeKey = Object.keys(norm).find((k) => k === 'options' || k === 'optionslist' || k === 'optionspipe' || k.includes('option1|option2'));
-        const pipeVal = pipeKey ? norm[pipeKey] : '';
+        rawType = String(normTrim['questiontype'] || normTrim['type'] || normTrim['qtype'] || row['Question Type'] || row['Type'] || '').trim();
+        question = preserveFormattedText(normRaw['question'] || normRaw['questiontext'] || normRaw['prompt'] || normRaw['problem'] || row['Question'] || '');
+        const pipeKey = Object.keys(normRaw).find((k) => k === 'options' || k === 'optionslist' || k === 'optionspipe' || k.includes('option1|option2'));
+        const pipeVal = pipeKey ? normRaw[pipeKey] : '';
         if (pipeVal && pipeVal.includes('|')) {
-          const parts = pipeVal.split('|').map((s) => s.trim());
+          const parts = pipeVal.split('|').map((s) => preserveFormattedText(s));
           optA = parts[0] || '';
           optB = parts[1] || '';
           optC = parts[2] || '';
           optD = parts[3] || '';
         } else {
-          optA = String(norm['optiona'] || norm['option1'] || norm['opt1'] || row['Option A'] || row['OptionA'] || '').trim();
-          optB = String(norm['optionb'] || norm['option2'] || norm['opt2'] || row['Option B'] || row['OptionB'] || '').trim();
-          optC = String(norm['optionc'] || norm['option3'] || norm['opt3'] || row['Option C'] || row['OptionC'] || '').trim();
-          optD = String(norm['optiond'] || norm['option4'] || norm['opt4'] || row['Option D'] || row['OptionD'] || '').trim();
+          optA = preserveFormattedText(normRaw['optiona'] || normRaw['option1'] || normRaw['opt1'] || normRaw['a'] || row['Option A'] || row['OptionA'] || '');
+          optB = preserveFormattedText(normRaw['optionb'] || normRaw['option2'] || normRaw['opt2'] || normRaw['b'] || row['Option B'] || row['OptionB'] || '');
+          optC = preserveFormattedText(normRaw['optionc'] || normRaw['option3'] || normRaw['opt3'] || normRaw['c'] || row['Option C'] || row['OptionC'] || '');
+          optD = preserveFormattedText(normRaw['optiond'] || normRaw['option4'] || normRaw['opt4'] || normRaw['d'] || row['Option D'] || row['OptionD'] || '');
         }
-        correct = String(norm['correctanswer'] || norm['correct'] || norm['correctoption'] || row['Correct Answer'] || '').trim();
-        if (!correct && norm['correctindex'] !== undefined && norm['correctindex'] !== '') {
-          const ci = parseInt(norm['correctindex'], 10);
+        correct = preserveFormattedText(normRaw['correctanswer'] || normRaw['correct'] || normRaw['correctoption'] || normRaw['answer'] || row['Correct Answer'] || '');
+        if (!correct.trim() && normTrim['correctindex'] !== undefined && normTrim['correctindex'] !== '') {
+          const ci = parseInt(normTrim['correctindex'], 10);
           if (!isNaN(ci) && ci >= 0 && ci <= 3) {
             correct = ['A', 'B', 'C', 'D'][ci];
           }
         }
-        marks = parseFloat(String(norm['marks'] || row['Marks'] || '1')) || 1;
-        penalty = parseFloat(String(norm['penalty'] || norm['negativemarks'] || norm['negativemarking'] || row['Penalty'] || '0')) || 0;
-        section = String(norm['section'] || row['Section'] || 'General').trim();
-        topic = String(norm['topic'] || row['Topic'] || 'General').trim();
-        difficulty = String(norm['difficulty'] || row['Difficulty'] || 'Medium').trim();
-        diagramUrl = String(norm['diagramurl'] || norm['diagram'] || norm['imageurl'] || row['Diagram URL'] || '').trim();
-        testCases = String(norm['testcases'] || norm['testcase'] || row['Test Cases'] || '').trim();
+        const marksRawStr = normTrim['marks'] || normTrim['score'] || normTrim['points'] || String(row['Marks'] ?? '').trim();
+        if (marksRawStr !== '') {
+          const parsedM = Number(marksRawStr);
+          if (isNaN(parsedM) || parsedM <= 0) {
+            marksInvalidReason = `Marks must be a positive number greater than 0 (got "${marksRawStr}")`;
+            marks = 0;
+          } else {
+            marks = parsedM;
+          }
+        }
+        const penaltyRawStr = normTrim['penalty'] || normTrim['negativemarks'] || normTrim['negativemarking'] || String(row['Penalty'] ?? '').trim();
+        if (penaltyRawStr !== '') {
+          const parsedP = Number(penaltyRawStr);
+          if (isNaN(parsedP) || parsedP < 0) {
+            penaltyInvalidReason = `Penalty must be a non-negative number >= 0 (got "${penaltyRawStr}")`;
+            penalty = -1;
+          } else {
+            penalty = parsedP;
+          }
+        }
+        college = String(normTrim['college'] || normTrim['collegecode'] || normTrim['collegename'] || normTrim['campus'] || row['College'] || '').trim();
+        department = String(normTrim['department'] || normTrim['dept'] || normTrim['branch'] || normTrim['branchcode'] || normTrim['cohort'] || row['Department'] || '').trim();
+        year = String(normTrim['year'] || normTrim['passoutyear'] || normTrim['academicyear'] || normTrim['studyyear'] || normTrim['batch'] || row['Year'] || '').trim();
+        category = String(normTrim['category'] || normTrim['module'] || normTrim['modulename'] || normTrim['domain'] || row['Category'] || '').trim();
+        topic = String(normTrim['topic'] || normTrim['subject'] || normTrim['subtopic'] || row['Topic'] || category || 'General').trim() || 'General';
+        section = String(normTrim['section'] || normTrim['sectionname'] || normTrim['sectionid'] || row['Section'] || topic || 'General').trim() || 'General';
+        difficulty = String(normTrim['difficulty'] || row['Difficulty'] || 'Medium').trim() || 'Medium';
+        diagramUrl = String(normTrim['diagramurl'] || normTrim['diagram'] || normTrim['imageurl'] || row['Diagram URL'] || '').trim();
+        testCases = preserveFormattedText(normRaw['testcases'] || normRaw['testcase'] || row['Test Cases'] || '');
+        explanation = preserveFormattedText(normRaw['explanation'] || normRaw['solution'] || normRaw['hint'] || row['Explanation'] || '');
+        tags = String(normTrim['tags'] || row['Tags'] || '').trim();
       }
 
-      let starterCode = String(
-        norm['startercode'] || norm['samplecode'] || norm['code'] || norm['codesnippet'] || norm['snippet'] ||
+      let starterCode = preserveFormattedText(
+        normRaw['startercode'] || normRaw['samplecode'] || normRaw['code'] || normRaw['codesnippet'] || normRaw['snippet'] ||
         row['Starter Code'] || row['Sample Code'] || row['Code'] || ''
-      ).trim();
+      );
       if (!starterCode && question.includes('\n')) {
         const parts = question.split(/\n\s*\n/);
         if (parts.length > 1) {
-          starterCode = parts.slice(1).join('\n\n').trim();
+          starterCode = preserveFormattedText(parts.slice(1).join('\n\n'));
         }
       }
 
@@ -3862,7 +3991,7 @@ export async function validateAndPreviewQuestions(req: Request, res: Response): 
       // Core Required Field Validations
       let isDuplicate = false;
       let duplicateOfRow: number | null = null;
-      if (!question) {
+      if (!question.trim()) {
         rowErrors.push('Question text is required');
       } else {
         const normQuestionKey = question.toLowerCase().replace(/\s+/g, ' ').trim();
@@ -3880,25 +4009,24 @@ export async function validateAndPreviewQuestions(req: Request, res: Response): 
         }
       }
 
-      if (!correct) {
+      if (!correct.trim()) {
         rowErrors.push('Correct Answer is required');
       }
 
       // Type-specific field validations
       if (canonicalType === 'MCQ') {
-        if (!optA) rowErrors.push('Option A is required for MCQ');
-        if (!optB) rowErrors.push('Option B is required for MCQ');
-        if (!optC) rowErrors.push('Option C is required for MCQ');
-        if (!optD) rowErrors.push('Option D is required for MCQ');
-        const upperCorrect = correct.toUpperCase();
+        if (!optA.trim()) rowErrors.push('Option A is required for MCQ');
+        if (!optB.trim()) rowErrors.push('Option B is required for MCQ');
+        if (!optC.trim()) rowErrors.push('Option C is required for MCQ');
+        if (!optD.trim()) rowErrors.push('Option D is required for MCQ');
+        const upperCorrect = correct.trim().toUpperCase();
         if (!['A', 'B', 'C', 'D'].includes(upperCorrect)) {
-          rowErrors.push(`Correct Answer for MCQ must be A, B, C, or D (got "${correct}")`);
+          rowErrors.push(`Correct Answer for MCQ must be A, B, C, or D (got "${correct.trim()}")`);
         } else {
           correct = upperCorrect;
         }
       } else if (canonicalType === 'Coding') {
-        // Coding questions require valid test cases format
-        if (!testCases) {
+        if (!testCases.trim()) {
           rowErrors.push('Test cases are required for Coding questions (JSON array or Input/Output pairs)');
         } else {
           let testCaseValid = false;
@@ -3913,7 +4041,6 @@ export async function validateAndPreviewQuestions(req: Request, res: Response): 
               if (hasValidItems) testCaseValid = true;
             }
           } catch {
-            // Check input/output pair syntax (e.g. Input: ...; Output: ...)
             if (
               /(input|in)\s*:\s*.+?(output|out)\s*:\s*.+/i.test(testCases) ||
               /(input|output)/i.test(testCases)
@@ -3938,20 +4065,19 @@ export async function validateAndPreviewQuestions(req: Request, res: Response): 
             rowErrors.push('Diagram URL must be a valid HTTP/HTTPS image URL');
           }
         }
-        if (!optA) rowErrors.push('Option A is required for Diagram question');
-        if (!optB) rowErrors.push('Option B is required for Diagram question');
-        if (!optC) rowErrors.push('Option C is required for Diagram question');
-        if (!optD) rowErrors.push('Option D is required for Diagram question');
-        const upperCorrect = correct.toUpperCase();
+        if (!optA.trim()) rowErrors.push('Option A is required for Diagram question');
+        if (!optB.trim()) rowErrors.push('Option B is required for Diagram question');
+        if (!optC.trim()) rowErrors.push('Option C is required for Diagram question');
+        if (!optD.trim()) rowErrors.push('Option D is required for Diagram question');
+        const upperCorrect = correct.trim().toUpperCase();
         if (!['A', 'B', 'C', 'D'].includes(upperCorrect)) {
-          rowErrors.push(`Correct Answer for Diagram question must be A, B, C, or D (got "${correct}")`);
+          rowErrors.push(`Correct Answer for Diagram question must be A, B, C, or D (got "${correct.trim()}")`);
         } else {
           correct = upperCorrect;
         }
       } else if (canonicalType === 'Aptitude') {
-        // If options are provided, check that correct answer matches one or is A/B/C/D
-        if (optA || optB || optC || optD) {
-          const upperCorrect = correct.toUpperCase();
+        if (optA.trim() || optB.trim() || optC.trim() || optD.trim()) {
+          const upperCorrect = correct.trim().toUpperCase();
           if (['A', 'B', 'C', 'D'].includes(upperCorrect)) {
             correct = upperCorrect;
           }
@@ -3959,10 +4085,14 @@ export async function validateAndPreviewQuestions(req: Request, res: Response): 
       }
 
       // Scoring validations
-      if (isNaN(marks) || marks <= 0) {
+      if (marksInvalidReason) {
+        rowErrors.push(marksInvalidReason);
+      } else if (isNaN(marks) || marks <= 0) {
         rowErrors.push('Marks must be a positive number greater than 0');
       }
-      if (isNaN(penalty) || penalty < 0) {
+      if (penaltyInvalidReason) {
+        rowErrors.push(penaltyInvalidReason);
+      } else if (isNaN(penalty) || penalty < 0) {
         rowErrors.push('Penalty must be a non-negative number (>= 0)');
       }
 
@@ -3983,6 +4113,12 @@ export async function validateAndPreviewQuestions(req: Request, res: Response): 
         row_number: rowNum,
         valid: isValid,
         type: canonicalType,
+        college,
+        department,
+        year,
+        section: section || 'General',
+        category: category || '',
+        topic: topic || 'General',
         question,
         option_a: optA,
         option_b: optB,
@@ -3991,12 +4127,12 @@ export async function validateAndPreviewQuestions(req: Request, res: Response): 
         correct_answer: correct,
         marks,
         penalty,
-        section: section || 'General',
-        topic: topic || 'General',
         difficulty: normDiff,
         diagram_url: diagramUrl,
         test_cases: testCases,
         starter_code: starterCode,
+        explanation,
+        tags,
         duplicate: isDuplicate,
         duplicate_of_row: duplicateOfRow,
         errors: rowErrors,
@@ -4203,10 +4339,19 @@ export async function confirmImportQuestions(req: Request, res: Response): Promi
     }
 
     const rowsToInsert = validQuestions.map((q: any, idx: number) => {
-      const qText = String(q.question || q.question_text || q.text || '').trim();
+      const qText = preserveFormattedText(q.question || q.question_text || q.text || '');
       const { dbType, semanticType } = normalizeQuestionType(q.type || q.question_type || 'mcq');
-      const tags: string[] = [];
+      const tags: string[] = Array.isArray(q.tags)
+        ? q.tags.map(String).filter(Boolean)
+        : typeof q.tags === 'string' && q.tags.trim()
+        ? q.tags.split(',').map((t: string) => t.trim()).filter(Boolean)
+        : [];
       if (q.topic) tags.push(String(q.topic).trim());
+      if (q.college) tags.push(`college:${String(q.college).trim()}`);
+      if (q.department) tags.push(`department:${String(q.department).trim()}`);
+      if (q.year) tags.push(`year:${String(q.year).trim()}`);
+      if (q.category) tags.push(`category:${String(q.category).trim()}`);
+      if (q.section) tags.push(`section:${String(q.section).trim()}`);
       if (semanticType === 'diagram') {
         tags.push('type:diagram');
         if (q.diagram_url) tags.push(`diagram:${String(q.diagram_url).trim()}`);
@@ -4216,15 +4361,23 @@ export async function confirmImportQuestions(req: Request, res: Response): Promi
         tags.push('type:coding');
       }
 
-      let starterCode = q.starter_code || null;
+      let starterCode = preserveFormattedText(q.starter_code || '');
       if (!starterCode && qText && (qText.includes('\n') || qText.includes('```'))) {
         const parts = qText.split(/\n\s*\n/);
         if (parts.length > 1) {
-          starterCode = parts.slice(1).join('\n\n').trim();
+          starterCode = preserveFormattedText(parts.slice(1).join('\n\n'));
         }
       }
 
       const { option_a: optA, option_b: optB, option_c: optC, option_d: optD, optionsArray } = extractQuestionOptions(q, dbType);
+      const preservedOptA = dbType === 'coding' ? optA : preserveFormattedText(q.option_a ?? optA);
+      const preservedOptB = dbType === 'coding' ? optB : preserveFormattedText(q.option_b ?? optB);
+      const preservedOptC = dbType === 'coding' ? optC : preserveFormattedText(q.option_c ?? optC);
+      const preservedOptD = dbType === 'coding' ? optD : preserveFormattedText(q.option_d ?? optD);
+      const preservedOptionsArr = dbType === 'coding'
+        ? optionsArray
+        : [preservedOptA, preservedOptB, preservedOptC, preservedOptD].filter((x) => x.trim().length > 0);
+
       let parsedTestCases: any[] = [];
       if (Array.isArray(q.test_cases)) {
         parsedTestCases = q.test_cases;
@@ -4237,6 +4390,9 @@ export async function confirmImportQuestions(req: Request, res: Response): Promi
         }
       }
 
+      const categoryVal = String(q.category || q.module_name || '').trim();
+      const explanationVal = preserveFormattedText(q.explanation || '');
+
       return {
         _row_number: q.row_number ?? (idx + 2),
         _display_type: q.type || (semanticType === 'coding' ? 'Coding' : semanticType === 'diagram' ? 'Diagram' : semanticType === 'aptitude' ? 'Aptitude' : 'MCQ'),
@@ -4245,19 +4401,23 @@ export async function confirmImportQuestions(req: Request, res: Response): Promi
         question: qText,
         question_text: qText,
         question_type: dbType,
-        options: optionsArray,
-        option_a: optA,
-        option_b: optB,
-        option_c: optC,
-        option_d: optD,
-        correct_answer: normalizeCorrectAnswer(q.correct_answer || q.correct_option, dbType),
+        options: preservedOptionsArr,
+        option_a: preservedOptA,
+        option_b: preservedOptB,
+        option_c: preservedOptC,
+        option_d: preservedOptD,
+        correct_answer: dbType === 'coding'
+          ? (preserveFormattedText(q.correct_answer || q.correct_option) || 'A')
+          : normalizeCorrectAnswer(q.correct_answer || q.correct_option, dbType),
         marks: Number(q.marks || 1) > 0 ? Number(q.marks || 1) : 1,
         penalty: Number(q.penalty || 0),
         negative_marks: Number(q.penalty || 0),
-        topic: String(q.topic || 'General').trim() || 'General',
-        section: String(q.section || 'General').trim() || 'General',
+        topic: String(q.topic || categoryVal || 'General').trim() || 'General',
+        section: String(q.section || q.topic || 'General').trim() || 'General',
+        module_name: categoryVal || null,
+        explanation: explanationVal || null,
         difficulty: normalizeDifficulty(q.difficulty),
-        tags: tags,
+        tags: Array.from(new Set(tags)),
         test_cases: parsedTestCases,
         starter_code: starterCode || null,
         display_order: idx + 1,
@@ -4304,13 +4464,23 @@ export async function confirmImportQuestions(req: Request, res: Response): Promi
     const savedRows: any[] = [];
     const dbRejectedRows: Array<{ row_number: number; question: string; type: string; errors: string[] }> = [];
 
-    const { error: bulkErr } = await supabase.from('questions_ec').insert(dbPayloadRows);
+    let { error: bulkErr } = await supabase.from('questions_ec').insert(dbPayloadRows);
+    if (bulkErr && (String(bulkErr.code || '') === '42703' || String(bulkErr.code || '') === 'PGRST204')) {
+      const compatPayload = dbPayloadRows.map(({ module_name: _m, ...rest }: any) => rest);
+      const retryBulk = await supabase.from('questions_ec').insert(compatPayload);
+      bulkErr = retryBulk.error;
+    }
     if (bulkErr) {
       console.warn('[confirmImportQuestions] Bulk insert hit error, falling back to per-row insert for row-by-row report:', formatDbError(bulkErr));
       for (let idx = 0; idx < rowsToInsert.length; idx++) {
         const metaRow = rowsToInsert[idx];
         const dbRow = dbPayloadRows[idx];
-        const { error: singleErr } = await supabase.from('questions_ec').insert(dbRow);
+        let { error: singleErr } = await supabase.from('questions_ec').insert(dbRow);
+        if (singleErr && (String(singleErr.code || '') === '42703' || String(singleErr.code || '') === 'PGRST204')) {
+          const { module_name: _m, ...compatSingle } = dbRow;
+          const retrySingle = await supabase.from('questions_ec').insert(compatSingle);
+          singleErr = retrySingle.error;
+        }
         if (singleErr) {
           console.error(`[confirmImportQuestions] Row #${metaRow._row_number} rejected:`, formatDbError(singleErr));
           dbRejectedRows.push({

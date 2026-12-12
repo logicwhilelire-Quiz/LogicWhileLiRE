@@ -31,6 +31,12 @@ interface PreviewItem {
   row_number: number;
   valid: boolean;
   type?: 'MCQ' | 'Coding' | 'Aptitude' | 'Diagram' | string;
+  college?: string;
+  department?: string;
+  year?: string;
+  section?: string;
+  category?: string;
+  topic?: string;
   question: string;
   option_a?: string;
   option_b?: string;
@@ -39,15 +45,28 @@ interface PreviewItem {
   correct_answer: string;
   marks: number;
   penalty: number;
-  section?: string;
-  topic?: string;
   difficulty?: string;
   diagram_url?: string;
   test_cases?: string;
   starter_code?: string;
+  explanation?: string;
+  tags?: string;
   duplicate?: boolean;
   duplicate_of_row?: number | null;
   errors: string[];
+}
+
+const SELECT_DARK_STYLE: React.CSSProperties = {
+  backgroundColor: '#0B1536',
+  color: '#F8FAFC',
+  colorScheme: 'dark',
+  border: '1px solid rgba(56, 189, 248, 0.35)',
+};
+
+function preservePreviewText(raw: unknown): string {
+  const norm = String(raw ?? '').replace(/\r\n?/g, '\n');
+  if (!norm.trim()) return '';
+  return norm.replace(/^(?:[ \t]*\n)+|(?:\n[ \t]*)+$/g, '');
 }
 
 function revalidatePreviewRows(items: PreviewItem[]) {
@@ -58,7 +77,8 @@ function revalidatePreviewRows(items: PreviewItem[]) {
 
   const updated = items.map((item) => {
     const errors: string[] = [];
-    const qText = String(item.question || '').trim();
+    const qPreserved = preservePreviewText(item.question || '');
+    const qText = qPreserved.trim();
     const rawType = String(item.type || 'MCQ').trim();
     const tLower = rawType.toLowerCase();
     const cType =
@@ -86,7 +106,8 @@ function revalidatePreviewRows(items: PreviewItem[]) {
       }
     }
 
-    const correct = String(item.correct_answer || '').trim();
+    const correctPreserved = preservePreviewText(item.correct_answer || '');
+    const correct = correctPreserved.trim();
     if (!correct) {
       errors.push('Correct Answer is required');
     }
@@ -126,8 +147,10 @@ function revalidatePreviewRows(items: PreviewItem[]) {
 
     return {
       ...item,
+      question: qPreserved,
+      starter_code: item.starter_code ? preservePreviewText(item.starter_code) : item.starter_code,
       type: cType,
-      correct_answer: (cType === 'MCQ' || cType === 'Diagram') && correct ? correct.toUpperCase() : correct,
+      correct_answer: (cType === 'MCQ' || cType === 'Diagram') && correct ? correct.toUpperCase() : correctPreserved,
       valid: isValid,
       duplicate,
       duplicate_of_row: duplicateOfRow,
@@ -274,17 +297,17 @@ export default function ImportQuestionsPage() {
 
   function handleDownloadCsvTemplate() {
     const csvContent =
-      'Type,Question,Option A,Option B,Option C,Option D,Correct Answer,Marks,Penalty,Topic,Difficulty,Diagram URL,Test Cases\n' +
-      '"MCQ","What is the time complexity of searching in a balanced BST?","O(1)","O(log n)","O(n)","O(n log n)","B",1,0.25,"Data Structures","Easy","",""\n' +
-      '"Coding","Write a function isPalindrome(s) that returns true if palindrome.","","","","","def isPalindrome(s): return s == s[::-1]",10,0,"Algorithms","Medium","","[{\\"input\\": \\"racecar\\", \\"output\\": \\"true\\"}]"\n' +
-      '"Diagram","Identify the gateway node in the network topology diagram.","Auth Proxy","Worker","Envoy Ingress","Cache","C",3,0.5,"Networks","Hard","https://images.unsplash.com/photo-1558494949-ef010cbdcc31",""\n' +
-      '"Aptitude","A train traveling at 72 km/h crosses a 180m platform in 15 seconds. Train length?","100 m","120 m","150 m","180 m","B",2,0,"Quant Velocity","Medium","",""\n';
+      'College,Department,Year,Section,Category,Topic,Question Type,Question,Option A,Option B,Option C,Option D,Correct Answer,Marks,Penalty,Difficulty,Starter Code,Diagram URL,Test Cases,Explanation\n' +
+      '"VRSEC","CSE","2026","Section 1 · DSA","Data Structures","Binary Search Trees","MCQ","What is the average time complexity of searching in a balanced BST?","O(1)","O(log n)","O(n)","O(n log n)","B",2,0.25,"Easy","","","","Balanced trees halve the search space at each step."\n' +
+      '"VRSEC","CSE","2026","Section 2 · Coding","Algorithms","Strings","Coding","Write a function isPalindrome(s) checking letters where i < j && s[i] != s[j].\n  - Preserve spaces/tabs in solution\n  - Handle uppercase & lowercase","","","","","def isPalindrome(s):\n    s = s.lower()\n    return s == s[::-1]",10,0,"Medium","def isPalindrome(s):\n    # Your code here\n    return True","","[{\\"input\\": \\"racecar\\", \\"output\\": \\"true\\"}]","Compare lowercased string with its reverse."\n' +
+      '"VRSEC","CSE","2026","Section 3 · Systems","Architecture","Networks","Diagram","Identify the gateway node in the network topology diagram.","Auth Proxy","Worker","Envoy Ingress","Cache","C",3,0.5,"Hard","","https://images.unsplash.com/photo-1558494949-ef010cbdcc31","","Envoy acts as L7 ingress."\n' +
+      '"VRSEC","ECE","2026","Section 4 · Aptitude","Aptitude","Quant Velocity","Aptitude","A train traveling at 72 km/h crosses a 180m platform in 15 seconds. Train length?","100 m","120 m","150 m","180 m","B",2,0,"Medium","","","","Speed = 20 m/s; 20 * 15 - 180 = 120 m."\n';
 
     const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
     const url = URL.createObjectURL(blob);
     const link = document.createElement('a');
     link.href = url;
-    link.setAttribute('download', 'LogicWhileLiRE_Questions_Template.csv');
+    link.setAttribute('download', 'LogicWhileLIRE_Questions_Template.csv');
     document.body.appendChild(link);
     link.click();
     document.body.removeChild(link);
@@ -439,7 +462,7 @@ export default function ImportQuestionsPage() {
                 </h1>
               </div>
               <p className="text-muted text-sm" style={{ margin: 0 }}>
-                Upload question papers using the 5-column Excel format with instant validation and preview.
+                Upload institutional MCQ, Coding, Aptitude, or Diagram papers via Excel (.xlsx) or CSV with full preview and row-by-row reporting.
               </p>
             </div>
 
@@ -500,25 +523,27 @@ export default function ImportQuestionsPage() {
                 </label>
                 <div style={{ display: 'flex', gap: 8, marginBottom: 8, flexWrap: 'wrap' }}>
                   <select
+                    aria-label="Filter exams by course"
                     className="form-input form-input-sm"
                     value={courseFilter}
                     onChange={(e) => { setCourseFilter(e.target.value); setBranchFilter('ALL'); }}
-                    style={{ minWidth: 120 }}
+                    style={{ minWidth: 120, ...SELECT_DARK_STYLE }}
                   >
-                    <option value="ALL">All Courses</option>
+                    <option value="ALL" style={SELECT_DARK_STYLE}>All Courses</option>
                     {COURSE_OPTIONS.map((c) => (
-                      <option key={c.value} value={c.value}>{c.label}</option>
+                      <option key={c.value} value={c.value} style={SELECT_DARK_STYLE}>{c.label}</option>
                     ))}
                   </select>
                   <select
+                    aria-label="Filter exams by branch"
                     className="form-input form-input-sm"
                     value={branchFilter}
                     onChange={(e) => setBranchFilter(e.target.value)}
-                    style={{ minWidth: 140 }}
+                    style={{ minWidth: 140, ...SELECT_DARK_STYLE }}
                   >
-                    <option value="ALL">All Branches</option>
+                    <option value="ALL" style={SELECT_DARK_STYLE}>All Branches</option>
                     {getBranchesForCourse(courseFilter).map((b) => (
-                      <option key={b.code} value={b.code}>{b.code}</option>
+                      <option key={b.code} value={b.code} style={SELECT_DARK_STYLE}>{b.code}</option>
                     ))}
                   </select>
                 </div>
@@ -534,14 +559,15 @@ export default function ImportQuestionsPage() {
                   />
                   {filteredExams.length > 0 && (
                     <select
+                      aria-label="Select target exam"
                       className="form-input"
-                      style={{ maxWidth: 210 }}
+                      style={{ maxWidth: 230, ...SELECT_DARK_STYLE }}
                       onChange={(e) => setExamCode(e.target.value)}
                       value={examCode}
                     >
-                      <option value="">Choose Exam ({filteredExams.length})</option>
+                      <option value="" style={SELECT_DARK_STYLE}>Choose Exam ({filteredExams.length})</option>
                       {filteredExams.map((ex) => (
-                        <option key={ex.id} value={ex.exam_code || ex.id}>
+                        <option key={ex.id} value={ex.exam_code || ex.id} style={SELECT_DARK_STYLE}>
                           {ex.exam_code || ex.id}{ex.title && ex.title !== ex.exam_code ? ` — ${ex.title}` : ''}{ex.branch ? ` · ${ex.branch}` : ''}
                         </option>
                       ))}
@@ -554,14 +580,16 @@ export default function ImportQuestionsPage() {
               </div>
 
               {/* Supported Columns Summary */}
-              <div style={{ background: 'rgba(30, 41, 59, 0.4)', borderRadius: 8, padding: '12px 16px', border: '1px solid rgba(255, 255, 255, 0.05)' }}>
+              <div style={{ background: 'rgba(30, 41, 59, 0.55)', borderRadius: 8, padding: '12px 16px', border: '1px solid rgba(56, 189, 248, 0.2)' }}>
                 <div style={{ fontSize: '0.82rem', fontWeight: 700, color: '#93c5fd', marginBottom: 4 }}>
-                  5-Column Excel Standard
+                  Supported Excel / CSV Columns (Full + 5-Column Legacy)
                 </div>
-                <div style={{ fontSize: '0.78rem', color: '#cbd5e1', lineHeight: 1.5 }}>
-                  Col 1: <strong>Question</strong> &bull; Col 2: <strong>Option A</strong> &bull; Col 3: <strong>Option B</strong> &bull; Col 4: <strong>Option C</strong> &bull; Col 5: <strong>Option D</strong>
+                <div style={{ fontSize: '0.76rem', color: '#cbd5e1', lineHeight: 1.5 }}>
+                  <strong>Core:</strong> Question Type (MCQ/Coding/Aptitude/Diagram), Question, Option A–D, Correct Answer, Marks
                   <br />
-                  Optional extensions: <em>Correct Answer (A-D), Marks, Penalty / Negative Marking, Section, Topic, Difficulty</em>
+                  <strong>Scope &amp; Grouping:</strong> College, Department, Year, Section, Category, Topic
+                  <br />
+                  <strong>Advanced:</strong> Starter Code (indentation &amp; symbols preserved), Test Cases, Diagram URL, Penalty, Difficulty, Explanation
                 </div>
               </div>
             </div>
@@ -939,11 +967,12 @@ export default function ImportQuestionsPage() {
                                   className="form-input form-input-sm"
                                   value={editDraft.type || 'MCQ'}
                                   onChange={(e) => setEditDraft({ ...editDraft, type: e.target.value })}
+                                  style={SELECT_DARK_STYLE}
                                 >
-                                  <option value="MCQ">MCQ</option>
-                                  <option value="Coding">Coding</option>
-                                  <option value="Diagram">Diagram</option>
-                                  <option value="Aptitude">Aptitude</option>
+                                  <option value="MCQ" style={SELECT_DARK_STYLE}>MCQ</option>
+                                  <option value="Coding" style={SELECT_DARK_STYLE}>Coding</option>
+                                  <option value="Diagram" style={SELECT_DARK_STYLE}>Diagram</option>
+                                  <option value="Aptitude" style={SELECT_DARK_STYLE}>Aptitude</option>
                                 </select>
                               ) : (
                                 <span
@@ -999,14 +1028,16 @@ export default function ImportQuestionsPage() {
                                 </div>
                               ) : (
                                 <>
-                                  <div style={{ whiteSpace: 'pre-wrap' }}>{q.question || <em style={{ color: '#f87171' }}>(Empty question text)</em>}</div>
+                                  <div style={{ whiteSpace: 'pre-wrap', tabSize: 4, maxHeight: 150, overflowY: 'auto', fontFamily: q.type === 'Coding' ? 'monospace' : 'inherit', fontSize: q.type === 'Coding' ? '0.79rem' : 'inherit' }}>
+                                    {q.question || <em style={{ color: '#f87171' }}>(Empty question text)</em>}
+                                  </div>
                                   {q.starter_code && (
                                     <div style={{ marginTop: 8, background: '#070b14', border: '1px solid rgba(56, 189, 248, 0.25)', borderRadius: 6, padding: '8px 10px' }}>
                                       <div style={{ display: 'flex', alignItems: 'center', gap: 5, fontSize: '0.7rem', color: '#38BDF8', fontWeight: 700, marginBottom: 4 }}>
                                         <IconCode size={12} color="#38BDF8" />
-                                        Code Block Preview
+                                        Code Block Preview (Indentation Preserved)
                                       </div>
-                                      <pre style={{ margin: 0, fontSize: '0.74rem', fontFamily: 'monospace', color: '#e2e8f0', overflowX: 'auto' }}>{q.starter_code}</pre>
+                                      <pre style={{ margin: 0, fontSize: '0.74rem', fontFamily: 'monospace', whiteSpace: 'pre', tabSize: 4, color: '#e2e8f0', overflowX: 'auto', maxHeight: 130, overflowY: 'auto' }}>{q.starter_code}</pre>
                                     </div>
                                   )}
                                 </>
@@ -1156,8 +1187,28 @@ export default function ImportQuestionsPage() {
                             </td>
 
                             <td style={{ padding: '12px 14px', verticalAlign: 'top' }}>
-                              <div style={{ fontWeight: 600, color: '#cbd5e1' }}>{q.section || 'General'}</div>
-                              <div style={{ fontSize: '0.72rem', color: '#94a3b8' }}>{q.topic || 'General'} &bull; {q.difficulty}</div>
+                              {isEditing && editDraft ? (
+                                <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+                                  <input className="form-input form-input-sm" value={editDraft.college || ''} onChange={(e) => setEditDraft({ ...editDraft, college: e.target.value })} placeholder="College" />
+                                  <input className="form-input form-input-sm" value={editDraft.department || ''} onChange={(e) => setEditDraft({ ...editDraft, department: e.target.value })} placeholder="Department" />
+                                  <input className="form-input form-input-sm" value={editDraft.year || ''} onChange={(e) => setEditDraft({ ...editDraft, year: e.target.value })} placeholder="Year" />
+                                  <input className="form-input form-input-sm" value={editDraft.section || ''} onChange={(e) => setEditDraft({ ...editDraft, section: e.target.value })} placeholder="Section" />
+                                  <input className="form-input form-input-sm" value={editDraft.category || ''} onChange={(e) => setEditDraft({ ...editDraft, category: e.target.value })} placeholder="Category" />
+                                  <input className="form-input form-input-sm" value={editDraft.topic || ''} onChange={(e) => setEditDraft({ ...editDraft, topic: e.target.value })} placeholder="Topic" />
+                                </div>
+                              ) : (
+                                <>
+                                  <div style={{ fontWeight: 600, color: '#cbd5e1' }}>{q.section || 'General'}</div>
+                                  <div style={{ fontSize: '0.72rem', color: '#94a3b8' }}>
+                                    {q.category ? `${q.category} • ` : ''}{q.topic || 'General'} &bull; {q.difficulty}
+                                  </div>
+                                  {(q.college || q.department || q.year) && (
+                                    <div style={{ fontSize: '0.68rem', color: '#7dd3fc', marginTop: 2 }}>
+                                      {[q.college, q.department, q.year].filter(Boolean).join(' • ')}
+                                    </div>
+                                  )}
+                                </>
+                              )}
                             </td>
 
                             <td style={{ padding: '12px 14px', textAlign: 'center', verticalAlign: 'top' }}>

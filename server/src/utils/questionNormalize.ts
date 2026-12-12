@@ -87,6 +87,16 @@ export function normalizeCorrectAnswer(raw: unknown, dbType: DbQuestionType): st
 }
 
 /**
+ * Preserves internal line breaks, tabs, leading indentation on code lines, symbols, and long text
+ * while normalizing CRLF -> LF and removing only completely empty leading/trailing blank lines.
+ */
+export function preserveFormattedText(raw: unknown): string {
+  const normalized = String(raw ?? '').replace(/\r\n?/g, '\n');
+  if (!normalized.trim()) return '';
+  return normalized.replace(/^(?:[ \t]*\n)+|(?:\n[ \t]*)+$/g, '');
+}
+
+/**
  * Formats full Supabase/PostgreSQL error details for server diagnostics.
  */
 export function formatDbError(err: any): string {
