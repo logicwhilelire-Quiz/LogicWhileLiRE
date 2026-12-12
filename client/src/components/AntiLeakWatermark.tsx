@@ -8,24 +8,22 @@ interface AntiLeakWatermarkProps {
 
 export const AntiLeakWatermark: React.FC<AntiLeakWatermarkProps> = ({
   hallTicket,
-  candidateName,
   examCode,
 }) => {
   const watermarkText = useMemo(() => {
-    const timeStamp = new Date().toISOString().substring(11, 19)
-    const name = candidateName ? ` • ${candidateName}` : ''
-    const code = examCode ? ` • ${examCode}` : ''
-    return `LogicWhileLiRE${code} • ${hallTicket}${name} • [SEC-HASH: ${hallTicket.slice(-4)}${timeStamp}]`
-  }, [hallTicket, candidateName, examCode])
+    const code = String(examCode || 'EXAM').trim().toUpperCase()
+    const ht = String(hallTicket || 'CANDIDATE').trim().toUpperCase()
+    return `LogicWhile LiRE | ${code} | ${ht}`
+  }, [hallTicket, examCode])
 
-  // Generate a 4x4 distributed grid pattern
+  // Repeated diagonal grid tiling behind all MCQ and Coding exam content
   const gridPositions = useMemo(() => {
-    const items = []
-    for (let row = 0; row < 5; row++) {
+    const items: Array<{ top: string; left: string; id: string }> = []
+    for (let row = 0; row < 6; row++) {
       for (let col = 0; col < 4; col++) {
         items.push({
-          top: `${row * 22 + 4}%`,
-          left: `${col * 26 + 2}%`,
+          top: `${row * 18 + 3}%`,
+          left: `${col * 27 - 4}%`,
           id: `${row}-${col}`,
         })
       }
@@ -35,14 +33,15 @@ export const AntiLeakWatermark: React.FC<AntiLeakWatermarkProps> = ({
 
   return (
     <div
+      data-testid="exam-diagonal-watermark"
       style={{
         position: 'fixed',
         inset: 0,
-        zIndex: 9990,
+        zIndex: 0,
         pointerEvents: 'none',
         userSelect: 'none',
         overflow: 'hidden',
-        opacity: 0.045,
+        opacity: 0.055,
       }}
       aria-hidden="true"
     >
@@ -53,14 +52,13 @@ export const AntiLeakWatermark: React.FC<AntiLeakWatermarkProps> = ({
             position: 'absolute',
             top: pos.top,
             left: pos.left,
-            transform: 'rotate(-25deg)',
-            fontFamily: 'monospace',
-            fontSize: '0.74rem',
-            fontWeight: 800,
-            letterSpacing: '0.12em',
-            color: '#FFFFFF',
+            transform: 'rotate(-24deg)',
+            fontFamily: "var(--font-mono, 'JetBrains Mono', monospace)",
+            fontSize: '0.78rem',
+            fontWeight: 700,
+            letterSpacing: '0.08em',
+            color: '#E2E8F0',
             whiteSpace: 'nowrap',
-            textShadow: '0 0 1px rgba(0,0,0,0.5)',
           }}
         >
           {watermarkText}

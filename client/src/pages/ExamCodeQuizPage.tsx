@@ -22,6 +22,7 @@ import {
   clearAnswerBuffer,
 } from '../lib/offlineAnswerStore'
 import HoloProctorDeskModal, { type ProctorCommsMessage } from '../components/HoloProctorDeskModal'
+import AntiLeakWatermark from '../components/AntiLeakWatermark'
 import { soundFx } from '../lib/synthAudio'
 import {
   IconClock,
@@ -2080,39 +2081,18 @@ export default function QuizPage() {
         }
       `}</style>
 
-      {/* ── Clean Edge/Corner Background Identifiers (Zero overlap with timer numbers or question text) ── */}
-      <div
-        aria-hidden="true"
-        style={{
-          position: 'fixed',
-          bottom: 5,
-          left: 16,
-          right: 16,
-          zIndex: 5,
-          pointerEvents: 'none',
-          userSelect: 'none',
-          display: 'flex',
-          justifyContent: 'space-between',
-          alignItems: 'center',
-          fontFamily: 'var(--font-mono, monospace)',
-          fontSize: '0.66rem',
-          fontWeight: 700,
-          letterSpacing: '0.07em',
-          color: 'rgba(148, 163, 184, 0.42)',
-        }}
-      >
-        <span>LIRE EXAM CODE: {session.examCode} • CANDIDATE: {hallTicket || session.candidateId}</span>
-        <span>
-          SECTION: {currentQuestion.section || currentQuestion.topic || 'General'}
-          {session.branch ? ` • BRANCH: ${session.branch}` : ''}
-        </span>
-      </div>
+      {/* ── Repeated Faint Diagonal Watermark Behind All Exam Content (MCQ & Coding) ── */}
+      <AntiLeakWatermark
+        examCode={session.examCode || examCode}
+        hallTicket={hallTicket || session.candidateId}
+      />
 
       {/* ─── EXAM HEADER (SINGLE COMPACT LINE: TITLE + TIMER + STATUS + SUBMIT) ─── */}
       <div
         className="exam-header"
         style={{
           zIndex: 100,
+          background: '#071024',
           padding: '6px 16px',
           minHeight: 54,
           gap: 10,
