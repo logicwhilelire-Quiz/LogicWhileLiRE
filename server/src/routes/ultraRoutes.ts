@@ -16,6 +16,7 @@ import {
   normalizeCorrectAnswer,
   formatDbError,
 } from '../utils/questionNormalize';
+import { buildExamSectionSummary } from '../utils/examSections';
 
 const router = Router();
 
@@ -1066,6 +1067,7 @@ router.post(
       is_randomized = false,
       is_leaderboard_public = true,
       max_violations = 5,
+      section_meta = [],
       questions = [],
     } = req.body;
 
@@ -1108,6 +1110,8 @@ router.post(
       max_violations: Number(max_violations) || 5,
       is_active: true,
       total_questions: Array.isArray(questions) ? questions.length : 0,
+      ...(instructions ? { instructions: String(instructions) } : {}),
+      ...(Array.isArray(section_meta) && section_meta.length > 0 ? { section_meta } : {}),
     };
 
     // Build and validate all question rows BEFORE touching the database
@@ -1240,11 +1244,23 @@ router.post(
 
     // 2. Fallback with compensating rollback if RPC is not yet deployed on remote DB
     if (!usedAtomicRpc) {
-      const { data: savedExam, error: examError } = await supabase
+      let { data: savedExam, error: examError } = await supabase
         .from('exam_codes')
         .upsert(examRecord, { onConflict: 'exam_code' })
         .select()
         .maybeSingle();
+
+      // Safe fallback if pre-migration remote schema lacks instructions/section_meta columns
+      if (examError && (String(examError.code || '') === '42703' || String(examError.code || '') === 'PGRST204' || /column .* does not exist/i.test(String(examError.message || '')))) {
+        const { instructions: _inst, section_meta: _sm, ...compatExamRecord } = examRecord;
+        const retryRes = await supabase
+          .from('exam_codes')
+          .upsert(compatExamRecord, { onConflict: 'exam_code' })
+          .select()
+          .maybeSingle();
+        savedExam = retryRes.data;
+        examError = retryRes.error;
+      }
 
       if (examError) {
         console.error('[CreateExamWizard] exam_codes upsert failed:', formatDbError(examError));
@@ -1295,12 +1311,16 @@ router.post(
 
     invalidateExamCaches(examCodeClean);
 
+    const sectionSummary = buildExamSectionSummary(qRows, Array.isArray(section_meta) ? section_meta : []);
+
     res.json({
       success: true,
-      message: `Exam ${examCodeClean} launched successfully with ${insertedCount} questions!`,
+      message: `Exam ${examCodeClean} launched successfully with ${insertedCount} questions across ${sectionSummary.length || 1} section(s)!`,
       examCode: examCodeClean,
       examId: savedExamId || `ec-${examCodeClean.toLowerCase()}`,
       questionsCount: insertedCount,
+      sectionsCount: sectionSummary.length || 1,
+      section_summary: sectionSummary,
     });
   } catch (err) {
     console.error('[CreateExamWizard]', err);

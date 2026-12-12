@@ -52,6 +52,7 @@ interface ExamQuestion {
   difficulty?: string
   topic?: string
   section?: string
+  module_name?: string
   starter_code?: string
   code?: string
   diagram_url?: string
@@ -59,9 +60,29 @@ interface ExamQuestion {
   test_cases?: Array<{ id: string; input_text: string; expected_output?: string; is_hidden: boolean; marks?: number }>
 }
 
+interface ExamSectionSummaryItem {
+  name: string
+  title: string
+  type: 'coding' | 'mcq' | 'aptitude' | 'hybrid'
+  total_questions: number
+  mcq_count: number
+  coding_count: number
+  aptitude_count: number
+  total_marks: number
+  instructions?: string
+}
+
 interface ExamSession {
   candidateId: string
   examName: string
+  examCode: string
+  subject?: string
+  branch?: string
+  targetSections?: string[]
+  collegeCode?: string
+  collegeName?: string
+  instructions?: string
+  sectionSummary?: ExamSectionSummaryItem[]
   totalMarks: number
   duration: number   // seconds
   questions: ExamQuestion[]
@@ -287,6 +308,8 @@ export default function QuizPage() {
           marks: (q.marks as number) || 1,
           difficulty: (q.difficulty as string) || 'Medium',
           topic: (q.topic as string) || 'General',
+          section: (q.section as string) || (q.module_name as string) || (q.topic as string) || 'General',
+          module_name: (q.module_name as string) || undefined,
           starter_code: (q.starter_code || q.code) as string | undefined,
           code: (q.code || q.starter_code) as string | undefined,
           diagram_url: diagramUrl,
@@ -369,7 +392,19 @@ export default function QuizPage() {
       setSession({
         candidateId: data.candidateId || hallTicket,
         examName: exam?.exam_name || exam?.name || 'Exam',
-        totalMarks: exam?.total_marks || 100,
+        examCode: exam?.exam_code || examCode.toUpperCase(),
+        subject: exam?.subject || 'General Assessment',
+        branch: exam?.branch || 'All Branches',
+        targetSections: Array.isArray(exam?.section_ids) && exam.section_ids.length > 0
+          ? exam.section_ids.map(String)
+          : exam?.section_id
+          ? [String(exam.section_id)]
+          : [],
+        collegeCode: exam?.college_code || '',
+        collegeName: exam?.college_name || '',
+        instructions: exam?.instructions || '',
+        sectionSummary: Array.isArray(exam?.section_summary) ? exam.section_summary : [],
+        totalMarks: exam?.total_marks || randomizedQuestions.reduce((acc, q) => acc + (Number(q.marks) || 1), 0) || 100,
         duration: fullDuration,
         questions: randomizedQuestions,
         proctoringMode,
@@ -1902,6 +1937,136 @@ export default function QuizPage() {
   const answered = isCode ? !!codeAnswers[currentQuestion.id] : answers[currentQuestion.id] !== undefined
   const isFlagged = flagged.has(currentQuestion.id)
 
+  // Shared section grouping + Exam Details builder (used cleanly in both MCQ & Coding modes)
+  const renderExamDetailsAndSections = (compact = false) => {
+    const secMap = new Map<string, { indices: number[]; marks: number; mcq: number; code: number; apt: number }>()
+    session.questions.forEach((q, idx) => {
+      const secLabel = (q.section || q.module_name || q.topic || 'General').trim() || 'General'
+      if (!secMap.has(secLabel)) {
+        secMap.set(secLabel, { indices: [], marks: 0, mcq: 0, code: 0, apt: 0 })
+      }
+      const bucket = secMap.get(secLabel)!
+      bucket.indices.push(idx)
+      bucket.marks += Number(q.marks) || 1
+      if (q.type === 'code') bucket.code += 1
+      else if (q.type === 'aptitude') bucket.apt += 1
+      else bucket.mcq += 1
+    })
+
+    const metaByName = new Map<string, ExamSectionSummaryItem>()
+    for (const sm of session.sectionSummary || []) {
+      const k = String(sm.name || sm.title || '').trim().toLowerCase()
+      if (k) metaByName.set(k, sm)
+    }
+
+    const entries = Array.from(secMap.entries())
+    const activeSec = (currentQuestion.section || currentQuestion.module_name || currentQuestion.topic || 'General').trim() || 'General'
+    const totalCoding = session.questions.filter(q => q.type === 'code').length
+    const totalMcq = session.questions.length - totalCoding
+
+    return (
+      <>
+        {/* Exam Code & Metadata Details Card */}
+        <div className="glow-card" style={{ padding: compact ? '9px 11px' : '10px 12px' }}>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 5, gap: 6 }}>
+            <span style={{ fontSize: '0.68rem', fontWeight: 800, color: '#FBBF24', textTransform: 'uppercase', letterSpacing: '0.07em' }}>
+              Exam Details
+            </span>
+            <span style={{ fontFamily: 'monospace', fontSize: '0.68rem', fontWeight: 800, color: '#38BDF8', background: 'rgba(56, 189, 248, 0.12)', border: '1px solid rgba(56, 189, 248, 0.3)', padding: '1px 6px', borderRadius: 4 }}>
+              {session.examCode}
+            </span>
+          </div>
+          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '4px 8px', fontSize: '0.7rem', color: '#CBD5E1' }}>
+            <div>
+              <span style={{ color: '#64748B' }}>Branch:</span>{' '}
+              <strong style={{ color: '#F8FAFC' }}>{session.branch || 'All'}</strong>
+            </div>
+            <div>
+              <span style={{ color: '#64748B' }}>Section:</span>{' '}
+              <strong style={{ color: '#F8FAFC' }}>
+                {session.targetSections && session.targetSections.length > 0 ? session.targetSections.join(', ') : 'All'}
+              </strong>
+            </div>
+            <div>
+              <span style={{ color: '#64748B' }}>Marks:</span>{' '}
+              <strong style={{ color: '#34D399' }}>{session.totalMarks} Total</strong>
+            </div>
+            <div>
+              <span style={{ color: '#64748B' }}>Mix:</span>{' '}
+              <strong style={{ color: '#E2E8F0' }}>
+                {totalMcq > 0 ? `${totalMcq} MCQ` : ''}
+                {totalMcq > 0 && totalCoding > 0 ? ' + ' : ''}
+                {totalCoding > 0 ? `${totalCoding} Code` : ''}
+              </strong>
+            </div>
+          </div>
+        </div>
+
+        {/* Interactive Exam Sections Breakdown */}
+        <div className="glow-card" style={{ padding: compact ? '9px 11px' : 12 }}>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 7 }}>
+            <span style={{ fontSize: '0.7rem', fontWeight: 800, color: '#38BDF8', textTransform: 'uppercase', letterSpacing: '0.07em' }}>
+              Exam Sections ({entries.length})
+            </span>
+            <span style={{ fontSize: '0.66rem', color: '#94A3B8', fontWeight: 600 }}>Click to Jump</span>
+          </div>
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 5, maxHeight: compact ? 110 : 185, overflowY: 'auto' }}>
+            {entries.map(([label, bucket]) => {
+              const doneInSec = bucket.indices.filter((i) => {
+                const q = session.questions[i]
+                return q.type === 'code' ? !!codeAnswers[q.id] : answers[q.id] !== undefined
+              }).length
+              const isCurrSec = activeSec === label
+              const meta = metaByName.get(label.toLowerCase())
+              const kindCount = (bucket.code > 0 ? 1 : 0) + (bucket.mcq > 0 ? 1 : 0) + (bucket.apt > 0 ? 1 : 0)
+              const secBadge = kindCount > 1 ? 'MIX' : bucket.code > 0 ? 'CODE' : bucket.apt > 0 ? 'APT' : 'MCQ'
+              const badgeColor = secBadge === 'CODE' ? '#38BDF8' : secBadge === 'MIX' ? '#FBBF24' : secBadge === 'APT' ? '#A78BFA' : '#34D399'
+              return (
+                <button
+                  key={label}
+                  type="button"
+                  onClick={() => setCurrentQ(bucket.indices[0])}
+                  title={meta?.instructions || `Jump to ${label} (${bucket.marks} marks)`}
+                  style={{
+                    display: 'flex',
+                    flexDirection: 'column',
+                    gap: 2,
+                    padding: '6px 9px',
+                    borderRadius: 7,
+                    background: isCurrSec ? 'rgba(234, 168, 18, 0.16)' : 'rgba(255, 255, 255, 0.03)',
+                    border: isCurrSec ? '1px solid rgba(234, 168, 18, 0.5)' : '1px solid rgba(255, 255, 255, 0.08)',
+                    color: isCurrSec ? '#EAA812' : '#CBD5E1',
+                    fontSize: '0.73rem',
+                    fontWeight: 700,
+                    cursor: 'pointer',
+                    textAlign: 'left',
+                  }}
+                >
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', width: '100%', gap: 6 }}>
+                    <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', flex: 1 }}>
+                      {label}
+                    </span>
+                    <span style={{ fontSize: '0.6rem', fontWeight: 800, color: badgeColor, border: `1px solid ${badgeColor}55`, padding: '0 4px', borderRadius: 4, flexShrink: 0 }}>
+                      {secBadge}
+                    </span>
+                    <span style={{ fontFamily: 'monospace', fontSize: '0.68rem', color: doneInSec === bucket.indices.length ? '#34D399' : '#94A3B8', flexShrink: 0 }}>
+                      {doneInSec}/{bucket.indices.length} • {bucket.marks}m
+                    </span>
+                  </div>
+                  {meta?.instructions && !compact && (
+                    <span style={{ fontSize: '0.64rem', color: '#94A3B8', fontWeight: 500, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                      {meta.instructions}
+                    </span>
+                  )}
+                </button>
+              )
+            })}
+          </div>
+        </div>
+      </>
+    )
+  }
+
   return (
     <div style={{ height: '100vh', maxHeight: '100vh', overflow: 'hidden', background: '#080E1E', display: 'flex', flexDirection: 'column', position: 'relative', userSelect: 'none', WebkitUserSelect: 'none' }}>
 
@@ -1914,6 +2079,34 @@ export default function QuizPage() {
           }
         }
       `}</style>
+
+      {/* ── Clean Edge/Corner Background Identifiers (Zero overlap with timer numbers or question text) ── */}
+      <div
+        aria-hidden="true"
+        style={{
+          position: 'fixed',
+          bottom: 5,
+          left: 16,
+          right: 16,
+          zIndex: 5,
+          pointerEvents: 'none',
+          userSelect: 'none',
+          display: 'flex',
+          justifyContent: 'space-between',
+          alignItems: 'center',
+          fontFamily: 'var(--font-mono, monospace)',
+          fontSize: '0.66rem',
+          fontWeight: 700,
+          letterSpacing: '0.07em',
+          color: 'rgba(148, 163, 184, 0.42)',
+        }}
+      >
+        <span>LIRE EXAM CODE: {session.examCode} • CANDIDATE: {hallTicket || session.candidateId}</span>
+        <span>
+          SECTION: {currentQuestion.section || currentQuestion.topic || 'General'}
+          {session.branch ? ` • BRANCH: ${session.branch}` : ''}
+        </span>
+      </div>
 
       {/* ─── EXAM HEADER (SINGLE COMPACT LINE: TITLE + TIMER + STATUS + SUBMIT) ─── */}
       <div
@@ -2524,32 +2717,37 @@ export default function QuizPage() {
             </div>
           )}
 
-          {/* In Coding mode: enlarged camera face + compact checklist */}
+          {/* In Coding mode: enlarged camera face + Exam Details & Sections + compact checklist */}
           {isCode && (
-            <div style={{ display: 'grid', gridTemplateColumns: '190px 1fr', gap: 10, marginTop: 'auto', alignItems: 'start' }}>
-              <div className="glow-card" style={{ padding: 10 }}>
-                <ExamFaceMonitor onStatusChange={handleFaceStatus} shape="card" width={170} height={116} />
-              </div>
-              <div className="glow-card" style={{ padding: 12 }}>
-                <div style={{ fontSize: '0.72rem', fontWeight: 700, color: 'var(--color-text-muted)', marginBottom: 8, textTransform: 'uppercase', letterSpacing: '0.06em' }}>
-                  Question Checklist
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 8, marginTop: 'auto' }}>
+              <div style={{ display: 'grid', gridTemplateColumns: '185px 1fr', gap: 10, alignItems: 'start' }}>
+                <div className="glow-card" style={{ padding: 9 }}>
+                  <ExamFaceMonitor onStatusChange={handleFaceStatus} shape="card" width={167} height={112} />
                 </div>
-                <div style={{ display: 'flex', flexWrap: 'wrap', gap: 5 }}>
-                  {session.questions.map((q, i) => {
-                    const isAns = q.type === 'code' ? !!codeAnswers[q.id] : answers[q.id] !== undefined
-                    const isFlag = flagged.has(q.id)
-                    const isCurr = i === currentQ
-                    return (
-                      <button
-                        key={q.id}
-                        className={`q-nav-btn ${isCurr ? 'current' : isAns ? 'answered' : isFlag ? 'flagged' : ''}`}
-                        onClick={() => setCurrentQ(i)}
-                        style={{ width: 28, height: 28, fontSize: '0.72rem' }}
-                      >
-                        {isFlag ? '•' : i + 1}
-                      </button>
-                    )
-                  })}
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                  {renderExamDetailsAndSections(true)}
+                  <div className="glow-card" style={{ padding: '9px 11px' }}>
+                    <div style={{ fontSize: '0.68rem', fontWeight: 700, color: 'var(--color-text-muted)', marginBottom: 6, textTransform: 'uppercase', letterSpacing: '0.06em' }}>
+                      Question Checklist
+                    </div>
+                    <div style={{ display: 'flex', flexWrap: 'wrap', gap: 5 }}>
+                      {session.questions.map((q, i) => {
+                        const isAns = q.type === 'code' ? !!codeAnswers[q.id] : answers[q.id] !== undefined
+                        const isFlag = flagged.has(q.id)
+                        const isCurr = i === currentQ
+                        return (
+                          <button
+                            key={q.id}
+                            className={`q-nav-btn ${isCurr ? 'current' : isAns ? 'answered' : isFlag ? 'flagged' : ''}`}
+                            onClick={() => setCurrentQ(i)}
+                            style={{ width: 28, height: 28, fontSize: '0.72rem' }}
+                          >
+                            {isFlag ? '•' : i + 1}
+                          </button>
+                        )
+                      })}
+                    </div>
+                  </div>
                 </div>
               </div>
             </div>
@@ -2637,60 +2835,8 @@ export default function QuizPage() {
               <ExamFaceMonitor onStatusChange={handleFaceStatus} shape="card" width={256} height={154} />
             </div>
 
-            {/* Dynamic Exam Section Switcher */}
-            {(() => {
-              const secMap = new Map<string, number[]>()
-              session.questions.forEach((q, idx) => {
-                const secLabel = q.topic || q.section || 'General'
-                if (!secMap.has(secLabel)) secMap.set(secLabel, [])
-                secMap.get(secLabel)!.push(idx)
-              })
-              const entries = Array.from(secMap.entries())
-              if (entries.length <= 1) return null
-              const activeSec = session.questions[currentQ]?.topic || session.questions[currentQ]?.section || 'General'
-              return (
-                <div className="glow-card" style={{ padding: 12 }}>
-                  <div style={{ fontSize: '0.7rem', fontWeight: 800, color: '#38BDF8', textTransform: 'uppercase', letterSpacing: '0.07em', marginBottom: 8 }}>
-                    Exam Sections ({entries.length})
-                  </div>
-                  <div style={{ display: 'flex', flexDirection: 'column', gap: 5 }}>
-                    {entries.map(([label, indices]) => {
-                      const doneInSec = indices.filter((i) => {
-                        const q = session.questions[i]
-                        return q.type === 'code' ? !!codeAnswers[q.id] : answers[q.id] !== undefined
-                      }).length
-                      const isCurrSec = activeSec === label
-                      return (
-                        <button
-                          key={label}
-                          type="button"
-                          onClick={() => setCurrentQ(indices[0])}
-                          style={{
-                            display: 'flex',
-                            justifyContent: 'space-between',
-                            alignItems: 'center',
-                            padding: '6px 10px',
-                            borderRadius: 7,
-                            background: isCurrSec ? 'rgba(234, 168, 18, 0.16)' : 'rgba(255, 255, 255, 0.03)',
-                            border: isCurrSec ? '1px solid rgba(234, 168, 18, 0.5)' : '1px solid rgba(255, 255, 255, 0.08)',
-                            color: isCurrSec ? '#EAA812' : '#CBD5E1',
-                            fontSize: '0.74rem',
-                            fontWeight: 700,
-                            cursor: 'pointer',
-                            textAlign: 'left',
-                          }}
-                        >
-                          <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', maxWidth: 195 }}>{label}</span>
-                          <span style={{ fontFamily: 'monospace', fontSize: '0.7rem', color: doneInSec === indices.length ? '#34D399' : '#94A3B8' }}>
-                            {doneInSec}/{indices.length}
-                          </span>
-                        </button>
-                      )
-                    })}
-                  </div>
-                </div>
-              )
-            })()}
+            {/* Exam Details & Section Breakdown */}
+            {renderExamDetailsAndSections(false)}
 
             <div className="glow-card" style={{ padding: 14 }}>
               <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 8 }}>

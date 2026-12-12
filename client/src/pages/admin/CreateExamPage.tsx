@@ -76,6 +76,13 @@ export function deriveStudyYearClient(passoutYear: number, currentDate: Date = n
 }
 
 /* ── Types ─────────────────────────────────────────── */
+export interface ExamSectionMeta {
+  name: string
+  type: 'mcq' | 'coding' | 'hybrid' | 'aptitude'
+  marks: number
+  instructions: string
+}
+
 export interface ExamMeta {
   college_id: string | number
   branch: string
@@ -98,6 +105,7 @@ export interface ExamMeta {
   is_randomized: boolean
   is_leaderboard_public: boolean
   max_violations: number
+  section_meta?: ExamSectionMeta[]
 }
 
 export interface ParsedQuestion {
@@ -110,6 +118,7 @@ export interface ParsedQuestion {
   marks: number
   difficulty: string
   topic: string
+  section?: string
   question_type: string
   starter_code?: string
   diagram_url?: string
@@ -755,6 +764,27 @@ function Step5QuestionPaper({
   const [dragging, setDragging] = useState(false)
   const [parsingFile, setParsingFile] = useState(false)
   const [uploadError, setUploadError] = useState('')
+  const [showManualBuilder, setShowManualBuilder] = useState(false)
+  const [newSecName, setNewSecName] = useState('')
+  const [newSecType, setNewSecType] = useState<'mcq' | 'coding' | 'hybrid' | 'aptitude'>('mcq')
+  const [newSecMarks, setNewSecMarks] = useState(20)
+  const [newSecInstr, setNewSecInstr] = useState('')
+  const [manualQ, setManualQ] = useState({
+    section: form.section_meta?.[0]?.name || 'Section 1 · Technical MCQ',
+    question_type: 'mcq' as 'mcq' | 'coding' | 'aptitude',
+    question_text: '',
+    option_a: '',
+    option_b: '',
+    option_c: '',
+    option_d: '',
+    correct_answer: 'A',
+    marks: 2,
+    difficulty: 'Medium',
+    topic: form.subject || 'DSA',
+    starter_code: '',
+    sample_input: '',
+    sample_output: '',
+  })
   const fileRef = useRef<HTMLInputElement>(null)
 
   const selectedCollege = colleges.find(c => String(c.id) === String(form.college_id))
@@ -814,6 +844,7 @@ function Step5QuestionPaper({
           marks: Number(marks) || 2,
           difficulty: 'Medium',
           topic: form.subject || 'Engineering',
+          section: form.section_meta?.[0]?.name || form.subject || 'Section 1 · Technical MCQ',
           question_type: qType === 'code' || qType === 'coding' ? 'coding' : 'mcq',
         })
       }
@@ -843,6 +874,7 @@ function Step5QuestionPaper({
               marks: Number(row.marks || 1),
               difficulty: canonicalDiff,
               topic: row.topic || form.subject || 'General',
+              section: row.section || row.module_name || row.topic || form.section_meta?.[0]?.name || 'General',
               question_type: canonicalType,
               starter_code: row.starter_code || undefined,
               diagram_url: row.diagram_url || undefined,
@@ -1025,20 +1057,301 @@ function Step5QuestionPaper({
         </div>
       </div>
 
+      {/* Exam Sections Blueprint & Details Editor */}
+      <div style={{
+        padding: '18px 20px',
+        background: 'rgba(15,23,42,0.72)',
+        border: '1px solid rgba(56, 189, 248, 0.28)',
+        borderRadius: 12,
+        marginBottom: 20,
+      }}>
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 10, flexWrap: 'wrap', gap: 8 }}>
+          <div>
+            <h4 style={{ fontSize: '0.96rem', fontWeight: 800, margin: 0, color: '#f8fafc' }}>
+              Exam Sections Blueprint (Coding &amp; MCQ Structure)
+            </h4>
+            <div style={{ fontSize: '0.74rem', color: '#94a3b8' }}>
+              Define section names, focus type, marks, and instructions visible to candidates during the exam.
+            </div>
+          </div>
+          <span style={{ fontSize: '0.72rem', fontWeight: 700, color: '#38BDF8', background: 'rgba(56,189,248,0.12)', border: '1px solid rgba(56,189,248,0.3)', padding: '3px 9px', borderRadius: 999 }}>
+            {(form.section_meta || []).length} Configured
+          </span>
+        </div>
+
+        {(form.section_meta || []).length > 0 && (
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(240px, 1fr))', gap: 10, marginBottom: 12 }}>
+            {(form.section_meta || []).map((sec, idx) => (
+              <div key={`${sec.name}-${idx}`} style={{ padding: '10px 12px', borderRadius: 8, background: 'rgba(255,255,255,0.03)', border: '1px solid rgba(255,255,255,0.1)', display: 'flex', flexDirection: 'column', gap: 4 }}>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 6 }}>
+                  <span style={{ fontSize: '0.82rem', fontWeight: 800, color: '#f8fafc', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                    {sec.name}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setForm(p => ({ ...p, section_meta: (p.section_meta || []).filter((_, i) => i !== idx) }))}
+                    style={{ background: 'none', border: 'none', color: '#f87171', fontSize: '0.7rem', fontWeight: 700, cursor: 'pointer' }}
+                  >
+                    Remove
+                  </button>
+                </div>
+                <div style={{ display: 'flex', gap: 8, fontSize: '0.7rem', fontWeight: 700 }}>
+                  <span style={{ color: sec.type === 'coding' ? '#38BDF8' : sec.type === 'hybrid' ? '#FBBF24' : '#34D399' }}>
+                    Type: {sec.type.toUpperCase()}
+                  </span>
+                  <span style={{ color: '#94A3B8' }}>•</span>
+                  <span style={{ color: '#E2E8F0' }}>{sec.marks} Marks</span>
+                </div>
+                {sec.instructions && (
+                  <div style={{ fontSize: '0.72rem', color: '#94A3B8', lineHeight: 1.35 }}>
+                    {sec.instructions}
+                  </div>
+                )}
+              </div>
+            ))}
+          </div>
+        )}
+
+        <div style={{ display: 'grid', gridTemplateColumns: 'minmax(160px, 1.4fr) 110px 90px minmax(180px, 1.6fr) auto', gap: 8, alignItems: 'center' }}>
+          <input
+            type="text"
+            className="form-input"
+            placeholder="Section name (e.g. Section 3 · Coding Lab)"
+            value={newSecName}
+            onChange={e => setNewSecName(e.target.value)}
+            style={{ fontSize: '0.8rem', padding: '7px 10px' }}
+          />
+          <select
+            className="form-input"
+            value={newSecType}
+            onChange={e => setNewSecType(e.target.value as any)}
+            style={{ fontSize: '0.8rem', padding: '7px 8px' }}
+          >
+            <option value="mcq">MCQ</option>
+            <option value="coding">Coding</option>
+            <option value="aptitude">Aptitude</option>
+            <option value="hybrid">Hybrid</option>
+          </select>
+          <input
+            type="number"
+            className="form-input"
+            min={1}
+            value={newSecMarks}
+            onChange={e => setNewSecMarks(Math.max(1, Number(e.target.value) || 10))}
+            placeholder="Marks"
+            style={{ fontSize: '0.8rem', padding: '7px 8px' }}
+          />
+          <input
+            type="text"
+            className="form-input"
+            placeholder="Section instructions / note"
+            value={newSecInstr}
+            onChange={e => setNewSecInstr(e.target.value)}
+            style={{ fontSize: '0.8rem', padding: '7px 10px' }}
+          />
+          <button
+            type="button"
+            className="btn btn-outline btn-sm"
+            onClick={() => {
+              const trimmed = newSecName.trim()
+              if (!trimmed) return
+              setForm(p => ({
+                ...p,
+                section_meta: [
+                  ...(p.section_meta || []),
+                  { name: trimmed, type: newSecType, marks: newSecMarks, instructions: newSecInstr.trim() },
+                ],
+              }))
+              setNewSecName('')
+              setNewSecInstr('')
+            }}
+            style={{ whiteSpace: 'nowrap', fontSize: '0.76rem', fontWeight: 700 }}
+          >
+            + Add Section
+          </button>
+        </div>
+
+        <div style={{ marginTop: 12 }}>
+          <label className="form-label" style={{ fontSize: '0.76rem' }}>Candidate Instructions (Shown Before &amp; During Exam)</label>
+          <textarea
+            className="form-input"
+            rows={2}
+            value={form.instructions}
+            onChange={e => setForm(p => ({ ...p, instructions: e.target.value }))}
+            placeholder="Clear exam rules, coding runtime details, and section guidelines..."
+            style={{ fontSize: '0.82rem', resize: 'vertical' }}
+          />
+        </div>
+      </div>
+
       {/* Question Upload Dropzone */}
       <div style={{ marginBottom: 20 }}>
-        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8 }}>
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8, flexWrap: 'wrap', gap: 8 }}>
           <label className="form-label" style={{ margin: 0 }}>
             Question Paper Questions ({questions.length} prepared)
           </label>
-          <button
-            type="button"
-            onClick={downloadSampleTemplate}
-            style={{ background: 'none', border: 'none', color: '#10B981', fontSize: '0.76rem', fontWeight: 700, cursor: 'pointer' }}
-          >
-            Download Sample Template (.csv)
-          </button>
+          <div style={{ display: 'flex', gap: 12, alignItems: 'center' }}>
+            <button
+              type="button"
+              onClick={() => setShowManualBuilder(v => !v)}
+              style={{ background: 'rgba(56, 189, 248, 0.14)', border: '1px solid rgba(56, 189, 248, 0.35)', borderRadius: 6, padding: '4px 10px', color: '#38BDF8', fontSize: '0.76rem', fontWeight: 700, cursor: 'pointer' }}
+            >
+              {showManualBuilder ? 'Close Question Builder' : '+ Add MCQ / Coding Question'}
+            </button>
+            <button
+              type="button"
+              onClick={downloadSampleTemplate}
+              style={{ background: 'none', border: 'none', color: '#10B981', fontSize: '0.76rem', fontWeight: 700, cursor: 'pointer' }}
+            >
+              Download Sample Template (.csv)
+            </button>
+          </div>
         </div>
+
+        {showManualBuilder && (
+          <div style={{ padding: 14, marginBottom: 12, borderRadius: 10, background: 'rgba(15, 23, 42, 0.85)', border: '1px solid rgba(56, 189, 248, 0.35)' }}>
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(150px, 1fr))', gap: 10, marginBottom: 10 }}>
+              <div>
+                <label className="form-label" style={{ fontSize: '0.72rem' }}>Exam Section</label>
+                <select
+                  className="form-input"
+                  value={manualQ.section}
+                  onChange={e => setManualQ(p => ({ ...p, section: e.target.value }))}
+                  style={{ fontSize: '0.8rem', padding: '6px 8px' }}
+                >
+                  {((form.section_meta && form.section_meta.length > 0)
+                    ? form.section_meta.map(s => s.name)
+                    : ['Section 1 · Technical MCQ', 'Section 2 · Coding Challenge']
+                  ).map(name => (
+                    <option key={name} value={name}>{name}</option>
+                  ))}
+                </select>
+              </div>
+              <div>
+                <label className="form-label" style={{ fontSize: '0.72rem' }}>Question Type</label>
+                <select
+                  className="form-input"
+                  value={manualQ.question_type}
+                  onChange={e => setManualQ(p => ({ ...p, question_type: e.target.value as any, marks: e.target.value === 'coding' ? 10 : 2 }))}
+                  style={{ fontSize: '0.8rem', padding: '6px 8px' }}
+                >
+                  <option value="mcq">MCQ</option>
+                  <option value="coding">Coding</option>
+                  <option value="aptitude">Aptitude</option>
+                </select>
+              </div>
+              <div>
+                <label className="form-label" style={{ fontSize: '0.72rem' }}>Topic</label>
+                <input
+                  type="text"
+                  className="form-input"
+                  value={manualQ.topic}
+                  onChange={e => setManualQ(p => ({ ...p, topic: e.target.value }))}
+                  style={{ fontSize: '0.8rem', padding: '6px 8px' }}
+                />
+              </div>
+              <div>
+                <label className="form-label" style={{ fontSize: '0.72rem' }}>Marks</label>
+                <input
+                  type="number"
+                  min={1}
+                  className="form-input"
+                  value={manualQ.marks}
+                  onChange={e => setManualQ(p => ({ ...p, marks: Math.max(1, Number(e.target.value) || 1) }))}
+                  style={{ fontSize: '0.8rem', padding: '6px 8px' }}
+                />
+              </div>
+            </div>
+            <div style={{ marginBottom: 8 }}>
+              <textarea
+                rows={2}
+                className="form-input"
+                placeholder={manualQ.question_type === 'coding' ? 'Describe coding problem, stdin input format, and stdout output format...' : 'Enter question text...'}
+                value={manualQ.question_text}
+                onChange={e => setManualQ(p => ({ ...p, question_text: e.target.value }))}
+                style={{ fontSize: '0.82rem' }}
+              />
+            </div>
+            {manualQ.question_type === 'coding' ? (
+              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8, marginBottom: 10 }}>
+                <textarea
+                  rows={2}
+                  className="form-input"
+                  placeholder="Starter code (optional)"
+                  value={manualQ.starter_code}
+                  onChange={e => setManualQ(p => ({ ...p, starter_code: e.target.value }))}
+                  style={{ fontSize: '0.78rem', fontFamily: 'monospace' }}
+                />
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+                  <input
+                    type="text"
+                    className="form-input"
+                    placeholder="Sample stdin (e.g. 2 3)"
+                    value={manualQ.sample_input}
+                    onChange={e => setManualQ(p => ({ ...p, sample_input: e.target.value }))}
+                    style={{ fontSize: '0.78rem' }}
+                  />
+                  <input
+                    type="text"
+                    className="form-input"
+                    placeholder="Expected stdout (e.g. 5)"
+                    value={manualQ.sample_output}
+                    onChange={e => setManualQ(p => ({ ...p, sample_output: e.target.value }))}
+                    style={{ fontSize: '0.78rem' }}
+                  />
+                </div>
+              </div>
+            ) : (
+              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr 1fr 90px', gap: 8, marginBottom: 10 }}>
+                <input type="text" className="form-input" placeholder="Option A *" value={manualQ.option_a} onChange={e => setManualQ(p => ({ ...p, option_a: e.target.value }))} style={{ fontSize: '0.78rem' }} />
+                <input type="text" className="form-input" placeholder="Option B *" value={manualQ.option_b} onChange={e => setManualQ(p => ({ ...p, option_b: e.target.value }))} style={{ fontSize: '0.78rem' }} />
+                <input type="text" className="form-input" placeholder="Option C" value={manualQ.option_c} onChange={e => setManualQ(p => ({ ...p, option_c: e.target.value }))} style={{ fontSize: '0.78rem' }} />
+                <input type="text" className="form-input" placeholder="Option D" value={manualQ.option_d} onChange={e => setManualQ(p => ({ ...p, option_d: e.target.value }))} style={{ fontSize: '0.78rem' }} />
+                <select className="form-input" value={manualQ.correct_answer} onChange={e => setManualQ(p => ({ ...p, correct_answer: e.target.value }))} style={{ fontSize: '0.78rem' }}>
+                  <option value="A">Ans: A</option>
+                  <option value="B">Ans: B</option>
+                  <option value="C">Ans: C</option>
+                  <option value="D">Ans: D</option>
+                </select>
+              </div>
+            )}
+            <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
+              <button
+                type="button"
+                className="btn btn-primary btn-sm"
+                onClick={() => {
+                  const qt = manualQ.question_text.trim()
+                  if (!qt) return
+                  const isC = manualQ.question_type === 'coding'
+                  const newItem: ParsedQuestion = {
+                    question_text: qt,
+                    option_a: isC ? 'Code Submission' : (manualQ.option_a.trim() || 'Option A'),
+                    option_b: isC ? '-' : (manualQ.option_b.trim() || 'Option B'),
+                    option_c: isC ? '-' : manualQ.option_c.trim(),
+                    option_d: isC ? '-' : manualQ.option_d.trim(),
+                    correct_answer: isC ? (manualQ.starter_code || 'solve()') : manualQ.correct_answer,
+                    marks: manualQ.marks,
+                    difficulty: manualQ.difficulty,
+                    topic: manualQ.topic.trim() || 'General',
+                    section: manualQ.section || 'General',
+                    question_type: manualQ.question_type,
+                    starter_code: isC ? manualQ.starter_code : undefined,
+                    test_cases: isC && (manualQ.sample_input || manualQ.sample_output)
+                      ? [{ id: `tc-${Date.now()}`, input_text: manualQ.sample_input, expected_output: manualQ.sample_output, is_hidden: false, marks: manualQ.marks }]
+                      : undefined,
+                    valid: true,
+                    errors: [],
+                  }
+                  setQuestions(prev => [...prev, newItem])
+                  setManualQ(p => ({ ...p, question_text: '', option_a: '', option_b: '', option_c: '', option_d: '', starter_code: '', sample_input: '', sample_output: '' }))
+                }}
+                style={{ fontWeight: 700, fontSize: '0.76rem' }}
+              >
+                Save to Question List
+              </button>
+            </div>
+          </div>
+        )}
 
         <div
           onDragOver={e => { e.preventDefault(); setDragging(true) }}
@@ -1101,7 +1414,7 @@ function Step5QuestionPaper({
                 <div key={idx} style={{ padding: 10, borderRadius: 8, background: q.valid === false ? 'rgba(239,68,68,0.08)' : 'rgba(34,197,94,0.05)', border: `1px solid ${q.valid === false ? 'rgba(239,68,68,0.35)' : 'rgba(34,197,94,0.25)'}` }}>
                   <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 4 }}>
                     <span style={{ fontSize: '0.72rem', fontWeight: 800, color: q.valid === false ? '#fca5a5' : '#4ade80' }}>
-                      {q.row_number ? `Row #${q.row_number}` : `Q#${idx + 1}`} &bull; {q.question_type.toUpperCase()} &bull; {q.valid === false ? (q.duplicate ? 'DUPLICATE' : 'INVALID') : 'VALID'}
+                      {q.row_number ? `Row #${q.row_number}` : `Q#${idx + 1}`} &bull; {q.question_type.toUpperCase()} &bull; {q.marks}m &bull; {q.section || q.topic} &bull; {q.valid === false ? (q.duplicate ? 'DUPLICATE' : 'INVALID') : 'VALID'}
                     </span>
                     <button type="button" onClick={() => setQuestions(prev => prev.filter((_, i) => i !== idx))} style={{ background: 'none', border: 'none', color: '#f87171', fontSize: '0.72rem', fontWeight: 700, cursor: 'pointer' }}>
                       Remove
@@ -1302,6 +1615,42 @@ function Step6Review({
         </div>
       </div>
 
+      {/* Sections Breakdown Overview */}
+      {(() => {
+        const grouped = new Map<string, { count: number; marks: number; coding: number; mcq: number }>()
+        questions.filter(q => q.valid !== false).forEach(q => {
+          const secName = (q.section || q.topic || 'General').trim() || 'General'
+          const cur = grouped.get(secName) || { count: 0, marks: 0, coding: 0, mcq: 0 }
+          cur.count += 1
+          cur.marks += Number(q.marks || 1)
+          if (q.question_type === 'coding' || q.question_type === 'code') cur.coding += 1
+          else cur.mcq += 1
+          grouped.set(secName, cur)
+        })
+        const secEntries = Array.from(grouped.entries())
+        if (secEntries.length === 0 && !(form.section_meta && form.section_meta.length > 0)) return null
+        return (
+          <div style={{ padding: '14px 18px', borderRadius: 12, background: 'rgba(15, 23, 42, 0.72)', border: '1px solid rgba(56, 189, 248, 0.25)', marginBottom: 16 }}>
+            <div style={{ fontSize: '0.74rem', fontWeight: 800, color: '#38BDF8', textTransform: 'uppercase', letterSpacing: '0.06em', marginBottom: 8 }}>
+              Exam Sections &amp; Question Distribution ({secEntries.length || form.section_meta?.length || 0})
+            </div>
+            <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
+              {secEntries.length > 0
+                ? secEntries.map(([name, info]) => (
+                    <div key={name} style={{ padding: '6px 10px', borderRadius: 8, background: 'rgba(255,255,255,0.04)', border: '1px solid rgba(255,255,255,0.1)', fontSize: '0.76rem', color: '#E2E8F0' }}>
+                      <strong style={{ color: '#FBBF24' }}>{name}</strong>: {info.count} Qs ({info.mcq} MCQ / {info.coding} Code) • {info.marks} Marks
+                    </div>
+                  ))
+                : (form.section_meta || []).map((s, i) => (
+                    <div key={`${s.name}-${i}`} style={{ padding: '6px 10px', borderRadius: 8, background: 'rgba(255,255,255,0.04)', border: '1px solid rgba(255,255,255,0.1)', fontSize: '0.76rem', color: '#E2E8F0' }}>
+                      <strong style={{ color: '#FBBF24' }}>{s.name}</strong> ({s.type.toUpperCase()}) • {s.marks} Marks
+                    </div>
+                  ))}
+            </div>
+          </div>
+        )
+      })()}
+
       {/* Pre-flight Checklist */}
       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(260px, 1fr))', gap: 8, marginBottom: 20 }}>
         {checks.map(({ ok, label }) => (
@@ -1365,6 +1714,10 @@ export default function CreateExamPage() {
     is_randomized: false,
     is_leaderboard_public: true,
     max_violations: 5,
+    section_meta: [
+      { name: 'Section 1 · Technical MCQ', type: 'mcq', marks: 40, instructions: 'Multiple-choice core concepts and problem solving.' },
+      { name: 'Section 2 · Coding Challenge', type: 'coding', marks: 60, instructions: 'Stdin/stdout coding challenges verified with runtime test cases.' },
+    ],
   })
 
   const [questions, setQuestions] = useState<ParsedQuestion[]>([])
@@ -1444,6 +1797,7 @@ export default function CreateExamPage() {
         batch_id: form.batch_id || null,
         assigned_faculty_id: form.assigned_faculty_id || null,
         assigned_inspector_id: form.assigned_inspector_id || null,
+        section_meta: form.section_meta || [],
         questions: questions.filter(q => q.valid !== false),
       }
 

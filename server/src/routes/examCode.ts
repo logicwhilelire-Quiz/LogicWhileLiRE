@@ -39,6 +39,7 @@ import {
   updateExamCodeSettings,
 } from '../controllers/examCodeController';
 import { extractQuestionOptions, normalizeQuestionType } from '../utils/questionNormalize';
+import { buildExamSectionSummary } from '../utils/examSections';
 import {
   verifyExamEntry,
   getExamCodeQuestions,
@@ -296,7 +297,8 @@ const handleExamCodeStart = async (req: any, res: any) => {
         penalty: Number(q.penalty ?? q.negative_marks ?? 0),
         difficulty: q.difficulty || 'Medium',
         topic: q.topic || 'General',
-        section: q.section || 'General',
+        section: q.section || q.module_name || q.topic || 'General',
+        module_name: q.module_name || null,
         diagram_url: resolvedDiagramUrl,
         image_url: resolvedDiagramUrl,
         starter_code: q.starter_code || null,
@@ -304,6 +306,9 @@ const handleExamCodeStart = async (req: any, res: any) => {
         test_cases: candidateTestCases,
       };
     });
+
+    const sectionSummary = buildExamSectionSummary(formattedQuestions, exam?.section_meta);
+    const computedTotalMarks = formattedQuestions.reduce((sum: number, q: any) => sum + (Number(q.marks) || 1), 0);
 
     const nowMs = Date.now();
     const durationMinutes = exam?.duration_minutes || exam?.duration || 60;
@@ -382,7 +387,15 @@ const handleExamCodeStart = async (req: any, res: any) => {
       sessionId: `sess_${effectiveCode}_${hallTicket}_${nowMs}`,
       exam: {
         ...(exam || {}),
+        exam_code: effectiveCode,
         exam_name: exam?.exam_name || exam?.name || effectiveCode,
+        subject: exam?.subject || 'Assessment',
+        branch: exam?.branch || 'All Branches',
+        section_id: exam?.section_id || (Array.isArray(exam?.section_ids) ? exam.section_ids[0] : 'A') || 'All',
+        section_ids: Array.isArray(exam?.section_ids) ? exam.section_ids : [],
+        college_code: exam?.college_code || exam?.college?.college_code || '',
+        college_name: exam?.college_name || exam?.college?.college_name || '',
+        total_marks: Number(exam?.total_marks) > 0 ? Number(exam?.total_marks) : computedTotalMarks,
         duration_minutes: durationMinutes,
         duration_seconds: durationSec,
         time_left_seconds: timeLeftSeconds,
@@ -391,6 +404,9 @@ const handleExamCodeStart = async (req: any, res: any) => {
         started_at: new Date(officialStartTime).toISOString(),
         end_time: endTimeIso,
         max_violations: Number(exam?.max_violations) > 0 ? Number(exam.max_violations) : 5,
+        instructions: exam?.instructions || '',
+        section_meta: Array.isArray(exam?.section_meta) ? exam.section_meta : [],
+        section_summary: sectionSummary,
       },
       questions: formattedQuestions,
     });

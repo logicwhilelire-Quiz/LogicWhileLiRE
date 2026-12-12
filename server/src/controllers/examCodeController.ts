@@ -15,6 +15,7 @@ import {
   resolveImportExamCode,
   formatDbError,
 } from '../utils/questionNormalize';
+import { buildExamSectionSummary } from '../utils/examSections';
 import {
   broadcastViolationToMonitor,
   broadcastStudentReleased,
@@ -2345,13 +2346,16 @@ export async function getExamCodeQuestions(req: Request, res: Response): Promise
     };
   });
 
-  res.json({
-    success: true,
-    server_shuffled: true,
-    questions_shuffled: true,
-    questions: sanitizedQuestions,
-    total: sanitizedQuestions.length,
-  });
+    const sectionSummary = buildExamSectionSummary(sanitizedQuestions, exam?.section_meta);
+
+    res.json({
+      success: true,
+      server_shuffled: true,
+      questions_shuffled: true,
+      section_summary: sectionSummary,
+      questions: sanitizedQuestions,
+      total: sanitizedQuestions.length,
+    });
 }
 
 /**
@@ -4075,15 +4079,24 @@ export async function getAdminStudentPreview(req: Request, res: Response): Promi
       };
     });
 
+    const sectionSummary = buildExamSectionSummary(sanitizedQuestions, examMeta?.section_meta);
+
     res.json({
       success: true,
       exam: {
         exam_code: code,
         exam_name: examMeta?.exam_name || examMeta?.title || code,
+        subject: examMeta?.subject || 'General',
+        branch: examMeta?.branch || 'All Branches',
+        section_id: examMeta?.section_id || 'All',
+        section_ids: Array.isArray(examMeta?.section_ids) ? examMeta.section_ids : [],
         duration_minutes: examMeta?.duration_minutes || 60,
+        total_marks: examMeta?.total_marks || sanitizedQuestions.reduce((s, q) => s + (Number(q.marks) || 1), 0),
         total_questions: sanitizedQuestions.length,
         max_violations: examMeta?.max_violations || 5,
         is_launched: Boolean(examMeta?.is_launched),
+        instructions: examMeta?.instructions || '',
+        section_summary: sectionSummary,
       },
       questions: sanitizedQuestions,
     });
