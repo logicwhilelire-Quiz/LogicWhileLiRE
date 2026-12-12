@@ -1938,8 +1938,8 @@ export default function QuizPage() {
   const answered = isCode ? !!codeAnswers[currentQuestion.id] : answers[currentQuestion.id] !== undefined
   const isFlagged = flagged.has(currentQuestion.id)
 
-  // Shared section grouping + Exam Details builder (used cleanly in both MCQ & Coding modes)
-  const renderExamDetailsAndSections = (compact = false) => {
+  // Shared Section Grouping + Details Helpers (consistent across MCQ & Coding sections)
+  const sectionGroups = (() => {
     const secMap = new Map<string, { indices: number[]; marks: number; mcq: number; code: number; apt: number }>()
     session.questions.forEach((q, idx) => {
       const secLabel = (q.section || q.module_name || q.topic || 'General').trim() || 'General'
@@ -1960,111 +1960,122 @@ export default function QuizPage() {
       if (k) metaByName.set(k, sm)
     }
 
-    const entries = Array.from(secMap.entries())
-    const activeSec = (currentQuestion.section || currentQuestion.module_name || currentQuestion.topic || 'General').trim() || 'General'
-    const totalCoding = session.questions.filter(q => q.type === 'code').length
-    const totalMcq = session.questions.length - totalCoding
+    return {
+      entries: Array.from(secMap.entries()),
+      metaByName,
+      activeSec: (currentQuestion.section || currentQuestion.module_name || currentQuestion.topic || 'General').trim() || 'General',
+      totalCoding: session.questions.filter(q => q.type === 'code').length,
+      totalMcq: session.questions.length - session.questions.filter(q => q.type === 'code').length,
+    }
+  })()
 
+  const renderSectionTabsBar = () => {
+    const { entries, metaByName, activeSec } = sectionGroups
     return (
-      <>
-        {/* Exam Code & Metadata Details Card */}
-        <div className="glow-card" style={{ padding: compact ? '9px 11px' : '10px 12px' }}>
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 5, gap: 6 }}>
-            <span style={{ fontSize: '0.68rem', fontWeight: 800, color: '#FBBF24', textTransform: 'uppercase', letterSpacing: '0.07em' }}>
-              Exam Details
-            </span>
-            <span style={{ fontFamily: 'monospace', fontSize: '0.68rem', fontWeight: 800, color: '#38BDF8', background: 'rgba(56, 189, 248, 0.12)', border: '1px solid rgba(56, 189, 248, 0.3)', padding: '1px 6px', borderRadius: 4 }}>
-              {session.examCode}
-            </span>
-          </div>
-          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '4px 8px', fontSize: '0.7rem', color: '#CBD5E1' }}>
-            <div>
-              <span style={{ color: '#64748B' }}>Branch:</span>{' '}
-              <strong style={{ color: '#F8FAFC' }}>{session.branch || 'All'}</strong>
-            </div>
-            <div>
-              <span style={{ color: '#64748B' }}>Section:</span>{' '}
-              <strong style={{ color: '#F8FAFC' }}>
-                {session.targetSections && session.targetSections.length > 0 ? session.targetSections.join(', ') : 'All'}
-              </strong>
-            </div>
-            <div>
-              <span style={{ color: '#64748B' }}>Marks:</span>{' '}
-              <strong style={{ color: '#34D399' }}>{session.totalMarks} Total</strong>
-            </div>
-            <div>
-              <span style={{ color: '#64748B' }}>Mix:</span>{' '}
-              <strong style={{ color: '#E2E8F0' }}>
-                {totalMcq > 0 ? `${totalMcq} MCQ` : ''}
-                {totalMcq > 0 && totalCoding > 0 ? ' + ' : ''}
-                {totalCoding > 0 ? `${totalCoding} Code` : ''}
-              </strong>
-            </div>
-          </div>
-        </div>
+      <div
+        data-testid="exam-section-tabs"
+        style={{
+          position: 'relative',
+          zIndex: 2,
+          maxWidth: 1480,
+          width: '100%',
+          margin: '0 auto',
+          padding: '8px 18px 2px',
+          boxSizing: 'border-box',
+          display: 'flex',
+          alignItems: 'center',
+          gap: 8,
+          overflowX: 'auto',
+          flexShrink: 0,
+        }}
+      >
+        <span style={{ fontSize: '0.68rem', fontWeight: 800, color: '#94A3B8', textTransform: 'uppercase', letterSpacing: '0.07em', whiteSpace: 'nowrap', flexShrink: 0 }}>
+          Sections:
+        </span>
+        {entries.map(([label, bucket]) => {
+          const doneInSec = bucket.indices.filter((i) => {
+            const q = session.questions[i]
+            return q.type === 'code' ? !!codeAnswers[q.id] : answers[q.id] !== undefined
+          }).length
+          const isCurrSec = activeSec === label
+          const meta = metaByName.get(label.toLowerCase())
+          const kindCount = (bucket.code > 0 ? 1 : 0) + (bucket.mcq > 0 ? 1 : 0) + (bucket.apt > 0 ? 1 : 0)
+          const secBadge = kindCount > 1 ? 'MIX' : bucket.code > 0 ? 'CODE' : bucket.apt > 0 ? 'APT' : 'MCQ'
+          const badgeColor = secBadge === 'CODE' ? '#38BDF8' : secBadge === 'MIX' ? '#FBBF24' : secBadge === 'APT' ? '#A78BFA' : '#34D399'
+          return (
+            <button
+              key={label}
+              type="button"
+              onClick={() => setCurrentQ(bucket.indices[0])}
+              title={meta?.instructions || `Switch to ${label} (${bucket.marks} marks)`}
+              style={{
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: 7,
+                padding: '5px 11px',
+                borderRadius: 8,
+                background: isCurrSec ? 'rgba(234, 168, 18, 0.16)' : 'rgba(15, 23, 42, 0.78)',
+                border: isCurrSec ? '1.5px solid #EAA812' : '1px solid rgba(255, 255, 255, 0.12)',
+                color: isCurrSec ? '#FDE047' : '#CBD5E1',
+                fontSize: '0.74rem',
+                fontWeight: 700,
+                cursor: 'pointer',
+                whiteSpace: 'nowrap',
+                flexShrink: 0,
+                transition: 'all 0.15s ease',
+              }}
+            >
+              <span>{label}</span>
+              <span style={{ fontSize: '0.6rem', fontWeight: 800, color: badgeColor, border: `1px solid ${badgeColor}55`, padding: '0 4px', borderRadius: 4 }}>
+                {secBadge}
+              </span>
+              <span style={{ fontFamily: 'monospace', fontSize: '0.68rem', color: doneInSec === bucket.indices.length ? '#34D399' : '#94A3B8' }}>
+                {doneInSec}/{bucket.indices.length} • {bucket.marks}m
+              </span>
+            </button>
+          )
+        })}
+      </div>
+    )
+  }
 
-        {/* Interactive Exam Sections Breakdown */}
-        <div className="glow-card" style={{ padding: compact ? '9px 11px' : 12 }}>
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 7 }}>
-            <span style={{ fontSize: '0.7rem', fontWeight: 800, color: '#38BDF8', textTransform: 'uppercase', letterSpacing: '0.07em' }}>
-              Exam Sections ({entries.length})
-            </span>
-            <span style={{ fontSize: '0.66rem', color: '#94A3B8', fontWeight: 600 }}>Click to Jump</span>
+  const renderExamDetailsCard = (compact = false) => {
+    const { totalMcq, totalCoding } = sectionGroups
+    return (
+      <div className="glow-card" style={{ padding: compact ? '9px 11px' : '10px 12px' }}>
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 5, gap: 6 }}>
+          <span style={{ fontSize: '0.68rem', fontWeight: 800, color: '#FBBF24', textTransform: 'uppercase', letterSpacing: '0.07em' }}>
+            Exam Details
+          </span>
+          <span style={{ fontFamily: 'monospace', fontSize: '0.68rem', fontWeight: 800, color: '#38BDF8', background: 'rgba(56, 189, 248, 0.12)', border: '1px solid rgba(56, 189, 248, 0.3)', padding: '1px 6px', borderRadius: 4 }}>
+            {session.examCode}
+          </span>
+        </div>
+        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '4px 8px', fontSize: '0.7rem', color: '#CBD5E1' }}>
+          <div style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+            <span style={{ color: '#64748B' }}>Branch:</span>{' '}
+            <strong style={{ color: '#F8FAFC' }}>{session.branch || 'All'}</strong>
           </div>
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 5, maxHeight: compact ? 110 : 185, overflowY: 'auto' }}>
-            {entries.map(([label, bucket]) => {
-              const doneInSec = bucket.indices.filter((i) => {
-                const q = session.questions[i]
-                return q.type === 'code' ? !!codeAnswers[q.id] : answers[q.id] !== undefined
-              }).length
-              const isCurrSec = activeSec === label
-              const meta = metaByName.get(label.toLowerCase())
-              const kindCount = (bucket.code > 0 ? 1 : 0) + (bucket.mcq > 0 ? 1 : 0) + (bucket.apt > 0 ? 1 : 0)
-              const secBadge = kindCount > 1 ? 'MIX' : bucket.code > 0 ? 'CODE' : bucket.apt > 0 ? 'APT' : 'MCQ'
-              const badgeColor = secBadge === 'CODE' ? '#38BDF8' : secBadge === 'MIX' ? '#FBBF24' : secBadge === 'APT' ? '#A78BFA' : '#34D399'
-              return (
-                <button
-                  key={label}
-                  type="button"
-                  onClick={() => setCurrentQ(bucket.indices[0])}
-                  title={meta?.instructions || `Jump to ${label} (${bucket.marks} marks)`}
-                  style={{
-                    display: 'flex',
-                    flexDirection: 'column',
-                    gap: 2,
-                    padding: '6px 9px',
-                    borderRadius: 7,
-                    background: isCurrSec ? 'rgba(234, 168, 18, 0.16)' : 'rgba(255, 255, 255, 0.03)',
-                    border: isCurrSec ? '1px solid rgba(234, 168, 18, 0.5)' : '1px solid rgba(255, 255, 255, 0.08)',
-                    color: isCurrSec ? '#EAA812' : '#CBD5E1',
-                    fontSize: '0.73rem',
-                    fontWeight: 700,
-                    cursor: 'pointer',
-                    textAlign: 'left',
-                  }}
-                >
-                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', width: '100%', gap: 6 }}>
-                    <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', flex: 1 }}>
-                      {label}
-                    </span>
-                    <span style={{ fontSize: '0.6rem', fontWeight: 800, color: badgeColor, border: `1px solid ${badgeColor}55`, padding: '0 4px', borderRadius: 4, flexShrink: 0 }}>
-                      {secBadge}
-                    </span>
-                    <span style={{ fontFamily: 'monospace', fontSize: '0.68rem', color: doneInSec === bucket.indices.length ? '#34D399' : '#94A3B8', flexShrink: 0 }}>
-                      {doneInSec}/{bucket.indices.length} • {bucket.marks}m
-                    </span>
-                  </div>
-                  {meta?.instructions && !compact && (
-                    <span style={{ fontSize: '0.64rem', color: '#94A3B8', fontWeight: 500, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                      {meta.instructions}
-                    </span>
-                  )}
-                </button>
-              )
-            })}
+          <div style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+            <span style={{ color: '#64748B' }}>Section:</span>{' '}
+            <strong style={{ color: '#F8FAFC' }}>
+              {session.targetSections && session.targetSections.length > 0 ? session.targetSections.join(', ') : 'All'}
+            </strong>
+          </div>
+          <div>
+            <span style={{ color: '#64748B' }}>Marks:</span>{' '}
+            <strong style={{ color: '#34D399' }}>{session.totalMarks} Total</strong>
+          </div>
+          <div>
+            <span style={{ color: '#64748B' }}>Mix:</span>{' '}
+            <strong style={{ color: '#E2E8F0' }}>
+              {totalMcq > 0 ? `${totalMcq} MCQ` : ''}
+              {totalMcq > 0 && totalCoding > 0 ? ' + ' : ''}
+              {totalCoding > 0 ? `${totalCoding} Code` : ''}
+            </strong>
           </div>
         </div>
-      </>
+      </div>
     )
   }
 
@@ -2100,7 +2111,7 @@ export default function QuizPage() {
         }}
       >
         {/* Left: Compact Brand + Exam Info */}
-        <div style={{ display: 'flex', alignItems: 'center', gap: 10, minWidth: 0, flex: '0 1 auto' }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: 0, flex: '0 1 auto' }}>
           <BrandLogo size="xs" showTagline={false} />
           <div style={{ height: 22, width: 1, background: 'rgba(255, 255, 255, 0.15)', flexShrink: 0 }} />
           <div style={{ minWidth: 0 }}>
@@ -2108,9 +2119,9 @@ export default function QuizPage() {
               className="exam-title"
               title={session.examName}
               style={{
-                fontSize: '0.9rem',
+                fontSize: '0.88rem',
                 lineHeight: 1.18,
-                maxWidth: 230,
+                maxWidth: 195,
                 overflow: 'hidden',
                 textOverflow: 'ellipsis',
                 whiteSpace: 'nowrap',
@@ -2118,40 +2129,20 @@ export default function QuizPage() {
             >
               {session.examName}
             </div>
-            <div style={{ fontSize: '0.7rem', color: 'var(--color-text-faint)', marginTop: 1, display: 'flex', alignItems: 'center', gap: 6, whiteSpace: 'nowrap' }}>
+            <div style={{ fontSize: '0.68rem', color: 'var(--color-text-faint)', marginTop: 1, display: 'flex', alignItems: 'center', gap: 6, whiteSpace: 'nowrap' }}>
               <span>{hallTicket} • {answeredCount}/{session.questions.length} Ans</span>
-              {session.questions.some(q => q.type === 'code') && (
-                <span
-                  style={{
-                    display: 'inline-flex',
-                    alignItems: 'center',
-                    gap: 3,
-                    fontSize: '0.64rem',
-                    padding: '1px 6px',
-                    borderRadius: 4,
-                    background: 'rgba(56, 189, 248, 0.12)',
-                    border: '1px solid rgba(56, 189, 248, 0.3)',
-                    color: '#38BDF8',
-                    fontWeight: 700,
-                  }}
-                  title="Coding questions are evaluated manually by instructors; they are not part of the live instant MCQ auto-grade."
-                >
-                  <IconTerminal size={10} color="#38BDF8" />
-                  <span>Manual Code</span>
-                </span>
-              )}
             </div>
           </div>
         </div>
 
-        {/* Center: Compact High-Visibility Timer + Strikes + Live Vault Status */}
+        {/* Center: Timer + Inline Live Camera + Strikes + Auto-Saved (all on ONE line) */}
         <div style={{ display: 'flex', alignItems: 'center', gap: 7, flexWrap: 'nowrap' }}>
           <motion.div
             style={{
               display: 'flex',
               alignItems: 'center',
-              gap: 10,
-              padding: '5px 14px',
+              gap: 8,
+              padding: '4px 11px',
               background: '#081022',
               border: `1.8px solid ${timerColor}`,
               borderRadius: 10,
@@ -2166,13 +2157,13 @@ export default function QuizPage() {
               timeLeft={timeLeft}
               totalTime={session?.duration || 3600}
             />
-            <div style={{ display: 'flex', alignItems: 'baseline', gap: 6 }}>
+            <div style={{ display: 'flex', alignItems: 'baseline', gap: 5 }}>
               <div
                 id="quiz-timer-display"
                 style={{
                   fontFamily: 'var(--font-mono, monospace)',
                   fontVariantNumeric: 'tabular-nums',
-                  fontSize: '1.65rem',
+                  fontSize: '1.5rem',
                   fontWeight: 900,
                   color: timerStatus === 'ok' ? '#6EE7B7' : timerStatus === 'warning' ? '#FDE047' : '#FCA5A5',
                   letterSpacing: '0.04em',
@@ -2181,11 +2172,14 @@ export default function QuizPage() {
               >
                 {formatTime(timeLeft)}
               </div>
-              <span style={{ fontSize: '0.68rem', color: '#E2E8F0', textTransform: 'uppercase', letterSpacing: '0.07em', fontWeight: 800 }}>
+              <span style={{ fontSize: '0.65rem', color: '#E2E8F0', textTransform: 'uppercase', letterSpacing: '0.07em', fontWeight: 800 }}>
                 LEFT
               </span>
             </div>
           </motion.div>
+
+          {/* Compact Live Camera on same top bar line */}
+          <ExamFaceMonitor onStatusChange={handleFaceStatus} shape="card" width={84} height={46} />
 
           {/* Strikes & Auto-Save in same bar */}
           <div
@@ -2556,18 +2550,20 @@ export default function QuizPage() {
 
       {/* ─── MAIN CONTENT (HIDDEN WHENEVER FULLSCREEN IS INACTIVE) ─── */}
       {isFullscreen ? (
+      <>
+      {renderSectionTabsBar()}
       <div style={{
         flex: 1, position: 'relative', zIndex: 1,
         display: 'grid',
-        gridTemplateColumns: isCode ? '1fr 1fr' : 'minmax(0, 1fr) 280px',
-        gap: 14, padding: '10px 18px 12px', maxWidth: 1480, margin: '0 auto', width: '100%',
+        gridTemplateColumns: isCode ? '1fr 1fr' : 'minmax(0, 1fr) 264px',
+        gap: 14, padding: '8px 18px 12px', maxWidth: 1480, margin: '0 auto', width: '100%',
         minHeight: 0,
         overflow: 'hidden',
         boxSizing: 'border-box',
       }}>
 
         {/* ── Left Column: Question & Answer Viewport (Occupies maximum space) ── */}
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 10, minHeight: 0, height: '100%', overflowY: 'auto', paddingRight: 4, paddingBottom: 12 }}>
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 10, minHeight: 0, height: '100%', overflowY: 'auto', paddingRight: 4, paddingBottom: 10 }}>
           <ExamQuestionCard
             question={currentQuestion}
             questionIndex={currentQ}
@@ -2587,7 +2583,16 @@ export default function QuizPage() {
             })()}
             onOptionSelect={handleAnswer}
             onClearSelection={handleClearAnswer}
-            sector={getSectorForQuestion(currentQuestion, currentQ)}
+            sector={(() => {
+              const secTitle = (currentQuestion.section || currentQuestion.module_name || currentQuestion.topic || '').trim()
+              if (secTitle && secTitle !== 'General') {
+                return {
+                  name: secTitle,
+                  color: currentQuestion.type === 'code' ? '#38BDF8' : currentQuestion.type === 'aptitude' ? '#A78BFA' : '#10B981',
+                }
+              }
+              return getSectorForQuestion(currentQuestion, currentQ)
+            })()}
             fontSizeScale={fontSizeScale}
           />
 
@@ -2697,37 +2702,35 @@ export default function QuizPage() {
             </div>
           )}
 
-          {/* In Coding mode: enlarged camera face + Exam Details & Sections + compact checklist */}
+          {/* In Coding mode: compact Exam Details + Small Question Palette below question card */}
           {isCode && (
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 8, marginTop: 'auto' }}>
-              <div style={{ display: 'grid', gridTemplateColumns: '185px 1fr', gap: 10, alignItems: 'start' }}>
-                <div className="glow-card" style={{ padding: 9 }}>
-                  <ExamFaceMonitor onStatusChange={handleFaceStatus} shape="card" width={167} height={112} />
+            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10, marginTop: 'auto', alignItems: 'start' }}>
+              {renderExamDetailsCard(true)}
+              <div className="glow-card" style={{ padding: '9px 11px' }}>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 6 }}>
+                  <span style={{ fontSize: '0.68rem', fontWeight: 700, color: 'var(--color-text-muted)', textTransform: 'uppercase', letterSpacing: '0.06em' }}>
+                    Question Palette
+                  </span>
+                  <span style={{ fontSize: '0.68rem', color: '#EAA812', fontWeight: 700 }}>
+                    {answeredCount}/{session.questions.length}
+                  </span>
                 </div>
-                <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-                  {renderExamDetailsAndSections(true)}
-                  <div className="glow-card" style={{ padding: '9px 11px' }}>
-                    <div style={{ fontSize: '0.68rem', fontWeight: 700, color: 'var(--color-text-muted)', marginBottom: 6, textTransform: 'uppercase', letterSpacing: '0.06em' }}>
-                      Question Checklist
-                    </div>
-                    <div style={{ display: 'flex', flexWrap: 'wrap', gap: 5 }}>
-                      {session.questions.map((q, i) => {
-                        const isAns = q.type === 'code' ? !!codeAnswers[q.id] : answers[q.id] !== undefined
-                        const isFlag = flagged.has(q.id)
-                        const isCurr = i === currentQ
-                        return (
-                          <button
-                            key={q.id}
-                            className={`q-nav-btn ${isCurr ? 'current' : isAns ? 'answered' : isFlag ? 'flagged' : ''}`}
-                            onClick={() => setCurrentQ(i)}
-                            style={{ width: 28, height: 28, fontSize: '0.72rem' }}
-                          >
-                            {isFlag ? '•' : i + 1}
-                          </button>
-                        )
-                      })}
-                    </div>
-                  </div>
+                <div style={{ display: 'flex', flexWrap: 'wrap', gap: 5 }}>
+                  {session.questions.map((q, i) => {
+                    const isAns = q.type === 'code' ? !!codeAnswers[q.id] : answers[q.id] !== undefined
+                    const isFlag = flagged.has(q.id)
+                    const isCurr = i === currentQ
+                    return (
+                      <button
+                        key={q.id}
+                        className={`q-nav-btn ${isCurr ? 'current' : isAns ? 'answered' : isFlag ? 'flagged' : ''}`}
+                        onClick={() => setCurrentQ(i)}
+                        style={{ width: 28, height: 28, fontSize: '0.72rem' }}
+                      >
+                        {isFlag ? '•' : i + 1}
+                      </button>
+                    )
+                  })}
                 </div>
               </div>
             </div>
@@ -2754,7 +2757,7 @@ export default function QuizPage() {
             <ExamCodeEditor
               value={codeAnswers[currentQuestion.id] || ''}
               onChange={handleCodeAnswer}
-              height={440}
+              height={405}
               questionId={String(currentQuestion.id)}
               testCases={currentQuestion.test_cases || []}
               onRunComplete={result => {
@@ -2802,31 +2805,19 @@ export default function QuizPage() {
             </div>
           </div>
         ) : (
-          /* Right Column in MCQ Mode: Enlarged Camera Face Preview + Compact Question Checklist */
+          /* Right Column in MCQ Mode: Compact Exam Details + Small Question Palette */
           <div style={{ display: 'flex', flexDirection: 'column', gap: 10, minHeight: 0, height: '100%', overflowY: 'auto' }}>
-            {/* Enlarged Live Face Monitor Card */}
-            <div className="glow-card" style={{ padding: 12 }}>
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8 }}>
-                <span style={{ fontSize: '0.7rem', fontWeight: 800, color: '#38BDF8', textTransform: 'uppercase', letterSpacing: '0.07em' }}>
-                  Proctor Camera Monitor
-                </span>
-                <span style={{ fontSize: '0.68rem', color: '#94A3B8', fontWeight: 600 }}>Keep Face Centered</span>
-              </div>
-              <ExamFaceMonitor onStatusChange={handleFaceStatus} shape="card" width={256} height={154} />
-            </div>
+            {renderExamDetailsCard(false)}
 
-            {/* Exam Details & Section Breakdown */}
-            {renderExamDetailsAndSections(false)}
-
-            <div className="glow-card" style={{ padding: 14 }}>
+            <div className="glow-card" style={{ padding: 13 }}>
               <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 8 }}>
                 <h4 style={{
                   fontFamily: 'var(--font-display)',
-                  fontSize: '0.78rem', fontWeight: 700,
+                  fontSize: '0.76rem', fontWeight: 700,
                   letterSpacing: '0.08em', textTransform: 'uppercase',
                   color: 'var(--color-text-muted)', margin: 0,
                 }}>
-                  Question Checklist
+                  Question Palette
                 </h4>
                 <span style={{ fontSize: '0.72rem', color: '#EAA812', fontWeight: 700 }}>
                   {Math.round((answeredCount / (session.questions.length || 1)) * 100)}% Done
@@ -2923,6 +2914,7 @@ export default function QuizPage() {
           </div>
       )}
       </div>
+      </>
       ) : (
         <div style={{ flex: 1, display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#94a3b8', fontSize: '0.95rem', fontWeight: 700 }}>
           Questions are hidden until fullscreen mode is active.

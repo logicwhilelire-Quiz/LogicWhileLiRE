@@ -389,7 +389,7 @@ export default function ExamQuestionCard({
               background: 'linear-gradient(145deg, rgba(15, 23, 42, 0.98), rgba(0, 33, 71, 0.95))',
               border: '1.5px solid rgba(234, 168, 18, 0.35)',
               borderRadius: 14,
-              padding: '16px 22px 18px',
+              padding: '14px 20px 16px',
               boxShadow: '0 15px 35px rgba(0, 0, 0, 0.4), inset 0 1px 0 rgba(234, 168, 18, 0.15)',
               position: 'relative',
               width: '100%',
@@ -495,24 +495,34 @@ export default function ExamQuestionCard({
               </div>
             </div>
 
-            {/* Question text / Prompt */}
-            <p
+            {/* Question text / Prompt (long prompts scroll cleanly inside their own box) */}
+            <div
+              className="question-prompt-box"
               style={{
-                fontSize: fontSizeScale === 'xl' ? '1.24rem' : fontSizeScale === 'large' ? '1.14rem' : '1.05rem',
-                fontWeight: 600,
-                lineHeight: 1.5,
-                color: '#FFFFFF',
-                letterSpacing: '-0.01em',
-                marginBottom: parsed.codeSnippet ? 8 : 14,
-                fontFamily: 'var(--font-body, "Inter", sans-serif)',
-                WebkitFontSmoothing: 'antialiased',
-                whiteSpace: 'pre-line',
-                wordBreak: 'break-word',
-                overflowWrap: 'anywhere',
+                maxHeight: question.type === 'code' ? 195 : 165,
+                overflowY: 'auto',
+                paddingRight: 4,
+                marginBottom: parsed.codeSnippet ? 8 : 12,
               }}
             >
-              {parsed.promptText}
-            </p>
+              <p
+                style={{
+                  fontSize: fontSizeScale === 'xl' ? '1.2rem' : fontSizeScale === 'large' ? '1.1rem' : '1.02rem',
+                  fontWeight: 600,
+                  lineHeight: 1.5,
+                  color: '#FFFFFF',
+                  letterSpacing: '-0.01em',
+                  margin: 0,
+                  fontFamily: 'var(--font-body, "Inter", sans-serif)',
+                  WebkitFontSmoothing: 'antialiased',
+                  whiteSpace: 'pre-wrap',
+                  wordBreak: 'normal',
+                  overflowWrap: 'break-word',
+                }}
+              >
+                {parsed.promptText}
+              </p>
+            </div>
 
             {/* Embedded Diagram / Image (when Excel Diagram URL or image exists) */}
             {(question.diagram_url || question.image_url) && (
@@ -551,7 +561,7 @@ export default function ExamQuestionCard({
 
             {/* Options list */}
             {question.options && (
-              <div style={{ display: 'flex', flexDirection: 'column', gap: 9, marginTop: 10 }}>
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 8, marginTop: 6 }}>
                 {question.options.map((opt, idx) => {
                   const isSelected = selectedOption === idx
 
@@ -568,7 +578,7 @@ export default function ExamQuestionCard({
                         display: 'flex',
                         alignItems: 'center',
                         gap: 12,
-                        padding: '10px 15px',
+                        padding: '9px 14px',
                         borderRadius: 10,
                         background: isSelected
                           ? 'linear-gradient(135deg, rgba(234, 168, 18, 0.18), rgba(0, 33, 71, 0.6))'
@@ -605,15 +615,16 @@ export default function ExamQuestionCard({
 
                       <span
                         style={{
-                          fontSize: fontSizeScale === 'xl' ? '1.18rem' : fontSizeScale === 'large' ? '1.08rem' : '1rem',
+                          fontSize: fontSizeScale === 'xl' ? '1.14rem' : fontSizeScale === 'large' ? '1.06rem' : '0.98rem',
                           fontWeight: isSelected ? 700 : 500,
                           color: isSelected ? '#FFFFFF' : '#E2E8F0',
-                          lineHeight: 1.6,
+                          lineHeight: 1.5,
                           WebkitFontSmoothing: 'antialiased',
                           flex: 1,
                           minWidth: 0,
-                          wordBreak: 'break-word',
-                          overflowWrap: 'anywhere',
+                          wordBreak: 'normal',
+                          overflowWrap: 'break-word',
+                          whiteSpace: 'pre-wrap',
                           userSelect: 'none',
                         }}
                       >
