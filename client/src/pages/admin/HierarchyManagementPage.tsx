@@ -47,6 +47,8 @@ import AnimatedPage from '../../components/AnimatedPage';
 import AdminSidebar from '../../components/layout/AdminSidebar';
 import BrandLogo from '../../components/BrandLogo';
 import LiveExamConfirmModal, { type AffectedLiveExamItem } from '../../components/admin/LiveExamConfirmModal';
+import PortalTableToolbar from '../../components/ui/PortalTableToolbar';
+import PaginationBar from '../../components/ui/PaginationBar';
 import {
   IconCheck,
   IconCross,
@@ -711,6 +713,9 @@ export default function HierarchyManagementPage() {
   const visibleSections = sections.filter((s) => (showArchived ? true : !s.is_archived));
   const visibleBatches = batches.filter((b) => (showArchived ? true : !b.is_archived));
 
+  const [studentPage, setStudentPage] = useState(1);
+  const HIERARCHY_PAGE_SIZE = 20;
+
   const filteredStudents = students.filter((s) => {
     if (!showArchived && s.is_archived) return false;
     if (!searchStudent) return true;
@@ -721,6 +726,10 @@ export default function HierarchyManagementPage() {
       (s.roll_number && s.roll_number.toLowerCase().includes(q))
     );
   });
+
+  const hierarchyTotalPages = Math.max(1, Math.ceil(filteredStudents.length / HIERARCHY_PAGE_SIZE));
+  const safeStudentPage = Math.min(studentPage, hierarchyTotalPages);
+  const paginatedStudents = filteredStudents.slice((safeStudentPage - 1) * HIERARCHY_PAGE_SIZE, safeStudentPage * HIERARCHY_PAGE_SIZE);
 
   return (
     <AnimatedPage>
@@ -1266,22 +1275,6 @@ export default function HierarchyManagementPage() {
               </div>
 
               <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>
-                <input
-                  type="text"
-                  placeholder="Search name, roll, email..."
-                  value={searchStudent}
-                  onChange={(e) => setSearchStudent(e.target.value)}
-                  style={{
-                    padding: '8px 14px',
-                    borderRadius: 8,
-                    background: 'rgba(30, 41, 59, 0.8)',
-                    color: '#FFF',
-                    border: '1px solid var(--color-border)',
-                    fontSize: '0.84rem',
-                    width: 220,
-                  }}
-                />
-
                 <button
                   disabled={!selectedBatchId}
                   onClick={() => setShowAddStudentModal(true)}
@@ -1314,6 +1307,19 @@ export default function HierarchyManagementPage() {
               </div>
             </div>
 
+            <PortalTableToolbar
+              searchValue={searchStudent}
+              onSearchChange={(val) => { setSearchStudent(val); setStudentPage(1); }}
+              searchPlaceholder="Search student by name, roll, or email..."
+              totalItems={students.length}
+              filteredItems={filteredStudents.length}
+              page={safeStudentPage}
+              pageSize={HIERARCHY_PAGE_SIZE}
+              itemLabel="students"
+              hasActiveFilters={showArchived}
+              onResetFilters={() => { setSearchStudent(''); setStudentPage(1); }}
+            />
+
             {/* Students Table */}
             <div style={{ overflowX: 'auto' }}>
               <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '0.86rem' }}>
@@ -1328,7 +1334,7 @@ export default function HierarchyManagementPage() {
                   </tr>
                 </thead>
                 <tbody>
-                  {filteredStudents.map((st) => (
+                  {paginatedStudents.map((st) => (
                     <tr key={st.id} style={{ borderBottom: '1px solid rgba(255, 255, 255, 0.05)' }}>
                       <td style={{ padding: '12px 14px', fontWeight: 700, color: '#60A5FA', fontFamily: 'monospace' }}>
                         {st.roll_number || st.hall_ticket || '—'}
@@ -1451,6 +1457,13 @@ export default function HierarchyManagementPage() {
                 </tbody>
               </table>
             </div>
+            <PaginationBar
+              page={safeStudentPage}
+              pageSize={HIERARCHY_PAGE_SIZE}
+              totalItems={filteredStudents.length}
+              onPageChange={setStudentPage}
+              itemLabel="students"
+            />
           </div>
 
           {/* Modal: Add Year */}

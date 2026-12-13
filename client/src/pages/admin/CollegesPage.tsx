@@ -32,6 +32,8 @@ import {
   IconLayers,
 } from '../../components/icons/HumanIcons';
 import LiveExamConfirmModal, { type AffectedLiveExamItem } from '../../components/admin/LiveExamConfirmModal';
+import PortalTableToolbar from '../../components/ui/PortalTableToolbar';
+import PaginationBar from '../../components/ui/PaginationBar';
 
 const BASE_URL = API_BASE_URL;
 
@@ -171,6 +173,8 @@ export default function CollegesPage() {
   const [filterSection, setFilterSection] = useState('ALL');
   const [filterPassoutYear, setFilterPassoutYear] = useState('ALL');
   const [filterLiveStatus, setFilterLiveStatus] = useState('ALL');
+  const [page, setPage] = useState(1);
+  const COLLEGE_PAGE_SIZE = 15;
 
   const [form, setForm] = useState({
     college_name: '',
@@ -183,24 +187,21 @@ export default function CollegesPage() {
   });
 
   function enhanceCollegeRecord(c: any): College {
-    const branches: CollegeBranch[] = c.branches && c.branches.length > 0 ? c.branches : [
-      { branch_code: 'CSE', branch_name: 'Computer Science & Engineering', batch_count: 2, batches: ['Batch 1', 'Batch 2'], section_count: 2, sections: ['A', 'B'], passout_years: [2026, 2027, 2028], student_count: (c.students || []).filter((s: any) => s.branch === 'CSE').length, live_active_count: 0 },
-      { branch_code: 'CSM', branch_name: 'CSE (AI & ML)', batch_count: 2, batches: ['Batch 1', 'Batch 2'], section_count: 2, sections: ['A', 'B'], passout_years: [2026, 2027, 2028], student_count: (c.students || []).filter((s: any) => s.branch === 'CSM').length, live_active_count: 0 },
-      { branch_code: 'IT', branch_name: 'Information Technology', batch_count: 2, batches: ['Batch 1', 'Batch 2'], section_count: 2, sections: ['A', 'B'], passout_years: [2026, 2027, 2028], student_count: (c.students || []).filter((s: any) => s.branch === 'IT').length, live_active_count: 0 },
-      { branch_code: 'ECE', branch_name: 'Electronics & Communication', batch_count: 2, batches: ['Batch 1', 'Batch 2'], section_count: 2, sections: ['A', 'B'], passout_years: [2026, 2027, 2028], student_count: (c.students || []).filter((s: any) => s.branch === 'ECE').length, live_active_count: 0 },
-      { branch_code: 'AIML', branch_name: 'AI & Data Science', batch_count: 2, batches: ['Batch 1', 'Batch 2'], section_count: 2, sections: ['A', 'B'], passout_years: [2026, 2027, 2028], student_count: (c.students || []).filter((s: any) => s.branch === 'AIML').length, live_active_count: 0 },
-    ];
+    const branches: CollegeBranch[] = Array.isArray(c.branches) ? c.branches : [];
+    const batches: string[] = Array.isArray(c.batches) ? c.batches : [];
+    const sections: string[] = Array.isArray(c.sections) ? c.sections : [];
+    const passoutYears: number[] = Array.isArray(c.passout_years) ? c.passout_years : [];
 
     return {
       ...c,
       registration_enabled: c.registration_enabled !== false,
-      total_branches: c.total_branches || branches.length,
+      total_branches: c.total_branches ?? branches.length,
       branches,
-      total_batches: c.total_batches || c.batches?.length || 2,
-      batches: c.batches && c.batches.length > 0 ? c.batches : ['Batch 1', 'Batch 2'],
-      total_sections: c.total_sections || c.sections?.length || 2,
-      sections: c.sections && c.sections.length > 0 ? c.sections : ['A', 'B'],
-      passout_years: c.passout_years && c.passout_years.length > 0 ? c.passout_years : [2026, 2027, 2028, 2029, 2030],
+      total_batches: c.total_batches ?? batches.length,
+      batches,
+      total_sections: c.total_sections ?? sections.length,
+      sections,
+      passout_years: passoutYears,
       total_students: c.total_students ?? c.students?.length ?? 0,
       live_status_summary: c.live_status_summary || { in_exam: 0, in_lobby: 0, cleared_ready: 0, pending_clearance: 0, completed: 0, blocked: 0 },
       students: c.students || []
@@ -751,87 +752,96 @@ export default function CollegesPage() {
           </div>
         </div>
 
-        {/* Filter & Search Bar */}
-        <div style={{ display: 'flex', gap: 12, marginBottom: 18, alignItems: 'center', flexWrap: 'wrap' }}>
-          <div style={{ flex: 1, minWidth: 260, position: 'relative' }}>
-            <input
-              id="search-college-input"
-              type="text"
-              className="form-input"
-              placeholder="Search colleges by name, code, branch, or city..."
-              value={collegeSearch}
-              onChange={e => setCollegeSearch(e.target.value)}
-              style={{ paddingLeft: 14, background: 'rgba(15, 23, 42, 0.8)', border: '1px solid rgba(255,255,255,0.1)' }}
-            />
-          </div>
-          <select
-            aria-label="Filter colleges by course"
-            className="form-input"
-            value={courseFilter}
-            onChange={e => setCourseFilter(e.target.value)}
-            style={{ width: 'auto', minWidth: 180, background: 'rgba(15, 23, 42, 0.8)', border: '1px solid rgba(255,255,255,0.1)' }}
-          >
-            <option value="ALL">All Courses</option>
-            {COURSE_OPTIONS.map(c => (
-              <option key={c.value} value={c.value}>{c.label} — {c.fullName}</option>
-            ))}
-          </select>
-          <select
-            aria-label="Filter colleges by archive status"
-            className="form-input"
-            value={archiveFilter}
-            onChange={e => setArchiveFilter(e.target.value as 'active' | 'archived' | 'all')}
-            style={{ width: 'auto', minWidth: 150, background: 'rgba(15, 23, 42, 0.8)', border: '1px solid rgba(255,255,255,0.1)' }}
-          >
-            <option value="active">Active Colleges</option>
-            <option value="archived">Archived Only</option>
-            <option value="all">All Colleges</option>
-          </select>
-          {(collegeSearch || courseFilter !== 'ALL' || archiveFilter !== 'active') && (
-            <button className="btn btn-ghost btn-sm" onClick={() => { setCollegeSearch(''); setCourseFilter('ALL'); setArchiveFilter('active'); }} style={{ fontSize: '0.8rem' }}>
-              Reset Filters
-            </button>
-          )}
-        </div>
+        {/* Unified Search, Filter & Real Count Toolbar */}
+        {(() => {
+          const collegeTotalPages = Math.max(1, Math.ceil(filteredColleges.length / COLLEGE_PAGE_SIZE));
+          const safeCollegePage = Math.min(page, collegeTotalPages);
+          const paginatedColleges = filteredColleges.slice((safeCollegePage - 1) * COLLEGE_PAGE_SIZE, safeCollegePage * COLLEGE_PAGE_SIZE);
 
-        {/* Colleges Table */}
-        {loading ? (
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-            {[1, 2, 3, 4].map(i => <div key={i} className="skeleton" style={{ height: 68, borderRadius: 10 }} />)}
-          </div>
-        ) : filteredColleges.length === 0 ? (
-          <div className="card text-center" style={{ padding: 60, background: 'rgba(15, 23, 42, 0.6)' }}>
-            <div style={{ marginBottom: 12, display: 'flex', justifyContent: 'center' }}>
-              <IconBuilding size={48} color="#64748B" />
-            </div>
-            <p className="font-bold mb-1" style={{ color: '#f8fafc' }}>
-              {collegeSearch ? 'No colleges match your search' : 'No colleges added yet'}
-            </p>
-            <p className="text-muted text-sm mb-2">
-              {collegeSearch ? 'Try a different college name or code.' : 'Add your first college to start managing branches, batches, and candidate sessions.'}
-            </p>
-            {!collegeSearch && <button className="btn btn-primary" onClick={openAdd}>Add First College</button>}
-          </div>
-        ) : (
-          <div style={{ overflowX: 'auto', background: 'rgba(15, 23, 42, 0.6)', borderRadius: 12, border: '1px solid rgba(255,255,255,0.08)' }}>
-            <table className="data-table" style={{ width: '100%', borderCollapse: 'collapse' }}>
-              <thead>
-                <tr style={{ background: 'rgba(255,255,255,0.03)', borderBottom: '1px solid rgba(255,255,255,0.08)' }}>
-                  <th style={{ padding: '14px 16px', textAlign: 'left', fontSize: '0.8rem', color: '#94a3b8' }}>COLLEGE NAME & DETAILS</th>
-                  <th style={{ padding: '14px 16px', textAlign: 'left', fontSize: '0.8rem', color: '#94a3b8' }}>CODE</th>
-                  <th style={{ padding: '14px 16px', textAlign: 'left', fontSize: '0.8rem', color: '#94a3b8' }}>BRANCHES & BATCHES</th>
-                  <th style={{ padding: '14px 16px', textAlign: 'left', fontSize: '0.8rem', color: '#94a3b8' }}>SECTIONS</th>
-                  <th style={{ padding: '14px 16px', textAlign: 'left', fontSize: '0.8rem', color: '#94a3b8' }}>PASSOUT YEARS</th>
-                  <th style={{ padding: '14px 16px', textAlign: 'left', fontSize: '0.8rem', color: '#94a3b8' }}>REGISTERED & LIVE STATUS</th>
-                  <th style={{ padding: '14px 16px', textAlign: 'left', fontSize: '0.8rem', color: '#94a3b8' }}>REGISTRATION GATE</th>
-                  <th style={{ padding: '14px 16px', textAlign: 'right', fontSize: '0.8rem', color: '#94a3b8' }}>ADMIN ACTIONS</th>
-                </tr>
-              </thead>
-              <tbody>
-                {filteredColleges.map(college => {
-                  const branches = college.branches || [];
-                  const sections = college.sections || [];
-                  const passoutYears = college.passout_years || [2026, 2027, 2028, 2029, 2030];
+          return (
+            <>
+              <PortalTableToolbar
+                searchValue={collegeSearch}
+                onSearchChange={(val) => { setCollegeSearch(val); setPage(1); }}
+                searchPlaceholder="Search colleges by name, code, branch, or city..."
+                searchInputId="search-college-input"
+                totalItems={colleges.length}
+                filteredItems={filteredColleges.length}
+                page={safeCollegePage}
+                pageSize={COLLEGE_PAGE_SIZE}
+                itemLabel="colleges"
+                hasActiveFilters={courseFilter !== 'ALL' || archiveFilter !== 'active'}
+                onResetFilters={() => { setCollegeSearch(''); setCourseFilter('ALL'); setArchiveFilter('active'); setPage(1); }}
+                onRefresh={load}
+                refreshing={loading}
+                filters={(
+                  <>
+                    <select
+                      aria-label="Filter colleges by course"
+                      className="form-input form-input-sm"
+                      value={courseFilter}
+                      onChange={e => { setCourseFilter(e.target.value); setPage(1); }}
+                      style={{ width: 'auto', minWidth: 180, background: 'rgba(15, 23, 42, 0.8)', border: '1px solid rgba(255,255,255,0.1)' }}
+                    >
+                      <option value="ALL">All Courses</option>
+                      {COURSE_OPTIONS.map(c => (
+                        <option key={c.value} value={c.value}>{c.label} — {c.fullName}</option>
+                      ))}
+                    </select>
+                    <select
+                      aria-label="Filter colleges by archive status"
+                      className="form-input form-input-sm"
+                      value={archiveFilter}
+                      onChange={e => { setArchiveFilter(e.target.value as 'active' | 'archived' | 'all'); setPage(1); }}
+                      style={{ width: 'auto', minWidth: 150, background: 'rgba(15, 23, 42, 0.8)', border: '1px solid rgba(255,255,255,0.1)' }}
+                    >
+                      <option value="active">Active Colleges</option>
+                      <option value="archived">Archived Only</option>
+                      <option value="all">All Colleges</option>
+                    </select>
+                  </>
+                )}
+              />
+
+              {/* Colleges Table */}
+              {loading ? (
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+                  {[1, 2, 3, 4].map(i => <div key={i} className="skeleton" style={{ height: 68, borderRadius: 10 }} />)}
+                </div>
+              ) : filteredColleges.length === 0 ? (
+                <div className="card text-center" style={{ padding: 60, background: 'rgba(15, 23, 42, 0.6)' }}>
+                  <div style={{ marginBottom: 12, display: 'flex', justifyContent: 'center' }}>
+                    <IconBuilding size={48} color="#64748B" />
+                  </div>
+                  <p className="font-bold mb-1" style={{ color: '#f8fafc' }}>
+                    {collegeSearch ? 'No colleges match your search' : 'No colleges added yet'}
+                  </p>
+                  <p className="text-muted text-sm mb-2">
+                    {collegeSearch ? 'Try a different college name or code.' : 'Add your first college to start managing branches, batches, and candidate sessions.'}
+                  </p>
+                  {!collegeSearch && <button className="btn btn-primary" onClick={openAdd}>Add First College</button>}
+                </div>
+              ) : (
+                <>
+                  <div style={{ overflowX: 'auto', background: 'rgba(15, 23, 42, 0.6)', borderRadius: 12, border: '1px solid rgba(255,255,255,0.08)' }}>
+                    <table className="data-table" style={{ width: '100%', borderCollapse: 'collapse' }}>
+                      <thead>
+                        <tr style={{ background: 'rgba(255,255,255,0.03)', borderBottom: '1px solid rgba(255,255,255,0.08)' }}>
+                          <th style={{ padding: '14px 16px', textAlign: 'left', fontSize: '0.8rem', color: '#94a3b8' }}>COLLEGE NAME & DETAILS</th>
+                          <th style={{ padding: '14px 16px', textAlign: 'left', fontSize: '0.8rem', color: '#94a3b8' }}>CODE</th>
+                          <th style={{ padding: '14px 16px', textAlign: 'left', fontSize: '0.8rem', color: '#94a3b8' }}>BRANCHES & BATCHES</th>
+                          <th style={{ padding: '14px 16px', textAlign: 'left', fontSize: '0.8rem', color: '#94a3b8' }}>SECTIONS</th>
+                          <th style={{ padding: '14px 16px', textAlign: 'left', fontSize: '0.8rem', color: '#94a3b8' }}>PASSOUT YEARS</th>
+                          <th style={{ padding: '14px 16px', textAlign: 'left', fontSize: '0.8rem', color: '#94a3b8' }}>REGISTERED & LIVE STATUS</th>
+                          <th style={{ padding: '14px 16px', textAlign: 'left', fontSize: '0.8rem', color: '#94a3b8' }}>REGISTRATION GATE</th>
+                          <th style={{ padding: '14px 16px', textAlign: 'right', fontSize: '0.8rem', color: '#94a3b8' }}>ADMIN ACTIONS</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {paginatedColleges.map(college => {
+                          const branches = college.branches || [];
+                          const sections = college.sections || [];
+                          const passoutYears = college.passout_years || [];
                   const liveSummary = college.live_status_summary || { in_exam: 0, in_lobby: 0, cleared_ready: 0, pending_clearance: 0, completed: 0, blocked: 0 };
                   const totalStudents = college.total_students ?? college.students?.length ?? 0;
 
@@ -1097,10 +1107,21 @@ export default function CollegesPage() {
                     </tr>
                   );
                 })}
-              </tbody>
-            </table>
-          </div>
-        )}
+                      </tbody>
+                    </table>
+                  </div>
+                  <PaginationBar
+                    page={safeCollegePage}
+                    pageSize={COLLEGE_PAGE_SIZE}
+                    totalItems={filteredColleges.length}
+                    onPageChange={setPage}
+                    itemLabel="colleges"
+                  />
+                </>
+              )}
+            </>
+          );
+        })()}
       </main>
 
       {/* ──────────────────────────────────────────────────────────── */}

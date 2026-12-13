@@ -27,6 +27,8 @@ import {
 import BrandLogo from '../../components/BrandLogo';
 import AnimatedPage from '../../components/AnimatedPage';
 import AdminSidebar from '../../components/layout/AdminSidebar';
+import PortalTableToolbar from '../../components/ui/PortalTableToolbar';
+import PaginationBar from '../../components/ui/PaginationBar';
 import {
   IconChart,
   IconTarget,
@@ -114,8 +116,11 @@ export default function AnalyticsPage() {
   const [sortField, setSortField] = useState<SortField>('correctRatePct');
   const [sortOrder, setSortOrder] = useState<SortOrder>('asc');
 
-  // Filter flagged questions
+  // Filter flagged questions & search
   const [filterFlaggedOnly, setFilterFlaggedOnly] = useState(false);
+  const [questionSearch, setQuestionSearch] = useState('');
+  const [qPage, setQPage] = useState(1);
+  const Q_ANALYTICS_PAGE_SIZE = 20;
 
   // Hall ticket lookup
   const [searchHallTicket, setSearchHallTicket] = useState('');
@@ -190,6 +195,10 @@ export default function AnalyticsPage() {
     if (filterFlaggedOnly) {
       list = list.filter((q) => q.reviewFlag !== 'none');
     }
+    if (questionSearch.trim()) {
+      const sq = questionSearch.toLowerCase().trim();
+      list = list.filter((q) => (q.question || '').toLowerCase().includes(sq) || (q.topic || '').toLowerCase().includes(sq));
+    }
 
     list.sort((a, b) => {
       let cmp = 0;
@@ -204,7 +213,14 @@ export default function AnalyticsPage() {
     });
 
     return list;
-  }, [questionStats, sortField, sortOrder, filterFlaggedOnly]);
+  }, [questionStats, sortField, sortOrder, filterFlaggedOnly, questionSearch]);
+
+  const qTotalPages = Math.max(1, Math.ceil(sortedQuestions.length / Q_ANALYTICS_PAGE_SIZE));
+  const safeQPage = Math.min(qPage, qTotalPages);
+  const paginatedQuestions = useMemo(
+    () => sortedQuestions.slice((safeQPage - 1) * Q_ANALYTICS_PAGE_SIZE, safeQPage * Q_ANALYTICS_PAGE_SIZE),
+    [sortedQuestions, safeQPage]
+  );
 
   async function handleHistorySearch(e: React.FormEvent) {
     e.preventDefault();
@@ -482,6 +498,19 @@ export default function AnalyticsPage() {
               </div>
             </div>
 
+            <PortalTableToolbar
+              searchValue={questionSearch}
+              onSearchChange={(val) => { setQuestionSearch(val); setQPage(1); }}
+              searchPlaceholder="Search question text or topic..."
+              totalItems={questionStats.length}
+              filteredItems={sortedQuestions.length}
+              page={safeQPage}
+              pageSize={Q_ANALYTICS_PAGE_SIZE}
+              itemLabel="questions"
+              hasActiveFilters={filterFlaggedOnly}
+              onResetFilters={() => { setQuestionSearch(''); setFilterFlaggedOnly(false); setQPage(1); }}
+            />
+
             {loading ? (
               <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
                 {[1, 2, 3, 4].map((i) => (
@@ -489,6 +518,7 @@ export default function AnalyticsPage() {
                 ))}
               </div>
             ) : sortedQuestions.length > 0 ? (
+              <>
               <div style={{ overflowX: 'auto' }}>
                 <table className="data-table">
                   <thead>
@@ -525,7 +555,7 @@ export default function AnalyticsPage() {
                     </tr>
                   </thead>
                   <tbody>
-                    {sortedQuestions.map((q) => {
+                    {paginatedQuestions.map((q) => {
                       const isTooHard = q.reviewFlag === 'too_hard';
                       const isTooEasy = q.reviewFlag === 'too_easy';
 
@@ -615,6 +645,14 @@ export default function AnalyticsPage() {
                   </tbody>
                 </table>
               </div>
+              <PaginationBar
+                page={safeQPage}
+                pageSize={Q_ANALYTICS_PAGE_SIZE}
+                totalItems={sortedQuestions.length}
+                onPageChange={setQPage}
+                itemLabel="questions"
+              />
+              </>
             ) : (
               <div className="card text-center" style={{ padding: 32 }}>
                 <p className="text-muted">No questions found matching the filter.</p>

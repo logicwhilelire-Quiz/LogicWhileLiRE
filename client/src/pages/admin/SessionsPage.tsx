@@ -11,6 +11,7 @@ import {
 import AdminSidebar from '../../components/layout/AdminSidebar';
 import AnimatedPage from '../../components/AnimatedPage';
 import BulkEnrollModal from '../../components/BulkEnrollModal';
+import PortalTableToolbar from '../../components/ui/PortalTableToolbar';
 import { COURSE_OPTIONS, getBranchesForCourse, inferCourseFromBranch } from '../../constants/academicCatalog';
 import {
   IconUsers,
@@ -83,6 +84,8 @@ export default function SessionsPage() {
   const [page, setPage] = useState(1);
   const [pagination, setPagination] = useState({ total_pages: 1, total_count: 0 });
   const [isBulkEnrollOpen, setIsBulkEnrollOpen] = useState(false);
+  const [sessionSearch, setSessionSearch] = useState('');
+  const [statusFilter, setStatusFilter] = useState('ALL');
 
   useEffect(() => {
     listExams().then((r) => setExams(r.data.exams));
@@ -250,32 +253,80 @@ export default function SessionsPage() {
           </div>
 
           {selectedExamId && (
-            <div style={{ display: 'flex', gap: 12, marginBottom: 20, borderBottom: '1px solid var(--color-border)', paddingBottom: 8 }}>
-              <button
-                id="tab-all-sessions"
-                className={`btn btn-sm ${activeTab === 'sessions' ? 'btn-primary' : 'btn-secondary'}`}
-                onClick={() => setActiveTab('sessions')}
-                style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}
-              >
-                <IconUsers size={14} /> Live Participant Sessions ({pagination.total_count || sessions.length})
-              </button>
-              <button
-                id="tab-fingerprint-flags"
-                className={`btn btn-sm ${activeTab === 'fingerprints' ? 'btn-primary' : 'btn-secondary'}`}
-                onClick={() => setActiveTab('fingerprints')}
-                style={{ position: 'relative', display: 'inline-flex', alignItems: 'center', gap: 6 }}
-              >
-                <IconShield size={14} /> Device Fingerprint Conflicts ({activities.length})
-                {pendingFlagsCount > 0 && (
-                  <span
-                    className="badge badge-danger"
-                    style={{ marginLeft: 8, padding: '2px 6px', fontSize: '0.75rem', borderRadius: 999 }}
-                  >
-                    {pendingFlagsCount} Pending Review
-                  </span>
-                )}
-              </button>
-            </div>
+            <>
+              <div style={{ display: 'flex', gap: 12, marginBottom: 16, borderBottom: '1px solid var(--color-border)', paddingBottom: 8 }}>
+                <button
+                  id="tab-all-sessions"
+                  className={`btn btn-sm ${activeTab === 'sessions' ? 'btn-primary' : 'btn-secondary'}`}
+                  onClick={() => setActiveTab('sessions')}
+                  style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}
+                >
+                  <IconUsers size={14} /> Live Participant Sessions ({pagination.total_count || sessions.length})
+                </button>
+                <button
+                  id="tab-fingerprint-flags"
+                  className={`btn btn-sm ${activeTab === 'fingerprints' ? 'btn-primary' : 'btn-secondary'}`}
+                  onClick={() => setActiveTab('fingerprints')}
+                  style={{ position: 'relative', display: 'inline-flex', alignItems: 'center', gap: 6 }}
+                >
+                  <IconShield size={14} /> Device Fingerprint Conflicts ({activities.length})
+                  {pendingFlagsCount > 0 && (
+                    <span
+                      className="badge badge-danger"
+                      style={{ marginLeft: 8, padding: '2px 6px', fontSize: '0.75rem', borderRadius: 999 }}
+                    >
+                      {pendingFlagsCount} Pending Review
+                    </span>
+                  )}
+                </button>
+              </div>
+              {(() => {
+                const filteredSessions = sessions.filter((s) => {
+                  if (statusFilter !== 'ALL' && s.status !== statusFilter) return false;
+                  if (sessionSearch.trim()) {
+                    const q = sessionSearch.toLowerCase().trim();
+                    const hay = `${s.participant?.name || ''} ${s.participant?.hall_ticket || ''} ${s.participant?.email || ''}`.toLowerCase();
+                    if (!hay.includes(q)) return false;
+                  }
+                  return true;
+                });
+                const filteredActivities = activities.filter((act) => {
+                  if (!sessionSearch.trim()) return true;
+                  const q = sessionSearch.toLowerCase().trim();
+                  const hay = `${act.hall_ticket || ''} ${act.conflict_hall_ticket || ''} ${act.details?.current_participant_name || ''} ${act.details?.conflict_participant_name || ''}`.toLowerCase();
+                  return hay.includes(q);
+                });
+                return (
+                  <PortalTableToolbar
+                    searchValue={sessionSearch}
+                    onSearchChange={setSessionSearch}
+                    searchPlaceholder={activeTab === 'sessions' ? 'Search participant name, hall ticket, or email...' : 'Search hall ticket or conflict participant...'}
+                    totalItems={activeTab === 'sessions' ? sessions.length : activities.length}
+                    filteredItems={activeTab === 'sessions' ? filteredSessions.length : filteredActivities.length}
+                    itemLabel={activeTab === 'sessions' ? 'sessions on page' : 'fingerprint conflicts'}
+                    hasActiveFilters={statusFilter !== 'ALL'}
+                    onResetFilters={() => { setSessionSearch(''); setStatusFilter('ALL'); }}
+                    onRefresh={refreshSessions}
+                    refreshing={loading}
+                    filters={activeTab === 'sessions' ? (
+                      <select
+                        aria-label="Filter sessions by status"
+                        className="form-input form-input-sm"
+                        value={statusFilter}
+                        onChange={(e) => setStatusFilter(e.target.value)}
+                        style={{ width: 'auto', minWidth: 150 }}
+                      >
+                        <option value="ALL">All Statuses</option>
+                        <option value="in_progress">In Progress</option>
+                        <option value="submitted">Submitted</option>
+                        <option value="completed">Completed</option>
+                        <option value="terminated">Terminated</option>
+                      </select>
+                    ) : undefined}
+                  />
+                );
+              })()}
+            </>
           )}
 
           {loading ? (
@@ -298,7 +349,15 @@ export default function SessionsPage() {
                       </tr>
                     </thead>
                     <tbody>
-                      {sessions.map((s) => (
+                      {sessions.filter((s) => {
+                        if (statusFilter !== 'ALL' && s.status !== statusFilter) return false;
+                        if (sessionSearch.trim()) {
+                          const q = sessionSearch.toLowerCase().trim();
+                          const hay = `${s.participant?.name || ''} ${s.participant?.hall_ticket || ''} ${s.participant?.email || ''}`.toLowerCase();
+                          if (!hay.includes(q)) return false;
+                        }
+                        return true;
+                      }).map((s) => (
                         <tr key={s.id}>
                           <td className="font-bold">{s.participant?.name || '—'}</td>
                           <td className="font-mono text-sm">{s.participant?.hall_ticket}</td>
@@ -404,7 +463,12 @@ export default function SessionsPage() {
                       </tr>
                     </thead>
                     <tbody>
-                      {activities.map((act) => (
+                      {activities.filter((act) => {
+                        if (!sessionSearch.trim()) return true;
+                        const q = sessionSearch.toLowerCase().trim();
+                        const hay = `${act.hall_ticket || ''} ${act.conflict_hall_ticket || ''} ${act.details?.current_participant_name || ''} ${act.details?.conflict_participant_name || ''}`.toLowerCase();
+                        return hay.includes(q);
+                      }).map((act) => (
                         <tr key={act.id}>
                           <td>
                             <div className="font-bold">{act.details?.current_participant_name || act.hall_ticket}</div>

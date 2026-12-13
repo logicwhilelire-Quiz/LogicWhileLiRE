@@ -34,6 +34,7 @@ interface Exam {
 
 interface DashboardWidgetsData {
   live_exams_count: number;
+  total_exams_count?: number;
   live_exams: Array<{ id: string; title: string; is_active: boolean; start_time?: string }>;
   students_online: number;
   violations_count: number;
@@ -215,7 +216,7 @@ export default function Dashboard() {
                 <AnimatedCounter value={widgets?.live_exams_count ?? activeCount} />
               </div>
               <div style={{ fontSize: '0.76rem', color: 'var(--color-text-faint)', marginTop: 4 }}>
-                {exams.length} total managed assessments
+                {(widgets?.total_exams_count ?? exams.length)} total managed assessments
               </div>
             </div>
 
@@ -454,10 +455,15 @@ export default function Dashboard() {
           </div>
 
           {/* Active Assessments Table */}
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 14 }}>
-            <h2 style={{ fontSize: '1.2rem', fontWeight: 700, color: 'var(--color-text)', margin: 0 }}>
-              Live Assessments
-            </h2>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 14, flexWrap: 'wrap', gap: 10 }}>
+            <div>
+              <h2 style={{ fontSize: '1.2rem', fontWeight: 700, color: 'var(--color-text)', margin: 0 }}>
+                Live Assessments
+              </h2>
+              <div style={{ fontSize: '0.78rem', color: 'var(--color-text-muted)', marginTop: 2 }}>
+                Showing {Math.min(5, exams.length)} of {exams.length} assessment{exams.length === 1 ? '' : 's'}
+              </div>
+            </div>
             <button onClick={() => navigate('/admin/exams')} className="btn btn-ghost btn-sm" style={{ color: 'var(--color-primary)' }}>
               View All Exams →
             </button>

@@ -4,6 +4,8 @@ import axios from 'axios';
 import AdminSidebar from '../../components/layout/AdminSidebar';
 import AnimatedPage from '../../components/AnimatedPage';
 import AnimatedCounter from '../../components/AnimatedCounter';
+import PortalTableToolbar from '../../components/ui/PortalTableToolbar';
+import PaginationBar from '../../components/ui/PaginationBar';
 import { API_BASE_URL } from '../../lib/config';
 import { IconShield, IconFileText, IconRefresh, IconAlert, IconEye } from '../../components/icons/HumanIcons';
 import { getStaffSessionUser, hasStaffToken } from '../../lib/staffSession';
@@ -32,6 +34,8 @@ export default function ActivityLogPage() {
   const [dateFilter, setDateFilter] = useState('');
   const [search, setSearch] = useState('');
   const [selectedPayload, setSelectedPayload] = useState<any | null>(null);
+  const [page, setPage] = useState(1);
+  const LOG_PAGE_SIZE = 25;
 
   const currentUser = getStaffSessionUser();
   const isSuperAdmin = currentUser.role === 'super_admin' || currentUser.role === 'admin';
@@ -107,6 +111,10 @@ export default function ActivityLogPage() {
     );
   });
 
+  const logTotalPages = Math.max(1, Math.ceil(filteredLogs.length / LOG_PAGE_SIZE));
+  const safeLogPage = Math.min(page, logTotalPages);
+  const paginatedLogs = filteredLogs.slice((safeLogPage - 1) * LOG_PAGE_SIZE, safeLogPage * LOG_PAGE_SIZE);
+
   const facultyActionsCount = logs.filter((l) => l.role === 'faculty').length;
   const inspectorActionsCount = logs.filter((l) => l.role === 'inspector' || l.role === 'college_admin').length;
   const loginEventsCount = logs.filter((l) => l.action.includes('LOGIN')).length;
@@ -177,31 +185,43 @@ export default function ActivityLogPage() {
             </div>
           </div>
 
-          {/* Filter Bar */}
-          <div className="card mb-3" style={{ padding: '16px 20px', background: 'rgba(15, 23, 42, 0.75)', border: '1px solid var(--color-border)' }}>
-            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))', gap: 12, alignItems: 'center' }}>
-              <div>
-                <label className="text-xs text-muted" style={{ display: 'block', marginBottom: 4 }}>Role Filter</label>
+          {/* Filter & Real Count Toolbar */}
+          <PortalTableToolbar
+            searchValue={search}
+            onSearchChange={(val) => { setSearch(val); setPage(1); }}
+            searchPlaceholder="Search actor, action, target, or IP..."
+            searchInputId="filter-search"
+            totalItems={logs.length}
+            filteredItems={filteredLogs.length}
+            page={safeLogPage}
+            pageSize={LOG_PAGE_SIZE}
+            itemLabel="audit events"
+            hasActiveFilters={roleFilter !== 'all' || actionFilter !== 'all' || Boolean(dateFilter)}
+            onResetFilters={() => { setRoleFilter('all'); setActionFilter('all'); setDateFilter(''); setSearch(''); setPage(1); }}
+            onRefresh={fetchLogs}
+            refreshing={loading}
+            filters={(
+              <>
                 <select
                   id="filter-role"
+                  aria-label="Filter logs by role"
                   className="form-input form-input-sm"
                   value={roleFilter}
-                  onChange={(e) => setRoleFilter(e.target.value)}
+                  onChange={(e) => { setRoleFilter(e.target.value); setPage(1); }}
+                  style={{ width: 'auto', minWidth: 155 }}
                 >
                   <option value="all">All Roles</option>
                   <option value="faculty">Faculty Trainers</option>
                   <option value="inspector">College Inspectors</option>
                   <option value="super_admin">Super Administrators</option>
                 </select>
-              </div>
-
-              <div>
-                <label className="text-xs text-muted" style={{ display: 'block', marginBottom: 4 }}>Action Type</label>
                 <select
                   id="filter-action"
+                  aria-label="Filter logs by action type"
                   className="form-input form-input-sm"
                   value={actionFilter}
-                  onChange={(e) => setActionFilter(e.target.value)}
+                  onChange={(e) => { setActionFilter(e.target.value); setPage(1); }}
+                  style={{ width: 'auto', minWidth: 175 }}
                 >
                   <option value="all">All Action Types</option>
                   <option value="LOGIN">LOGIN</option>
@@ -217,32 +237,18 @@ export default function ActivityLogPage() {
                   <option value="UPDATE_STUDENT">UPDATE_STUDENT</option>
                   <option value="RUN_SYSTEM_BACKUP">RUN_SYSTEM_BACKUP</option>
                 </select>
-              </div>
-
-              <div>
-                <label className="text-xs text-muted" style={{ display: 'block', marginBottom: 4 }}>Date</label>
                 <input
                   id="filter-date"
+                  aria-label="Filter logs by date"
                   type="date"
                   className="form-input form-input-sm"
                   value={dateFilter}
-                  onChange={(e) => setDateFilter(e.target.value)}
+                  onChange={(e) => { setDateFilter(e.target.value); setPage(1); }}
+                  style={{ width: 'auto' }}
                 />
-              </div>
-
-              <div>
-                <label className="text-xs text-muted" style={{ display: 'block', marginBottom: 4 }}>Search Filter</label>
-                <input
-                  id="filter-search"
-                  type="text"
-                  className="form-input form-input-sm"
-                  placeholder="Filter by user, target, IP..."
-                  value={search}
-                  onChange={(e) => setSearch(e.target.value)}
-                />
-              </div>
-            </div>
-          </div>
+              </>
+            )}
+          />
 
           {/* Activity Table */}
           <div className="card" style={{ padding: 20, background: 'rgba(15, 23, 42, 0.75)', border: '1px solid var(--color-border)' }}>
@@ -270,7 +276,7 @@ export default function ActivityLogPage() {
                     </tr>
                   </thead>
                   <tbody>
-                    {filteredLogs.map((item, idx) => {
+                    {paginatedLogs.map((item, idx) => {
                       const isAuthFailed = item.action === 'FAILED_LOGIN';
                       const isDangerAction = item.action.includes('DELETE') || item.action.includes('BLOCK') || isAuthFailed;
                       const isPermChange = item.action.includes('PERMISSIONS');
@@ -360,6 +366,13 @@ export default function ActivityLogPage() {
                 </table>
               </div>
             )}
+            <PaginationBar
+              page={safeLogPage}
+              pageSize={LOG_PAGE_SIZE}
+              totalItems={filteredLogs.length}
+              onPageChange={setPage}
+              itemLabel="audit events"
+            />
           </div>
         </main>
 

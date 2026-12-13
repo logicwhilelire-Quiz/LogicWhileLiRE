@@ -297,6 +297,19 @@ export default function ReportsPage() {
                   width: 200,
                 }}
               />
+              <span style={{ fontSize: '0.78rem', color: '#94A3B8', fontVariantNumeric: 'tabular-nums' }}>
+                Showing <strong style={{ color: '#E2E8F0' }}>{filteredExams.length}</strong> of <strong style={{ color: '#E2E8F0' }}>{exams.length}</strong> exams
+              </span>
+              {(searchTerm || courseFilter !== 'ALL' || branchFilter !== 'ALL' || sectionFilter !== 'ALL') && (
+                <button
+                  type="button"
+                  className="btn btn-ghost btn-sm"
+                  onClick={() => { setSearchTerm(''); setCourseFilter('ALL'); setBranchFilter('ALL'); setSectionFilter('ALL'); }}
+                  style={{ fontSize: '0.78rem', border: '1px solid rgba(255,255,255,0.14)' }}
+                >
+                  Reset
+                </button>
+              )}
             </div>
           </div>
 

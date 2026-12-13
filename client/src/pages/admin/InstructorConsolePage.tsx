@@ -120,6 +120,7 @@ export default function InstructorConsolePage() {
   const [selectedCourse, setSelectedCourse] = useState<string>("ALL");
   const [selectedBranch, setSelectedBranch] = useState<string>("ALL");
   const [selectedSection, setSelectedSection] = useState<string>("ALL");
+  const [candidateSearch, setCandidateSearch] = useState<string>("");
 
   // Real-time telemetry state
   const [connected, setConnected] = useState(false);
@@ -538,9 +539,16 @@ export default function InstructorConsolePage() {
     return true;
   };
 
-  const filteredQueue = useMemo(() => waitingStudents.filter(matchesAcademicScope), [waitingStudents, selectedCourse, selectedBranch, selectedSection]);
+  const matchesCandidateSearch = (item: { name?: string; student_name?: string; roll_number?: string; hall_ticket?: string; hall_ticket_no?: string }) => {
+    const q = candidateSearch.trim().toLowerCase();
+    if (!q) return true;
+    const text = `${item.name || ''} ${item.student_name || ''} ${item.roll_number || ''} ${item.hall_ticket || ''} ${item.hall_ticket_no || ''}`.toLowerCase();
+    return text.includes(q);
+  };
 
-  const filteredEnrolled = useMemo(() => enrolledStudents.filter(matchesAcademicScope), [enrolledStudents, selectedCourse, selectedBranch, selectedSection]);
+  const filteredQueue = useMemo(() => waitingStudents.filter((s) => matchesAcademicScope(s) && matchesCandidateSearch(s)), [waitingStudents, selectedCourse, selectedBranch, selectedSection, candidateSearch]);
+
+  const filteredEnrolled = useMemo(() => enrolledStudents.filter((s) => matchesAcademicScope(s) && matchesCandidateSearch(s)), [enrolledStudents, selectedCourse, selectedBranch, selectedSection, candidateSearch]);
 
   const fmtTime = (sec: number) => {
     const m = Math.floor(sec / 60);
@@ -1168,6 +1176,23 @@ export default function InstructorConsolePage() {
                     </div>
                   </div>
 
+                  {/* Unified Candidate Search & Real Count Bar */}
+                  <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 12, marginBottom: 14, flexWrap: "wrap", padding: "10px 14px", background: "rgba(15,23,42,0.7)", borderRadius: 10, border: "1px solid rgba(148,163,184,0.18)" }}>
+                    <input
+                      type="text"
+                      placeholder="Search enrolled or waiting student by name or hall ticket..."
+                      value={candidateSearch}
+                      onChange={(e) => setCandidateSearch(e.target.value)}
+                      style={{ flex: "1 1 260px", maxWidth: 420, padding: "7px 12px", borderRadius: 8, background: "#090E1D", border: "1px solid rgba(148,163,184,0.28)", color: "#F8FAFC", fontSize: "0.84rem" }}
+                    />
+                    <div style={{ display: "flex", alignItems: "center", gap: 10, fontSize: "0.8rem", color: "#94A3B8" }}>
+                      <span>Showing <strong style={{ color: "#E2E8F0" }}>{filteredEnrolled.length}</strong> enrolled / <strong style={{ color: "#F59E0B" }}>{filteredQueue.length}</strong> in lobby</span>
+                      {candidateSearch && (
+                        <button type="button" onClick={() => setCandidateSearch("")} className="btn btn-ghost btn-sm" style={{ padding: "4px 8px", fontSize: "0.75rem" }}>Clear</button>
+                      )}
+                    </div>
+                  </div>
+
                   {/* Dual Roster vs Waiting Queue Side-by-Side Screen */}
                   <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 18 }}>
                     {/* Panel 1: Authoritative Enrolled Roster */}
@@ -1217,10 +1242,16 @@ export default function InstructorConsolePage() {
                                       {s.section || "A"} &bull; {s.batch || "B1"}
                                     </td>
                                     <td style={{ padding: "10px 14px", textAlign: "center" }}>
-                                      <span style={{ color: "#34D399", fontWeight: 700, fontSize: "0.70rem", background: "rgba(16,185,129,0.12)", border: "1px solid rgba(16,185,129,0.25)", padding: "2px 7px", borderRadius: 4, display: "inline-flex", alignItems: "center", gap: 4 }}>
-                                        <span style={{ width: 5, height: 5, borderRadius: "50%", background: "#10B981" }} />
-                                        Active (30 FPS)
-                                      </span>
+                                      {isPresent ? (
+                                        <span style={{ color: "#34D399", fontWeight: 700, fontSize: "0.70rem", background: "rgba(16,185,129,0.12)", border: "1px solid rgba(16,185,129,0.25)", padding: "2px 7px", borderRadius: 4, display: "inline-flex", alignItems: "center", gap: 4 }}>
+                                          <span style={{ width: 5, height: 5, borderRadius: "50%", background: "#10B981" }} />
+                                          Lobby Ready
+                                        </span>
+                                      ) : (
+                                        <span style={{ color: "#94A3B8", fontWeight: 600, fontSize: "0.70rem", background: "rgba(148,163,184,0.1)", border: "1px solid rgba(148,163,184,0.2)", padding: "2px 7px", borderRadius: 4, display: "inline-flex", alignItems: "center", gap: 4 }}>
+                                          Offline
+                                        </span>
+                                      )}
                                     </td>
                                     <td style={{ padding: "10px 14px", textAlign: "right" }}>
                                       {isPresent ? (
@@ -1323,7 +1354,7 @@ export default function InstructorConsolePage() {
                                   <td style={{ padding: "10px 14px", textAlign: "center" }}>
                                     <span style={{ color: "#34D399", fontWeight: 700, fontSize: "0.70rem", background: "rgba(16,185,129,0.12)", border: "1px solid rgba(16,185,129,0.25)", padding: "2px 7px", borderRadius: 4, display: "inline-flex", alignItems: "center", gap: 4 }}>
                                       <span style={{ width: 5, height: 5, borderRadius: "50%", background: "#10B981" }} />
-                                      Active (30 FPS)
+                                      Connected
                                     </span>
                                   </td>
                                   <td style={{ padding: "10px 14px", textAlign: "center" }}>
@@ -1569,7 +1600,7 @@ export default function InstructorConsolePage() {
                             {roll} &bull; {sec}
                           </div>
 
-                          {/* 3rd-Party Camera Presence Telemetry Indicator */}
+                          {/* Real Session / Strike Telemetry Indicator */}
                           <div
                             style={{
                               background: "rgba(16, 185, 129, 0.10)",
@@ -1584,10 +1615,10 @@ export default function InstructorConsolePage() {
                           >
                             <span style={{ fontSize: "0.70rem", color: "#34D399", fontWeight: 700, display: "flex", alignItems: "center", gap: 5 }}>
                               <span style={{ width: 6, height: 6, borderRadius: "50%", background: "#10B981" }} />
-                              <span>Cam: ACTIVE</span>
+                              <span>Session: LIVE</span>
                             </span>
-                            <span style={{ fontSize: "0.68rem", color: "#64748B", fontFamily: "monospace" }}>
-                              30 FPS
+                            <span style={{ fontSize: "0.68rem", color: "#94A3B8", fontFamily: "monospace" }}>
+                              Strikes: {latestStrike}
                             </span>
                           </div>
 

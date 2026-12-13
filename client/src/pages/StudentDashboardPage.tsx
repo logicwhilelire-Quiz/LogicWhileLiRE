@@ -239,8 +239,8 @@ export default function StudentDashboardPage() {
           session_token: data.session_token,
           examDetails: data.examDetails || data.exam || {
             exam_name: targetCode,
-            duration_minutes: 60,
-            total_questions: 20,
+            duration_minutes: data.duration_minutes || 60,
+            total_questions: data.total_questions || 0,
           },
         });
         localStorage.setItem('logicwhilelire_attempt', attemptData);

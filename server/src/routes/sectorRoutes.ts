@@ -1,4 +1,5 @@
 import { Router, Request, Response } from 'express';
+import { supabase } from '../db/supabase';
 
 export interface SectorItem {
   id: string;
@@ -187,27 +188,97 @@ const router = Router();
 
 /**
  * GET /api/v1/sectors or /api/sectors
- * Returns complete metadata for all 5 sectors with cohort benchmarks
+ * Returns complete metadata for all 5 sectors with real DB-derived cohort benchmarks
  */
-router.get('/', (_req: Request, res: Response) => {
-  res.set('Cache-Control', 'public, max-age=300, stale-while-revalidate=600');
+router.get('/', async (_req: Request, res: Response) => {
+  res.set('Cache-Control', 'public, max-age=60, stale-while-revalidate=120');
+
+  let totalEvaluated = 0;
+  let globalAvg = 0;
+  const sectorTotals: Record<string, { sum: number; count: number }> = {
+    'Quantitative Aptitude': { sum: 0, count: 0 },
+    'Logical Reasoning': { sum: 0, count: 0 },
+    'Core Computer Science': { sum: 0, count: 0 },
+    'DSA & Algorithms': { sum: 0, count: 0 },
+    'Full-Stack & Systems': { sum: 0, count: 0 },
+  };
+
+  try {
+    const [{ data: ecAttempts }, { data: legacyResults }] = await Promise.all([
+      supabase
+        .from('exam_code_attempts')
+        .select('score, max_score, total_marks, percentage, topic_breakdown, status')
+        .in('status', ['completed', 'submitted', 'auto_submitted_expired'])
+        .limit(500),
+      supabase
+        .from('results')
+        .select('total_score, max_score, normalized_score, topic_breakdown')
+        .limit(500),
+    ]);
+
+    const pctList: number[] = [];
+
+    for (const a of ecAttempts || []) {
+      const maxM = Number(a.max_score || a.total_marks || 0);
+      const pct = a.percentage !== undefined && a.percentage !== null
+        ? Number(a.percentage)
+        : maxM > 0 ? Math.round((Number(a.score || 0) / maxM) * 100) : 0;
+      pctList.push(pct);
+      totalEvaluated += 1;
+      const tb = a.topic_breakdown as Record<string, any> | null;
+      if (tb && typeof tb === 'object') {
+        for (const [k, v] of Object.entries(tb)) {
+          const kl = k.toLowerCase();
+          const valPct = typeof v === 'number' ? v : Number(v?.percentage ?? v?.accuracy ?? 0);
+          if (isNaN(valPct)) continue;
+          const bucket =
+            kl.includes('quant') || kl.includes('math') ? 'Quantitative Aptitude'
+            : kl.includes('logic') || kl.includes('reason') ? 'Logical Reasoning'
+            : kl.includes('dsa') || kl.includes('algo') || kl.includes('struct') ? 'DSA & Algorithms'
+            : kl.includes('cloud') || kl.includes('web') || kl.includes('stack') || kl.includes('system') ? 'Full-Stack & Systems'
+            : 'Core Computer Science';
+          sectorTotals[bucket].sum += valPct;
+          sectorTotals[bucket].count += 1;
+        }
+      }
+    }
+
+    for (const r of legacyResults || []) {
+      const maxM = Number(r.max_score || 0);
+      const pct = maxM > 0
+        ? Math.round((Number(r.total_score || 0) / maxM) * 100)
+        : Number(r.normalized_score || 0);
+      pctList.push(pct);
+      totalEvaluated += 1;
+    }
+
+    if (pctList.length > 0) {
+      globalAvg = Number((pctList.reduce((acc, p) => acc + p, 0) / pctList.length).toFixed(1));
+    }
+  } catch {
+    // Keep zero counts on query failure rather than returning synthetic benchmarks
+  }
+
+  const radarAverages: Record<string, number> = {};
+  for (const [label, stats] of Object.entries(sectorTotals)) {
+    radarAverages[label] = stats.count > 0 ? Number((stats.sum / stats.count).toFixed(1)) : 0;
+  }
+
+  const rankedSectors = Object.entries(radarAverages).sort((a, b) => b[1] - a[1]);
+  const highestSector = rankedSectors[0]?.[1] > 0 ? rankedSectors[0][0] : 'Awaiting Submissions';
+  const lowestSector = rankedSectors.filter(([, v]) => v > 0).pop()?.[0] || 'Awaiting Submissions';
+
   res.json({
     success: true,
     platform: 'LogicWhileLiRE',
     total_sectors: SECTORS_CATALOG.length,
     sectors: SECTORS_CATALOG,
     cohort_benchmarks: {
-      total_candidates_evaluated: 4850,
-      global_average_score: 72.4,
-      highest_performing_sector: 'Logical Reasoning & Deductive Logic',
-      most_demanding_sector: 'Data Structures & Algorithmic Complexity',
-      radar_averages: {
-        'Quantitative Aptitude': 74.2,
-        'Logical Reasoning': 78.6,
-        'Core Computer Science': 69.1,
-        'DSA & Algorithms': 64.8,
-        'Full-Stack & Systems': 71.5,
-      },
+      total_candidates_evaluated: totalEvaluated,
+      global_average_score: globalAvg,
+      highest_performing_sector: highestSector,
+      most_demanding_sector: lowestSector,
+      radar_averages: radarAverages,
     },
   });
 });

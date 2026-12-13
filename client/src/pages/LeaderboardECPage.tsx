@@ -12,6 +12,8 @@ import FlightPathLines from '../components/3d/FlightPathLines';
 import LogicWhileLiRELoader from '../components/LogicWhileLiRELoader';
 import { supabase } from '../lib/supabaseClient';
 import { IconTrophy, IconAward } from '../components/icons/HumanIcons';
+import PortalTableToolbar from '../components/ui/PortalTableToolbar';
+import PaginationBar from '../components/ui/PaginationBar';
 
 const BASE_URL = API_BASE_URL;
 
@@ -61,6 +63,8 @@ export default function LeaderboardECPage() {
   const [refreshing, setRefreshing] = useState(false);
   const [lastUpdated, setLastUpdated] = useState<Date>(new Date());
   const [filterBranch, setFilterBranch] = useState('');
+  const [page, setPage] = useState(1);
+  const LB_PAGE_SIZE = 25;
   const [isRankUpdating, setIsRankUpdating] = useState(false);
   const [realtimeConnected, setRealtimeConnected] = useState(false);
   const [liveEventLog, setLiveEventLog] = useState<string | null>(null);
@@ -148,6 +152,15 @@ export default function LeaderboardECPage() {
         (r.department && r.department.toLowerCase().includes(q))
     );
   }, [rows, filterBranch]);
+
+  useEffect(() => {
+    setPage(1);
+  }, [filterBranch, activeCode]);
+
+  const paginatedRows = useMemo(
+    () => displayRows.slice((page - 1) * LB_PAGE_SIZE, page * LB_PAGE_SIZE),
+    [displayRows, page]
+  );
 
   const myHT = useMemo(() => {
     try {
@@ -337,27 +350,21 @@ export default function LeaderboardECPage() {
           </div>
         )}
 
-        {/* Search & Branch Filter */}
-        <div style={{ display: 'flex', gap: 12, marginBottom: 20, flexWrap: 'wrap' }}>
-          <input
-            type="text"
-            placeholder="Search candidate name, hall ticket, or department..."
-            value={filterBranch}
-            onChange={e => setFilterBranch(e.target.value)}
-            style={{
-              flex: 1,
-              minWidth: 260,
-              background: 'rgba(15, 23, 42, 0.6)',
-              border: '1px solid rgba(43, 127, 255, 0.25)',
-              borderRadius: 10,
-              padding: '12px 18px',
-              color: '#fff',
-              fontSize: '0.9rem',
-              outline: 'none',
-              boxShadow: 'inset 0 2px 4px rgba(0,0,0,0.4)',
-            }}
-          />
-        </div>
+        {/* Search & Real-Count Toolbar */}
+        <PortalTableToolbar
+          searchValue={filterBranch}
+          onSearchChange={setFilterBranch}
+          searchPlaceholder="Search candidate name, hall ticket, or department..."
+          totalItems={rows.length}
+          filteredItems={displayRows.length}
+          page={page}
+          pageSize={LB_PAGE_SIZE}
+          itemLabel="competitors"
+          hasActiveFilters={Boolean(filterBranch.trim())}
+          onResetFilters={() => setFilterBranch('')}
+          onRefresh={() => load(true)}
+          refreshing={refreshing}
+        />
 
         {/* Full Table */}
         {loading ? (
@@ -372,8 +379,9 @@ export default function LeaderboardECPage() {
             <p>{rows.length === 0 ? 'Awaiting candidate submissions for this examination.' : 'No results match your search filter.'}</p>
           </div>
         ) : (
+          <>
           <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-            {displayRows.map((row) => {
+            {paginatedRows.map((row) => {
               const isMe = row.hall_ticket === myHT;
               const medal = MEDAL[row.rank];
               return (
@@ -491,6 +499,14 @@ export default function LeaderboardECPage() {
               );
             })}
           </div>
+          <PaginationBar
+            page={page}
+            pageSize={LB_PAGE_SIZE}
+            totalItems={displayRows.length}
+            onPageChange={setPage}
+            itemLabel="competitors"
+          />
+          </>
         )}
 
         {/* Back Link */}

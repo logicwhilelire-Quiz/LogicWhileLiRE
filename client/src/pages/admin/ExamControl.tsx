@@ -41,6 +41,8 @@ import {
   IconEye,
 } from '../../components/icons/HumanIcons';
 import StudentPreviewModal from '../../components/exam/StudentPreviewModal';
+import PortalTableToolbar from '../../components/ui/PortalTableToolbar';
+import PaginationBar from '../../components/ui/PaginationBar';
 
 
 interface ExamItem {
@@ -80,6 +82,9 @@ export default function ExamControl() {
   const [courseFilter, setCourseFilter] = useState<string>('ALL');
   const [branchFilter, setBranchFilter] = useState<string>('ALL');
   const [archiveFilter, setArchiveFilter] = useState<'active' | 'archived' | 'all'>('active');
+  const [examSearch, setExamSearch] = useState<string>('');
+  const [page, setPage] = useState<number>(1);
+  const EXAMS_PAGE_SIZE = 15;
   const [liveConfirm, setLiveConfirm] = useState<{
     actionTitle: string;
     actionDescription: string;
@@ -1066,64 +1071,90 @@ export default function ExamControl() {
             </div>
           ) : (
             <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
-              {/* Course & Branch Academic Filter Strip */}
-              <div style={{ display: 'flex', flexWrap: 'wrap', gap: 12, alignItems: 'center', justifyContent: 'space-between', padding: '12px 16px', borderRadius: 10, background: 'rgba(15, 23, 42, 0.72)', border: '1px solid rgba(255,255,255,0.08)' }}>
-                <div style={{ display: 'flex', flexWrap: 'wrap', gap: 10, alignItems: 'center' }}>
-                  <span style={{ fontSize: '0.78rem', fontWeight: 600, color: '#94A3B8' }}>Scope Filter:</span>
-                  <select
-                    className="form-input form-input-sm"
-                    value={courseFilter}
-                    onChange={(e) => { setCourseFilter(e.target.value); setBranchFilter('ALL'); }}
-                    style={{ minWidth: 130 }}
-                  >
-                    <option value="ALL">All Courses</option>
-                    {COURSE_OPTIONS.map((c) => (
-                      <option key={c.value} value={c.value}>{c.label}</option>
-                    ))}
-                  </select>
-                  <select
-                    className="form-input form-input-sm"
-                    value={branchFilter}
-                    onChange={(e) => setBranchFilter(e.target.value)}
-                    style={{ minWidth: 160 }}
-                  >
-                    <option value="ALL">All Branches</option>
-                    {getBranchesForCourse(courseFilter).map((b) => (
-                      <option key={b.code} value={b.code}>{b.code} — {b.label.split('(')[0].trim()}</option>
-                    ))}
-                  </select>
-                  <select
-                    aria-label="Filter exams by archive status"
-                    className="form-input form-input-sm"
-                    value={archiveFilter}
-                    onChange={(e) => setArchiveFilter(e.target.value as 'active' | 'archived' | 'all')}
-                    style={{ minWidth: 140 }}
-                  >
-                    <option value="active">Active Exams</option>
-                    <option value="archived">Archived Only</option>
-                    <option value="all">All Exams</option>
-                  </select>
-                </div>
-                <span style={{ fontSize: '0.78rem', color: '#94A3B8', fontVariantNumeric: 'tabular-nums' }}>
-                  Showing {exams.filter((exam) => {
-                    if (archiveFilter === 'active' && exam.is_archived) return false;
-                    if (archiveFilter === 'archived' && !exam.is_archived) return false;
-                    if (courseFilter !== 'ALL' && inferCourseFromBranch(exam.branch) !== courseFilter) return false;
-                    if (branchFilter !== 'ALL' && (exam.branch || '').toUpperCase() !== branchFilter.toUpperCase()) return false;
-                    return true;
-                  }).length} of {exams.length} exams
-                </span>
-              </div>
-
-              {exams
-                .filter((exam) => {
+              {(() => {
+                const filteredExams = exams.filter((exam) => {
                   if (archiveFilter === 'active' && exam.is_archived) return false;
                   if (archiveFilter === 'archived' && !exam.is_archived) return false;
                   if (courseFilter !== 'ALL' && inferCourseFromBranch(exam.branch) !== courseFilter) return false;
                   if (branchFilter !== 'ALL' && (exam.branch || '').toUpperCase() !== branchFilter.toUpperCase()) return false;
+                  if (examSearch.trim()) {
+                    const q = examSearch.toLowerCase().trim();
+                    const hay = `${exam.title || ''} ${exam.exam_code || ''} ${exam.branch || ''}`.toLowerCase();
+                    if (!hay.includes(q)) return false;
+                  }
                   return true;
-                })
-                .map((exam) => (
+                });
+                const examTotalPages = Math.max(1, Math.ceil(filteredExams.length / EXAMS_PAGE_SIZE));
+                const safeExamPage = Math.min(page, examTotalPages);
+                const paginatedExams = filteredExams.slice((safeExamPage - 1) * EXAMS_PAGE_SIZE, safeExamPage * EXAMS_PAGE_SIZE);
+
+                return (
+                  <>
+                    <PortalTableToolbar
+                      searchValue={examSearch}
+                      onSearchChange={(val) => { setExamSearch(val); setPage(1); }}
+                      searchPlaceholder="Search exams by title, code, or branch..."
+                      searchInputId="exam-control-search"
+                      totalItems={exams.length}
+                      filteredItems={filteredExams.length}
+                      page={safeExamPage}
+                      pageSize={EXAMS_PAGE_SIZE}
+                      itemLabel="exams"
+                      hasActiveFilters={courseFilter !== 'ALL' || branchFilter !== 'ALL' || archiveFilter !== 'active'}
+                      onResetFilters={() => {
+                        setExamSearch('');
+                        setCourseFilter('ALL');
+                        setBranchFilter('ALL');
+                        setArchiveFilter('active');
+                        setPage(1);
+                      }}
+                      filters={(
+                        <>
+                          <select
+                            aria-label="Filter exams by course"
+                            className="form-input form-input-sm"
+                            value={courseFilter}
+                            onChange={(e) => { setCourseFilter(e.target.value); setBranchFilter('ALL'); setPage(1); }}
+                            style={{ width: 'auto', minWidth: 130 }}
+                          >
+                            <option value="ALL">All Courses</option>
+                            {COURSE_OPTIONS.map((c) => (
+                              <option key={c.value} value={c.value}>{c.label}</option>
+                            ))}
+                          </select>
+                          <select
+                            aria-label="Filter exams by branch"
+                            className="form-input form-input-sm"
+                            value={branchFilter}
+                            onChange={(e) => { setBranchFilter(e.target.value); setPage(1); }}
+                            style={{ width: 'auto', minWidth: 160 }}
+                          >
+                            <option value="ALL">All Branches</option>
+                            {getBranchesForCourse(courseFilter).map((b) => (
+                              <option key={b.code} value={b.code}>{b.code} — {b.label.split('(')[0].trim()}</option>
+                            ))}
+                          </select>
+                          <select
+                            aria-label="Filter exams by archive status"
+                            className="form-input form-input-sm"
+                            value={archiveFilter}
+                            onChange={(e) => { setArchiveFilter(e.target.value as 'active' | 'archived' | 'all'); setPage(1); }}
+                            style={{ width: 'auto', minWidth: 140 }}
+                          >
+                            <option value="active">Active Exams</option>
+                            <option value="archived">Archived Only</option>
+                            <option value="all">All Exams</option>
+                          </select>
+                        </>
+                      )}
+                    />
+
+                    {filteredExams.length === 0 ? (
+                      <div className="card text-center" style={{ padding: 48, background: 'rgba(11, 18, 38, 0.75)' }}>
+                        <p className="text-muted">No exams match your current search or scope filter.</p>
+                      </div>
+                    ) : (
+                      paginatedExams.map((exam) => (
                 <div
                   key={exam.id}
                   className="card"
@@ -1378,7 +1409,18 @@ export default function ExamControl() {
                     })}
                   </div>
                 </div>
-              ))}
+                      ))
+                    )}
+                    <PaginationBar
+                      page={safeExamPage}
+                      pageSize={EXAMS_PAGE_SIZE}
+                      totalItems={filteredExams.length}
+                      onPageChange={setPage}
+                      itemLabel="exams"
+                    />
+                  </>
+                );
+              })()}
             </div>
           )}
 

@@ -7,6 +7,8 @@ import { API_BASE_URL } from '../../lib/config';
 import { getHierarchyOverview, validateAndPreviewQuestions, confirmImportQuestions, archiveExamById } from '../../lib/api';
 import StudentPreviewModal from '../../components/exam/StudentPreviewModal';
 import LiveExamConfirmModal, { type AffectedLiveExamItem } from '../../components/admin/LiveExamConfirmModal';
+import PortalTableToolbar from '../../components/ui/PortalTableToolbar';
+import PaginationBar from '../../components/ui/PaginationBar';
 import {
   COURSE_OPTIONS,
   getBranchesForCourse,
@@ -112,6 +114,10 @@ export default function ExamCodesPage() {
   } | null>(null);
   const [previewStudentExam, setPreviewStudentExam] = useState<{ code: string; name: string } | null>(null);
   const [archiveFilter, setArchiveFilter] = useState<'active' | 'archived' | 'all'>('active');
+  const [codeSearch, setCodeSearch] = useState('');
+  const [statusFilter, setStatusFilter] = useState<'ALL' | 'Live' | 'Upcoming' | 'Expired' | 'Inactive'>('ALL');
+  const [page, setPage] = useState(1);
+  const EC_PAGE_SIZE = 15;
   const [viewingCode, setViewingCode] = useState<ExamCode | null>(null);
   const [editingCode, setEditingCode] = useState<{
     exam_code: string;
@@ -390,8 +396,11 @@ export default function ExamCodesPage() {
     }
   }
 
-  function formatDateTime(iso: string) {
-    return new Date(iso).toLocaleString('en-IN', { dateStyle: 'short', timeStyle: 'short' });
+  function formatDateTime(iso?: string | null) {
+    if (!iso) return '—';
+    const d = new Date(iso);
+    if (isNaN(d.getTime())) return '—';
+    return d.toLocaleString('en-IN', { dateStyle: 'short', timeStyle: 'short' });
   }
 
   function getStatus(ec: ExamCode): { label: string; color: string } {
@@ -445,73 +454,122 @@ export default function ExamCodesPage() {
           {success && <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} className="alert alert-success" style={{ marginBottom: 16 }} onClick={() => setSuccess('')}>{success}</motion.div>}
         </AnimatePresence>
 
-        {/* Stats + Archive Filter */}
-        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12, gap: 10, flexWrap: 'wrap' }}>
-          <div style={{ fontSize: '0.82rem', color: '#94A3B8' }}>
-            Showing {examCodes.filter(e => archiveFilter === 'active' ? !e.is_archived : archiveFilter === 'archived' ? Boolean(e.is_archived) : true).length} exam code(s)
-          </div>
-          <select
-            aria-label="Filter exam codes by archive status"
-            className="form-input"
-            value={archiveFilter}
-            onChange={(e) => setArchiveFilter(e.target.value as 'active' | 'archived' | 'all')}
-            style={{ width: 'auto', minWidth: 150, background: 'var(--color-surface-2)', color: 'var(--color-text)' }}
-          >
-            <option value="active">Active Exam Codes</option>
-            <option value="archived">Archived Only</option>
-            <option value="all">All Exam Codes</option>
-          </select>
-        </div>
+        {/* Stats scoped to active vs archived filter */}
+        {(() => {
+          const archiveScopedCodes = examCodes.filter(e =>
+            archiveFilter === 'active' ? !e.is_archived : archiveFilter === 'archived' ? Boolean(e.is_archived) : true
+          );
+          const filteredExamCodes = archiveScopedCodes.filter((ec) => {
+            const st = ec.is_archived ? 'Archived' : getStatus(ec).label;
+            if (statusFilter !== 'ALL' && st !== statusFilter) return false;
+            if (codeSearch.trim()) {
+              const q = codeSearch.toLowerCase().trim();
+              const hay = `${ec.exam_code || ''} ${ec.exam_name || ''} ${ec.subject || ''} ${ec.college?.college_name || ''} ${ec.college?.college_code || ''}`.toLowerCase();
+              if (!hay.includes(q)) return false;
+            }
+            return true;
+          });
+          const ecTotalPages = Math.max(1, Math.ceil(filteredExamCodes.length / EC_PAGE_SIZE));
+          const safeEcPage = Math.min(page, ecTotalPages);
+          const paginatedExamCodes = filteredExamCodes.slice((safeEcPage - 1) * EC_PAGE_SIZE, safeEcPage * EC_PAGE_SIZE);
 
-        {/* Stats */}
-        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(150px, 1fr))', gap: 14, marginBottom: 24 }}>
-          {[
-            { label: 'Total Codes', value: examCodes.length, color: 'inherit' },
-            { label: 'Live Now', value: examCodes.filter(e => getStatus(e).label.includes('Live')).length, color: '#00B894' },
-            { label: 'Upcoming', value: examCodes.filter(e => getStatus(e).label.includes('Upcoming')).length, color: '#FDCB6E' },
-            { label: 'Expired', value: examCodes.filter(e => getStatus(e).label.includes('Expired')).length, color: '#ef4444' },
-          ].map(s => (
-            <div key={s.label} className="card card-sm" style={{ borderLeft: s.color !== 'inherit' ? `3px solid ${s.color}` : undefined }}>
-              <div className="text-muted text-xs" style={{ textTransform: 'uppercase', letterSpacing: '0.06em', marginBottom: 6 }}>{s.label}</div>
-              <div style={{ fontSize: '2rem', fontWeight: 800, color: s.color }}>{s.value}</div>
-            </div>
-          ))}
-        </div>
+          return (
+            <>
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(150px, 1fr))', gap: 14, marginBottom: 20 }}>
+                {[
+                  { label: archiveFilter === 'archived' ? 'Archived Codes' : archiveFilter === 'all' ? 'All Codes' : 'Active Codes', value: archiveScopedCodes.length, color: 'inherit' },
+                  { label: 'Live Now', value: archiveScopedCodes.filter(e => !e.is_archived && getStatus(e).label === 'Live').length, color: '#00B894' },
+                  { label: 'Upcoming', value: archiveScopedCodes.filter(e => !e.is_archived && getStatus(e).label === 'Upcoming').length, color: '#FDCB6E' },
+                  { label: 'Expired', value: archiveScopedCodes.filter(e => !e.is_archived && getStatus(e).label === 'Expired').length, color: '#ef4444' },
+                ].map(s => (
+                  <div key={s.label} className="card card-sm" style={{ borderLeft: s.color !== 'inherit' ? `3px solid ${s.color}` : undefined }}>
+                    <div className="text-muted text-xs" style={{ textTransform: 'uppercase', letterSpacing: '0.06em', marginBottom: 6 }}>{s.label}</div>
+                    <div style={{ fontSize: '2rem', fontWeight: 800, color: s.color }}>{s.value}</div>
+                  </div>
+                ))}
+              </div>
 
-        {/* Table */}
-        {loading ? (
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>{[1, 2, 3].map(i => <div key={i} className="skeleton" style={{ height: 60, borderRadius: 10 }} />)}</div>
-        ) : examCodes.length === 0 ? (
-          <div className="card text-center" style={{ padding: 60 }}>
-            <div style={{ display: 'inline-flex', padding: 16, borderRadius: '50%', background: 'rgba(162, 155, 254, 0.1)', marginBottom: 16 }}>
-              <IconKey size={40} color="#A29BFE" />
-            </div>
-            <p className="font-bold mb-1">No exam codes yet</p>
-            <p className="text-muted text-sm mb-2">Generate your first exam code to start an assessment.</p>
-            <button className="btn btn-primary" onClick={() => setShowForm(true)} style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
-              <IconFlash size={15} color="#FFFFFF" />
-              <span>Generate First Code</span>
-            </button>
-          </div>
-        ) : (
-          <div style={{ overflowX: 'auto' }}>
-            <table className="data-table">
-              <thead>
-                <tr>
-                  <th>Exam Code</th>
-                  <th>College</th>
-                  <th>Exam Name</th>
-                  <th>Time Window</th>
-                  <th>Duration</th>
-                  <th>Qs</th>
-                  <th>Status</th>
-                  <th>Actions</th>
-                </tr>
-              </thead>
-              <tbody>
-                {examCodes
-                  .filter(ec => archiveFilter === 'active' ? !ec.is_archived : archiveFilter === 'archived' ? Boolean(ec.is_archived) : true)
-                  .map(ec => {
+              <PortalTableToolbar
+                searchValue={codeSearch}
+                onSearchChange={(val) => { setCodeSearch(val); setPage(1); }}
+                searchPlaceholder="Search by exam code, title, subject, or college..."
+                searchInputId="exam-codes-search"
+                totalItems={archiveScopedCodes.length}
+                filteredItems={filteredExamCodes.length}
+                page={safeEcPage}
+                pageSize={EC_PAGE_SIZE}
+                itemLabel="exam codes"
+                hasActiveFilters={statusFilter !== 'ALL' || archiveFilter !== 'active'}
+                onResetFilters={() => { setCodeSearch(''); setStatusFilter('ALL'); setArchiveFilter('active'); setPage(1); }}
+                filters={(
+                  <>
+                    <select
+                      aria-label="Filter exam codes by live status"
+                      className="form-input form-input-sm"
+                      value={statusFilter}
+                      onChange={(e) => { setStatusFilter(e.target.value as any); setPage(1); }}
+                      style={{ width: 'auto', minWidth: 140, background: 'var(--color-surface-2)', color: 'var(--color-text)' }}
+                    >
+                      <option value="ALL">All Statuses</option>
+                      <option value="Live">Live</option>
+                      <option value="Upcoming">Upcoming</option>
+                      <option value="Expired">Expired</option>
+                      <option value="Inactive">Inactive</option>
+                    </select>
+                    <select
+                      aria-label="Filter exam codes by archive status"
+                      className="form-input form-input-sm"
+                      value={archiveFilter}
+                      onChange={(e) => { setArchiveFilter(e.target.value as 'active' | 'archived' | 'all'); setPage(1); }}
+                      style={{ width: 'auto', minWidth: 150, background: 'var(--color-surface-2)', color: 'var(--color-text)' }}
+                    >
+                      <option value="active">Active Exam Codes</option>
+                      <option value="archived">Archived Only</option>
+                      <option value="all">All Exam Codes</option>
+                    </select>
+                  </>
+                )}
+              />
+
+              {/* Table */}
+              {loading ? (
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>{[1, 2, 3].map(i => <div key={i} className="skeleton" style={{ height: 60, borderRadius: 10 }} />)}</div>
+              ) : filteredExamCodes.length === 0 ? (
+                <div className="card text-center" style={{ padding: 60 }}>
+                  <div style={{ display: 'inline-flex', padding: 16, borderRadius: '50%', background: 'rgba(162, 155, 254, 0.1)', marginBottom: 16 }}>
+                    <IconKey size={40} color="#A29BFE" />
+                  </div>
+                  <p className="font-bold mb-1">
+                    {examCodes.length === 0 ? 'No exam codes yet' : 'No exam codes match your filters'}
+                  </p>
+                  <p className="text-muted text-sm mb-2">
+                    {examCodes.length === 0 ? 'Generate your first exam code to start an assessment.' : 'Try adjusting your search or status filter.'}
+                  </p>
+                  {examCodes.length === 0 && (
+                    <button className="btn btn-primary" onClick={() => setShowForm(true)} style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+                      <IconFlash size={15} color="#FFFFFF" />
+                      <span>Generate First Code</span>
+                    </button>
+                  )}
+                </div>
+              ) : (
+                <>
+                  <div style={{ overflowX: 'auto' }}>
+                    <table className="data-table">
+                      <thead>
+                        <tr>
+                          <th>Exam Code</th>
+                          <th>College</th>
+                          <th>Exam Name</th>
+                          <th>Time Window</th>
+                          <th>Duration</th>
+                          <th>Qs</th>
+                          <th>Status</th>
+                          <th>Actions</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {paginatedExamCodes.map(ec => {
                   const status = ec.is_archived ? { label: 'Archived', color: '#FBBF24' } : getStatus(ec);
                   return (
                     <tr key={ec.id}>
@@ -605,10 +663,21 @@ export default function ExamCodesPage() {
                     </tr>
                   );
                 })}
-              </tbody>
-            </table>
-          </div>
-        )}
+                      </tbody>
+                    </table>
+                  </div>
+                  <PaginationBar
+                    page={safeEcPage}
+                    pageSize={EC_PAGE_SIZE}
+                    totalItems={filteredExamCodes.length}
+                    onPageChange={setPage}
+                    itemLabel="exam codes"
+                  />
+                </>
+              )}
+            </>
+          );
+        })()}
       </main>
 
       {/* ── CREATE FORM MODAL ── */}

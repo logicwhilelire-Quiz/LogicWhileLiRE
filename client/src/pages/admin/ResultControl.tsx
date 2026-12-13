@@ -3,6 +3,8 @@ import { useNavigate } from 'react-router-dom';
 import axios from 'axios';
 import AnimatedPage from '../../components/AnimatedPage';
 import AdminSidebar from '../../components/layout/AdminSidebar';
+import PortalTableToolbar from '../../components/ui/PortalTableToolbar';
+import PaginationBar from '../../components/ui/PaginationBar';
 import { API_BASE_URL } from '../../lib/config';
 import {
   COURSE_OPTIONS,
@@ -71,11 +73,15 @@ export default function ResultControl() {
   const [courseFilter, setCourseFilter] = useState<string>('ALL');
   const [branchFilter, setBranchFilter] = useState<string>('ALL');
   const [sectionFilter, setSectionFilter] = useState<string>('ALL');
+  const [statusFilter, setStatusFilter] = useState<string>('ALL');
+  const [searchQuery, setSearchQuery] = useState<string>('');
+  const [page, setPage] = useState<number>(1);
+  const RESULTS_PAGE_SIZE = 20;
   const [exams, setExams] = useState<ExamOption[]>([]);
   const [results, setResults] = useState<ResultItem[]>([]);
   const [stats, setStats] = useState<ExamStats>({
     average_score: 0,
-    max_score: 10,
+    max_score: 0,
     pass_rate: 0,
     total_violations: 0,
     results_published: false,
@@ -255,9 +261,22 @@ export default function ResultControl() {
         const secB = sectionFilter.toUpperCase().replace(/^SECTION\s*/i, '').trim();
         if (secA !== secB && !secA.endsWith(`-${secB}`) && !secB.endsWith(`-${secA}`)) return false;
       }
+      if (statusFilter !== 'ALL' && String(r.status || '').toLowerCase() !== statusFilter.toLowerCase()) return false;
+      if (searchQuery.trim()) {
+        const q = searchQuery.toLowerCase().trim();
+        const hay = `${r.name || ''} ${r.hall_ticket || ''} ${r.exam_code || ''} ${r.section || ''}`.toLowerCase();
+        if (!hay.includes(q)) return false;
+      }
       return true;
     });
-  }, [results, courseFilter, branchFilter, sectionFilter]);
+  }, [results, courseFilter, branchFilter, sectionFilter, statusFilter, searchQuery]);
+
+  const resultsTotalPages = Math.max(1, Math.ceil(filteredResults.length / RESULTS_PAGE_SIZE));
+  const safeResultsPage = Math.min(page, resultsTotalPages);
+  const paginatedResults = useMemo(
+    () => filteredResults.slice((safeResultsPage - 1) * RESULTS_PAGE_SIZE, safeResultsPage * RESULTS_PAGE_SIZE),
+    [filteredResults, safeResultsPage]
+  );
 
   const activeExamObj = exams.find((e) => e.exam_code === selectedExam);
   const sectionChoices = buildSectionChoices(
@@ -268,7 +287,7 @@ export default function ResultControl() {
     branchFilter !== 'ALL' ? branchFilter : activeExamObj?.branch
   );
 
-  const maxScoreDisplay = stats.max_score || 10;
+  const maxScoreDisplay = stats.max_score || filteredResults[0]?.max_score || 0;
   const avgScore = filteredResults.length > 0
     ? (filteredResults.reduce((acc, r) => acc + ((r.score_override ?? r.raw_score) + r.grace_marks), 0) / filteredResults.length).toFixed(1)
     : stats.average_score.toFixed(1);
@@ -486,6 +505,45 @@ export default function ResultControl() {
             </div>
           </div>
 
+          {/* Candidate Search, Status Filter & Real Count Toolbar */}
+          <PortalTableToolbar
+            searchValue={searchQuery}
+            onSearchChange={(val) => { setSearchQuery(val); setPage(1); }}
+            searchPlaceholder="Search candidate name, hall ticket, or exam code..."
+            searchInputId="results-search-input"
+            totalItems={results.length}
+            filteredItems={filteredResults.length}
+            page={safeResultsPage}
+            pageSize={RESULTS_PAGE_SIZE}
+            itemLabel="candidate results"
+            hasActiveFilters={courseFilter !== 'ALL' || branchFilter !== 'ALL' || sectionFilter !== 'ALL' || statusFilter !== 'ALL'}
+            onResetFilters={() => {
+              setSearchQuery('');
+              setCourseFilter('ALL');
+              setBranchFilter('ALL');
+              setSectionFilter('ALL');
+              setStatusFilter('ALL');
+              setPage(1);
+            }}
+            onRefresh={() => fetchResults(selectedExam)}
+            refreshing={loading}
+            filters={(
+              <select
+                aria-label="Filter results by status"
+                className="form-input form-input-sm"
+                value={statusFilter}
+                onChange={(e) => { setStatusFilter(e.target.value); setPage(1); }}
+                style={{ width: 'auto', minWidth: 150 }}
+              >
+                <option value="ALL">All Statuses</option>
+                <option value="passed">Passed</option>
+                <option value="failed">Failed</option>
+                <option value="in_progress">In Progress</option>
+                <option value="terminated_cheating">Terminated</option>
+              </select>
+            )}
+          />
+
           {/* Results Table or Empty State */}
           {loading ? (
             <div style={{ padding: 48, textAlign: 'center', color: '#94A3B8' }}>
@@ -542,6 +600,7 @@ export default function ResultControl() {
               </button>
             </div>
           ) : (
+            <>
             <div className="card" style={{ padding: 0, overflow: 'hidden', borderRadius: 12, border: '1px solid var(--color-border)' }}>
               <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '0.88rem' }}>
                 <thead>
@@ -557,7 +616,7 @@ export default function ResultControl() {
                   </tr>
                 </thead>
                 <tbody>
-                  {filteredResults.map((r) => {
+                  {paginatedResults.map((r) => {
                     const finalScore = (r.score_override ?? r.raw_score) + r.grace_marks;
                     return (
                       <tr key={r.id} style={{ borderBottom: '1px solid rgba(255,255,255,0.04)' }}>
@@ -659,6 +718,14 @@ export default function ResultControl() {
                 </tbody>
               </table>
             </div>
+            <PaginationBar
+              page={safeResultsPage}
+              pageSize={RESULTS_PAGE_SIZE}
+              totalItems={filteredResults.length}
+              onPageChange={setPage}
+              itemLabel="candidate results"
+            />
+            </>
           )}
         </main>
       </div>

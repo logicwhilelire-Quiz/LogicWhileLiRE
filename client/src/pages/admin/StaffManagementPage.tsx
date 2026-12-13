@@ -13,6 +13,8 @@ import {
 import AdminSidebar from '../../components/layout/AdminSidebar';
 import AnimatedPage from '../../components/AnimatedPage';
 import AnimatedCounter from '../../components/AnimatedCounter';
+import PortalTableToolbar from '../../components/ui/PortalTableToolbar';
+import PaginationBar from '../../components/ui/PaginationBar';
 import { getStaffSessionUser, hasStaffToken } from '../../lib/staffSession';
 import {
   IconShield,
@@ -88,6 +90,11 @@ export default function StaffManagementPage() {
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState('');
   const [successMsg, setSuccessMsg] = useState('');
+  const [staffSearch, setStaffSearch] = useState('');
+  const [roleFilter, setRoleFilter] = useState('ALL');
+  const [statusFilter, setStatusFilter] = useState<'ALL' | 'ACTIVE' | 'INACTIVE'>('ALL');
+  const [page, setPage] = useState(1);
+  const STAFF_PAGE_SIZE = 15;
 
   const currentUser = getStaffSessionUser();
 
@@ -273,6 +280,24 @@ export default function StaffManagementPage() {
   const superAdminCount = staff.filter((s) => s.role === 'super_admin' || s.role === 'admin').length;
   const activeCount = staff.filter((s) => s.is_active).length;
 
+  const filteredStaff = staff.filter((member) => {
+    if (roleFilter === 'super_admin' && member.role !== 'super_admin' && member.role !== 'admin') return false;
+    if (roleFilter === 'inspector' && member.role !== 'inspector' && member.role !== 'college_admin') return false;
+    if (roleFilter === 'faculty' && member.role !== 'faculty') return false;
+    if (statusFilter === 'ACTIVE' && !member.is_active) return false;
+    if (statusFilter === 'INACTIVE' && member.is_active) return false;
+    if (staffSearch.trim()) {
+      const q = staffSearch.toLowerCase().trim();
+      const hay = `${member.name || ''} ${member.email || ''} ${(member as any).username || ''}`.toLowerCase();
+      if (!hay.includes(q)) return false;
+    }
+    return true;
+  });
+
+  const staffTotalPages = Math.max(1, Math.ceil(filteredStaff.length / STAFF_PAGE_SIZE));
+  const safeStaffPage = Math.min(page, staffTotalPages);
+  const paginatedStaff = filteredStaff.slice((safeStaffPage - 1) * STAFF_PAGE_SIZE, safeStaffPage * STAFF_PAGE_SIZE);
+
   return (
     <AnimatedPage>
       <div className="admin-layout" style={{ display: 'flex', minHeight: '100vh', background: 'var(--color-bg, #050814)' }}>
@@ -336,10 +361,51 @@ export default function StaffManagementPage() {
             </div>
           </div>
 
+          <PortalTableToolbar
+            searchValue={staffSearch}
+            onSearchChange={(val) => { setStaffSearch(val); setPage(1); }}
+            searchPlaceholder="Search staff by name or email..."
+            searchInputId="staff-search-input"
+            totalItems={staff.length}
+            filteredItems={filteredStaff.length}
+            page={safeStaffPage}
+            pageSize={STAFF_PAGE_SIZE}
+            itemLabel="staff accounts"
+            hasActiveFilters={roleFilter !== 'ALL' || statusFilter !== 'ALL'}
+            onResetFilters={() => { setStaffSearch(''); setRoleFilter('ALL'); setStatusFilter('ALL'); setPage(1); }}
+            filters={(
+              <>
+                <select
+                  aria-label="Filter staff by role"
+                  className="form-input form-input-sm"
+                  value={roleFilter}
+                  onChange={(e) => { setRoleFilter(e.target.value); setPage(1); }}
+                  style={{ width: 'auto', minWidth: 150 }}
+                >
+                  <option value="ALL">All Roles</option>
+                  <option value="super_admin">Super Admins</option>
+                  <option value="inspector">Inspectors</option>
+                  <option value="faculty">Faculty</option>
+                </select>
+                <select
+                  aria-label="Filter staff by status"
+                  className="form-input form-input-sm"
+                  value={statusFilter}
+                  onChange={(e) => { setStatusFilter(e.target.value as 'ALL' | 'ACTIVE' | 'INACTIVE'); setPage(1); }}
+                  style={{ width: 'auto', minWidth: 135 }}
+                >
+                  <option value="ALL">All Statuses</option>
+                  <option value="ACTIVE">Active Only</option>
+                  <option value="INACTIVE">Disabled Only</option>
+                </select>
+              </>
+            )}
+          />
+
           {/* Staff Table */}
           <div className="card" style={{ padding: '24px', borderRadius: 12, background: 'rgba(15, 23, 42, 0.7)', border: '1px solid var(--color-border)' }}>
             <h2 style={{ fontSize: '1.1rem', fontWeight: 700, marginBottom: 16 }}>
-              Authorized Personnel Roster & Security
+              Authorized Personnel Roster &amp; Security
             </h2>
 
             {loading ? (
@@ -348,9 +414,12 @@ export default function StaffManagementPage() {
                   <div key={i} className="skeleton" style={{ height: 60, borderRadius: 10 }} />
                 ))}
               </div>
-            ) : staff.length === 0 ? (
-              <p className="text-muted text-sm text-center py-4">No staff members registered.</p>
+            ) : filteredStaff.length === 0 ? (
+              <p className="text-muted text-sm text-center py-4">
+                {staff.length === 0 ? 'No staff members registered.' : 'No staff accounts match your current search/filter criteria.'}
+              </p>
             ) : (
+              <div style={{ overflowX: 'auto' }}>
               <table className="data-table" style={{ width: '100%', borderCollapse: 'collapse' }}>
                 <thead>
                   <tr style={{ borderBottom: '1px solid var(--color-border)', textAlign: 'left' }}>
@@ -363,7 +432,7 @@ export default function StaffManagementPage() {
                   </tr>
                 </thead>
                 <tbody>
-                  {staff.map((member) => {
+                  {paginatedStaff.map((member) => {
                     const isSelf = member.id === currentUser.id;
                     const roleLabel =
                       member.role === 'super_admin' || member.role === 'admin'
@@ -481,7 +550,15 @@ export default function StaffManagementPage() {
                   })}
                 </tbody>
               </table>
+              </div>
             )}
+            <PaginationBar
+              page={safeStaffPage}
+              pageSize={STAFF_PAGE_SIZE}
+              totalItems={filteredStaff.length}
+              onPageChange={setPage}
+              itemLabel="staff accounts"
+            />
           </div>
         </main>
 

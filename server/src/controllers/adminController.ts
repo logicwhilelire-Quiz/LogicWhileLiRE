@@ -2186,17 +2186,25 @@ export async function getAdminDashboardWidgets(req: Request, res: Response): Pro
     const t0 = Date.now();
     const [
       examsRes,
+      examCodesRes,
       sessionsRes,
+      ecInProgressRes,
+      ecCompletedRes,
       violationsRes,
+      proctorLogsRes,
       suspiciousRes,
       logsRes,
-      collegesCountRes,
-      studentsCountRes,
+      collegesRes,
+      studentsRes,
       resultsCountRes,
     ] = await Promise.all([
       supabase.from('exams').select('id, title, is_active, start_time, end_time'),
+      supabase.from('exam_codes').select('id, exam_name, exam_code, is_active, start_time, end_time'),
       supabase.from('exam_sessions').select('id, status').eq('status', 'in_progress'),
+      supabase.from('exam_code_attempts').select('id', { count: 'exact', head: true }).eq('status', 'in_progress'),
+      supabase.from('exam_code_attempts').select('id', { count: 'exact', head: true }).in('status', ['completed', 'submitted', 'auto_submitted_expired']),
       supabase.from('violations').select('id', { count: 'exact', head: true }),
+      supabase.from('proctor_logs').select('id', { count: 'exact', head: true }),
       supabase.from('suspicious_activity').select('id', { count: 'exact', head: true }),
       supabase.from('audit_log').select('*').order('created_at', { ascending: false }).limit(30),
       supabase.from('colleges').select('id', { count: 'exact', head: true }),
@@ -2205,11 +2213,28 @@ export async function getAdminDashboardWidgets(req: Request, res: Response): Pro
     ]);
 
     const dbLatencyMs = Date.now() - t0;
-    const liveExams = (examsRes.data || []).filter((e: any) => e.is_active);
-    const activeSessions = sessionsRes.data || [];
+    const activeLegacyExams = (examsRes.data || []).filter((e: any) => e.is_active && !e.is_archived);
+    const activeExamCodes = (examCodesRes.data || []).filter((ec: any) => ec.is_active && !ec.is_archived);
+    const liveExams = [
+      ...activeLegacyExams,
+      ...activeExamCodes.map((ec: any) => ({
+        id: ec.id,
+        title: ec.exam_name || ec.exam_code,
+        is_active: ec.is_active,
+        start_time: ec.start_time,
+      })),
+    ];
+    const activeSessionsCount =
+      (sessionsRes.data || []).length +
+      (ecInProgressRes.count ?? ecInProgressRes.data?.length ?? 0);
     const totalViolations =
       (violationsRes.count ?? violationsRes.data?.length ?? 0) +
+      (proctorLogsRes.count ?? proctorLogsRes.data?.length ?? 0) +
       (suspiciousRes.count ?? suspiciousRes.data?.length ?? 0);
+    const totalEvaluatedResults = Math.max(
+      resultsCountRes.count ?? 0,
+      ecCompletedRes.count ?? 0
+    );
     const facultyLogs = (logsRes.data || []).filter((l: any) => l.role === 'faculty').slice(0, 10);
 
     const mem = process.memoryUsage();
@@ -2227,12 +2252,13 @@ export async function getAdminDashboardWidgets(req: Request, res: Response): Pro
       success: true,
       widgets: {
         live_exams_count: liveExams.length,
+        total_exams_count: (examsRes.data || []).length + (examCodesRes.data || []).length,
         live_exams: liveExams,
-        students_online: activeSessions.length,
+        students_online: activeSessionsCount,
         violations_count: totalViolations,
-        colleges_count: collegesCountRes.count ?? 0,
-        students_count: studentsCountRes.count ?? 0,
-        results_count: resultsCountRes.count ?? 0,
+        colleges_count: collegesRes.count ?? 0,
+        students_count: studentsRes.count ?? 0,
+        results_count: totalEvaluatedResults,
         recent_faculty_activity: (facultyLogs || []).map((l: any) => ({
           id: l.id,
           user_id: l.user_id || l.admin_id,
