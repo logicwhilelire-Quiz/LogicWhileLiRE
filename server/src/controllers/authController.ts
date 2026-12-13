@@ -15,6 +15,8 @@ import { StudentJWTPayload } from '../middleware/auth';
 import { isStrongPassword } from '../middleware/validate';
 import { isStudentEligibleForExam, hydrateStudentTargeting } from '../utils/academicYear';
 import { systemAlertAgent } from '../services/systemAlertService';
+import { sanitizePostgrestValue } from '../utils/sanitizeFilter';
+import { verifyOptionalAdmin, verifyOptionalStudent } from '../utils/requestAuth';
 import { getPrimaryClientOrigin } from '../utils/url';
 
 const BCRYPT_ROUNDS = 12;
@@ -551,10 +553,11 @@ export async function studentLogin(req: Request, res: Response): Promise<void> {
 
   // If not found in students, check student_roster table for pre-imported institutional roster match
   if (!student) {
+    const safeRawLogin = sanitizePostgrestValue(rawLogin);
     const { data: rosterEntries } = await supabase
       .from('student_roster')
       .select('*')
-      .or(`roll_number.ilike.${rawLogin},email.ilike.${rawLogin}`)
+      .or(`roll_number.ilike.${safeRawLogin},email.ilike.${safeRawLogin}`)
       .limit(1);
 
     if (rosterEntries && rosterEntries.length > 0) {
@@ -601,10 +604,12 @@ export async function studentLogin(req: Request, res: Response): Promise<void> {
         } catch {}
 
         if (!student) {
+          const safeRosterRoll = sanitizePostgrestValue(rosterStudent.roll_number);
+          const safeRosterEmail = sanitizePostgrestValue(rosterStudent.email || rawLogin);
           const { data: fetchedStudent } = await supabase
             .from('students')
             .select('*')
-            .or(`roll_number.ilike.${rosterStudent.roll_number},email.ilike.${rosterStudent.email || rawLogin}`)
+            .or(`roll_number.ilike.${safeRosterRoll},email.ilike.${safeRosterEmail}`)
             .limit(1);
           if (fetchedStudent && fetchedStudent.length > 0) {
             student = fetchedStudent[0];
@@ -938,11 +943,12 @@ export async function getStudentDashboard(req: Request, res: Response): Promise<
     .sort((a: any, b: any) => Number(Boolean(b.is_launched)) - Number(Boolean(a.is_launched)));
 
   // 2. Fetch past results (from both participants & exam_code_attempts)
-  const rollNumber = (student.roll_number || student.hall_ticket || '').toUpperCase();
+  const rollNumber = sanitizePostgrestValue((student.roll_number || student.hall_ticket || '').toUpperCase());
+  const safeStudentEmail = sanitizePostgrestValue(student.email);
   const { data: allParticipants } = await supabase
     .from('participants')
     .select('id, exam_id, hall_ticket, email')
-    .or(`email.eq.${student.email},hall_ticket.eq.${rollNumber}`);
+    .or(`email.eq.${safeStudentEmail},hall_ticket.eq.${rollNumber}`);
 
   const participantIds = (allParticipants || []).map((p: any) => p.id);
 
@@ -966,10 +972,11 @@ export async function getStudentDashboard(req: Request, res: Response): Promise<
   }
 
   // 2b. Also fetch completed exam_code_attempts
+  const safeStudentId = sanitizePostgrestValue(student.id);
   const { data: ecAttempts } = await supabase
     .from('exam_code_attempts')
     .select('id, exam_code, score, max_score, status, started_at, submitted_at, time_taken_seconds, exam_codes:exam_code(exam_code, exam_name, subject, duration_minutes)')
-    .or(`hall_ticket_no.ilike.${rollNumber},student_id.eq.${student.id}`);
+    .or(`hall_ticket_no.ilike.${rollNumber},student_id.eq.${safeStudentId}`);
 
   const completedEc = (ecAttempts || []).filter((a: any) => a.status === 'submitted' || a.status === 'completed' || Number(a.score) > 0);
   for (const ec of completedEc) {
@@ -1136,10 +1143,24 @@ export async function changeStudentPassword(req: Request, res: Response): Promis
  * Returns official student performance report by hall ticket number
  */
 export async function getStudentInstitutionalReport(req: Request, res: Response): Promise<void> {
-  const hallTicket = String(req.params.hallTicket || '').trim();
+  const hallTicket = sanitizePostgrestValue(req.params.hallTicket);
   if (!hallTicket) {
     res.status(400).json({ success: false, error: 'Hall ticket parameter is required' });
     return;
+  }
+
+  const adminUser = verifyOptionalAdmin(req);
+  const studentUser = verifyOptionalStudent(req);
+  if (!adminUser && !studentUser) {
+    res.status(401).json({ success: false, error: 'Authentication required to view student report' });
+    return;
+  }
+  if (!adminUser && studentUser) {
+    const authHt = String(studentUser.hallTicket || '').toUpperCase().trim();
+    if (authHt && authHt !== hallTicket.toUpperCase()) {
+      res.status(403).json({ success: false, error: 'Access denied: you may only view your own institutional report' });
+      return;
+    }
   }
 
   try {
@@ -1159,17 +1180,20 @@ export async function getStudentInstitutionalReport(req: Request, res: Response)
       return;
     }
 
+    const safeReportStudentId = sanitizePostgrestValue(student.id);
+    const safeReportEmail = sanitizePostgrestValue(student.email);
+
     // 1. Fetch exam_code_attempts
     const { data: ecAttempts } = await supabase
       .from('exam_code_attempts')
       .select('id, exam_code, score, max_score, status, started_at, submitted_at, time_taken_seconds, exam_codes:exam_code(exam_code, exam_name, subject, duration_minutes)')
-      .or(`hall_ticket_no.ilike.${hallTicket},student_id.eq.${student.id}`);
+      .or(`hall_ticket_no.ilike.${hallTicket},student_id.eq.${safeReportStudentId}`);
 
     // 2. Fetch participants & results
     const { data: participants } = await supabase
       .from('participants')
       .select('id, exam_id, enrolled_at, exams(id, title, duration_minutes), results(id, total_score, max_score, correct_count, wrong_count, time_taken_seconds, topic_breakdown, graded_at)')
-      .or(`hall_ticket.ilike.${hallTicket},email.ilike.${student.email}`);
+      .or(`hall_ticket.ilike.${hallTicket},email.ilike.${safeReportEmail}`);
 
     const completedEcAttempts = (ecAttempts || []).filter((a: any) => a.status === 'submitted' || a.status === 'completed' || Number(a.score) > 0);
     const participantResults = (participants || []).flatMap((p: any) => p.results || []);
@@ -1373,10 +1397,11 @@ export async function forgotPassword(req: Request, res: Response): Promise<void>
       user = studentByEmail;
       userType = 'student';
     } else if (upperLookup && !upperLookup.includes('@')) {
+      const safeUpperLookup = sanitizePostgrestValue(upperLookup);
       const { data: studentByRoll } = await supabase
         .from('students')
         .select('id, name, email, roll_number, hall_ticket')
-        .or(`roll_number.ilike.${upperLookup},hall_ticket.ilike.${upperLookup}`)
+        .or(`roll_number.ilike.${safeUpperLookup},hall_ticket.ilike.${safeUpperLookup}`)
         .limit(1)
         .maybeSingle();
       if (studentByRoll) {
@@ -1470,10 +1495,12 @@ export async function forgotPassword(req: Request, res: Response): Promise<void>
 
     // Fallback to student if preferStaff found no matching staff record
     if (!user && preferStaff) {
+      const safeNormEmail = sanitizePostgrestValue(normalizedEmail);
+      const safeUpperLookup2 = sanitizePostgrestValue(upperLookup);
       const { data: studentFallback } = await supabase
         .from('students')
         .select('id, name, email, roll_number, hall_ticket')
-        .or(`email.eq.${normalizedEmail},roll_number.ilike.${upperLookup}`)
+        .or(`email.eq.${safeNormEmail},roll_number.ilike.${safeUpperLookup2}`)
         .limit(1)
         .maybeSingle();
       if (studentFallback) {

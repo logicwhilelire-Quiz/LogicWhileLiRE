@@ -9,6 +9,7 @@ import PDFDocument from 'pdfkit';
 import multer from 'multer';
 import { v4 as uuidv4 } from 'uuid';
 import { supabase } from '../db/supabase';
+import { sanitizePostgrestValue } from '../utils/sanitizeFilter';
 import { parseAndValidateXlsx, bulkInsertQuestions } from '../services/questionImportService';
 import {
   parseAndValidateEnrollmentFile,
@@ -1017,7 +1018,7 @@ export async function activateExam(req: Request, res: Response): Promise<void> {
   const { data: ecData, error: ecErr } = await supabase
     .from('exam_codes')
     .update({ is_active })
-    .or(`id.eq.${id},exam_code.eq.${String(id).toUpperCase()}`)
+    .or(`id.eq.${sanitizePostgrestValue(id)},exam_code.eq.${sanitizePostgrestValue(String(id).toUpperCase())}`)
     .select()
     .maybeSingle();
 
@@ -1639,7 +1640,7 @@ export async function getParticipantHistoryHandler(req: Request, res: Response):
     const { data: student } = await supabase
       .from('students')
       .select('college_id, section_id, section')
-      .or(`hall_ticket.eq.${hallTicket},roll_number.eq.${hallTicket}`)
+      .or(`hall_ticket.eq.${sanitizePostgrestValue(hallTicket)},roll_number.eq.${sanitizePostgrestValue(hallTicket)}`)
       .maybeSingle();
 
     if (!student) {
@@ -2403,7 +2404,7 @@ export async function updateExamSettings(req: Request, res: Response): Promise<v
     const { data: ecUpdated, error: ecErr } = await supabase
       .from('exam_codes')
       .update(ecPayload)
-      .or(`id.eq.${id},exam_code.eq.${String(id).toUpperCase()}`)
+      .or(`id.eq.${sanitizePostgrestValue(id)},exam_code.eq.${sanitizePostgrestValue(String(id).toUpperCase())}`)
       .select('*')
       .maybeSingle();
 

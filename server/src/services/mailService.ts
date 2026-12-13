@@ -2,6 +2,7 @@ import bcrypt from 'bcrypt';
 import { supabase } from '../db/supabase';
 import { getTransporter, getBrevoTransporter, dailyEmailQuota } from './emailService';
 import { systemAlertAgent } from './systemAlertService';
+import { sanitizePostgrestValue } from '../utils/sanitizeFilter';
 
 // ============================================================================
 // CONFIGURATION & ENVIRONMENT
@@ -2003,8 +2004,11 @@ export async function getMailLogs(params?: {
       query = query.eq('template', params.template);
     }
     if (params?.search) {
-      const term = `%${params.search}%`;
-      query = query.or(`to_email.ilike.${term},subject.ilike.${term}`);
+      const cleanSearch = sanitizePostgrestValue(params.search);
+      if (cleanSearch) {
+        const term = `%${cleanSearch}%`;
+        query = query.or(`to_email.ilike.${term},subject.ilike.${term}`);
+      }
     }
 
     const { data, count, error } = await query

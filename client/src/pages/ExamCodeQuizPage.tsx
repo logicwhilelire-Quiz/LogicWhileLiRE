@@ -670,6 +670,7 @@ export default function QuizPage() {
         candidateName,
         candidateEmail,
         hallTicket,
+        session_token: sessionTokenRef.current,
         score: responseData?.score || 0,
         totalMarks: responseData?.totalMarks || 100,
         questionsAttempted: Object.keys(answers).length + Object.keys(codeAnswers).length,
@@ -2759,6 +2760,8 @@ export default function QuizPage() {
               onChange={handleCodeAnswer}
               height={405}
               questionId={String(currentQuestion.id)}
+              examCode={examCode}
+              sessionToken={sessionTokenRef.current}
               testCases={currentQuestion.test_cases || []}
               onRunComplete={result => {
                 setRunResult({ output: result.output, error: result.stderr })

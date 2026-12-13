@@ -17,6 +17,8 @@ import {
   sendOtpEmail,
   sendResultEmail,
 } from '../services/emailService';
+import { sanitizePostgrestValue } from '../utils/sanitizeFilter';
+import { verifyOptionalAdmin, verifyOptionalStudent, timingSafeStringEqual } from '../utils/requestAuth';
 import { getPrimaryClientOrigin } from '../utils/url';
 
 
@@ -215,7 +217,7 @@ router.post('/candidate-action', adminAuth, validateBody(inspectorCandidateActio
  * POST /api/v1/inspector/report-issue
  * Automatically alerts the inspector via email when any anomaly, hardware drop, or violation occurs
  */
-router.post('/report-issue', async (req: Request, res: Response) => {
+router.post('/report-issue', mailDispatchRateLimit, async (req: Request, res: Response) => {
   try {
     const {
       examCode,
@@ -226,8 +228,10 @@ router.post('/report-issue', async (req: Request, res: Response) => {
       details,
       description,
       severity = 'high',
-      inspectorEmail = process.env.INSPECTOR_ALERT_EMAIL || process.env.ADMIN_EMAIL,
     } = req.body;
+
+    // Never trust client-supplied recipient addresses; always resolve server-side
+    const inspectorEmail = process.env.INSPECTOR_ALERT_EMAIL || process.env.ADMIN_EMAIL;
 
     if (!examCode || !hallTicket || !issueType) {
       return res.status(400).json({ success: false, error: 'examCode, hallTicket, and issueType required' });
@@ -236,16 +240,18 @@ router.post('/report-issue', async (req: Request, res: Response) => {
     const resolvedName = candidateName || studentName;
     const resolvedDetails = details || description || 'Live telemetry flagged anomaly during examination session.';
 
-    // Asynchronously dispatch email to inspector
-    sendInspectorIssueAlertEmail(
-      inspectorEmail,
-      resolvedName,
-      hallTicket,
-      examCode,
-      issueType,
-      resolvedDetails,
-      severity
-    ).catch((err) => console.warn('[INSPECTOR] Issue alert email notice:', err));
+    // Asynchronously dispatch email to configured server inspector address only
+    if (inspectorEmail) {
+      sendInspectorIssueAlertEmail(
+        inspectorEmail,
+        resolvedName,
+        hallTicket,
+        examCode,
+        issueType,
+        resolvedDetails,
+        severity
+      ).catch((err) => console.warn('[INSPECTOR] Issue alert email notice:', err));
+    }
 
     const issueRecord: AuditEvent = {
       id: `iss-${Date.now()}`,
@@ -294,7 +300,7 @@ router.post('/report-issue', async (req: Request, res: Response) => {
  * POST /api/v1/communication/send-otp
  * Dispatches a one-time passcode or verification code to candidate's email
  */
-router.post('/send-otp', otpRateLimit, async (req: Request, res: Response) => {
+router.post('/send-otp', adminAuth, otpRateLimit, async (req: Request, res: Response) => {
   try {
     const { email, name = 'Candidate', examTitle = 'LogicWhileLiRE Assessment', otp } = req.body;
 
@@ -366,23 +372,78 @@ router.post('/send-invitation', adminAuth, mailDispatchRateLimit, async (req: Re
  */
 router.post('/send-receipt', mailDispatchRateLimit, async (req: Request, res: Response) => {
   try {
-    const email = req.body.email || req.body.candidateEmail;
+    const examCode = String(req.body.examCode || '').toUpperCase().trim();
+    const hallTicket = String(req.body.hallTicket || '').toUpperCase().trim();
     const name = req.body.name || req.body.candidateName;
-    const hallTicket = req.body.hallTicket;
-    const examTitle = req.body.examTitle || req.body.examName || req.body.examCode || 'LogicWhileLiRE Examination';
-    const answeredCount = req.body.answeredCount !== undefined ? req.body.answeredCount : (req.body.questionsAttempted || 0);
-    const totalQuestions = req.body.totalQuestions || 15;
+    const examTitle = req.body.examTitle || req.body.examName || examCode || 'LogicWhileLiRE Examination';
     const submissionHash = req.body.submissionHash;
+    const sessionToken = String(req.body.session_token || req.headers['x-exam-session'] || '').trim();
 
-    if (!email || !hallTicket) {
-      return res.status(400).json({ success: false, error: 'email (or candidateEmail) and hallTicket are required' });
+    if (!examCode || !hallTicket) {
+      return res.status(400).json({ success: false, error: 'examCode and hallTicket are required' });
     }
 
+    const safeHt = sanitizePostgrestValue(hallTicket);
+    if (!safeHt) {
+      return res.status(400).json({ success: false, error: 'Invalid hallTicket' });
+    }
+
+    // Verify a completed attempt exists in DB before sending receipt (prevents spam/forgery relay)
+    const { data: attempt } = await supabase
+      .from('exam_code_attempts')
+      .select('id, status, session_token, answers, code_answers, correct_count, wrong_count, student_name')
+      .eq('exam_code', examCode)
+      .or(`hall_ticket_no.ilike.${safeHt},hall_ticket.ilike.${safeHt}`)
+      .in('status', ['completed', 'submitted', 'auto_submitted_expired'])
+      .order('created_at', { ascending: false })
+      .limit(1)
+      .maybeSingle();
+
+    if (!attempt) {
+      return res.status(404).json({ success: false, error: 'No completed attempt found for receipt dispatch' });
+    }
+
+    const attemptSession = String(attempt.session_token || '');
+    const callerAdmin = verifyOptionalAdmin(req);
+    const callerStudent = verifyOptionalStudent(req);
+    const validSessionProof = Boolean(attemptSession && sessionToken && timingSafeStringEqual(attemptSession, sessionToken));
+
+    if (attemptSession && sessionToken && !validSessionProof && !callerAdmin) {
+      return res.status(403).json({ success: false, error: 'Session token mismatch for receipt dispatch' });
+    }
+
+    // Resolve recipient email strictly from registered student record unless caller proved auth/session
+    const { data: studentRec } = await supabase
+      .from('students')
+      .select('email, name')
+      .or(`hall_ticket.ilike.${safeHt},roll_number.ilike.${safeHt}`)
+      .limit(1)
+      .maybeSingle();
+
+    const rawFallbackEmail = (callerAdmin || callerStudent || validSessionProof)
+      ? (req.body.email || req.body.candidateEmail || '')
+      : '';
+    const email = String(studentRec?.email || rawFallbackEmail).trim();
+    if (!email || email.endsWith('@logicwhilelire.internal')) {
+      return res.json({
+        success: true,
+        skipped: true,
+        message: 'Receipt recorded (no external candidate email on file)',
+      });
+    }
+
+    const answeredFromDb =
+      Object.keys((attempt.answers as Record<string, unknown>) || {}).length +
+      Object.keys((attempt.code_answers as Record<string, unknown>) || {}).length;
+    const answeredCount = req.body.answeredCount !== undefined
+      ? Number(req.body.answeredCount)
+      : (req.body.questionsAttempted !== undefined ? Number(req.body.questionsAttempted) : answeredFromDb);
+    const totalQuestions = Number(req.body.totalQuestions || 15);
     const hash = submissionHash || `LWL-SUB-${Date.now().toString(36).toUpperCase()}-${Math.random().toString(36).substring(2, 8).toUpperCase()}`;
 
     await sendCandidateSubmissionReceiptEmail(
       email,
-      name || hallTicket,
+      studentRec?.name || attempt.student_name || name || hallTicket,
       hallTicket,
       examTitle,
       Number(answeredCount),

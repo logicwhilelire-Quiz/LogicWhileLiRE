@@ -41,6 +41,7 @@ export default function InstitutionalStudentReportPage() {
   const targetRoll = (paramHallTicket || storedUser?.hall_ticket || storedUser?.roll_number || '').trim()
 
   const [reportData, setReportData] = useState<any>(null)
+  const [authNotice, setAuthNotice] = useState<string | null>(null)
   const [activeTab, setActiveTab] = useState<'section_analysis' | 'comparison' | 'time_analysis' | 'progress' | 'activity'>('section_analysis')
 
   useEffect(() => {
@@ -48,11 +49,16 @@ export default function InstitutionalStudentReportPage() {
     async function loadReport() {
       if (!targetRoll) return
       try {
+        setAuthNotice(null)
         const res = await axios.get(`${API_BASE_URL}/api/student/report/${encodeURIComponent(targetRoll)}`)
         if (isMounted && res.data?.success) {
           setReportData(res.data)
         }
-      } catch (err) {
+      } catch (err: any) {
+        const status = err?.response?.status
+        if (isMounted && (status === 401 || status === 403)) {
+          setAuthNotice(err?.response?.data?.error || 'Sign in as this student or institutional staff to load the full dossier.')
+        }
         console.warn('Could not fetch student report from server, using local session context:', err)
       }
     }
@@ -189,6 +195,28 @@ export default function InstitutionalStudentReportPage() {
       <SiteHeader />
 
       <main style={{ flex: 1, maxWidth: 1200, width: '100%', margin: '0 auto', padding: '24px 16px 48px' }}>
+        {authNotice && (
+          <div
+            style={{
+              background: 'rgba(239, 68, 68, 0.14)',
+              border: '1px solid rgba(239, 68, 68, 0.45)',
+              color: '#FCA5A5',
+              borderRadius: 12,
+              padding: '12px 16px',
+              marginBottom: 18,
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              gap: 12,
+              flexWrap: 'wrap',
+            }}
+          >
+            <span>{authNotice}</span>
+            <Link to="/login" style={{ color: '#FFD000', fontWeight: 700, textDecoration: 'underline' }}>
+              Student Sign In
+            </Link>
+          </div>
+        )}
         {/* Candidate Status Notice Banner */}
         {!hasAttempts ? (
           <div

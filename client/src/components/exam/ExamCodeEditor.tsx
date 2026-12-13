@@ -80,6 +80,8 @@ interface ExamCodeEditorProps {
   height?: number
   placeholder?: string
   questionId?: string
+  examCode?: string
+  sessionToken?: string
   testCases?: Array<{ id: string; input_text: string; is_hidden: boolean; marks?: number }>
   onRunComplete?: (result: RunResult) => void
   showRunButton?: boolean
@@ -97,6 +99,8 @@ export default function ExamCodeEditor({
   height = 360,
   placeholder,
   questionId,
+  examCode,
+  sessionToken,
   testCases = [],
   onRunComplete,
   showRunButton = true,
@@ -188,6 +192,8 @@ export default function ExamCodeEditor({
         code: value,
         testCases: testCases || [],
         questionId,
+        ...(examCode ? { examCode } : {}),
+        ...(sessionToken ? { session_token: sessionToken } : {}),
       })
 
       const result: RunResult = {
@@ -211,7 +217,7 @@ export default function ExamCodeEditor({
     } finally {
       setRunning(false)
     }
-  }, [value, selectedLang, testCases, questionId, running, onRunComplete])
+  }, [value, selectedLang, testCases, questionId, examCode, sessionToken, running, onRunComplete])
 
   useEffect(() => {
     const handler = (e: KeyboardEvent) => {

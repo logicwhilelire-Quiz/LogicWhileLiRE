@@ -154,7 +154,10 @@ export default function ResultECPage() {
 
   useEffect(() => {
     if (!result && examCode) {
-      axios.get(`${BASE}/api/exam-code/${examCode}/result`, { params: { hallTicket } })
+      const tabSessionToken = sessionStorage.getItem(`lw_tab_token_${examCode.toUpperCase()}`) || undefined
+      axios.get(`${BASE}/api/exam-code/${examCode}/result`, {
+        params: { hallTicket, ...(tabSessionToken ? { session_token: tabSessionToken } : {}) },
+      })
         .then(r => {
           const apiData = r.data?.data || r.data?.result || (r.data?.score !== undefined ? r.data : null)
           if (apiData) setResult(apiData)

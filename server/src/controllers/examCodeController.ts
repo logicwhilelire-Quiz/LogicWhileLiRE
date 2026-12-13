@@ -3,6 +3,7 @@ import QRCode from 'qrcode';
 import * as XLSX from 'xlsx';
 import crypto from 'crypto';
 import { supabase } from '../db/supabase';
+import { sanitizePostgrestValue } from '../utils/sanitizeFilter';
 import { isStudentEligibleForExam, deriveStudyYear, hydrateStudentTargeting } from '../utils/academicYear';
 import { getPrimaryClientOrigin } from '../utils/url';
 import { recordAuditLog } from '../middleware/auditLog';
@@ -1605,14 +1606,14 @@ export async function validateStudentEligibility(
     let { data: students } = await supabase
       .from('students')
       .select('*')
-      .or(`hall_ticket.eq.${cleanHt},roll_number.eq.${cleanHt}${roll && roll !== cleanHt ? `,hall_ticket.eq.${roll},roll_number.eq.${roll}` : ''}`)
+      .or(`hall_ticket.eq.${sanitizePostgrestValue(cleanHt)},roll_number.eq.${sanitizePostgrestValue(cleanHt)}${roll && roll !== cleanHt ? `,hall_ticket.eq.${sanitizePostgrestValue(roll)},roll_number.eq.${sanitizePostgrestValue(roll)}` : ''}`)
       .limit(10);
 
     if (!students || students.length === 0) {
       const { data: rosterStudents } = await supabase
         .from('student_roster')
         .select('*')
-        .or(`roll_number.ilike.${cleanHt}${roll && roll !== cleanHt ? `,roll_number.ilike.${roll}` : ''}`)
+        .or(`roll_number.ilike.${sanitizePostgrestValue(cleanHt)}${roll && roll !== cleanHt ? `,roll_number.ilike.${sanitizePostgrestValue(roll)}` : ''}`)
         .limit(10);
       students = rosterStudents || [];
     }
@@ -1629,14 +1630,14 @@ export async function validateStudentEligibility(
     let { data: students } = await supabase
       .from('students')
       .select('college_id')
-      .or(`hall_ticket.eq.${cleanHt},roll_number.eq.${cleanHt}${roll && roll !== cleanHt ? `,hall_ticket.eq.${roll},roll_number.eq.${roll}` : ''}`)
+      .or(`hall_ticket.eq.${sanitizePostgrestValue(cleanHt)},roll_number.eq.${sanitizePostgrestValue(cleanHt)}${roll && roll !== cleanHt ? `,hall_ticket.eq.${sanitizePostgrestValue(roll)},roll_number.eq.${sanitizePostgrestValue(roll)}` : ''}`)
       .limit(10);
 
     if (!students || students.length === 0) {
       const { data: rosterStudents } = await supabase
         .from('student_roster')
         .select('college_id')
-        .or(`roll_number.ilike.${cleanHt}${roll && roll !== cleanHt ? `,roll_number.ilike.${roll}` : ''}`)
+        .or(`roll_number.ilike.${sanitizePostgrestValue(cleanHt)}${roll && roll !== cleanHt ? `,roll_number.ilike.${sanitizePostgrestValue(roll)}` : ''}`)
         .limit(10);
       students = rosterStudents || [];
     }
@@ -1728,7 +1729,7 @@ export async function verifyExamEntry(req: Request, res: Response): Promise<void
       const { data: legacyExam } = await supabase
         .from('exams')
         .select('*')
-        .or(`id.eq.${ec},title.eq.${ec}`)
+        .or(`id.eq.${sanitizePostgrestValue(ec)},title.eq.${sanitizePostgrestValue(ec)}`)
         .maybeSingle();
 
       if ((qCheck && qCheck.length > 0) || legacyExam) {
@@ -1786,7 +1787,7 @@ export async function verifyExamEntry(req: Request, res: Response): Promise<void
   let { data: studentRecords } = await supabase
     .from('students')
     .select('id, name, email, is_verified, roll_number, hall_ticket, college_id')
-    .or(`hall_ticket.eq.${ht},roll_number.eq.${ht}${candidateRoll && candidateRoll !== ht ? `,hall_ticket.eq.${candidateRoll},roll_number.eq.${candidateRoll}` : ''}`)
+    .or(`hall_ticket.eq.${sanitizePostgrestValue(ht)},roll_number.eq.${sanitizePostgrestValue(ht)}${candidateRoll && candidateRoll !== ht ? `,hall_ticket.eq.${sanitizePostgrestValue(candidateRoll)},roll_number.eq.${sanitizePostgrestValue(candidateRoll)}` : ''}`)
     .limit(10);
 
   let studentRecord = studentRecords?.find((s: any) => isStudentEligibleForExam(s, exam)) || studentRecords?.[0];
@@ -1795,7 +1796,7 @@ export async function verifyExamEntry(req: Request, res: Response): Promise<void
     const { data: rosterRecords } = await supabase
       .from('student_roster')
       .select('*')
-      .or(`roll_number.ilike.${ht}${candidateRoll && candidateRoll !== ht ? `,roll_number.ilike.${candidateRoll}` : ''}`)
+      .or(`roll_number.ilike.${sanitizePostgrestValue(ht)}${candidateRoll && candidateRoll !== ht ? `,roll_number.ilike.${sanitizePostgrestValue(candidateRoll)}` : ''}`)
       .limit(10);
     if (rosterRecords && rosterRecords.length > 0) {
       const matchedRoster = rosterRecords.find((r: any) => isStudentEligibleForExam(r, exam)) || rosterRecords[0];
@@ -1881,7 +1882,7 @@ export async function verifyExamEntry(req: Request, res: Response): Promise<void
   const { data: existing } = await supabase
     .from('exam_code_attempts')
     .select('id, status, score, max_score, start_time, override_reason')
-    .or(`hall_ticket_no.eq.${ht},hall_ticket_no.eq.${canonicalRoll}`)
+    .or(`hall_ticket_no.eq.${sanitizePostgrestValue(ht)},hall_ticket_no.eq.${sanitizePostgrestValue(canonicalRoll)}`)
     .eq('exam_code', ec)
     .maybeSingle();
 
@@ -2728,7 +2729,8 @@ export async function logExamCodeViolation(req: Request, res: Response): Promise
   // 1. Look up attempt
   let query = supabase.from('exam_code_attempts').select('*');
   if (attemptId) {
-    query = (query as any).or(`id.eq.${attemptId},hall_ticket_no.eq.${attemptId},hall_ticket.eq.${attemptId}`);
+    const safeAttemptId = sanitizePostgrestValue(attemptId);
+    query = (query as any).or(`id.eq.${safeAttemptId},hall_ticket_no.eq.${safeAttemptId},hall_ticket.eq.${safeAttemptId}`);
   }
   if (code) {
     query = (query as any).eq('exam_code', code);
@@ -3048,7 +3050,7 @@ export async function saveExamCodeAnswer(req: Request, res: Response): Promise<v
       .from('exam_code_attempts')
       .select('*')
       .eq('exam_code', code)
-      .or(`hall_ticket.eq.${candidateId},hall_ticket_no.eq.${candidateId}`)
+      .or(`hall_ticket.eq.${sanitizePostgrestValue(candidateId)},hall_ticket_no.eq.${sanitizePostgrestValue(candidateId)}`)
       .order('created_at', { ascending: false })
       .limit(1)
       .maybeSingle();
@@ -3186,7 +3188,7 @@ export async function getExamCodeResumeState(req: Request, res: Response): Promi
       .from('exam_code_attempts')
       .select('*')
       .eq('exam_code', code)
-      .or(`hall_ticket.eq.${candidateId},hall_ticket_no.eq.${candidateId}`)
+      .or(`hall_ticket.eq.${sanitizePostgrestValue(candidateId)},hall_ticket_no.eq.${sanitizePostgrestValue(candidateId)}`)
       .order('created_at', { ascending: false })
       .limit(1)
       .maybeSingle();
@@ -5692,7 +5694,7 @@ export async function updateExamCodeSettings(req: Request, res: Response): Promi
   const { data: existingRows, error: findErr } = await supabase
     .from('exam_codes')
     .select('id, exam_code, college_id')
-    .or(`exam_code.eq.${upperCode},id.eq.${codeOrId}`)
+    .or(`exam_code.eq.${sanitizePostgrestValue(upperCode)},id.eq.${sanitizePostgrestValue(codeOrId)}`)
     .limit(1);
   if (findErr) {
     res.status(500).json({ success: false, error: findErr.message });

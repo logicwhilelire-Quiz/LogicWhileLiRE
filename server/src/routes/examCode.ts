@@ -3,6 +3,7 @@ import multer from 'multer';
 import { adminAuth, requireRole, requireCollegeScope, requireFacultyPermission } from '../middleware/adminAuth';
 import { auditLog } from '../middleware/auditLog';
 import { supabase } from '../db/supabase';
+import { sanitizePostgrestValue } from '../utils/sanitizeFilter';
 import {
   listColleges,
   createCollege,
@@ -115,10 +116,11 @@ const handleExamCodeStart = async (req: any, res: any) => {
     }
 
     // Enforce student email verification (Item 9)
+    const safeHt = sanitizePostgrestValue(hallTicket);
     const { data: studentRecords } = await supabase
       .from('students')
       .select('id, email, is_verified')
-      .or(`hall_ticket.eq.${hallTicket},roll_number.eq.${hallTicket}`)
+      .or(`hall_ticket.eq.${safeHt},roll_number.eq.${safeHt}`)
       .limit(10);
 
     const studentRecord = studentRecords?.[0];

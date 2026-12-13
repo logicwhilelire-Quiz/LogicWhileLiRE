@@ -8,6 +8,7 @@ import { getAdminJwtSecret } from '../middleware/adminAuth';
 import * as XLSX from 'xlsx';
 import { v4 as uuidv4 } from 'uuid';
 import { supabase } from '../db/supabase';
+import { sanitizePostgrestValue } from '../utils/sanitizeFilter';
 import { sendWelcomeEmail } from '../services/emailService';
 import {
   sendInspectorCreated,
@@ -1254,7 +1255,7 @@ export async function bulkImportStudents(req: Request, res: Response): Promise<v
       const { data: existing } = await supabase
         .from('students')
         .select('*')
-        .or(`roll_number.eq.${rollNumber},email.eq.${email},hall_ticket.eq.${rollNumber}`)
+        .or(`roll_number.eq.${sanitizePostgrestValue(rollNumber)},email.eq.${sanitizePostgrestValue(email)},hall_ticket.eq.${sanitizePostgrestValue(rollNumber)}`)
         .maybeSingle();
 
       if (existing) {
@@ -1604,7 +1605,8 @@ export async function bulkVerifyStudents(req: Request, res: Response): Promise<v
     const secStr = String(section_id).trim();
     let q = supabase.from('students').select('id');
     if (secStr.toUpperCase() !== 'ALL') {
-      q = q.or(`section_id.eq.${secStr},section.eq.${secStr},section.ilike.${secStr},section_id.ilike.${secStr}`);
+      const safeSecStr = sanitizePostgrestValue(secStr);
+      q = q.or(`section_id.eq.${safeSecStr},section.eq.${safeSecStr},section.ilike.${safeSecStr},section_id.ilike.${safeSecStr}`);
     }
     if (college_id) q = q.eq('college_id', String(college_id));
     const { data, error } = await q;

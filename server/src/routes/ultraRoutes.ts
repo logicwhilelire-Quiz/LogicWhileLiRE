@@ -17,6 +17,8 @@ import {
   formatDbError,
 } from '../utils/questionNormalize';
 import { buildExamSectionSummary } from '../utils/examSections';
+import { sanitizePostgrestValue } from '../utils/sanitizeFilter';
+import { verifyOptionalAdmin, verifyOptionalStudent, timingSafeStringEqual } from '../utils/requestAuth';
 
 const router = Router();
 
@@ -33,7 +35,7 @@ async function runLocalCode(language: string, code: string, stdin = ''): Promise
     cmd = 'python';
     tmpFile = path.join(tmpDir, `sol_${Date.now()}_${Math.random().toString(36).substring(2)}.py`);
     fs.writeFileSync(tmpFile, code, 'utf8');
-    args = [tmpFile];
+    args = ['-I', tmpFile];
   } else if (norm === 'javascript' || norm === 'js' || norm === 'node') {
     cmd = 'node';
     tmpFile = path.join(tmpDir, `sol_${Date.now()}_${Math.random().toString(36).substring(2)}.js`);
@@ -47,12 +49,27 @@ async function runLocalCode(language: string, code: string, stdin = ''): Promise
     };
   }
 
+  // Build isolated env — NEVER expose server secrets (SUPABASE_SERVICE_ROLE_KEY, JWT_SECRET, etc.) to child code
+  const safeEnv: NodeJS.ProcessEnv = {
+    PATH: process.env.PATH || '',
+    LANG: 'C.UTF-8',
+    PYTHONNOUSERSITE: '1',
+    PYTHONDONTWRITEBYTECODE: '1',
+    ...(process.env.SYSTEMROOT ? { SYSTEMROOT: process.env.SYSTEMROOT } : {}),
+    ...(process.env.SystemRoot ? { SystemRoot: process.env.SystemRoot } : {}),
+    ...(process.env.COMSPEC ? { COMSPEC: process.env.COMSPEC } : {}),
+    ...(process.env.TMP ? { TMP: process.env.TMP } : {}),
+    ...(process.env.TEMP ? { TEMP: process.env.TEMP } : {}),
+  };
+
+  const MAX_OUTPUT_BYTES = 256 * 1024;
+
   return new Promise((resolve) => {
     let stdout = '';
     let stderr = '';
     let killed = false;
 
-    const child = spawn(cmd, args, { stdio: ['pipe', 'pipe', 'pipe'] });
+    const child = spawn(cmd, args, { stdio: ['pipe', 'pipe', 'pipe'], env: safeEnv });
 
     const timeout = setTimeout(() => {
       killed = true;
@@ -61,8 +78,22 @@ async function runLocalCode(language: string, code: string, stdin = ''): Promise
       if (tmpFile && fs.existsSync(tmpFile)) { try { fs.unlinkSync(tmpFile); } catch {} }
     }, 5000);
 
-    child.stdout.on('data', (d) => { stdout += d.toString(); });
-    child.stderr.on('data', (d) => { stderr += d.toString(); });
+    child.stdout.on('data', (d) => {
+      if (stdout.length < MAX_OUTPUT_BYTES) {
+        stdout += d.toString().slice(0, MAX_OUTPUT_BYTES - stdout.length);
+      } else if (!killed) {
+        killed = true;
+        clearTimeout(timeout);
+        try { child.kill('SIGKILL'); } catch {}
+        resolve({ stdout, stderr: 'Output Limit Exceeded (256KB)', code: 1 });
+        if (tmpFile && fs.existsSync(tmpFile)) { try { fs.unlinkSync(tmpFile); } catch {} }
+      }
+    });
+    child.stderr.on('data', (d) => {
+      if (stderr.length < MAX_OUTPUT_BYTES) {
+        stderr += d.toString().slice(0, MAX_OUTPUT_BYTES - stderr.length);
+      }
+    });
 
     child.on('close', (exitCode) => {
       if (!killed) {
@@ -187,10 +218,38 @@ async function executeProgram(language: string, code: string, stdin = ''): Promi
 // ─── CODE EXECUTION — Multi-tier (Local + Wandbox + Piston) ─────
 router.post('/execute', answerRateLimit, async (req: Request, res: Response) => {
   try {
+    const adminUser = verifyOptionalAdmin(req);
+    const studentUser = verifyOptionalStudent(req);
+    const sessionToken = String(req.body?.session_token || req.headers['x-exam-session'] || '').trim();
+    const reqExamCode = String(req.body?.examCode || '').toUpperCase().trim();
+
+    let authorized = Boolean(adminUser || studentUser);
+    if (!authorized && sessionToken) {
+      let attemptQuery = supabase
+        .from('exam_code_attempts')
+        .select('id, status')
+        .eq('session_token', sessionToken);
+      if (reqExamCode) attemptQuery = attemptQuery.eq('exam_code', reqExamCode);
+      const { data: activeAttempt } = await attemptQuery.limit(1).maybeSingle();
+      if (activeAttempt && activeAttempt.status !== 'terminated_cheating' && activeAttempt.status !== 'terminated') {
+        authorized = true;
+      }
+    }
+
+    if (!authorized) {
+      return res.status(401).json({ success: false, error: 'Authentication or active exam session required to execute code' });
+    }
+
     const { language, code, testCases = [] } = req.body;
 
-    if (!language || !code) {
+    if (typeof language !== 'string' || typeof code !== 'string' || !language.trim() || !code) {
       return res.status(400).json({ success: false, error: 'language and code are required' });
+    }
+    if (code.length > 50000) {
+      return res.status(400).json({ success: false, error: 'Code exceeds maximum allowed length (50KB)' });
+    }
+    if (!Array.isArray(testCases) || testCases.length > 20) {
+      return res.status(400).json({ success: false, error: 'testCases must be an array of at most 20 items' });
     }
 
     if (!testCases || testCases.length === 0) {
@@ -542,15 +601,18 @@ Return ONLY valid JSON matching this exact structure:
 });
 
 // ─── PROCTOR LOG ───────────────────────────────────────────────
-router.post('/proctor/log', async (req: Request, res: Response) => {
+router.post('/proctor/log', answerRateLimit, async (req: Request, res: Response) => {
   try {
     const { candidateId, examCode, eventType, metadata } = req.body;
+    if (!candidateId || !examCode || !eventType) {
+      return res.status(400).json({ success: false, error: 'candidateId, examCode, and eventType are required' });
+    }
 
     const { error } = await supabase.from('proctor_logs').insert({
-      candidate_id: candidateId,
-      exam_id: examCode,
-      event_type: eventType,
-      metadata: metadata || {},
+      candidate_id: String(candidateId).slice(0, 128),
+      exam_id: String(examCode).toUpperCase().slice(0, 64),
+      event_type: String(eventType).slice(0, 100),
+      metadata: metadata && typeof metadata === 'object' ? metadata : {},
     });
 
     if (error) console.warn('[ProctorLog]', error.message);
@@ -609,7 +671,20 @@ router.get('/certificate/verify/:token', (req: Request, res: Response) => {
 // ─── LEADERBOARD (real-time) ───────────────────────────────────
 router.get('/leaderboard/:examCode', async (req: Request, res: Response) => {
   try {
-    const { examCode } = req.params;
+    const examCode = String(req.params.examCode || '').toUpperCase().trim();
+    const staffUser = verifyOptionalAdmin(req);
+
+    // Respect private leaderboard flag unless caller is authenticated staff
+    if (!staffUser) {
+      const [{ data: ecMeta }, { data: exMeta }] = await Promise.all([
+        supabase.from('exam_codes').select('is_leaderboard_public').eq('exam_code', examCode).maybeSingle(),
+        supabase.from('exams').select('is_leaderboard_public').eq('exam_code', examCode).maybeSingle(),
+      ]);
+      const meta = ecMeta || exMeta;
+      if (meta && meta.is_leaderboard_public === false) {
+        return res.status(403).json({ success: false, error: 'Leaderboard is hidden for this assessment' });
+      }
+    }
     const { data: lbData } = await supabase
       .from('leaderboard')
       .select('rank, score, department, candidates(hall_ticket, name)')
@@ -688,10 +763,11 @@ router.get('/exam-code/:code/start', async (req: Request, res: Response) => {
     }
 
     // Enforce student email verification (Item 9)
+    const safeHallTicket = sanitizePostgrestValue(hallTicket);
     const { data: studentRecord } = await supabase
       .from('students')
       .select('id, email, is_verified')
-      .or(`hall_ticket.eq.${hallTicket},roll_number.eq.${hallTicket}`)
+      .or(`hall_ticket.eq.${safeHallTicket},roll_number.eq.${safeHallTicket}`)
       .maybeSingle();
 
     if (studentRecord && studentRecord.is_verified === false) {
@@ -882,13 +958,20 @@ router.post('/exam-code/:code/screen-thumbnail', async (req: Request, res: Respo
       return;
     }
 
+    const safeCandId = sanitizePostgrestValue(candidateId);
+    if (!safeCandId || !code) {
+      res.status(400).json({ success: false, error: 'Valid examCode and candidateId required' });
+      return;
+    }
+
     await supabase
       .from('exam_code_attempts')
       .update({
         latest_screen_thumb: String(thumbnail).slice(0, 50000),
         screen_thumb_updated_at: timestamp,
       })
-      .or(`hall_ticket.eq.${candidateId},hall_ticket_no.eq.${candidateId}`);
+      .eq('exam_code', code)
+      .or(`hall_ticket.eq.${safeCandId},hall_ticket_no.eq.${safeCandId}`);
 
     res.json({ success: true, timestamp });
   } catch (err) {
@@ -900,22 +983,41 @@ router.post('/exam-code/:code/screen-thumbnail', async (req: Request, res: Respo
 router.get('/exam-code/:code/result', async (req: Request, res: Response) => {
   try {
     const code = String(req.params.code || '').toUpperCase().trim();
-    const htRaw = String(req.query.hallTicket || req.query.hall_ticket || '').toUpperCase().trim();
+    const htRaw = sanitizePostgrestValue(req.query.hallTicket || req.query.hall_ticket || '').toUpperCase();
+    const reqSessionToken = String(req.query.session_token || req.headers['x-exam-session'] || '').trim();
+    const adminUser = verifyOptionalAdmin(req);
+    const studentUser = verifyOptionalStudent(req);
 
-    let attemptQuery = supabase
-      .from('exam_code_attempts')
-      .select('*')
-      .eq('exam_code', code);
-
-    if (htRaw) {
-      attemptQuery = attemptQuery.or(`hall_ticket_no.ilike.${htRaw},hall_ticket.ilike.${htRaw}`);
+    if (!htRaw) {
+      return res.status(400).json({ success: false, error: 'hallTicket is required' });
     }
 
-    const { data: attempt } = await attemptQuery
+    if (!adminUser && !studentUser && !reqSessionToken) {
+      return res.status(401).json({ success: false, error: 'Authentication or active exam session required to view result' });
+    }
+
+    if (!adminUser && studentUser) {
+      const studentHt = String(studentUser.hallTicket || '').toUpperCase().trim();
+      if (studentHt && studentHt !== htRaw) {
+        return res.status(403).json({ success: false, error: 'You may only access your own assessment result' });
+      }
+    }
+
+    const { data: attempt } = await supabase
+      .from('exam_code_attempts')
+      .select('*')
+      .eq('exam_code', code)
+      .or(`hall_ticket_no.ilike.${htRaw},hall_ticket.ilike.${htRaw}`)
       .order('end_time', { ascending: false, nullsFirst: false })
       .order('created_at', { ascending: false })
       .limit(1)
       .maybeSingle();
+
+    if (attempt && !adminUser && !studentUser) {
+      if (!attempt.session_token || !timingSafeStringEqual(reqSessionToken, String(attempt.session_token))) {
+        return res.status(403).json({ success: false, error: 'Invalid session token for this assessment result' });
+      }
+    }
 
     if (!attempt) {
       if (code.includes('DEMO')) {
