@@ -13,6 +13,7 @@ UPDATE public.exam_codes
   WHERE max_participants IS NULL OR max_participants <= 500;
 
 -- 2. Add login telemetry / metadata indexes and high-concurrency exam indexes
+--    Each index is guarded by schema column checks so schema variants never abort migration.
 CREATE INDEX IF NOT EXISTS idx_exam_code_attempts_code_status
   ON public.exam_code_attempts (exam_code, status);
 
@@ -25,11 +26,48 @@ CREATE INDEX IF NOT EXISTS idx_proctor_logs_exam_type_created
 CREATE INDEX IF NOT EXISTS idx_audit_log_action_created
   ON public.audit_log (action, created_at DESC);
 
-CREATE INDEX IF NOT EXISTS idx_audit_log_user_action
-  ON public.audit_log (user_id, action, created_at DESC);
+DO $$
+BEGIN
+  IF EXISTS (
+    SELECT 1 FROM information_schema.columns
+    WHERE table_schema = 'public' AND table_name = 'audit_log' AND column_name = 'actor_id'
+  ) THEN
+    CREATE INDEX IF NOT EXISTS idx_audit_log_actor_action
+      ON public.audit_log (actor_id, action, created_at DESC);
+  END IF;
 
-CREATE INDEX IF NOT EXISTS idx_email_queue_template_recipient_created
-  ON public.email_queue (template, recipient_email, created_at DESC);
+  IF EXISTS (
+    SELECT 1 FROM information_schema.columns
+    WHERE table_schema = 'public' AND table_name = 'audit_log' AND column_name = 'admin_id'
+  ) THEN
+    CREATE INDEX IF NOT EXISTS idx_audit_log_admin_action
+      ON public.audit_log (admin_id, action, created_at DESC);
+  END IF;
+
+  IF EXISTS (
+    SELECT 1 FROM information_schema.columns
+    WHERE table_schema = 'public' AND table_name = 'audit_log' AND column_name = 'user_id'
+  ) THEN
+    CREATE INDEX IF NOT EXISTS idx_audit_log_user_action
+      ON public.audit_log (user_id, action, created_at DESC);
+  END IF;
+
+  IF EXISTS (
+    SELECT 1 FROM information_schema.columns
+    WHERE table_schema = 'public' AND table_name = 'mail_logs' AND column_name = 'to_email'
+  ) THEN
+    CREATE INDEX IF NOT EXISTS idx_mail_logs_template_to_created
+      ON public.mail_logs (template, to_email, created_at DESC);
+  END IF;
+
+  IF EXISTS (
+    SELECT 1 FROM information_schema.columns
+    WHERE table_schema = 'public' AND table_name = 'email_queue' AND column_name = 'type'
+  ) THEN
+    CREATE INDEX IF NOT EXISTS idx_email_queue_type_status_created
+      ON public.email_queue (type, status, created_at DESC);
+  END IF;
+END $$;
 
 CREATE INDEX IF NOT EXISTS idx_students_hierarchy_lookup
   ON public.students (college_id, branch_code, section, year_of_passing);
