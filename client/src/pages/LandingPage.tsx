@@ -13,6 +13,9 @@ import {
   IconRadar,
   IconHierarchy,
   IconFlash,
+  IconShield,
+  IconCode,
+  IconAnalytics,
 } from '../components/icons/HumanIcons';
 
 function InstitutionalGridBackdrop() {
@@ -402,6 +405,68 @@ export default function LandingPage() {
         </div>
       </section>
 
+      {/* ── ENGINE CAPABILITIES BAND (Scroll-Reveal + Swarm Blueprint Markers) ── */}
+      <motion.section
+        initial={{ opacity: 0, y: 18 }}
+        whileInView={{ opacity: 1, y: 0 }}
+        viewport={{ once: true, amount: 0.15 }}
+        transition={{ duration: 0.4, ease: [0.22, 1, 0.36, 1] }}
+        style={{
+          position: 'relative',
+          zIndex: 1,
+          padding: '18px 20px 26px',
+          borderTop: '1px solid rgba(255, 180, 0, 0.14)',
+          borderBottom: '1px solid rgba(255, 180, 0, 0.12)',
+          background: 'linear-gradient(180deg, rgba(8,18,50,0.45) 0%, rgba(5,11,34,0.65) 100%)',
+        }}
+      >
+        <div style={{ maxWidth: 980, margin: '0 auto', display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(250px, 1fr))', gap: 14 }}>
+          {[
+            {
+              tag: 'Proctoring Shield',
+              icon: <IconShield size={22} color="#10B981" />,
+              title: 'Zero-Trust Proctoring',
+              color: '#10B981',
+              desc: 'Fullscreen lock, camera-cover blocking, single-session eviction, and Inspector Restart Exam.',
+            },
+            {
+              tag: 'Compiler & Essay',
+              icon: <IconCode size={22} color="#38BDF8" />,
+              title: '5-Language Sandbox',
+              color: '#38BDF8',
+              desc: 'Python, Java, C, C++, and JavaScript runner alongside diagram and timed essay sections.',
+            },
+            {
+              tag: 'Rank & Exports',
+              icon: <IconAnalytics size={22} color="#FFB400" />,
+              title: 'Live Rank & Analytics',
+              color: '#FFB400',
+              desc: 'Deterministic shuffling, live cohort rank standings, answer sheets, and Excel/Drive backups.',
+            },
+          ].map((feat) => (
+            <div
+              key={feat.tag}
+              data-swarm-box={feat.tag}
+              style={{
+                background: 'rgba(8, 18, 50, 0.85)',
+                border: `1px solid ${feat.color}33`,
+                borderRadius: 12,
+                padding: '14px 16px',
+                display: 'flex',
+                flexDirection: 'column',
+                gap: 6,
+              }}
+            >
+              <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                {feat.icon}
+                <strong style={{ fontSize: '0.96rem', color: '#FFFFFF', fontFamily: "'Rajdhani',sans-serif" }}>{feat.title}</strong>
+              </div>
+              <p style={{ margin: 0, fontSize: '0.8rem', lineHeight: 1.5, color: '#A1A9BC' }}>{feat.desc}</p>
+            </div>
+          ))}
+        </div>
+      </motion.section>
+
       {/* ── PORTAL LOGINS (Scroll-Reveal — Student, Inspector & Admin Entries) ── */}
       <motion.section
         initial={{ opacity: 0, y: 18 }}
@@ -464,7 +529,9 @@ export default function LandingPage() {
         </div>
       </motion.section>
 
-      <SiteFooter />
+      <div data-swarm-box="Institutional Footer" style={{ borderTop: '1px solid rgba(255, 180, 0, 0.16)' }}>
+        <SiteFooter />
+      </div>
       <SwarmPresence active maxAgents={6} />
     </div>
   );

@@ -81,9 +81,8 @@ function CursorGlyph({ shape, color }: { shape: CursorShape; color: string }) {
 }
 
 /**
- * Clean-room Swarm Cursors ambient visual effect for the Homepage (/) ONLY.
- * Renders multi-shape collaborative cursors with boids flocking, mouse-avoidance
- * repulsion, and an optional wireframe blueprint trace pass over homepage cards.
+ * Clean-room Swarm Cursors + Blueprint Ruler & Trace visual engine for the Homepage (/) ONLY.
+ * Traces sections dynamically from top (Hero) to bottom (Footer) on load, scroll, or Tour.
  */
 export default function SwarmPresence({
   active = true,
@@ -97,62 +96,125 @@ export default function SwarmPresence({
 
   const [enabled, setEnabled] = useState(active);
   const [soundMuted, setSoundMuted] = useState(true);
+  const [touring, setTouring] = useState(false);
   const [renderedAgents, setRenderedAgents] = useState<SwarmAgent[]>([]);
   const [traceBoxes, setTraceBoxes] = useState<TraceRect[]>([]);
+  const [rulerGuides, setRulerGuides] = useState<{ x: number; y: number } | null>(null);
 
   const agentsRef = useRef<SwarmAgent[]>([]);
   const animFrameRef = useRef<number>(0);
   const traceTimersRef = useRef<number[]>([]);
+  const tracedKeysRef = useRef<Set<string>>(new Set());
+  const tourCancelRef = useRef<boolean>(false);
   const pointerRef = useRef({
     x: -9999,
     y: -9999,
     active: false,
   });
 
-  const runTraceSweep = useCallback(() => {
-    if (!isHomepage || typeof document === 'undefined') return;
-    traceTimersRef.current.forEach((id) => window.clearTimeout(id));
-    traceTimersRef.current = [];
+  const runVisibleTrace = useCallback(
+    (forceAll = false) => {
+      if (!isHomepage || typeof document === 'undefined') return;
+      traceTimersRef.current.forEach((id) => window.clearTimeout(id));
+      traceTimersRef.current = [];
 
-    const els = Array.from(document.querySelectorAll<HTMLElement>('[data-swarm-box]')).slice(0, 5);
-    if (els.length === 0) return;
+      const els = Array.from(document.querySelectorAll<HTMLElement>('[data-swarm-box]'));
+      const picked: TraceRect[] = [];
 
-    const picked: TraceRect[] = [];
-    els.forEach((el, idx) => {
-      const r = el.getBoundingClientRect();
-      if (r.width <= 0 || r.height <= 0 || r.bottom < 0 || r.top > window.innerHeight) return;
-      const role = SWARM_ROLES[idx % SWARM_ROLES.length];
-      const box: TraceRect = {
-        id: `trace-${idx}`,
-        label: `${el.dataset.swarmBox || role.name} · ${Math.round(r.width)} × ${Math.round(r.height)}`,
-        left: r.left,
-        top: r.top,
-        width: r.width,
-        height: r.height,
-        color: role.color,
-      };
-      picked.push(box);
+      els.forEach((el, idx) => {
+        const r = el.getBoundingClientRect();
+        const inView = r.bottom > 40 && r.top < window.innerHeight - 30;
+        if (!inView || r.width <= 0 || r.height <= 0) return;
 
-      // Steer matching cursor briefly toward corner of traced element
-      const ag = agentsRef.current[idx];
-      if (ag) {
-        ag.x = Math.max(24, r.right - 36);
-        ag.y = Math.max(72, r.top + 14);
-        ag.isPressing = true;
-      }
-    });
+        const key = `${el.dataset.swarmBox || 'section'}-${idx}`;
+        if (!forceAll && tracedKeysRef.current.has(key)) return;
+        tracedKeysRef.current.add(key);
 
-    setTraceBoxes(picked);
-    const t1 = window.setTimeout(() => {
-      agentsRef.current.forEach((a) => {
-        a.isPressing = false;
+        const role = SWARM_ROLES[idx % SWARM_ROLES.length];
+        picked.push({
+          id: `trace-${idx}-${Math.round(r.top)}`,
+          label: `${el.dataset.swarmBox || role.name} · ${Math.round(r.width)} × ${Math.round(r.height)}`,
+          left: r.left,
+          top: r.top,
+          width: r.width,
+          height: r.height,
+          color: role.color,
+        });
+
+        const ag = agentsRef.current[idx % Math.max(1, agentsRef.current.length)];
+        if (ag) {
+          ag.x = Math.max(24, r.right - 34);
+          ag.y = Math.max(76, Math.min(window.innerHeight - 70, r.top + 14));
+          ag.isPressing = true;
+        }
       });
-    }, 550);
-    const t2 = window.setTimeout(() => {
-      setTraceBoxes([]);
-    }, 2400);
-    traceTimersRef.current.push(t1, t2);
-  }, [isHomepage]);
+
+      if (picked.length === 0) return;
+      setTraceBoxes(picked);
+      setRulerGuides({ x: Math.round(picked[0].left), y: Math.round(picked[0].top) });
+
+      if (!soundMuted) {
+        try {
+          sound.playClick(1.2);
+        } catch {}
+      }
+
+      const t1 = window.setTimeout(() => {
+        agentsRef.current.forEach((a) => {
+          a.isPressing = false;
+        });
+      }, 520);
+      const t2 = window.setTimeout(() => {
+        setTraceBoxes([]);
+        setRulerGuides(null);
+      }, 2100);
+      traceTimersRef.current.push(t1, t2);
+    },
+    [isHomepage, soundMuted]
+  );
+
+  const handleReplay = useCallback(() => {
+    tracedKeysRef.current.clear();
+    runVisibleTrace(true);
+  }, [runVisibleTrace]);
+
+  const handleTour = useCallback(() => {
+    if (!isHomepage) return;
+    if (touring) {
+      tourCancelRef.current = true;
+      setTouring(false);
+      return;
+    }
+    tracedKeysRef.current.clear();
+    tourCancelRef.current = false;
+    setEnabled(true);
+    setTouring(true);
+    window.scrollTo({ top: 0, behavior: 'auto' });
+
+    const maxScroll = Math.max(0, document.documentElement.scrollHeight - window.innerHeight);
+    let currentY = 0;
+
+    const stepTour = () => {
+      if (tourCancelRef.current) {
+        setTouring(false);
+        return;
+      }
+      currentY += Math.max(3, Math.round(maxScroll / 190));
+      if (currentY >= maxScroll) {
+        window.scrollTo({ top: maxScroll, behavior: 'auto' });
+        runVisibleTrace(false);
+        setTouring(false);
+        return;
+      }
+      window.scrollTo({ top: currentY, behavior: 'auto' });
+      window.requestAnimationFrame(stepTour);
+    };
+
+    window.setTimeout(() => {
+      runVisibleTrace(true);
+      window.requestAnimationFrame(stepTour);
+    }, 150);
+  }, [isHomepage, runVisibleTrace, touring]);
 
   useEffect(() => {
     if (!isHomepage) return;
@@ -187,14 +249,39 @@ export default function SwarmPresence({
     setRenderedAgents(created);
 
     const startupTimer = window.setTimeout(() => {
-      if (active) runTraceSweep();
-    }, 450);
+      if (active) runVisibleTrace(true);
+    }, 400);
 
     return () => {
       window.clearTimeout(startupTimer);
       traceTimersRef.current.forEach((id) => window.clearTimeout(id));
     };
-  }, [active, isHomepage, maxAgents, runTraceSweep]);
+  }, [active, isHomepage, maxAgents, runVisibleTrace]);
+
+  useEffect(() => {
+    if (!isHomepage) return;
+    let scrollDebounce: number | undefined;
+    const onScroll = () => {
+      if (!enabled) return;
+      window.clearTimeout(scrollDebounce);
+      scrollDebounce = window.setTimeout(() => {
+        runVisibleTrace(false);
+      }, 120);
+    };
+    const stopTour = () => {
+      tourCancelRef.current = true;
+      setTouring(false);
+    };
+    window.addEventListener('scroll', onScroll, { passive: true });
+    window.addEventListener('wheel', stopTour, { passive: true });
+    window.addEventListener('touchstart', stopTour, { passive: true });
+    return () => {
+      window.clearTimeout(scrollDebounce);
+      window.removeEventListener('scroll', onScroll);
+      window.removeEventListener('wheel', stopTour);
+      window.removeEventListener('touchstart', stopTour);
+    };
+  }, [enabled, isHomepage, runVisibleTrace]);
 
   useEffect(() => {
     if (!isHomepage) return;
@@ -229,7 +316,7 @@ export default function SwarmPresence({
       const cx = w * 0.5;
       const cy = h * 0.5;
 
-      if (pulseTimer > 2.8 && agents.length > 0) {
+      if (pulseTimer > 2.6 && agents.length > 0) {
         pulseTimer = 0;
         const pick = agents[Math.floor(Math.random() * agents.length)];
         pick.isPressing = true;
@@ -241,15 +328,13 @@ export default function SwarmPresence({
       for (let i = 0; i < agents.length; i++) {
         const a = agents[i];
 
-        // 1. Wide perimeter orbit target so central hero headline stays readable
-        const theta = now * 0.00042 + a.phase;
-        const targetX = cx + Math.cos(theta) * Math.min(w * 0.42, a.orbitRadius + 140);
-        const targetY = cy + Math.sin(theta * 1.15) * Math.min(h * 0.37, a.orbitRadius * 0.85);
+        const theta = now * 0.00044 + a.phase;
+        const targetX = cx + Math.cos(theta) * Math.min(w * 0.43, a.orbitRadius + 145);
+        const targetY = cy + Math.sin(theta * 1.15) * Math.min(h * 0.39, a.orbitRadius * 0.85);
 
         let ax = (targetX - a.x) * 1.35;
         let ay = (targetY - a.y) * 1.35;
 
-        // 2. Boids separation + gentle alignment
         for (let j = 0; j < agents.length; j++) {
           if (i === j) continue;
           const b = agents[j];
@@ -266,7 +351,6 @@ export default function SwarmPresence({
           }
         }
 
-        // 3. Mouse-avoidance bubble (145px) so user buttons/text stay clear
         if (pointerRef.current.active) {
           const mx = a.x - pointerRef.current.x;
           const my = a.y - pointerRef.current.y;
@@ -282,9 +366,9 @@ export default function SwarmPresence({
         a.vy = (a.vy + ay * dt) * 0.9;
 
         const speed = Math.hypot(a.vx, a.vy);
-        if (speed > 260) {
-          a.vx = (a.vx / speed) * 260;
-          a.vy = (a.vy / speed) * 260;
+        if (speed > 265) {
+          a.vx = (a.vx / speed) * 265;
+          a.vy = (a.vy / speed) * 265;
         }
 
         a.x = Math.max(20, Math.min(w - 190, a.x + a.vx * dt));
@@ -312,8 +396,8 @@ export default function SwarmPresence({
 
   return (
     <>
-      {/* Wireframe Blueprint Trace Pass (Homepage cards, transient & non-blocking) */}
-      {enabled && traceBoxes.length > 0 && (
+      {/* Figma-style Blueprint Ruler Guides & Section Trace Pass */}
+      {enabled && (traceBoxes.length > 0 || rulerGuides) && (
         <div
           aria-hidden="true"
           style={{
@@ -324,6 +408,31 @@ export default function SwarmPresence({
             overflow: 'hidden',
           }}
         >
+          {rulerGuides && (
+            <>
+              <div
+                style={{
+                  position: 'fixed',
+                  left: rulerGuides.x,
+                  top: 0,
+                  bottom: 0,
+                  width: 1,
+                  borderLeft: '1px dashed rgba(242, 72, 34, 0.55)',
+                }}
+              />
+              <div
+                style={{
+                  position: 'fixed',
+                  top: rulerGuides.y,
+                  left: 0,
+                  right: 0,
+                  height: 1,
+                  borderTop: '1px dashed rgba(242, 72, 34, 0.55)',
+                }}
+              />
+            </>
+          )}
+
           {traceBoxes.map((b) => (
             <div
               key={b.id}
@@ -340,7 +449,6 @@ export default function SwarmPresence({
                 transition: 'opacity 0.35s ease',
               }}
             >
-              {/* Figma-style corner handles */}
               {[
                 { top: -4, left: -4 },
                 { top: -4, right: -4 },
@@ -366,7 +474,7 @@ export default function SwarmPresence({
                   top: -22,
                   left: 0,
                   background: b.color,
-                  color: '#050B22',
+                  color: b.color === '#FFB400' ? '#050B22' : '#FFFFFF',
                   fontSize: '10px',
                   fontWeight: 800,
                   padding: '2px 7px',
@@ -467,12 +575,12 @@ export default function SwarmPresence({
           display: 'flex',
           alignItems: 'center',
           gap: 6,
-          background: 'rgba(8, 18, 50, 0.9)',
+          background: 'rgba(8, 18, 50, 0.92)',
           backdropFilter: 'blur(12px)',
-          border: '1px solid rgba(255, 180, 0, 0.28)',
+          border: '1px solid rgba(255, 180, 0, 0.32)',
           borderRadius: 999,
           padding: '5px 10px',
-          boxShadow: '0 8px 26px rgba(0, 0, 0, 0.48)',
+          boxShadow: '0 8px 26px rgba(0, 0, 0, 0.5)',
           fontSize: '11.5px',
           color: '#F8FAFC',
           userSelect: 'none',
@@ -484,7 +592,7 @@ export default function SwarmPresence({
             const next = !enabled;
             setEnabled(next);
             if (!soundMuted) sound.playClick();
-            if (next) window.setTimeout(() => runTraceSweep(), 80);
+            if (next) window.setTimeout(() => handleReplay(), 80);
           }}
           style={{
             background: enabled ? 'rgba(255, 180, 0, 0.16)' : 'rgba(255, 255, 255, 0.05)',
@@ -514,26 +622,46 @@ export default function SwarmPresence({
         </button>
 
         {enabled && (
-          <button
-            type="button"
-            onClick={() => {
-              if (!soundMuted) sound.playClick(1.25);
-              runTraceSweep();
-            }}
-            style={{
-              background: 'rgba(59, 130, 246, 0.16)',
-              border: '1px solid rgba(59, 130, 246, 0.4)',
-              color: '#93C5FD',
-              borderRadius: 999,
-              padding: '3px 9px',
-              fontSize: '11px',
-              fontWeight: 700,
-              cursor: 'pointer',
-            }}
-            title="Replay wireframe trace over homepage cards"
-          >
-            Replay
-          </button>
+          <>
+            <button
+              type="button"
+              onClick={() => {
+                if (!soundMuted) sound.playClick(1.25);
+                handleReplay();
+              }}
+              style={{
+                background: 'rgba(59, 130, 246, 0.16)',
+                border: '1px solid rgba(59, 130, 246, 0.4)',
+                color: '#93C5FD',
+                borderRadius: 999,
+                padding: '3px 9px',
+                fontSize: '11px',
+                fontWeight: 700,
+                cursor: 'pointer',
+              }}
+              title="Replay blueprint trace on visible homepage sections"
+            >
+              Replay
+            </button>
+
+            <button
+              type="button"
+              onClick={handleTour}
+              style={{
+                background: touring ? 'rgba(255, 122, 0, 0.25)' : 'rgba(16, 185, 129, 0.14)',
+                border: touring ? '1px solid #FF7A00' : '1px solid rgba(16, 185, 129, 0.35)',
+                color: touring ? '#FDBA74' : '#6EE7B7',
+                borderRadius: 999,
+                padding: '3px 9px',
+                fontSize: '11px',
+                fontWeight: 700,
+                cursor: 'pointer',
+              }}
+              title="Auto-scroll the homepage top-to-bottom while Swarm traces every section"
+            >
+              {touring ? 'Stop Tour' : 'Tour'}
+            </button>
+          </>
         )}
 
         <button
