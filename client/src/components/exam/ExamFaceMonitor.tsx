@@ -271,15 +271,16 @@ export default function ExamFaceMonitor({
 
   const cfg = getStatusConfig(status)
 
+  const isInlineCompact = isCard && renderW <= 220
   const isTinyCard = isCard && renderW <= 110
 
   if (isCard) {
     return (
       <div
         className={className}
-        title={isTinyCard ? `Proctor Camera: ${cfg.label}` : undefined}
+        title={isInlineCompact ? `Proctor Camera: ${cfg.label}` : undefined}
         style={{
-          width: isTinyCard ? renderW : '100%',
+          width: isInlineCompact ? renderW : '100%',
           flexShrink: 0,
           display: 'flex',
           flexDirection: 'column',

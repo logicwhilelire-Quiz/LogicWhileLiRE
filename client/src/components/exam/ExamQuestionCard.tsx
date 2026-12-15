@@ -551,7 +551,7 @@ export default function ExamQuestionCard({
                   alt={`Diagram for Question ${questionIndex + 1}`}
                   style={{
                     maxWidth: '100%',
-                    maxHeight: 260,
+                    maxHeight: 185,
                     borderRadius: 8,
                     objectFit: 'contain',
                     display: 'block',

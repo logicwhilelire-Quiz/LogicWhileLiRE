@@ -75,6 +75,7 @@ export default function AdminSidebar({ activeTab }: AdminSidebarProps) {
 
     // Master Governance
     { id: 'staff', label: 'Staff & Permissions', path: '/admin/staff', icon: <IconShield size={16} />, roles: ['super_admin', 'admin', 'inspector'] },
+    { id: 'health', label: 'System Health & Errors', path: '/admin/health', icon: <IconCpu size={16} />, roles: ['super_admin', 'admin', 'inspector'] },
     { id: 'settings', label: 'System & Backups', path: '/admin/settings', icon: <IconLock size={16} />, roles: ['super_admin', 'admin', 'inspector'] },
   ];
 

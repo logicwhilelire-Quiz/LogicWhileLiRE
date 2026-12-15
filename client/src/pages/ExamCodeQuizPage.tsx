@@ -2324,10 +2324,11 @@ export default function QuizPage() {
         style={{
           zIndex: 100,
           background: '#071024',
-          padding: '6px 16px',
-          minHeight: 54,
+          padding: '6px 14px',
+          minHeight: 74,
           gap: 10,
-          flexWrap: 'wrap',
+          flexWrap: 'nowrap',
+          overflowX: 'auto',
         }}
       >
         {/* Left: Compact Brand + Exam Info */}
@@ -2398,8 +2399,8 @@ export default function QuizPage() {
             </div>
           </motion.div>
 
-          {/* Compact Live Camera on same top bar line */}
-          <ExamFaceMonitor onStatusChange={handleFaceStatus} shape="card" width={84} height={46} active={!isTerminated && !submitting} />
+          {/* Larger Live Camera on the same single-line top bar */}
+          <ExamFaceMonitor onStatusChange={handleFaceStatus} shape="card" width={136} height={68} active={!isTerminated && !submitting} />
 
           {/* Strikes & Auto-Save in same bar */}
           <div
@@ -2865,8 +2866,8 @@ export default function QuizPage() {
       <div style={{
         flex: 1, position: 'relative', zIndex: 1,
         display: 'grid',
-        gridTemplateColumns: isCode ? '1fr 1fr' : 'minmax(0, 1fr) 264px',
-        gap: 14, padding: '8px 18px 12px', maxWidth: 1480, margin: '0 auto', width: '100%',
+        gridTemplateColumns: isCode ? '1fr 1fr' : 'minmax(0, 1fr) 232px',
+        gap: 12, padding: '8px 16px 10px', maxWidth: 1480, margin: '0 auto', width: '100%',
         minHeight: 0,
         overflow: 'hidden',
         boxSizing: 'border-box',

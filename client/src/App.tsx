@@ -90,6 +90,7 @@ const InstructorConsolePage = lazyWithRetry(() => import('./pages/admin/Instruct
 const HierarchyManagementPage = lazyWithRetry(() => import('./pages/admin/HierarchyManagementPage'));
 const ActivityLogPage = lazyWithRetry(() => import('./pages/admin/ActivityLogPage'));
 const MailLogsPage = lazyWithRetry(() => import('./pages/admin/MailLogsPage'));
+const SystemHealthPage = lazyWithRetry(() => import('./pages/admin/SystemHealthPage'));
 
 function AppRoutes() {
   return (
@@ -178,6 +179,8 @@ function AppRoutes() {
         <Route path="/admin/result-control" element={<ResultControl />} />
         <Route path="/admin/settings" element={<SettingsControl />} />
         <Route path="/admin/settings-control" element={<SettingsControl />} />
+        <Route path="/admin/health" element={<SystemHealthPage />} />
+        <Route path="/inspector/health" element={<SystemHealthPage />} />
 
         {/* Supporting Admin Management Pages */}
         <Route path="/admin/staff" element={<StaffManagementPage />} />

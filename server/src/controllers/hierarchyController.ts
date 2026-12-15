@@ -1805,7 +1805,6 @@ export async function allowExamReentry(req: Request, res: Response): Promise<voi
         end_time: null,
         submitted_at: null,
         start_time: adjustedStartIso,
-        extra_time_seconds: 0,
         violation_count: 0,
         time_taken_seconds: consumedSeconds,
         partial_answers: preservedAnswers,

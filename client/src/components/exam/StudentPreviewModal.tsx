@@ -1,6 +1,7 @@
 import React, { useEffect, useState, useMemo } from 'react';
 import ExamQuestionCard from './ExamQuestionCard';
 import ExamCodeEditor from './ExamCodeEditor';
+import AntiLeakWatermark from '../AntiLeakWatermark';
 import { getAdminStudentPreview } from '../../lib/api';
 import { IconAlert, IconClock, IconEye, IconCheck } from '../icons/HumanIcons';
 
@@ -91,13 +92,14 @@ export default function StudentPreviewModal({ examCode, examTitle, onClose }: St
       <div
         onClick={(e) => e.stopPropagation()}
         style={{
+          position: 'relative',
           width: '100%',
           maxWidth: currentQuestion?.type === 'code' ? 1240 : 1040,
           maxHeight: '92vh',
           display: 'flex',
           flexDirection: 'column',
-          background: '#0b1120',
-          border: '1px solid rgba(56, 189, 248, 0.35)',
+          background: '#080E1E',
+          border: '1px solid rgba(234, 168, 18, 0.35)',
           borderRadius: 16,
           overflow: 'hidden',
           boxShadow: '0 24px 60px rgba(0, 0, 0, 0.65)',
@@ -202,7 +204,8 @@ export default function StudentPreviewModal({ examCode, examTitle, onClose }: St
               </p>
             </div>
           ) : (
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+            <div style={{ position: 'relative', display: 'flex', flexDirection: 'column', gap: 14 }}>
+              <AntiLeakWatermark examCode={examCode} hallTicket="PREVIEW" />
               {sectionTabs.length > 1 && (
                 <div style={{ display: 'flex', gap: 8, overflowX: 'auto', paddingBottom: 4 }}>
                   {sectionTabs.map(([secName, indices]) => {
