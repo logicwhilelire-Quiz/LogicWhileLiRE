@@ -23,6 +23,7 @@ import {
   rejectStudentEntry,
   blockStudentEntry,
   resetStudentAttempt,
+  allowExamReentry,
 } from "../../lib/api";
 import { SOCKET_URL, API_BASE_URL } from "../../lib/config";
 import {
@@ -133,6 +134,8 @@ export default function InstructorConsolePage() {
   const [enrolledStudents, setEnrolledStudents] = useState<any[]>([]);
   const [leaderboard, setLeaderboard] = useState<RankEntry[]>([]);
   const [violationsList, setViolationsList] = useState<ViolationEvent[]>([]);
+  const [studentIssuesList, setStudentIssuesList] = useState<Array<{ id: string; hallTicket: string; studentName: string; issueType: string; severity: string; status?: 'open' | 'resolved'; details: string; timestamp: string }>>([]);
+  const [attemptsByRoll, setAttemptsByRoll] = useState<Record<string, { id: string; status: string }>>({});
   const [activeTab, setActiveTab] = useState<"queue" | "leaderboard" | "monitor" | "violations">("queue");
 
   // Exam execution & Clock state
@@ -352,6 +355,49 @@ export default function InstructorConsolePage() {
 
     socket.on("proctor:violation", handleIncomingViolation);
     socket.on("violation:new", handleIncomingViolation);
+    socket.on("student:issue", (iss: any) => {
+      const issExam = String(iss?.examCode || "").toUpperCase();
+      if (issExam && issExam !== currentCode) return;
+      const ht = String(iss?.hall_ticket || iss?.hallTicket || "CANDIDATE").toUpperCase();
+      const issueObj = {
+        id: String(iss?.id || `iss-${Date.now()}`),
+        hallTicket: ht,
+        studentName: iss?.student_name || ht,
+        issueType: iss?.issue_type || "student_issue",
+        severity: iss?.severity || "warning",
+        status: (iss?.status === "resolved" ? "resolved" : "open") as "open" | "resolved",
+        details: iss?.details || iss?.message || "Student reported an issue",
+        timestamp: new Date(iss?.created_at || Date.now()).toLocaleTimeString(),
+      };
+      setStudentIssuesList((prev) => prev.some((x) => x.id === issueObj.id) ? prev : [issueObj, ...prev.slice(0, 49)]);
+      addLog(`[ISSUE] ${ht}: ${issueObj.details}`);
+    });
+    socket.on("student:issue:updated", (upd: any) => {
+      if (!upd?.id) return;
+      setStudentIssuesList((prev) => prev.map((x) => x.id === String(upd.id) ? { ...x, status: upd.status === "resolved" ? "resolved" : "open" } : x));
+    });
+
+    // Load persisted student issue tickets
+    axios
+      .get(`${BASE}/api/v1/inspector/issues`, {
+        params: { examCode: currentCode },
+        headers: { Authorization: `Bearer ${adminToken}` },
+      })
+      .then((issRes) => {
+        if (Array.isArray(issRes.data?.issues)) {
+          setStudentIssuesList(issRes.data.issues.map((iss: any) => ({
+            id: String(iss.id),
+            hallTicket: String(iss.hall_ticket || "CANDIDATE").toUpperCase(),
+            studentName: iss.student_name || iss.hall_ticket || "Candidate",
+            issueType: iss.issue_type || "student_issue",
+            severity: iss.severity || "warning",
+            status: iss.status === "resolved" ? "resolved" : "open",
+            details: iss.details || "",
+            timestamp: new Date(iss.created_at || Date.now()).toLocaleTimeString(),
+          })));
+        }
+      })
+      .catch(() => {});
 
     // Initial check from authenticated monitor snapshot + REST lobby stats
     axios
@@ -373,6 +419,16 @@ export default function InstructorConsolePage() {
           }
           if (snapRes.data.exam?.is_launched || snapRes.data.exam?.started_at) {
             setExamStarted(true);
+          }
+          if (Array.isArray(snapRes.data.attempts)) {
+            const attMap: Record<string, { id: string; status: string }> = {};
+            for (const att of snapRes.data.attempts) {
+              const htKey = String(att.hall_ticket || "").toUpperCase().trim();
+              if (htKey && att.id) {
+                attMap[htKey] = { id: String(att.id), status: String(att.status || "") };
+              }
+            }
+            setAttemptsByRoll(attMap);
           }
         }
       })
@@ -504,6 +560,30 @@ export default function InstructorConsolePage() {
       addLog(`[BLOCK] Blocked candidate ${hallTicket}`);
     } catch (err: any) {
       addLog(`[BLOCK ERROR] ${err?.response?.data?.error || err.message}`);
+    } finally {
+      setActionLoading(false);
+    }
+  };
+
+  const handleRestartTerminatedExam = async (hallTicket: string) => {
+    if (!currentCode || !hallTicket) return;
+    const htKey = hallTicket.toUpperCase().trim();
+    const att = attemptsByRoll[htKey];
+    if (!att?.id) {
+      return handleResetAttempt(hallTicket);
+    }
+    const reason = window.prompt(
+      `Restart terminated exam for ${htKey}? Their saved answers and remaining time will be restored.\n\nReason:`,
+      "Inspector approved exam restart"
+    );
+    if (reason === null) return;
+    setActionLoading(true);
+    try {
+      const res = await allowExamReentry(att.id, reason || "Inspector approved exam restart");
+      addLog(`[RESTART] Restored session for ${htKey} (${Math.ceil((res.data?.remaining_seconds || 120) / 60)}m remaining)`);
+      setAttemptsByRoll((prev) => ({ ...prev, [htKey]: { ...prev[htKey], status: "in_progress" } }));
+    } catch (err: any) {
+      addLog(`Error restarting exam for ${htKey}: ${err?.response?.data?.error || err.message}`);
     } finally {
       setActionLoading(false);
     }
@@ -1784,9 +1864,31 @@ export default function InstructorConsolePage() {
                                   Acknowledge
                                 </button>
                                 <button
+                                  onClick={() => handleRestartTerminatedExam(v.hallTicket)}
+                                  disabled={actionLoading}
+                                  title="Restart terminated exam preserving answers and remaining timer"
+                                  style={{
+                                    padding: "4px 10px",
+                                    borderRadius: 6,
+                                    background: "rgba(16,185,129,0.18)",
+                                    border: "1px solid rgba(16,185,129,0.45)",
+                                    color: "#34D399",
+                                    fontSize: "0.72rem",
+                                    cursor: "pointer",
+                                    marginRight: 6,
+                                    fontWeight: 800,
+                                    display: "inline-flex",
+                                    alignItems: "center",
+                                    gap: 4,
+                                  }}
+                                >
+                                  <IconRefresh size={12} color="#34D399" />
+                                  <span>Restart Exam</span>
+                                </button>
+                                <button
                                   onClick={() => handleResetAttempt(v.hallTicket)}
                                   disabled={actionLoading}
-                                  title="Reset student attempt to allow re-entry"
+                                  title="Wipe attempt and send back to Waiting Hall"
                                   style={{
                                     padding: "4px 10px",
                                     borderRadius: 6,
@@ -1803,7 +1905,7 @@ export default function InstructorConsolePage() {
                                   }}
                                 >
                                   <IconRefresh size={12} color="#60A5FA" />
-                                  <span>Reset</span>
+                                  <span>Full Reset</span>
                                 </button>
                                 <button
                                   onClick={() => handleBlockStudent(v.hallTicket)}
@@ -1837,24 +1939,94 @@ export default function InstructorConsolePage() {
               )}
             </div>
 
-            {/* Right Column: Live Event Stream */}
-            <div style={{ background: "rgba(15,23,42,0.85)", border: "1px solid rgba(255,255,255,0.08)", borderRadius: 14, overflow: "hidden", display: "flex", flexDirection: "column" }}>
-              <div style={{ padding: "16px 20px", borderBottom: "1px solid rgba(255,255,255,0.06)", fontWeight: 800, fontSize: "0.9rem", display: "inline-flex", alignItems: "center", gap: 7 }}>
-                <IconPulse size={15} color="#38BDF8" />
-                <span>Live Inspector Event Stream</span>
+            {/* Right Column: Live Student Issues + Live Event Stream */}
+            <div style={{ display: "flex", flexDirection: "column", gap: 14 }}>
+              <div style={{ background: "rgba(15,23,42,0.85)", border: "1px solid rgba(56,189,248,0.28)", borderRadius: 14, padding: 14 }}>
+                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 8 }}>
+                  <span style={{ fontWeight: 800, fontSize: "0.84rem", color: "#38BDF8", textTransform: "uppercase" }}>
+                    Student Issue Inbox
+                  </span>
+                  {(() => {
+                    const openCnt = studentIssuesList.filter((i) => i.status !== "resolved").length;
+                    return (
+                      <span style={{
+                        fontSize: "0.7rem",
+                        padding: "2px 8px",
+                        borderRadius: 999,
+                        background: openCnt > 0 ? "rgba(245,158,11,0.2)" : "rgba(16,185,129,0.14)",
+                        color: openCnt > 0 ? "#FBBF24" : "#34D399",
+                        fontWeight: 800,
+                      }}>
+                        {openCnt} open · {studentIssuesList.length} total
+                      </span>
+                    );
+                  })()}
+                </div>
+                <div style={{ display: "flex", flexDirection: "column", gap: 6, maxHeight: 220, overflowY: "auto" }}>
+                  {studentIssuesList.length === 0 ? (
+                    <div style={{ fontSize: "0.76rem", color: "#64748B", padding: "10px 0", textAlign: "center" }}>
+                      No student issues reported
+                    </div>
+                  ) : (
+                    studentIssuesList.map((iss) => {
+                      const isRes = iss.status === "resolved";
+                      return (
+                        <div key={iss.id} style={{ padding: "8px 10px", borderRadius: 8, background: isRes ? "rgba(16,185,129,0.06)" : "rgba(56,189,248,0.08)", border: `1px solid ${isRes ? "rgba(16,185,129,0.28)" : "rgba(56,189,248,0.25)"}`, fontSize: "0.74rem" }}>
+                          <div style={{ display: "flex", justifyContent: "space-between", fontWeight: 800, marginBottom: 2 }}>
+                            <span style={{ color: isRes ? "#34D399" : "#38BDF8", fontFamily: "monospace" }}>{iss.hallTicket}</span>
+                            <span style={{ color: "#94A3B8", fontSize: "0.66rem" }}>{isRes ? "RESOLVED" : "OPEN"} · {iss.timestamp}</span>
+                          </div>
+                          <div style={{ color: "#E2E8F0", marginBottom: 5 }}>{iss.details}</div>
+                          <button
+                            type="button"
+                            onClick={async () => {
+                              const nextStatus = isRes ? "open" : "resolved";
+                              try {
+                                await axios.patch(
+                                  `${BASE}/api/v1/inspector/issues/${encodeURIComponent(iss.id)}/resolve`,
+                                  { status: nextStatus },
+                                  { headers: { Authorization: `Bearer ${adminToken}` } }
+                                );
+                                setStudentIssuesList((prev) => prev.map((x) => x.id === iss.id ? { ...x, status: nextStatus } : x));
+                              } catch {}
+                            }}
+                            style={{
+                              padding: "2px 8px",
+                              borderRadius: 5,
+                              fontSize: "0.66rem",
+                              fontWeight: 700,
+                              cursor: "pointer",
+                              background: isRes ? "rgba(255,255,255,0.06)" : "rgba(16,185,129,0.18)",
+                              border: `1px solid ${isRes ? "rgba(255,255,255,0.15)" : "rgba(16,185,129,0.4)"}`,
+                              color: isRes ? "#CBD5E1" : "#34D399",
+                            }}
+                          >
+                            {isRes ? "Reopen" : "Mark Resolved"}
+                          </button>
+                        </div>
+                      );
+                    })
+                  )}
+                </div>
               </div>
-              <div style={{ flex: 1, padding: "14px", overflowY: "auto", display: "flex", flexDirection: "column", gap: 8, maxHeight: 520 }}>
-                {events.length === 0 && (
-                  <div style={{ color: "#64748B", fontSize: "0.8rem", textAlign: "center", padding: "20px 0" }}>
-                    Connecting to telemetry stream...
-                  </div>
-                )}
-                {events.map((ev) => (
-                  <div key={ev.id} style={{ padding: "8px 10px", background: "#0B1226", borderRadius: 6, borderLeft: "3px solid #3B82F6", fontSize: "0.74rem" }}>
-                    <div style={{ color: "#64748B", fontSize: "0.68rem" }}>{ev.time}</div>
-                    <div style={{ color: "#E2E8F0", marginTop: 2 }}>{ev.text}</div>
-                  </div>
-                ))}
+              <div style={{ background: "rgba(15,23,42,0.85)", border: "1px solid rgba(255,255,255,0.08)", borderRadius: 14, overflow: "hidden", display: "flex", flexDirection: "column" }}>
+                <div style={{ padding: "16px 20px", borderBottom: "1px solid rgba(255,255,255,0.06)", fontWeight: 800, fontSize: "0.9rem", display: "inline-flex", alignItems: "center", gap: 7 }}>
+                  <IconPulse size={15} color="#38BDF8" />
+                  <span>Live Inspector Event Stream</span>
+                </div>
+                <div style={{ flex: 1, padding: "14px", overflowY: "auto", display: "flex", flexDirection: "column", gap: 8, maxHeight: 420 }}>
+                  {events.length === 0 && (
+                    <div style={{ color: "#64748B", fontSize: "0.8rem", textAlign: "center", padding: "20px 0" }}>
+                      Connecting to telemetry stream...
+                    </div>
+                  )}
+                  {events.map((ev) => (
+                    <div key={ev.id} style={{ padding: "8px 10px", background: "#0B1226", borderRadius: 6, borderLeft: "3px solid #3B82F6", fontSize: "0.74rem" }}>
+                      <div style={{ color: "#64748B", fontSize: "0.68rem" }}>{ev.time}</div>
+                      <div style={{ color: "#E2E8F0", marginTop: 2 }}>{ev.text}</div>
+                    </div>
+                  ))}
+                </div>
               </div>
             </div>
           </div>

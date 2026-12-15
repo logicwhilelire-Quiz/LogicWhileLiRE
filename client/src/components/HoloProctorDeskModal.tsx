@@ -489,7 +489,7 @@ export default function HoloProctorDeskModal({
             }}
           >
             <div style={{ fontSize: '0.7rem', color: '#64748B' }}>
-              LogicWhileLiRE Enterprise Enclave v4.0
+              LogicWhile LiRE Enterprise Enclave v4.0
             </div>
             <button
               onClick={onClose}

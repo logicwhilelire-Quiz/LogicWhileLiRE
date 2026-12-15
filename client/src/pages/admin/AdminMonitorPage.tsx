@@ -5,7 +5,7 @@ import axios from 'axios'
 import { io as connectSocket, type Socket } from 'socket.io-client'
 import { API_BASE_URL, SOCKET_URL } from '../../lib/config'
 import { supabase } from '../../lib/supabaseClient'
-import { getHierarchyOverview, startExam } from '../../lib/api'
+import { getHierarchyOverview, startExam, allowExamReentry } from '../../lib/api'
 import {
   COURSE_OPTIONS,
   getBranchesForCourse,
@@ -136,6 +136,8 @@ export default function AdminMonitorPage() {
   const [activeExamMeta, setActiveExamMeta] = useState<ExamCodeOption | null>(null)
   const [examStarted, setExamStarted] = useState(false)
   const [events, setEvents] = useState<ProctoringEvent[]>([])
+  const [studentIssues, setStudentIssues] = useState<Array<{ id: string; hall_ticket: string; student_name?: string; issue_type?: string; severity?: string; status?: 'open' | 'resolved'; details: string; created_at: string }>>([])
+  const [restartingAttemptId, setRestartingAttemptId] = useState<string | null>(null)
   const [selectedStudent, setSelectedStudent] = useState<StudentTile | null>(null)
   const [monitorTab, setMonitorTab] = useState<'wall' | 'lobby' | 'roster'>('wall')
   const [connected, setConnected] = useState(false)
@@ -348,6 +350,17 @@ export default function AdminMonitorPage() {
           setEvents(res.data.violations.slice(0, 60))
         }
       }
+
+      // Fetch persisted student issue messages for this exam
+      try {
+        const issRes = await axios.get(`${BASE_URL}/api/v1/inspector/issues`, {
+          params: { examCode: cleanCode },
+          headers: adminHeaders(),
+        })
+        if (Array.isArray(issRes.data?.issues)) {
+          setStudentIssues(issRes.data.issues)
+        }
+      } catch { }
       setConnected(true)
     } catch (err) {
       console.error('[Monitor] Snapshot load error', err)
@@ -377,7 +390,13 @@ export default function AdminMonitorPage() {
     setExamCode(cleanCode)
     setInputCode(cleanCode)
     if ((examId || '').toUpperCase() !== cleanCode) {
-      navigate(`/admin/monitor/${encodeURIComponent(cleanCode)}`, { replace: true })
+      const pathNow = typeof window !== 'undefined' ? window.location.pathname : ''
+      const baseMonitorPath = pathNow.startsWith('/inspector')
+        ? '/inspector/monitor'
+        : pathNow.includes('/live-monitor')
+        ? '/admin/live-monitor'
+        : '/admin/monitor'
+      navigate(`${baseMonitorPath}/${encodeURIComponent(cleanCode)}`, { replace: true })
     }
     loadSnapshot(cleanCode)
 
@@ -461,6 +480,34 @@ export default function AdminMonitorPage() {
         metadata: { message: v.details || v.message },
         created_at: new Date().toISOString(),
       })
+    })
+
+    sock.on('student:issue', (iss: any) => {
+      const issExam = String(iss?.examCode || '').toUpperCase()
+      if (issExam && issExam !== cleanCode) return
+      const cid = String(iss?.hall_ticket || iss?.candidate_id || '').toUpperCase()
+      if (!cid) return
+      setStudentIssues(prev => {
+        const idKey = String(iss.id || `iss-${Date.now()}`)
+        if (prev.some(item => item.id === idKey)) return prev
+        return [{
+          id: idKey,
+          hall_ticket: cid,
+          student_name: iss.student_name || cid,
+          issue_type: iss.issue_type || 'student_issue',
+          severity: iss.severity || 'warning',
+          status: (iss.status === 'resolved' ? 'resolved' : 'open') as 'open' | 'resolved',
+          details: iss.details || iss.message || 'Student reported an issue',
+          created_at: iss.created_at || new Date().toISOString(),
+        }, ...prev].slice(0, 50)
+      })
+      setActionNotice(`New student issue from ${cid}: ${iss.details || iss.issue_type || 'Help requested'}`)
+      setTimeout(() => setActionNotice(''), 5000)
+    })
+
+    sock.on('student:issue:updated', (upd: any) => {
+      if (!upd?.id) return
+      setStudentIssues(prev => prev.map(item => (item.id === String(upd.id) ? { ...item, status: upd.status === 'resolved' ? 'resolved' : 'open' } : item)))
     })
 
     // Channel 1: Database Postgres changes (exam_code_attempts & proctor_logs)
@@ -593,6 +640,42 @@ export default function AdminMonitorPage() {
     }
     setActionNotice(`Warning broadcasted to ${student.hallTicket}`)
     setTimeout(() => setActionNotice(''), 3000)
+  }
+
+  /* ── Restart Terminated Exam Session (Restores answers + remaining time) ── */
+  const handleRestartExam = async (student: StudentTile) => {
+    const targetAttemptId = student.attemptId || student.id
+    if (!targetAttemptId) return
+    const reason = window.prompt(
+      `Restart terminated exam for ${student.name || student.hallTicket} (${student.hallTicket})? Their saved answers and remaining timer will be restored.\n\nEnter restart reason:`,
+      'Verified technical / accidental termination — admin approved restart'
+    )
+    if (reason === null) return
+
+    setRestartingAttemptId(targetAttemptId)
+    try {
+      const res = await allowExamReentry(targetAttemptId, reason || 'Admin approved exam restart')
+      if (res.data?.success) {
+        if (broadcastChannelRef.current) {
+          broadcastChannelRef.current.send({
+            type: 'broadcast',
+            event: 'admin_resume',
+            payload: { hallTicket: student.hallTicket, message: 'Administrator restarted your exam session with your saved answers and remaining time.' },
+          })
+        }
+        setStudents(prev => prev.map(s => (
+          s.id === student.id ? { ...s, status: 'active', flagCount: 0 } : s
+        )))
+        setSelectedStudent(prev => prev && prev.id === student.id ? { ...prev, status: 'active', flagCount: 0 } : prev)
+        setActionNotice(`Restarted exam for ${student.hallTicket} (${Math.ceil((res.data.remaining_seconds || 120) / 60)}m restored)`)
+        if (examCode) loadSnapshot(examCode, true)
+      }
+    } catch (err: any) {
+      setActionNotice(err?.response?.data?.error || `Failed to restart exam for ${student.hallTicket}`)
+    } finally {
+      setRestartingAttemptId(null)
+      setTimeout(() => setActionNotice(''), 4000)
+    }
   }
 
   /* ── Force Terminate Candidate ── */
@@ -1096,21 +1179,20 @@ export default function AdminMonitorPage() {
                   </button>
                 )}
 
-                <a
-                  href={`/waiting-lobby/${encodeURIComponent(examCode)}`}
-                  target="_blank"
-                  rel="noreferrer"
+                <button
+                  type="button"
+                  onClick={() => setMonitorTab('lobby')}
                   style={{
                     padding: '7px 12px', borderRadius: 'var(--radius-sm)',
                     border: '1px solid rgba(234,168,18,0.45)',
                     background: 'rgba(234,168,18,0.12)',
                     color: '#FDE68A', fontSize: '0.76rem', fontWeight: 700,
-                    textDecoration: 'none', display: 'inline-flex', alignItems: 'center', gap: 6,
+                    cursor: 'pointer', display: 'inline-flex', alignItems: 'center', gap: 6,
                   }}
                 >
                   <IconUsers size={14} color="#FDE68A" />
-                  <span>View Student Lobby ↗</span>
-                </a>
+                  <span>View Waiting Lobby Tab</span>
+                </button>
               </>
             )}
 
@@ -1579,14 +1661,13 @@ export default function AdminMonitorPage() {
                     When students enter via Enter Exam or Student Dashboard before exam start, they appear here in real time.
                   </div>
                   {examCode && (
-                    <a
-                      href={`/waiting-lobby/${encodeURIComponent(examCode)}`}
-                      target="_blank"
-                      rel="noreferrer"
+                    <button
+                      type="button"
+                      onClick={() => loadSnapshot(examCode)}
                       className="btn btn-secondary btn-sm"
                     >
-                      Open Waiting Lobby Page ↗
-                    </a>
+                      Refresh Waiting Lobby
+                    </button>
                   )}
                 </div>
               ) : (
@@ -1867,6 +1948,30 @@ export default function AdminMonitorPage() {
                         </MagneticButton>
                       </div>
 
+                      {(selectedStudent.status === 'terminated' || selectedStudent.status === 'cheating' || (selectedStudent.flagCount || 0) > 0) && selectedStudent.attemptId && (
+                        <MagneticButton
+                          id="admin-restart-exam-btn"
+                          className="btn btn-primary btn-sm w-full"
+                          disabled={restartingAttemptId === selectedStudent.attemptId}
+                          onClick={() => handleRestartExam(selectedStudent)}
+                          style={{
+                            fontSize: '0.74rem',
+                            padding: '7px 8px',
+                            background: 'linear-gradient(135deg, #059669, #10B981)',
+                            border: 'none',
+                            color: '#FFFFFF',
+                            fontWeight: 800,
+                            display: 'inline-flex',
+                            alignItems: 'center',
+                            justifyContent: 'center',
+                            gap: 6,
+                          }}
+                        >
+                          <IconRefresh size={13} color="#FFFFFF" />
+                          <span>{restartingAttemptId === selectedStudent.attemptId ? 'Restarting...' : 'Restart Exam (Restore Answers & Time)'}</span>
+                        </MagneticButton>
+                      )}
+
                       <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: 6 }}>
                         <button
                           onClick={() => setWhisperModalStudent(selectedStudent)}
@@ -1927,6 +2032,93 @@ export default function AdminMonitorPage() {
                 </motion.div>
               )}
             </AnimatePresence>
+
+            {/* Live Student Issue Reports Inbox (Admin & Inspector) */}
+            <GlowCard style={{ padding: 16 }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 10 }}>
+                <h4 style={{
+                  fontFamily: 'var(--font-display)', fontSize: '0.8rem', fontWeight: 800,
+                  color: '#38BDF8', textTransform: 'uppercase', letterSpacing: '0.08em', margin: 0,
+                  display: 'inline-flex', alignItems: 'center', gap: 6,
+                }}>
+                  <IconChat size={14} color="#38BDF8" />
+                  <span>Student Issue Inbox</span>
+                </h4>
+                {(() => {
+                  const openCnt = studentIssues.filter(i => i.status !== 'resolved').length
+                  return (
+                    <span style={{
+                      fontSize: '0.68rem',
+                      padding: '2px 8px',
+                      borderRadius: 999,
+                      background: openCnt > 0 ? 'rgba(245, 158, 11, 0.2)' : 'rgba(16, 185, 129, 0.14)',
+                      border: `1px solid ${openCnt > 0 ? 'rgba(245, 158, 11, 0.45)' : 'rgba(16, 185, 129, 0.35)'}`,
+                      color: openCnt > 0 ? '#FBBF24' : '#34D399',
+                      fontWeight: 800,
+                    }}>
+                      {openCnt} open · {studentIssues.length} total
+                    </span>
+                  )
+                })()}
+              </div>
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 6, maxHeight: 230, overflowY: 'auto' }}>
+                {studentIssues.length === 0 ? (
+                  <div style={{ fontSize: '0.75rem', color: 'var(--color-text-faint)', textAlign: 'center', padding: '16px 0' }}>
+                    No student help tickets reported yet
+                  </div>
+                ) : (
+                  studentIssues.map(iss => {
+                    const isResolved = iss.status === 'resolved'
+                    return (
+                      <div
+                        key={iss.id}
+                        style={{
+                          padding: '8px 10px',
+                          background: isResolved ? 'rgba(16,185,129,0.06)' : iss.severity === 'critical' ? 'rgba(239,68,68,0.12)' : 'rgba(56,189,248,0.08)',
+                          border: `1px solid ${isResolved ? 'rgba(16,185,129,0.28)' : iss.severity === 'critical' ? 'rgba(239,68,68,0.35)' : 'rgba(56,189,248,0.28)'}`,
+                          borderRadius: 8,
+                          fontSize: '0.74rem',
+                        }}
+                      >
+                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontWeight: 800, color: '#F8FAFC', marginBottom: 3 }}>
+                          <span style={{ fontFamily: 'var(--font-mono)', color: isResolved ? '#34D399' : '#38BDF8' }}>{iss.hall_ticket}</span>
+                          <span style={{ fontSize: '0.65rem', color: '#94A3B8' }}>
+                            {isResolved ? 'RESOLVED' : 'OPEN'} · {new Date(iss.created_at).toLocaleTimeString()}
+                          </span>
+                        </div>
+                        <div style={{ color: '#CBD5E1', lineHeight: 1.4, marginBottom: 6 }}>{iss.details}</div>
+                        <button
+                          type="button"
+                          onClick={async () => {
+                            const nextStatus = isResolved ? 'open' : 'resolved'
+                            try {
+                              await axios.patch(
+                                `${BASE_URL}/api/v1/inspector/issues/${encodeURIComponent(iss.id)}/resolve`,
+                                { status: nextStatus },
+                                { headers: adminHeaders() }
+                              )
+                              setStudentIssues(prev => prev.map(x => x.id === iss.id ? { ...x, status: nextStatus } : x))
+                            } catch { }
+                          }}
+                          style={{
+                            padding: '2px 8px',
+                            borderRadius: 5,
+                            fontSize: '0.66rem',
+                            fontWeight: 700,
+                            cursor: 'pointer',
+                            background: isResolved ? 'rgba(255,255,255,0.06)' : 'rgba(16,185,129,0.18)',
+                            border: `1px solid ${isResolved ? 'rgba(255,255,255,0.15)' : 'rgba(16,185,129,0.4)'}`,
+                            color: isResolved ? '#CBD5E1' : '#34D399',
+                          }}
+                        >
+                          {isResolved ? 'Reopen Issue' : 'Mark Resolved'}
+                        </button>
+                      </div>
+                    )
+                  })
+                )}
+              </div>
+            </GlowCard>
 
             {/* Real-time Proctor Events Feed */}
             <GlowCard style={{ padding: 16 }}>

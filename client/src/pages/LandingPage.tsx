@@ -256,7 +256,7 @@ export default function LandingPage() {
           >
             <span style={{ color: '#FF7A00' }}>Logic</span>
             <span style={{ color: '#FFFFFF' }}>While</span>{' '}
-            <span style={{ color: '#FFB400' }}>LIRE Examination Portal</span>
+            <span style={{ color: '#FFB400' }}>LiRE Examination Portal</span>
           </h1>
 
           {/* LIRE Acronym Triad Pill Strip */}
@@ -397,37 +397,32 @@ export default function LandingPage() {
         </div>
       </section>
 
-      {/* ── PORTAL LOGINS ── */}
-      <section style={{ position: 'relative', zIndex: 1, padding: '12px 20px 56px', flex: 1 }}>
-        <div style={{ maxWidth: 1120, margin: '0 auto' }}>
+      {/* ── PORTAL LOGINS (Scroll-Reveal — Student, Inspector & Admin Entries) ── */}
+      <motion.section
+        initial={{ opacity: 0, y: 18 }}
+        whileInView={{ opacity: 1, y: 0 }}
+        viewport={{ once: true, amount: 0.15 }}
+        transition={{ duration: 0.4, ease: [0.22, 1, 0.36, 1] }}
+        style={{ position: 'relative', zIndex: 1, padding: '12px 20px 56px', flex: 1 }}
+      >
+        <div style={{ maxWidth: 980, margin: '0 auto' }}>
           <div style={{ textAlign: 'center', marginBottom: 24 }}>
             <h2 style={{ fontSize: 'clamp(1.4rem,3vw,1.9rem)', fontWeight: 600, margin: '0 0 6px', color: '#FFFFFF', fontFamily: "'Rajdhani',sans-serif" }}>
-              Portal Logins
+              Select Portal
             </h2>
-            <p style={{ color: '#94A3B8', fontSize: '0.88rem', margin: 0 }}>Choose your portal to sign in or enter an exam</p>
+            <p style={{ color: '#94A3B8', fontSize: '0.88rem', margin: 0 }}>
+              Student Assessment Portal, Inspector Console, or Admin Control Center
+            </p>
           </div>
 
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit,minmax(210px,1fr))', gap: 14 }}>
-            <PortalCard
-              icon={<IconLaunch size={26} color="#10B981" />}
-              badge="Exam Gate"
-              badgeColor="#34D399"
-              badgeBg="rgba(16,185,129,0.12)"
-              title="Enter Exam"
-              desc="Join an active exam waiting lobby with your Exam Code and Hall Ticket."
-              href="/enter-exam"
-              btnId="landing-enter-exam-btn"
-              btnLabel="Enter Exam"
-              glowColor="#10B981"
-              delay={0.02}
-            />
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit,minmax(250px,1fr))', gap: 16 }}>
             <PortalCard
               icon={<IconGraduation size={26} color="#60A5FA" />}
               badge="Student"
               badgeColor="#60A5FA"
               badgeBg="rgba(37,99,235,0.14)"
               title="Student Portal"
-              desc="Log in or verify your email via OTP to view your section exams and results."
+              desc="Sign in or enter your Exam Code to join the lobby, write your exam, and view results."
               href="/login"
               btnId="landing-student-login-btn"
               btnLabel="Student Login"
@@ -435,25 +430,12 @@ export default function LandingPage() {
               delay={0.04}
             />
             <PortalCard
-              icon={<IconBuilding size={26} color="#FF7A00" />}
-              badge="Faculty"
-              badgeColor="#FB923C"
-              badgeBg="rgba(255,122,0,0.14)"
-              title="Faculty Portal"
-              desc="View your allotted sections, assigned question papers, and section results."
-              href="/faculty/login"
-              btnId="landing-faculty-login-btn"
-              btnLabel="Faculty Login"
-              glowColor="#FF7A00"
-              delay={0.06}
-            />
-            <PortalCard
               icon={<IconRadar size={26} color="#A78BFA" />}
               badge="Inspector"
               badgeColor="#C4B5FD"
               badgeBg="rgba(139,92,246,0.14)"
               title="Inspector Portal"
-              desc="Control exams, monitor the waiting/writing/submitted lobby, violations, and leaderboard."
+              desc="Control live exams, waiting/writing/submitted lobby, violations, issues, and rankings."
               href="/inspector"
               btnId="landing-inspector-login-btn"
               btnLabel="Inspector Login"
@@ -466,16 +448,16 @@ export default function LandingPage() {
               badgeColor="#FFB400"
               badgeBg="rgba(255,180,0,0.14)"
               title="Admin Portal"
-              desc="Manage colleges, departments, years, sections, students, staff, exams, exports, and backups."
+              desc="Manage colleges, departments, passing years, sections, students, exams, exports, and backups."
               href="/admin"
               btnId="landing-admin-login-btn"
               btnLabel="Admin Login"
               glowColor="#FFB400"
-              delay={0.1}
+              delay={0.12}
             />
           </div>
         </div>
-      </section>
+      </motion.section>
 
       <SiteFooter />
     </div>

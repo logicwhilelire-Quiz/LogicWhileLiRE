@@ -118,6 +118,80 @@ export default function ResultControl() {
   const [evalDraftGrades, setEvalDraftGrades] = useState<Record<string, { marks: string; remarks: string }>>({});
   const [evalOverallRemarks, setEvalOverallRemarks] = useState('');
   const [aiHookNote, setAiHookNote] = useState<Record<string, string>>({});
+  const [exportingResults, setExportingResults] = useState(false);
+
+  // Per-Student Answer Sheet Modal State
+  const [answerSheetOpen, setAnswerSheetOpen] = useState(false);
+  const [answerSheetLoading, setAnswerSheetLoading] = useState(false);
+  const [answerSheetData, setAnswerSheetData] = useState<{
+    attempt: any;
+    items: Array<{
+      index: number;
+      question_id: string;
+      question_text: string;
+      question_type: string;
+      section: string;
+      student_answer: string | null;
+      correct_answer: string;
+      status: 'correct' | 'wrong' | 'skipped' | 'manual_review';
+      marks_awarded: number;
+      max_marks: number;
+    }>;
+  } | null>(null);
+
+  const handleExportResults = async (format: 'xlsx' | 'csv') => {
+    setExportingResults(true);
+    try {
+      const token = localStorage.getItem('admin_token') || sessionStorage.getItem('admin_token') || localStorage.getItem('inspector_token') || '';
+      const res = await axios.get(`${API_BASE_URL}/api/admin/results/export`, {
+        headers: { Authorization: `Bearer ${token}` },
+        params: {
+          examCode: selectedExam || 'ALL',
+          course: courseFilter,
+          branch: branchFilter,
+          section: sectionFilter,
+          format,
+        },
+        responseType: 'blob',
+      });
+      const blob = new Blob([res.data], {
+        type: format === 'csv' ? 'text/csv;charset=utf-8;' : 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+      });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `LogicWhileLiRE_Results_${selectedExam || 'ALL'}.${format}`;
+      a.click();
+      URL.revokeObjectURL(url);
+      setActionMsg(`Exported ${format.toUpperCase()} results report cleanly.`);
+    } catch (err: any) {
+      setActionMsg(err?.response?.data?.error || 'Export failed.');
+    } finally {
+      setExportingResults(false);
+    }
+  };
+
+  const openStudentAnswerSheet = async (item: ResultItem) => {
+    const attemptId = item.attempt_id || item.id;
+    if (!attemptId) return;
+    setAnswerSheetOpen(true);
+    setAnswerSheetLoading(true);
+    setAnswerSheetData(null);
+    try {
+      const token = localStorage.getItem('admin_token') || sessionStorage.getItem('admin_token') || localStorage.getItem('inspector_token') || '';
+      const res = await axios.get(`${API_BASE_URL}/api/admin/results/${encodeURIComponent(attemptId)}/answer-sheet`, {
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      if (res.data?.success) {
+        setAnswerSheetData({ attempt: res.data.attempt, items: res.data.items || [] });
+      }
+    } catch (err: any) {
+      setActionMsg(err?.response?.data?.error || 'Could not load candidate answer sheet.');
+      setAnswerSheetOpen(false);
+    } finally {
+      setAnswerSheetLoading(false);
+    }
+  };
 
   const getAuthHeaders = () => {
     const token = localStorage.getItem('admin_token') || localStorage.getItem('inspector_token');
@@ -543,7 +617,25 @@ export default function ResultControl() {
               ))}
             </select>
 
-            <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginLeft: 'auto' }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginLeft: 'auto', flexWrap: 'wrap' }}>
+              <button
+                type="button"
+                disabled={exportingResults}
+                onClick={() => handleExportResults('xlsx')}
+                className="btn btn-sm"
+                style={{ padding: '6px 12px', fontSize: '0.8rem', background: 'rgba(16, 185, 129, 0.16)', border: '1px solid rgba(16, 185, 129, 0.45)', color: '#34D399', fontWeight: 700 }}
+              >
+                Export Excel (.XLSX)
+              </button>
+              <button
+                type="button"
+                disabled={exportingResults}
+                onClick={() => handleExportResults('csv')}
+                className="btn btn-sm"
+                style={{ padding: '6px 12px', fontSize: '0.8rem', background: 'rgba(56, 189, 248, 0.14)', border: '1px solid rgba(56, 189, 248, 0.4)', color: '#38BDF8', fontWeight: 700 }}
+              >
+                Export CSV
+              </button>
               <button
                 onClick={() => fetchResults(selectedExam)}
                 className="btn btn-ghost btn-sm"
@@ -794,6 +886,14 @@ export default function ResultControl() {
                         <td style={{ padding: '14px 18px', textAlign: 'right' }}>
                           <div style={{ display: 'inline-flex', gap: 6 }}>
                             <button
+                              onClick={() => openStudentAnswerSheet(r)}
+                              className="btn btn-ghost btn-sm"
+                              style={{ fontSize: '0.75rem', border: '1px solid rgba(56, 189, 248, 0.4)', color: '#38BDF8' }}
+                              title="Inspect Question-by-Question Answer Sheet (Correct vs Wrong)"
+                            >
+                              Answer Sheet
+                            </button>
+                            <button
                               onClick={() => navigate(`/reports/student/${encodeURIComponent(r.hall_ticket)}`)}
                               className="btn btn-ghost btn-sm"
                               style={{ fontSize: '0.75rem', border: '1px solid rgba(16, 185, 129, 0.35)', color: '#34D399' }}
@@ -957,6 +1057,89 @@ export default function ResultControl() {
                         {evalSaving ? 'Saving...' : 'Save Evaluation & Update Score'}
                       </button>
                     </div>
+                  </div>
+                )}
+              </div>
+            </div>
+          )}
+
+          {/* Per-Student Answer Sheet Modal */}
+          {answerSheetOpen && (
+            <div
+              onClick={() => setAnswerSheetOpen(false)}
+              style={{
+                position: 'fixed',
+                inset: 0,
+                zIndex: 9999,
+                background: 'rgba(2, 6, 23, 0.85)',
+                backdropFilter: 'blur(8px)',
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                padding: 20,
+              }}
+            >
+              <div
+                onClick={(e) => e.stopPropagation()}
+                style={{
+                  width: '100%',
+                  maxWidth: 900,
+                  maxHeight: '88vh',
+                  overflowY: 'auto',
+                  background: '#0B1226',
+                  border: '1px solid rgba(56, 189, 248, 0.35)',
+                  borderRadius: 16,
+                  padding: '22px 24px',
+                  boxShadow: '0 24px 64px rgba(0,0,0,0.8)',
+                }}
+              >
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 16 }}>
+                  <div>
+                    <h3 style={{ margin: 0, fontSize: '1.15rem', fontWeight: 800, color: '#F8FAFC' }}>
+                      Candidate Answer Sheet {answerSheetData?.attempt ? `— ${answerSheetData.attempt.student_name} (${answerSheetData.attempt.hall_ticket})` : ''}
+                    </h3>
+                    {answerSheetData?.attempt && (
+                      <div style={{ fontSize: '0.78rem', color: '#94A3B8', marginTop: 4 }}>
+                        Exam: <strong style={{ color: '#38BDF8' }}>{answerSheetData.attempt.exam_code}</strong> · Score: <strong style={{ color: '#10B981' }}>{answerSheetData.attempt.score}/{answerSheetData.attempt.max_score}</strong> · Correct: {answerSheetData.attempt.correct_count} · Wrong: {answerSheetData.attempt.wrong_count}
+                      </div>
+                    )}
+                  </div>
+                  <button type="button" className="btn btn-ghost btn-sm" onClick={() => setAnswerSheetOpen(false)}>Close ×</button>
+                </div>
+
+                {answerSheetLoading ? (
+                  <div style={{ padding: 40, textAlign: 'center', color: '#94A3B8' }}>Loading question-by-question sheet...</div>
+                ) : !answerSheetData || answerSheetData.items.length === 0 ? (
+                  <div style={{ padding: 40, textAlign: 'center', color: '#94A3B8' }}>No question breakdown found for this attempt.</div>
+                ) : (
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+                    {answerSheetData.items.map((item) => {
+                      const badgeColor =
+                        item.status === 'correct' ? '#10B981' : item.status === 'wrong' ? '#EF4444' : item.status === 'manual_review' ? '#38BDF8' : '#94A3B8';
+                      return (
+                        <div key={item.question_id} style={{ padding: 12, borderRadius: 10, background: 'rgba(15, 23, 42, 0.85)', border: `1px solid ${badgeColor}40` }}>
+                          <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8, marginBottom: 4 }}>
+                            <span style={{ fontWeight: 800, fontSize: '0.8rem', color: '#FDE68A' }}>
+                              Q{item.index} · {item.section} ({item.question_type.toUpperCase()})
+                            </span>
+                            <span style={{ fontSize: '0.74rem', fontWeight: 800, color: badgeColor, textTransform: 'uppercase' }}>
+                              {item.status.replace('_', ' ')} ({item.marks_awarded}/{item.max_marks})
+                            </span>
+                          </div>
+                          <div style={{ fontSize: '0.84rem', color: '#E2E8F0', marginBottom: 8 }}>{item.question_text}</div>
+                          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10, fontSize: '0.78rem' }}>
+                            <div style={{ padding: '6px 10px', borderRadius: 6, background: 'rgba(255,255,255,0.04)' }}>
+                              <strong style={{ color: '#94A3B8' }}>Student Answer: </strong>
+                              <span style={{ color: item.status === 'wrong' ? '#FCA5A5' : '#F8FAFC' }}>{item.student_answer || 'Skipped'}</span>
+                            </div>
+                            <div style={{ padding: '6px 10px', borderRadius: 6, background: 'rgba(16,185,129,0.08)' }}>
+                              <strong style={{ color: '#34D399' }}>Correct Key: </strong>
+                              <span style={{ color: '#ECFDF5' }}>{item.correct_answer}</span>
+                            </div>
+                          </div>
+                        </div>
+                      );
+                    })}
                   </div>
                 )}
               </div>

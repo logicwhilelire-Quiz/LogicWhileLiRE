@@ -46,7 +46,6 @@ router.post(
 router.post(
   '/verify-registration-otp',
   otpRateLimit,
-  otpEmailRateLimit,
   validateBody(verifyStudentOtpSchema),
   verifyRegistrationOtp
 );

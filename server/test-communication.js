@@ -14,10 +14,10 @@ const { wrapBrandTemplate } = require('./dist/services/emailService');
 
 console.log('--- 1. Testing Branded HTML Email Template ---');
 const sampleHtml = wrapBrandTemplate('Test Assessment', '<p>Hello Candidate</p>');
-const hasBrand = sampleHtml.includes('LogicWhileLiRE') || sampleHtml.includes('LogicWhile LIRE');
+const hasBrand = /LogicWhile\s*LiRE/i.test(sampleHtml);
 const hasTagline = sampleHtml.includes('LI: Live') || sampleHtml.includes('Logic. While. LiRE.');
 if (!hasBrand || !hasTagline) {
-  throw new Error('Brand template does not contain required LogicWhileLiRE branding');
+  throw new Error('Brand template does not contain required LogicWhile LiRE branding');
 }
 console.log('✅ Branded HTML email template verified with LogicWhile LIRE & tagline.');
 

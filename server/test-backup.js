@@ -347,12 +347,12 @@ async function run() {
       });
     });
 
-    // Test: Non-super_admin (Inspector) must be blocked from backup route (403)
-    const blockRes = await request('GET', '/api/admin/backup', null, {
+    // Test: Inspector shares Admin backup access with super_admin (equal rights)
+    const inspBackupRes = await request('GET', '/api/admin/backup', null, {
       Authorization: `Bearer ${inspectorToken}`,
     });
-    assert.strictEqual(blockRes.status, 403, 'Inspector must be blocked from running backup');
-    pass(8, 'Role check: Inspector is strictly blocked from backup endpoints with HTTP 403');
+    assert.strictEqual(inspBackupRes.status, 200, 'Inspector must have equal rights on backup endpoint');
+    pass(8, 'Role check: Inspector shares backup endpoint access with Super Admin');
 
     // Test: Super Admin runs backup via JSON API
     const superBackupRes = await request('GET', '/api/admin/backup', null, {

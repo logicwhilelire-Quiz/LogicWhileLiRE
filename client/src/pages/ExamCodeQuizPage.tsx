@@ -96,7 +96,7 @@ interface ExamSession {
   violationThreshold?: number
 }
 
-type FaceStatus = 'ok' | 'no_face' | 'multiple' | 'looking_away' | 'loading'
+type FaceStatus = 'ok' | 'no_face' | 'multiple' | 'looking_away' | 'camera_covered' | 'camera_disabled' | 'loading'
 
 const BASE = API_BASE_URL
 
@@ -187,6 +187,7 @@ export default function QuizPage() {
   const serverClockOffsetRef = useRef<number>(0)
   const sessionStartedAtRef = useRef<number>(0)
   const debounceSyncTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const currentQRef = useRef<number>(0)
 
   /* ── Inspector Remote Actions & Integrity State ── */
   const [broadcastBanner, setBroadcastBanner] = useState('')
@@ -251,6 +252,7 @@ export default function QuizPage() {
         candidateId: hallTicket,
         attemptId: attemptIdRef.current,
         session_token: sessionTokenRef.current,
+        current_question_index: currentQRef.current,
         items,
       })
       if (data?.success) {
@@ -475,11 +477,12 @@ export default function QuizPage() {
         if (firstActiveIdx > 0) setCurrentQ(firstActiveIdx)
       } catch { }
 
-      // ── 1.4 Offline answer restoration ──
+      // ── 1.4 Offline answer restoration & exact question index recovery ──
       try {
         const cached = await getAllCachedAnswers(examCode, hallTicket)
         const restoredAnswers: Record<string, number | string> = {}
         const restoredCode: Record<string, string> = {}
+        let resumedQuestionIdx: number | null = null
 
         try {
           const { data: resumeData } = await axios.get(`${BASE}/api/exam-code/${examCode}/resume-state`, {
@@ -491,8 +494,22 @@ export default function QuizPage() {
           })
           if (resumeData?.partial_answers) {
             for (const [qid, val] of Object.entries(resumeData.partial_answers)) {
-              restoredAnswers[qid] = val as string
+              const strVal = String(val ?? '')
+              const qMeta = randomizedQuestions.find(q => String(q.id) === String(qid))
+              if (qMeta && (qMeta.type === 'code' || qMeta.type === 'essay')) {
+                restoredCode[qid] = strVal
+              } else {
+                restoredAnswers[qid] = val as string
+              }
             }
+          }
+          if (resumeData?.code_answers && typeof resumeData.code_answers === 'object') {
+            for (const [qid, val] of Object.entries(resumeData.code_answers)) {
+              if (val !== undefined && val !== null) restoredCode[qid] = String(val)
+            }
+          }
+          if (typeof resumeData?.last_question_index === 'number' && Number.isInteger(resumeData.last_question_index)) {
+            resumedQuestionIdx = resumeData.last_question_index
           }
           if (typeof resumeData?.violation_count === 'number' && resumeData.violation_count > 0) {
             violationRef.current = resumeData.violation_count
@@ -503,6 +520,18 @@ export default function QuizPage() {
             setFullscreenExitCount(resumeData.fullscreen_exits)
           }
         } catch { }
+
+        if (
+          resumedQuestionIdx !== null &&
+          resumedQuestionIdx >= 0 &&
+          resumedQuestionIdx < randomizedQuestions.length
+        ) {
+          const rSec = getSectionLabelForQuestion(randomizedQuestions[resumedQuestionIdx])
+          if (!sectionTimersRef.current[rSec]?.expired) {
+            currentQRef.current = resumedQuestionIdx
+            setCurrentQ(resumedQuestionIdx)
+          }
+        }
 
         for (const [qid, entry] of Object.entries(cached)) {
           if (entry.type === 'code' || entry.type === 'essay') {
@@ -701,6 +730,16 @@ export default function QuizPage() {
             setIsTerminated(true)
             return
           }
+          if (
+            submitErr?.response?.status === 409 &&
+            String(submitErr?.response?.data?.error || '').toLowerCase().includes('already submitted')
+          ) {
+            responseData = submitErr?.response?.data || { success: true, alreadySubmitted: true }
+            submitSuccess = true
+            setIsRetryingSubmit(false)
+            setSubmitNetworkErrorNotice('')
+            break
+          }
           attempt++
           if (attempt >= maxRetries) {
             setIsRetryingSubmit(false)
@@ -711,6 +750,11 @@ export default function QuizPage() {
           // Exponential backoff wait (1.5s, 3s, 5s, 8s)
           await new Promise(res => setTimeout(res, Math.min(8000, 1500 * attempt)))
         }
+      }
+
+      if (screenStreamRef.current) {
+        try { screenStreamRef.current.getTracks().forEach(t => t.stop()) } catch { }
+        screenStreamRef.current = null
       }
 
       if (examCode && hallTicket) {
@@ -767,6 +811,10 @@ export default function QuizPage() {
     setTerminationReason(reason)
 
     if (timerRef.current) clearInterval(timerRef.current)
+    if (screenStreamRef.current) {
+      try { screenStreamRef.current.getTracks().forEach(t => t.stop()) } catch { }
+      screenStreamRef.current = null
+    }
     soundFx.playSecurityAlertTone()
 
     // 1. Send immediate Realtime broadcast for invigilator alert
@@ -1445,7 +1493,15 @@ export default function QuizPage() {
   const handleFaceStatus = useCallback((status: FaceStatus) => {
     setTimeout(() => {
       setFaceStatus(status)
-      if (status === 'multiple') {
+      if (status === 'camera_covered') {
+        logViolation('camera_covered', 'Webcam lens appears covered or obstructed — exam paused until uncovered')
+        setShowProctoringAlert(true)
+        setTimeout(() => setShowProctoringAlert(false), 4000)
+      } else if (status === 'camera_disabled') {
+        logViolation('camera_disabled', 'Webcam disabled or permission revoked — camera required to continue exam')
+        setShowProctoringAlert(true)
+        setTimeout(() => setShowProctoringAlert(false), 4000)
+      } else if (status === 'multiple') {
         logViolation('multiple_faces', 'Multiple faces detected in camera')
         setShowProctoringAlert(true)
         setTimeout(() => setShowProctoringAlert(false), 4000)
@@ -1460,6 +1516,21 @@ export default function QuizPage() {
       }
     }, 0)
   }, [logViolation])
+
+  // Continuous watchdog: if camera remains covered/disabled for 12s+, record escalating strikes up to admin threshold
+  useEffect(() => {
+    if (!session || isInWaitingList || isTerminated || submitting) return
+    if (faceStatus !== 'camera_covered' && faceStatus !== 'camera_disabled') return
+    const watchdog = setInterval(() => {
+      logViolation(
+        faceStatus,
+        faceStatus === 'camera_covered'
+          ? 'Camera obstruction persisted for >12 seconds'
+          : 'Webcam remained disabled for >12 seconds'
+      )
+    }, 12000)
+    return () => clearInterval(watchdog)
+  }, [session, isInWaitingList, isTerminated, submitting, faceStatus, logViolation])
 
   const handleReturnToFullscreen = useCallback(async () => {
     try {
@@ -1622,7 +1693,9 @@ export default function QuizPage() {
       setTimeout(() => setSectionLockNotice(''), 4000)
       return
     }
+    currentQRef.current = targetIdx
     setCurrentQ(targetIdx)
+    syncPendingAnswers().catch(() => { })
   }
 
   const toggleFlag = () => {
@@ -2326,7 +2399,7 @@ export default function QuizPage() {
           </motion.div>
 
           {/* Compact Live Camera on same top bar line */}
-          <ExamFaceMonitor onStatusChange={handleFaceStatus} shape="card" width={84} height={46} />
+          <ExamFaceMonitor onStatusChange={handleFaceStatus} shape="card" width={84} height={46} active={!isTerminated && !submitting} />
 
           {/* Strikes & Auto-Save in same bar */}
           <div
@@ -2605,6 +2678,53 @@ export default function QuizPage() {
           </motion.div>
         )}
       </AnimatePresence>
+
+      {/* ─── CAMERA BLOCKING SHIELD (COVERED OR DISABLED) ─── */}
+      {(faceStatus === 'camera_covered' || faceStatus === 'camera_disabled') && !isTerminated && !submitting && (
+        <div
+          id="camera-block-overlay"
+          style={{
+            position: 'fixed',
+            inset: 0,
+            zIndex: 9200,
+            background: 'rgba(6, 9, 20, 0.94)',
+            backdropFilter: 'blur(12px)',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            padding: 24,
+          }}
+        >
+          <div
+            style={{
+              maxWidth: 460,
+              width: '100%',
+              background: '#0F172A',
+              border: '2px solid rgba(239, 68, 68, 0.7)',
+              borderRadius: 16,
+              padding: '28px 24px',
+              textAlign: 'center',
+              color: '#F8FAFC',
+              boxShadow: '0 24px 64px rgba(0,0,0,0.75)',
+            }}
+          >
+            <div style={{ display: 'inline-flex', padding: 14, borderRadius: '50%', background: 'rgba(239, 68, 68, 0.16)', marginBottom: 14 }}>
+              <IconAlert size={36} color="#EF4444" />
+            </div>
+            <h2 style={{ margin: '0 0 10px', fontSize: '1.25rem', fontWeight: 800, color: '#FCA5A5' }}>
+              {faceStatus === 'camera_covered' ? 'Camera Lens Obstructed / Covered' : 'Camera Disabled or Disconnected'}
+            </h2>
+            <p style={{ margin: '0 0 18px', fontSize: '0.88rem', lineHeight: 1.55, color: '#CBD5E1' }}>
+              {faceStatus === 'camera_covered'
+                ? 'Your webcam feed appears blocked or completely dark. Uncover the camera and ensure clear lighting to resume your examination.'
+                : 'Your webcam is turned off, revoked, or disconnected. Re-enable camera access in your browser to continue answering.'}
+            </p>
+            <div style={{ fontSize: '0.76rem', color: '#FDE68A', fontWeight: 700, padding: '8px 12px', borderRadius: 8, background: 'rgba(245, 158, 11, 0.12)', border: '1px solid rgba(245, 158, 11, 0.35)' }}>
+              Answering is locked until live proctor video resumes. Repeated camera obstruction will terminate your session.
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* ─── PROCTORING ALERT ─── */}
       <AnimatePresence>
@@ -2949,6 +3069,7 @@ export default function QuizPage() {
               <span><strong>Manual Evaluation:</strong> Coding solutions are submitted for instructor manual review and are not included in the instant live MCQ auto-grade.</span>
             </div>
             <ExamCodeEditor
+              key={currentQuestion.id}
               value={codeAnswers[currentQuestion.id] || ''}
               onChange={handleCodeAnswer}
               height={405}

@@ -18,6 +18,12 @@ interface AuditLogItem {
   target: string;
   ip: string;
   user_agent: string;
+  device_name?: string | null;
+  os?: string | null;
+  browser?: string | null;
+  location?: string | null;
+  network_type?: string | null;
+  second_device_login?: boolean;
   timestamp: string;
   payload?: any;
 }
@@ -38,7 +44,7 @@ export default function ActivityLogPage() {
   const LOG_PAGE_SIZE = 25;
 
   const currentUser = getStaffSessionUser();
-  const isSuperAdmin = currentUser.role === 'super_admin' || currentUser.role === 'admin';
+  const isSuperAdmin = currentUser.role === 'super_admin' || currentUser.role === 'admin' || currentUser.role === 'inspector';
 
   useEffect(() => {
     if (!hasStaffToken()) {
@@ -270,8 +276,9 @@ export default function ActivityLogPage() {
                       <th style={{ padding: '10px' }}>Role</th>
                       <th style={{ padding: '10px' }}>Action</th>
                       <th style={{ padding: '10px' }}>Target</th>
-                      <th style={{ padding: '10px' }}>IP Address</th>
-                      <th style={{ padding: '10px' }}>User Agent</th>
+                      <th style={{ padding: '10px' }}>IP &amp; Location</th>
+                      <th style={{ padding: '10px' }}>Device / OS &amp; Browser</th>
+                      <th style={{ padding: '10px' }}>Network</th>
                       <th style={{ padding: '10px', textAlign: 'right' }}>Payload</th>
                     </tr>
                   </thead>
@@ -338,12 +345,36 @@ export default function ActivityLogPage() {
                           </td>
                           <td style={{ padding: '10px', color: 'var(--color-text-faint)' }}>
                             {item.target || '—'}
+                            {item.second_device_login && (
+                              <span
+                                style={{
+                                  marginLeft: 6,
+                                  padding: '2px 6px',
+                                  borderRadius: 4,
+                                  fontSize: '0.68rem',
+                                  fontWeight: 800,
+                                  background: 'rgba(239, 68, 68, 0.22)',
+                                  border: '1px solid rgba(239, 68, 68, 0.5)',
+                                  color: '#FCA5A5',
+                                }}
+                                title="Login detected from a different device/browser than previous session"
+                              >
+                                2nd Device
+                              </span>
+                            )}
                           </td>
-                          <td style={{ padding: '10px', fontFamily: 'monospace', fontSize: '0.76rem' }} className="text-muted">
-                            {item.ip}
+                          <td style={{ padding: '10px', fontSize: '0.76rem' }} className="text-muted">
+                            <div style={{ fontFamily: 'monospace' }}>{item.ip}</div>
+                            {item.location && <div style={{ fontSize: '0.68rem', color: '#94A3B8' }}>{item.location}</div>}
                           </td>
-                          <td style={{ padding: '10px', maxWidth: 160, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }} className="text-muted text-xs" title={item.user_agent}>
-                            {item.user_agent}
+                          <td style={{ padding: '10px', maxWidth: 210 }} className="text-muted text-xs" title={item.user_agent}>
+                            <div style={{ fontWeight: 700, color: '#E2E8F0' }}>{item.device_name || '—'}</div>
+                            <div style={{ fontSize: '0.68rem', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                              {item.os || item.browser ? `${item.os || ''} · ${item.browser || ''}` : item.user_agent}
+                            </div>
+                          </td>
+                          <td style={{ padding: '10px', fontSize: '0.75rem', color: '#38BDF8', fontWeight: 700 }}>
+                            {item.network_type || '—'}
                           </td>
                           <td style={{ padding: '10px', textAlign: 'right' }}>
                             {item.payload ? (

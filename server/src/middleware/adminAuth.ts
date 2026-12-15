@@ -153,8 +153,15 @@ export function requireRole(...roles: StaffRole[]) {
       return;
     }
     const currentRole = (req.admin.role === 'admin' ? 'super_admin' : req.admin.role) as StaffRole;
+    const isAdminOrInspector =
+      currentRole === 'super_admin' ||
+      (currentRole as string) === 'admin' ||
+      currentRole === 'inspector';
+
     const isAllowed = roles.some((r) => {
-      if (r === 'super_admin' && (currentRole === 'super_admin' || currentRole === 'admin')) return true;
+      if ((r === 'super_admin' || (r as string) === 'admin' || r === 'inspector') && isAdminOrInspector) {
+        return true;
+      }
       if (
         (r === 'inspector' || r === 'college_admin') &&
         (currentRole === 'inspector' || currentRole === 'college_admin')
@@ -188,16 +195,8 @@ export function requireFacultyPermission(permission: string) {
       return;
     }
     const currentRole = req.admin.role === 'admin' ? 'super_admin' : req.admin.role;
-    if (currentRole === 'super_admin') {
+    if (currentRole === 'super_admin' || currentRole === 'inspector') {
       next();
-      return;
-    }
-    if (currentRole === 'inspector') {
-      res.status(403).json({
-        success: false,
-        error: 'Forbidden: Inspectors cannot perform faculty operations',
-        code: 'INSPECTOR_FORBIDDEN',
-      });
       return;
     }
 
@@ -240,7 +239,7 @@ export function requireCollegeScope() {
       res.status(401).json({ success: false, error: 'Admin authentication required' });
       return;
     }
-    if (req.admin.role === 'super_admin' || req.admin.role === 'admin') {
+    if (req.admin.role === 'super_admin' || req.admin.role === 'admin' || req.admin.role === 'inspector') {
       next();
       return;
     }
@@ -298,7 +297,7 @@ export function requireExamOwnership(paramKey: 'examId' | 'id' | 'sessionId' = '
     }
 
     // Super admins have unrestricted access
-    if (req.admin.role === 'super_admin' || req.admin.role === 'admin') {
+    if (req.admin.role === 'super_admin' || req.admin.role === 'admin' || req.admin.role === 'inspector') {
       next();
       return;
     }
@@ -360,8 +359,8 @@ export function requireExamOwnership(paramKey: 'examId' | 'id' | 'sessionId' = '
       return;
     }
 
-    // Inspectors can manage exams scoped to their college
-    if (req.admin.role === 'inspector' || req.admin.role === 'college_admin') {
+    // College Admins can manage exams scoped to their college (Inspectors have full Admin rights)
+    if (req.admin.role === 'college_admin') {
       const callerCollegeId = (req.admin as any).college_id;
       if (callerCollegeId && examRecord.college_id && String(examRecord.college_id) !== String(callerCollegeId)) {
         res.status(403).json({

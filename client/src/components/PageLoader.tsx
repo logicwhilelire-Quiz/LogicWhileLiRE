@@ -101,10 +101,10 @@ export default function PageLoader({ message }: { message?: string }) {
         >
           <span>
             <strong style={{ color: '#FF7A00' }}>Logic</strong>
-            <strong style={{ color: '#FFFFFF' }}>While</strong> · Main Enterprise
+            <strong style={{ color: '#FFFFFF' }}>While</strong> · Enterprise Examination Suite
           </span>
           <span style={{ color: '#FFB400', fontWeight: 700, letterSpacing: '0.04em' }}>
-            LIRE Assessment Sub-Branch
+            LogicWhile LiRE · Live Rank Engine
           </span>
         </div>
       </div>

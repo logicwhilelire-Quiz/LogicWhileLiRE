@@ -112,14 +112,14 @@ async function runPhase1Tests() {
     assert.ok(res.jsonData.error.includes('Insufficient privileges'));
   });
 
-  await test('requireRole blocks inspector from admin platform settings', async () => {
+  await test('requireRole grants inspector equal rights with admin/super_admin routes', async () => {
     const { req, res } = createMockReqRes({ role: 'inspector' });
     req.admin = { role: 'inspector', staff_id: 'insp-1' };
     const middleware = requireRole('super_admin');
     let nextCalled = false;
     middleware(req, res, () => { nextCalled = true; });
-    assert.strictEqual(nextCalled, false);
-    assert.strictEqual(res.statusCode, 403);
+    assert.strictEqual(nextCalled, true);
+    assert.strictEqual(res.statusCode, 200);
   });
 
   // ─────────────────────────────────────────────
@@ -342,7 +342,7 @@ async function runPhase1Tests() {
     assert.strictEqual(nextCalled, true);
   });
 
-  await test('Inspector is strictly blocked from faculty operational routes', async () => {
+  await test('Inspector shares equal administrative permissions with Admin on operational routes', async () => {
     const { req, res } = createMockReqRes({ role: 'inspector' });
     req.admin = { role: 'inspector', staff_id: 'insp-1' };
 
@@ -350,9 +350,7 @@ async function runPhase1Tests() {
     let nextCalled = false;
     await middleware(req, res, () => { nextCalled = true; });
 
-    assert.strictEqual(nextCalled, false);
-    assert.strictEqual(res.statusCode, 403);
-    assert.strictEqual(res.jsonData.code, 'INSPECTOR_FORBIDDEN');
+    assert.strictEqual(nextCalled, true);
   });
 
   await test('Admin updates faculty permissions matrix and live changes apply', async () => {
@@ -472,15 +470,14 @@ async function runPhase1Tests() {
     assert.strictEqual(nextCalled, true);
   });
 
-  await test('Inspector cannot access system backup or audit logs', async () => {
+  await test('Inspector can access system backup, audit logs, and admin settings (equal rights)', async () => {
     const { req, res } = createMockReqRes({ role: 'inspector' });
     req.admin = { role: 'inspector', staff_id: 'insp-1' };
 
     const superAdminOnly = requireRole('super_admin');
     let nextCalled = false;
     superAdminOnly(req, res, () => { nextCalled = true; });
-    assert.strictEqual(nextCalled, false);
-    assert.strictEqual(res.statusCode, 403);
+    assert.strictEqual(nextCalled, true);
   });
 
   console.log('\n================================================================');

@@ -90,7 +90,16 @@ function spawnLimitedProcess(
       }
     });
 
-    child.on('close', (exitCode) => finish(exitCode ?? 0));
+    // Guard stdin against EPIPE / SIGPIPE (exit code 141) when user code exits before consuming full stdin
+    child.stdin.on('error', () => {
+      /* ignore broken pipe if child terminated early */
+    });
+
+    child.on('close', (exitCode) => {
+      const codeNum = exitCode ?? 0;
+      // Treat benign SIGPIPE (141) without stderr as clean termination if program already completed output
+      finish(codeNum === 141 && !stderr.trim() ? 0 : codeNum);
+    });
     child.on('error', (err) => {
       stderr = err.message;
       finish(1);
@@ -98,7 +107,9 @@ function spawnLimitedProcess(
 
     if (stdin) {
       try {
-        child.stdin.end(stdin);
+        if (!child.stdin.destroyed && child.stdin.writable) {
+          child.stdin.end(stdin);
+        }
       } catch {
         try { child.stdin.end(); } catch {}
       }
@@ -1718,8 +1729,8 @@ router.post(
       return res.status(404).json({ success: false, error: `Exam code ${code} not found` });
     }
 
-    // ── College scope check for inspector / college_admin ──
-    if (req.admin?.role === 'inspector' || req.admin?.role === 'college_admin') {
+    // ── College scope check for college_admin only (Admin & Inspector share equal rights) ──
+    if (req.admin?.role === 'college_admin') {
       if (req.admin.college_id && examData.college_id && String(examData.college_id) !== String(req.admin.college_id)) {
         return res.status(403).json({
           success: false,

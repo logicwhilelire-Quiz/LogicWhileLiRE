@@ -138,6 +138,14 @@ export default function MailLogsPage() {
   const [composeVariables, setComposeVariables] = useState<Record<string, string>>({});
   const [loadingComposePreview, setLoadingComposePreview] = useState(false);
 
+  // Bulk Anti-Duplicate Exam Dispatch (Hall Tickets & Exam-Day Mail)
+  const [bulkExamModalOpen, setBulkExamModalOpen] = useState(false);
+  const [bulkExamCode, setBulkExamCode] = useState('');
+  const [bulkTemplateKey, setBulkTemplateKey] = useState<'exam_scheduled' | 'exam_started_reminder'>('exam_scheduled');
+  const [bulkSection, setBulkSection] = useState('ALL');
+  const [bulkSending, setBulkSending] = useState(false);
+  const [savingTemplateOverride, setSavingTemplateOverride] = useState(false);
+
   // Recent Mail IDs & Saved Drafts Studio State
   const [drafts, setDrafts] = useState<MailDraftRecord[]>([]);
   const [recentRecipients, setRecentRecipients] = useState<RecentMailRecipient[]>([]);
@@ -756,6 +764,16 @@ export default function MailLogsPage() {
                 >
                   <IconFlash size={14} color="#FFB400" />
                   <span>{showForwardersPanel ? 'Hide Forwarders' : `Mail Forwarders (${forwarders.length})`}</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => setBulkExamModalOpen(true)}
+                  className="btn btn-sm btn-primary"
+                  style={{ display: 'flex', alignItems: 'center', gap: 6, background: '#7c3aed', color: '#fff', fontWeight: 700 }}
+                >
+                  <IconFlash size={14} color="#fff" />
+                  <span>Hall Tickets / Exam-Day Mail</span>
                 </button>
 
                 <button
@@ -2036,6 +2054,31 @@ export default function MailLogsPage() {
                   </button>
                   <button
                     type="button"
+                    disabled={savingTemplateOverride}
+                    onClick={async () => {
+                      if (!composeTemplate) return;
+                      setSavingTemplateOverride(true);
+                      try {
+                        const token = localStorage.getItem('admin_token') || sessionStorage.getItem('admin_token') || localStorage.getItem('inspector_token') || '';
+                        await axios.put(
+                          `${API_BASE_URL}/api/admin/mail-templates/${encodeURIComponent(composeTemplate)}`,
+                          { subject: composeSubject, html: composeBody },
+                          { headers: { Authorization: `Bearer ${token}` } }
+                        );
+                        showToast(`Template "${composeTemplate}" override saved to database.`, 'success');
+                      } catch (err: any) {
+                        showToast(extractErrorMessage(err, 'Failed to save template override'), 'error');
+                      } finally {
+                        setSavingTemplateOverride(false);
+                      }
+                    }}
+                    className="btn btn-secondary"
+                    style={{ padding: '10px 14px', borderRadius: 8, borderColor: 'rgba(251,191,36,0.45)', color: '#FBBF24', fontWeight: 700 }}
+                  >
+                    {savingTemplateOverride ? 'Saving Template...' : 'Save Template Override'}
+                  </button>
+                  <button
+                    type="button"
                     disabled={savingDraft}
                     onClick={handleSaveAsDraft}
                     className="btn btn-secondary"
@@ -2052,6 +2095,114 @@ export default function MailLogsPage() {
                     {sendingEmail ? 'Dispatching...' : 'Dispatch Now'}
                   </button>
                 </div>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* Bulk Hall Ticket / Exam-Day Dispatch Modal */}
+      {bulkExamModalOpen && (
+        <div
+          style={{
+            position: 'fixed',
+            inset: 0,
+            zIndex: 9999,
+            background: 'rgba(0,0,0,0.82)',
+            backdropFilter: 'blur(8px)',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            padding: 20,
+          }}
+          onClick={() => setBulkExamModalOpen(false)}
+        >
+          <div
+            style={{
+              width: '100%',
+              maxWidth: 500,
+              background: '#0d1835',
+              border: '1.5px solid rgba(124, 58, 237, 0.5)',
+              borderRadius: 16,
+              padding: 24,
+              boxShadow: '0 24px 60px rgba(0,0,0,0.85)',
+            }}
+            onClick={(e) => e.stopPropagation()}
+          >
+            <h3 style={{ margin: '0 0 8px', fontSize: '1.15rem', fontWeight: 800, color: '#F8FAFC' }}>
+              Dispatch Exam Hall Tickets / Exam-Day Mail
+            </h3>
+            <p style={{ margin: '0 0 16px', fontSize: '0.8rem', color: '#94A3B8' }}>
+              Protected by automatic 12-hour anti-duplicate &amp; anti-spam blocking per exam code and candidate email.
+            </p>
+            <form
+              onSubmit={async (e) => {
+                e.preventDefault();
+                if (!bulkExamCode.trim()) return;
+                setBulkSending(true);
+                try {
+                  const token = localStorage.getItem('admin_token') || sessionStorage.getItem('admin_token') || localStorage.getItem('inspector_token') || '';
+                  const res = await axios.post(
+                    `${API_BASE_URL}/api/admin/mail-logs/bulk-exam-dispatch`,
+                    {
+                      examCode: bulkExamCode.trim().toUpperCase(),
+                      templateKey: bulkTemplateKey,
+                      collegeId: targetCollegeId,
+                      section: bulkSection,
+                    },
+                    { headers: { Authorization: `Bearer ${token}` } }
+                  );
+                  showToast(
+                    `Dispatched: ${res.data?.dispatched ?? 0} sent, ${res.data?.skippedDuplicates ?? 0} duplicates blocked, ${res.data?.failed ?? 0} failed.`,
+                    'success'
+                  );
+                  setBulkExamModalOpen(false);
+                  fetchLogs();
+                } catch (err: any) {
+                  showToast(extractErrorMessage(err, 'Bulk dispatch failed'), 'error');
+                } finally {
+                  setBulkSending(false);
+                }
+              }}
+              style={{ display: 'flex', flexDirection: 'column', gap: 12 }}
+            >
+              <div>
+                <label className="form-label">Exam Code *</label>
+                <input
+                  type="text"
+                  required
+                  className="form-input"
+                  placeholder="e.g. GR-RVIT-123ABC"
+                  value={bulkExamCode}
+                  onChange={(e) => setBulkExamCode(e.target.value.toUpperCase())}
+                />
+              </div>
+              <div>
+                <label className="form-label">Template</label>
+                <select
+                  className="form-input"
+                  value={bulkTemplateKey}
+                  onChange={(e) => setBulkTemplateKey(e.target.value as any)}
+                >
+                  <option value="exam_scheduled">Hall Ticket (exam_scheduled)</option>
+                  <option value="exam_started_reminder">Exam-Day Reminder (exam_started_reminder)</option>
+                </select>
+              </div>
+              <div>
+                <label className="form-label">Section Filter</label>
+                <input
+                  type="text"
+                  className="form-input"
+                  placeholder="ALL or Section A"
+                  value={bulkSection}
+                  onChange={(e) => setBulkSection(e.target.value)}
+                />
+              </div>
+              <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 10, marginTop: 8 }}>
+                <button type="button" className="btn btn-secondary" onClick={() => setBulkExamModalOpen(false)}>Cancel</button>
+                <button type="submit" className="btn btn-primary" disabled={bulkSending}>
+                  {bulkSending ? 'Dispatching...' : 'Dispatch (Anti-Duplicate)'}
+                </button>
               </div>
             </form>
           </div>

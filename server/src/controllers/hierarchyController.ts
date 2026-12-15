@@ -66,7 +66,7 @@ function resolveCollegeScope(req: Request): { isScoped: boolean; collegeId: numb
   const admin = req.admin;
   if (!admin) return { isScoped: false, collegeId: null };
 
-  const isSuper = admin.role === 'super_admin' || (admin.role as string) === 'admin';
+  const isSuper = admin.role === 'super_admin' || (admin.role as string) === 'admin' || admin.role === 'inspector';
   if (!isSuper && admin.college_id) {
     return { isScoped: true, collegeId: admin.college_id };
   }
@@ -1480,21 +1480,18 @@ export async function previewHierarchyImport(req: Request, res: Response): Promi
 // ── 8. BATCH-WISE STUDENT LIST EXPORT (Excel / CSV) ──
 
 export async function exportBatchStudents(req: Request, res: Response): Promise<void> {
-  const { batch_id, section_id, format = 'xlsx' } = req.query;
+  const { batch_id, section_id, branch, course, section, format = 'xlsx' } = req.query;
   const { isScoped, collegeId } = resolveCollegeScope(req);
-
-  if (!batch_id && !section_id) {
-    res.status(400).json({ success: false, error: 'batch_id or section_id is required for batch-wise export' });
-    return;
-  }
 
   let query = supabase.from('students').select('*').order('roll_number', { ascending: true });
 
   if (isScoped && collegeId) {
     query = query.eq('college_id', collegeId);
+  } else if (req.query.college_id && String(req.query.college_id).toUpperCase() !== 'ALL') {
+    query = query.eq('college_id', String(req.query.college_id));
   }
-  if (batch_id) query = query.eq('batch_id', String(batch_id));
-  if (section_id) query = query.eq('section_id', String(section_id));
+  if (batch_id && String(batch_id) !== 'ALL') query = query.eq('batch_id', String(batch_id));
+  if (section_id && String(section_id) !== 'ALL') query = query.eq('section_id', String(section_id));
 
   // Faculty scope: restrict to allocated college and sections
   if (req.admin?.role === 'faculty') {
@@ -1537,17 +1534,42 @@ export async function exportBatchStudents(req: Request, res: Response): Promise<
     return;
   }
 
-  const exportRows = (students || []).map((s: any, idx: number) => ({
+  const branchFilter = String(branch || '').trim().toUpperCase();
+  const courseFilter = String(course || '').trim().toUpperCase();
+  const sectionFilter = String(section || '').trim().toLowerCase().replace(/^section\s*/i, '');
+
+  const filteredStudents = (students || []).filter((s: any) => {
+    if (s.is_archived) return false;
+    const stuBranch = String(s.branch_code || '').trim().toUpperCase();
+    if (branchFilter && branchFilter !== 'ALL' && stuBranch !== branchFilter) return false;
+    if (courseFilter && courseFilter !== 'ALL') {
+      const mtechBranches = new Set(['M.TECH', 'MTECH', 'VLSI', 'EMBEDDED', 'STRUCTURAL', 'POWER', 'SE']);
+      const mbaBranches = new Set(['MBA', 'FINANCE', 'HR', 'MARKETING']);
+      const btechBranches = new Set(['CSE', 'CSM', 'CSD', 'CSO', 'AI&DS', 'AIDS', 'AI&ML', 'AIML', 'IT', 'ECE', 'EEE', 'MECH', 'CIVIL']);
+      if (courseFilter === 'M.TECH' && !mtechBranches.has(stuBranch)) return false;
+      if (courseFilter === 'MBA' && !mbaBranches.has(stuBranch)) return false;
+      if (courseFilter === 'B.TECH' && stuBranch && (mtechBranches.has(stuBranch) || mbaBranches.has(stuBranch)) && !btechBranches.has(stuBranch)) return false;
+    }
+    if (sectionFilter && sectionFilter !== 'all') {
+      const stuSec = String(s.section || '').trim().toLowerCase().replace(/^section\s*/i, '');
+      if (stuSec !== sectionFilter && !stuSec.endsWith(`-${sectionFilter}`)) return false;
+    }
+    return true;
+  });
+
+  const exportRows = filteredStudents.map((s: any, idx: number) => ({
     'S.No': idx + 1,
     'Roll Number': s.roll_number || s.hall_ticket || '',
     'Hall Ticket': s.hall_ticket || s.roll_number || '',
-    'Student Name': s.name || '',
+    'Student Name': s.name || `${s.first_name || ''} ${s.last_name || ''}`.trim() || '',
     'Email Address': s.email || '',
-    'College ID': s.college_id || '',
-    'Academic Year ID': s.academic_year_id || '',
-    'Cohort': s.year_of_passing || s.cohort_id || '',
+    'Mobile': s.contact_number || s.mobile || '',
+    'College': s.college_name || s.college_id || '',
+    'Course / Branch (Sub-Course)': s.branch_code || '',
+    'Year of Passing': s.year_of_passing || '',
     'Section': s.section || s.section_id || '',
     'Batch': s.batch || s.batch_id || '',
+    'Verified': s.is_verified ? 'Verified' : 'Pending',
     'Active Status': s.is_active ? 'Active' : 'Inactive',
     'Password Status': s.must_change_password ? 'Temporary (Change Pending)' : 'Permanent',
     'Created At': s.created_at || '',
@@ -1771,20 +1793,40 @@ export async function allowExamReentry(req: Request, res: Response): Promise<voi
     const examDurSec = (ecExam?.duration_minutes || 60) * 60;
     const timeTaken = attempt.time_taken_seconds || 0;
     remainingSeconds = Math.max(120, examDurSec - timeTaken);
+    // Shift start_time so server-authoritative elapsed math leaves exactly `remainingSeconds`
+    const consumedSeconds = Math.max(0, examDurSec - remainingSeconds);
+    const adjustedStartIso = new Date(Date.now() - consumedSeconds * 1000).toISOString();
 
     const { error: updateError } = await supabase
       .from('exam_code_attempts')
       .update({
         status: 'in_progress',
-        override_reason: null,
+        override_reason: `REENTRY_BY_ADMIN: ${reason || 'Admin approved exam restart'}`,
         end_time: null,
         submitted_at: null,
-        time_taken_seconds: timeTaken,
+        start_time: adjustedStartIso,
+        extra_time_seconds: 0,
+        violation_count: 0,
+        time_taken_seconds: consumedSeconds,
         partial_answers: preservedAnswers,
         answers: preservedAnswers,
         code_answers: preservedCodeAnswers,
       })
       .eq('id', id);
+
+    try {
+      await supabase.from('proctor_logs').insert({
+        exam_id: String(attempt.exam_code || '').toUpperCase(),
+        candidate_id: String(attempt.hall_ticket_no || attempt.hall_ticket || id).toUpperCase(),
+        event_type: 'admin_restart_exam',
+        metadata: {
+          attempt_id: id,
+          restored_seconds: remainingSeconds,
+          restored_answers_count: Object.keys(preservedAnswers || {}).length,
+          reason: reason || 'Admin approved exam restart',
+        },
+      });
+    } catch {}
 
     if (updateError) {
       res.status(500).json({ success: false, error: updateError.message });

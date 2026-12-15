@@ -52,6 +52,8 @@ export interface SendMailOptions {
   from?: string;
   replyTo?: string;
   skipForwarders?: boolean;
+  dedupeKey?: string;
+  forceResend?: boolean;
 }
 
 export interface MailForwarderRule {
@@ -70,7 +72,7 @@ export interface SendMailResult {
   success: boolean;
   id?: string;
   resend_id?: string;
-  status: 'sent' | 'delivered' | 'failed' | 'resending';
+  status: 'sent' | 'delivered' | 'failed' | 'resending' | 'skipped_duplicate';
   error?: string;
   log_id?: string;
 }
@@ -93,6 +95,67 @@ export interface MailLogRecord {
 // In-memory buffer for resilience: ensures admin screen & audits always work
 // even before database migrations are loaded on remote replica.
 export const memoryMailLogs: MailLogRecord[] = [];
+const recentMailDedupeMap = new Map<string, number>();
+const MAIL_DEDUPE_TTL_MS = 12 * 60 * 60 * 1000; // 12h anti-duplicate window per exam + template + recipient
+const customTemplateOverridesCache = new Map<string, { subject?: string; html?: string; updatedAt: string; updatedBy?: string }>();
+let templateOverridesLoaded = false;
+
+export async function ensureTemplateOverridesLoaded(): Promise<Map<string, { subject?: string; html?: string; updatedAt: string; updatedBy?: string }>> {
+  if (templateOverridesLoaded) return customTemplateOverridesCache;
+  templateOverridesLoaded = true;
+  try {
+    const { data } = await supabase
+      .from('platform_settings')
+      .select('setting_value')
+      .eq('setting_key', 'mail_template_overrides')
+      .maybeSingle();
+    const raw = (data as any)?.setting_value;
+    if (raw && typeof raw === 'object') {
+      for (const [k, v] of Object.entries(raw)) {
+        if (v && typeof v === 'object') {
+          customTemplateOverridesCache.set(k, v as any);
+        }
+      }
+    }
+  } catch {}
+  return customTemplateOverridesCache;
+}
+
+export async function saveMailTemplateOverride(
+  templateKey: string,
+  override: { subject?: string; html?: string },
+  actor = 'admin'
+): Promise<Record<string, { subject?: string; html?: string; updatedAt: string; updatedBy?: string }>> {
+  await ensureTemplateOverridesLoaded();
+  customTemplateOverridesCache.set(templateKey, {
+    ...(override.subject !== undefined ? { subject: override.subject } : {}),
+    ...(override.html !== undefined ? { html: override.html } : {}),
+    updatedAt: new Date().toISOString(),
+    updatedBy: actor,
+  });
+  const plain: Record<string, any> = {};
+  for (const [k, v] of customTemplateOverridesCache.entries()) plain[k] = v;
+  try {
+    await supabase
+      .from('platform_settings')
+      .upsert(
+        {
+          setting_key: 'mail_template_overrides',
+          setting_value: plain,
+          updated_at: new Date().toISOString(),
+        },
+        { onConflict: 'setting_key' }
+      );
+  } catch {}
+  return plain;
+}
+
+export async function getMailTemplateOverrides(): Promise<Record<string, any>> {
+  await ensureTemplateOverridesLoaded();
+  const out: Record<string, any> = {};
+  for (const [k, v] of customTemplateOverridesCache.entries()) out[k] = v;
+  return out;
+}
 
 // ============================================================================
 // SANITIZATION HELPER
@@ -288,6 +351,42 @@ export async function sendMail(options: SendMailOptions): Promise<SendMailResult
       resend_id: `sim_${Date.now()}`,
       log_id: `log_sim_${Date.now()}`,
     };
+  }
+
+  // 0b. Anti-Duplicate & Anti-Spam Check for targeted templates / dedupeKey
+  const examCodeMeta = String(options.metadata?.examCode || '').trim().toUpperCase();
+  const isExamBulkTemplate = templateName === 'exam_scheduled' || templateName === 'exam_started_reminder';
+  const computedDedupeKey = options.dedupeKey
+    || (isExamBulkTemplate && examCodeMeta ? `${templateName}:${examCodeMeta}:${realRecipients.join(',').toLowerCase()}` : '');
+
+  if (computedDedupeKey && !options.forceResend) {
+    const prevTs = recentMailDedupeMap.get(computedDedupeKey);
+    const cutoff = Date.now() - MAIL_DEDUPE_TTL_MS;
+    if (prevTs && prevTs > cutoff) {
+      return {
+        success: true,
+        status: 'skipped_duplicate',
+        error: 'Duplicate send blocked within anti-spam window',
+      };
+    }
+    // Check persisted logs so server restarts do not re-spam the same exam notification
+    const alreadyInMem = memoryMailLogs.some(
+      (m) =>
+        (m.status === 'sent' || m.status === 'delivered') &&
+        m.template === templateName &&
+        m.to_email.toLowerCase() === realRecipients.join(', ').toLowerCase() &&
+        (!examCodeMeta || String(m.metadata?.examCode || '').toUpperCase() === examCodeMeta) &&
+        new Date(m.created_at).getTime() > cutoff
+    );
+    if (alreadyInMem) {
+      recentMailDedupeMap.set(computedDedupeKey, Date.now());
+      return {
+        success: true,
+        status: 'skipped_duplicate',
+        error: 'Duplicate send blocked (already dispatched)',
+      };
+    }
+    recentMailDedupeMap.set(computedDedupeKey, Date.now());
   }
 
   const resendApiKey = (process.env.NODE_ENV === 'test' || process.env.TEST_MOCK_ONLY === 'true')
@@ -1914,7 +2013,7 @@ export async function dispatchExamScheduledToTargetedStudents(options: {
   branchCode?: string | null;
   yearOfPassing?: number | string | null;
   section?: string | null;
-}): Promise<{ totalTargeted: number; dispatched: number; failed: number }> {
+}): Promise<{ totalTargeted: number; dispatched: number; skippedDuplicates: number; failed: number }> {
   const {
     examTitle,
     examCode,
@@ -1935,24 +2034,28 @@ export async function dispatchExamScheduledToTargetedStudents(options: {
   if (collegeId) {
     query = query.eq('college_id', collegeId);
   }
-  if (section) {
+  if (section && String(section).toUpperCase() !== 'ALL') {
     query = query.eq('section', section);
   }
 
   const { data: eligibleStudents, error } = await query;
   if (error || !eligibleStudents || eligibleStudents.length === 0) {
     console.log(`[TargetedExamDispatch] No eligible enrolled students found for exam ${examCode}`);
-    return { totalTargeted: 0, dispatched: 0, failed: 0 };
+    return { totalTargeted: 0, dispatched: 0, skippedDuplicates: 0, failed: 0 };
   }
 
   let dispatched = 0;
+  let skippedDuplicates = 0;
   let failed = 0;
+  const seenEmails = new Set<string>();
 
   for (const student of eligibleStudents) {
-    if (!student.email) continue;
+    const emailClean = String(student.email || '').trim().toLowerCase();
+    if (!emailClean || seenEmails.has(emailClean)) continue;
+    seenEmails.add(emailClean);
     try {
       const res = await sendExamScheduled({
-        toEmail: student.email,
+        toEmail: emailClean,
         studentName: student.name || 'Candidate',
         hallTicket: student.roll_number || student.hall_ticket || 'HALL_TICKET',
         examTitle,
@@ -1966,15 +2069,73 @@ export async function dispatchExamScheduledToTargetedStudents(options: {
           section: student.section || section || undefined,
         },
       });
-      if (res.success) dispatched++;
+      if (res.status === 'skipped_duplicate') skippedDuplicates++;
+      else if (res.success) dispatched++;
       else failed++;
     } catch {
       failed++;
     }
   }
 
-  console.log(`[TargetedExamDispatch] Dispatched ${dispatched}/${eligibleStudents.length} notifications for ${examCode}`);
-  return { totalTargeted: eligibleStudents.length, dispatched, failed };
+  console.log(`[TargetedExamDispatch] Dispatched ${dispatched}/${eligibleStudents.length} (skipped ${skippedDuplicates} dupes) for ${examCode}`);
+  return { totalTargeted: seenEmails.size, dispatched, skippedDuplicates, failed };
+}
+
+export async function dispatchExamDayReminderToTargetedStudents(options: {
+  examTitle: string;
+  examCode: string;
+  collegeId?: number | string | null;
+  section?: string | null;
+  forceResend?: boolean;
+}): Promise<{ totalTargeted: number; dispatched: number; skippedDuplicates: number; failed: number }> {
+  let query = supabase
+    .from('students')
+    .select('id, name, email, roll_number, hall_ticket, college_id, section')
+    .eq('is_verified', true);
+
+  if (options.collegeId && String(options.collegeId).toUpperCase() !== 'ALL') {
+    query = query.eq('college_id', options.collegeId);
+  }
+  if (options.section && String(options.section).toUpperCase() !== 'ALL') {
+    query = query.eq('section', options.section);
+  }
+
+  const { data: eligibleStudents } = await query;
+  if (!eligibleStudents || eligibleStudents.length === 0) {
+    return { totalTargeted: 0, dispatched: 0, skippedDuplicates: 0, failed: 0 };
+  }
+
+  let dispatched = 0;
+  let skippedDuplicates = 0;
+  let failed = 0;
+  const seenEmails = new Set<string>();
+
+  for (const stu of eligibleStudents) {
+    const emailClean = String(stu.email || '').trim().toLowerCase();
+    if (!emailClean || seenEmails.has(emailClean)) continue;
+    seenEmails.add(emailClean);
+    const ht = String(stu.roll_number || stu.hall_ticket || 'CANDIDATE');
+    const rendered = renderExamStartedReminderTemplate({
+      recipientName: stu.name || 'Candidate',
+      hallTicket: ht,
+      examCode: options.examCode,
+      examTitle: options.examTitle,
+    });
+    const res = await sendMail({
+      to: emailClean,
+      subject: rendered.subject,
+      html: rendered.html,
+      text: rendered.text,
+      template: 'exam_started_reminder',
+      metadata: { examCode: options.examCode, hallTicket: ht, examTitle: options.examTitle },
+      forceResend: options.forceResend,
+    });
+    if (res.status === 'skipped_duplicate') skippedDuplicates++;
+    else if (res.success) dispatched++;
+    else failed++;
+  }
+
+  return { totalTargeted: seenEmails.size, dispatched, skippedDuplicates, failed };
 }
 
 // ============================================================================
@@ -3479,10 +3640,23 @@ export function renderMailTemplateByKey(
       break;
   }
 
+  const key = entry?.key || templateKey || 'custom_broadcast';
+  const savedOverride = customTemplateOverridesCache.get(key);
+  let finalSubject = rendered.subject;
+  let finalHtml = rendered.html;
+  if (savedOverride) {
+    const replaceVars = (str: string) =>
+      str.replace(/\{\{(\w+)\}\}/g, (_, k) => (v[k] !== undefined ? String(v[k]) : `{{${k}}}`));
+    if (savedOverride.subject) finalSubject = replaceVars(savedOverride.subject);
+    if (savedOverride.html) finalHtml = replaceVars(savedOverride.html);
+  }
+
   return {
     ...rendered,
-    templateKey: entry?.key || templateKey || 'custom_broadcast',
-    metadata: { ...v, renderedFromCatalog: true },
+    subject: finalSubject,
+    html: finalHtml,
+    templateKey: key,
+    metadata: { ...v, renderedFromCatalog: true, hasCustomOverride: Boolean(savedOverride) },
   };
 }
 

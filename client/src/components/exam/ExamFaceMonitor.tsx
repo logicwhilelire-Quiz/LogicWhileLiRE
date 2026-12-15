@@ -1,7 +1,14 @@
 import { useEffect, useRef, useState } from 'react'
 import { motion, AnimatePresence } from 'framer-motion'
 
-export type FaceStatus = 'ok' | 'no_face' | 'multiple' | 'looking_away' | 'loading'
+export type FaceStatus =
+  | 'ok'
+  | 'no_face'
+  | 'multiple'
+  | 'looking_away'
+  | 'camera_covered'
+  | 'camera_disabled'
+  | 'loading'
 
 interface ExamFaceMonitorProps {
   onStatusChange?: (status: FaceStatus) => void
@@ -10,6 +17,7 @@ interface ExamFaceMonitorProps {
   height?: number
   shape?: 'circle' | 'card'
   className?: string
+  active?: boolean
 }
 
 /**
@@ -23,6 +31,7 @@ export default function ExamFaceMonitor({
   height,
   shape = 'circle',
   className = '',
+  active = true,
 }: ExamFaceMonitorProps) {
   const videoRef = useRef<HTMLVideoElement>(null)
   const canvasRef = useRef<HTMLCanvasElement>(null)
@@ -31,6 +40,8 @@ export default function ExamFaceMonitor({
   const animRef = useRef<number | undefined>(undefined)
   const frameRef = useRef(0)
   const lastSampleTimeRef = useRef(0)
+  const darkFramesRef = useRef(0)
+  const sampleCanvasRef = useRef<HTMLCanvasElement | null>(null)
 
   const renderW = width ?? size
   const renderH = height ?? size
@@ -46,6 +57,10 @@ export default function ExamFaceMonitor({
         return { color: '#EF4444', label: 'Multiple Faces', glow: 'rgba(239,68,68,0.45)' }
       case 'looking_away':
         return { color: '#F97316', label: 'Look at Screen', glow: 'rgba(249,115,22,0.35)' }
+      case 'camera_covered':
+        return { color: '#EF4444', label: 'Camera Covered!', glow: 'rgba(239,68,68,0.55)' }
+      case 'camera_disabled':
+        return { color: '#EF4444', label: 'Camera Disabled!', glow: 'rgba(239,68,68,0.55)' }
       case 'loading':
       default:
         return { color: '#2B7FFF', label: 'Camera Active', glow: 'rgba(43,127,255,0.35)' }
@@ -69,6 +84,59 @@ export default function ExamFaceMonitor({
   useEffect(() => {
     let cancelled = false
 
+    const stopStreamNow = () => {
+      if (animRef.current) {
+        cancelAnimationFrame(animRef.current)
+        animRef.current = undefined
+      }
+      if (streamRef.current) {
+        streamRef.current.getTracks().forEach((t) => {
+          try { t.stop() } catch { }
+        })
+        streamRef.current = null
+      }
+      if (videoRef.current) {
+        try {
+          videoRef.current.pause()
+          videoRef.current.srcObject = null
+        } catch { }
+      }
+    }
+
+    if (!active) {
+      stopStreamNow()
+      return
+    }
+
+    const checkFrameOcclusion = (video: HTMLVideoElement): boolean => {
+      try {
+        if (!sampleCanvasRef.current) {
+          const c = document.createElement('canvas')
+          c.width = 32
+          c.height = 24
+          sampleCanvasRef.current = c
+        }
+        const ctx = sampleCanvasRef.current.getContext('2d', { willReadFrequently: true })
+        if (!ctx) return false
+        ctx.drawImage(video, 0, 0, 32, 24)
+        const pixels = ctx.getImageData(0, 0, 32, 24).data
+        let sumLuma = 0
+        let sumSqLuma = 0
+        const totalPx = 32 * 24
+        for (let i = 0; i < pixels.length; i += 4) {
+          const luma = 0.299 * pixels[i] + 0.587 * pixels[i + 1] + 0.114 * pixels[i + 2]
+          sumLuma += luma
+          sumSqLuma += luma * luma
+        }
+        const mean = sumLuma / totalPx
+        const variance = Math.max(0, sumSqLuma / totalPx - mean * mean)
+        // Blocked / lens-capped / covered frame has very low brightness and flat uniform pixels
+        return (mean < 12 && variance < 18) || variance < 2.5
+      } catch {
+        return false
+      }
+    }
+
     const init = async () => {
       try {
         const stream = await navigator.mediaDevices.getUserMedia({
@@ -79,6 +147,21 @@ export default function ExamFaceMonitor({
           return
         }
         streamRef.current = stream
+        const videoTrack = stream.getVideoTracks()[0]
+        if (videoTrack) {
+          videoTrack.onended = () => {
+            if (!cancelled) setStatus('camera_disabled')
+          }
+          videoTrack.onmute = () => {
+            if (!cancelled) setStatus('camera_disabled')
+          }
+          videoTrack.onunmute = () => {
+            if (!cancelled) {
+              darkFramesRef.current = 0
+              setStatus('loading')
+            }
+          }
+        }
 
         if (videoRef.current) {
           videoRef.current.srcObject = stream
@@ -106,31 +189,47 @@ export default function ExamFaceMonitor({
           frameRef.current++
           const now = Date.now()
 
-          if (now - lastSampleTimeRef.current >= 1500) {
+          if (now - lastSampleTimeRef.current >= 1200) {
             lastSampleTimeRef.current = now
 
-            if (detector && videoRef.current && videoRef.current.readyState === 4) {
-              try {
-                const faces = await detector.estimateFaces(videoRef.current)
-                const count = faces.length
-                let newStatus: FaceStatus = count === 0 ? 'no_face' : count === 1 ? 'ok' : 'multiple'
-
-                if (count === 1 && (faces[0] as any)?.box) {
-                  const box = (faces[0] as any).box
-                  const centerX = box.xMin + box.width / 2
-                  const videoWidth = videoRef.current.videoWidth || 320
-                  if (Math.abs(centerX - videoWidth / 2) > videoWidth * 0.35) {
-                    newStatus = 'looking_away'
-                  }
+            const currentTrack = streamRef.current?.getVideoTracks()[0]
+            if (!currentTrack || currentTrack.readyState !== 'live' || !currentTrack.enabled || currentTrack.muted) {
+              setStatus('camera_disabled')
+            } else if (videoRef.current && videoRef.current.readyState >= 2) {
+              const isOccluded = checkFrameOcclusion(videoRef.current)
+              if (isOccluded) {
+                darkFramesRef.current += 1
+                if (darkFramesRef.current >= 2) {
+                  setStatus('camera_covered')
                 }
+              } else {
+                darkFramesRef.current = 0
+                if (detector && videoRef.current.readyState === 4) {
+                  try {
+                    const faces = await detector.estimateFaces(videoRef.current)
+                    const count = faces.length
+                    let newStatus: FaceStatus = count === 0 ? 'no_face' : count === 1 ? 'ok' : 'multiple'
 
-                setStatus((prev) => (prev !== newStatus ? newStatus : prev))
-              } catch {
-                /* ignore detection errors */
-              }
-            } else {
-              if (frameRef.current > 40) {
-                setStatus((s) => (s === 'loading' ? 'ok' : s))
+                    if (count === 1 && (faces[0] as any)?.box) {
+                      const box = (faces[0] as any).box
+                      const centerX = box.xMin + box.width / 2
+                      const videoWidth = videoRef.current.videoWidth || 320
+                      if (Math.abs(centerX - videoWidth / 2) > videoWidth * 0.35) {
+                        newStatus = 'looking_away'
+                      }
+                    }
+
+                    setStatus((prev) => (prev !== newStatus ? newStatus : prev))
+                  } catch {
+                    setStatus((prev) => (prev === 'camera_covered' || prev === 'camera_disabled' ? 'ok' : prev))
+                  }
+                } else {
+                  setStatus((s) =>
+                    s === 'loading' || s === 'camera_covered' || s === 'camera_disabled'
+                      ? (frameRef.current > 20 ? 'ok' : s)
+                      : s
+                  )
+                }
               }
             }
           }
@@ -158,7 +257,7 @@ export default function ExamFaceMonitor({
 
         animRef.current = requestAnimationFrame(detectLoop)
       } catch {
-        if (!cancelled) setStatus('no_face')
+        if (!cancelled) setStatus('camera_disabled')
       }
     }
 
@@ -166,10 +265,9 @@ export default function ExamFaceMonitor({
 
     return () => {
       cancelled = true
-      if (animRef.current) cancelAnimationFrame(animRef.current)
-      if (streamRef.current) streamRef.current.getTracks().forEach((t) => t.stop())
+      stopStreamNow()
     }
-  }, [renderW, renderH])
+  }, [renderW, renderH, active])
 
   const cfg = getStatusConfig(status)
 

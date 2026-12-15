@@ -1,6 +1,7 @@
 import { useState, useEffect } from 'react';
 import { useNavigate, Link } from 'react-router-dom';
 import { adminLogin } from '../../lib/api';
+import { collectClientLoginTelemetry } from '../../lib/deviceTelemetry';
 import { API_BASE_URL } from '../../lib/config';
 import PortalAuthShell from '../../components/PortalAuthShell';
 import ServerWakeupModal from '../../components/ServerWakeupModal';
@@ -42,13 +43,17 @@ export default function AdminLoginPage() {
   }, [loading]);
 
   function completeAuth(token?: string, user?: any) {
-    if (user && (user.role === 'inspector' || user.role === 'college_admin')) {
-      setError('Access Denied: College Inspectors must log in at the Inspector Portal (/inspector).');
-      return;
+    if (token) {
+      localStorage.setItem('admin_token', token);
+      if (user && (user.role === 'inspector' || user.role === 'college_admin')) {
+        localStorage.setItem('inspector_token', token);
+      }
     }
-    if (token) localStorage.setItem('admin_token', token);
     if (user) {
       localStorage.setItem('admin_user', JSON.stringify(user));
+      if (user.role === 'inspector' || user.role === 'college_admin') {
+        localStorage.setItem('inspector_user', JSON.stringify(user));
+      }
       if (user.role === 'faculty') {
         navigate('/admin/exams');
         return;
@@ -75,7 +80,8 @@ export default function AdminLoginPage() {
         username: form.username.trim(),
         password: form.password,
         totp_code: form.totp_code ? form.totp_code.trim() : undefined,
-      });
+        client_telemetry: collectClientLoginTelemetry(),
+      } as any);
 
       if (res.data?.require_2fa && !form.totp_code) {
         setRequireTotp(true);

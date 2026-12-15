@@ -1,6 +1,7 @@
 import { useState, useEffect } from 'react';
 import { useNavigate, Link } from 'react-router-dom';
 import { adminLogin } from '../lib/api';
+import { collectClientLoginTelemetry } from '../lib/deviceTelemetry';
 import { API_BASE_URL } from '../lib/config';
 import PortalAuthShell from '../components/PortalAuthShell';
 import ServerWakeupModal from '../components/ServerWakeupModal';
@@ -52,7 +53,8 @@ export default function InspectorLoginPage() {
       const res = await adminLogin({
         username: form.username.trim(),
         password: form.password,
-      });
+        client_telemetry: collectClientLoginTelemetry(),
+      } as any);
       const user = res.data?.user;
       const token = res.data?.token;
 

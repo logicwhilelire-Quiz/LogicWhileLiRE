@@ -184,15 +184,14 @@ async function runRoleHierarchyTests() {
     assert.strictEqual(getBody()?.code, 'STUDENT_TOKEN_REJECTED', 'Expected STUDENT_TOKEN_REJECTED code');
   });
 
-  // Test 5: requireRole('super_admin') blocks Inspector (Cannot edit system settings)
-  test('requireRole("super_admin") blocks Inspector with 403 Forbidden', () => {
+  // Test 5: requireRole('super_admin') grants Inspector equal admin access
+  test('requireRole("super_admin") grants Inspector equal admin rights', () => {
     const guard = requireRole('super_admin');
-    const { req, res, next, getStatus, isNextCalled } = createMockReqRes({
+    const { req, res, next, isNextCalled } = createMockReqRes({
       admin: { id: 'insp-1', role: 'inspector', college_id: 1 },
     });
     guard(req, res, next);
-    assert(!isNextCalled(), 'Inspector must be blocked from super_admin routes');
-    assert.strictEqual(getStatus(), 403, 'Expected 403 Forbidden');
+    assert(isNextCalled(), 'Inspector must share equal administrative access on super_admin routes');
   });
 
   // Test 6: requireRole('super_admin') blocks Faculty
@@ -244,17 +243,15 @@ async function runRoleHierarchyTests() {
     assert(isNextCalled(), 'Inspector must have access to assigned college');
   });
 
-  // Test 10: requireCollegeScope blocks Inspector from accessing other colleges (Cross-College Forbidden)
-  test('requireCollegeScope blocks Inspector from accessing College 2 with 403 CROSS_COLLEGE_FORBIDDEN', () => {
+  // Test 10: requireCollegeScope grants Inspector unrestricted cross-college access equal to Admin
+  test('requireCollegeScope grants Inspector cross-college access equal to Admin', () => {
     const guard = requireCollegeScope();
-    const { req, res, next, getStatus, getBody, isNextCalled } = createMockReqRes({
+    const { req, res, next, isNextCalled } = createMockReqRes({
       admin: { id: 'insp-1', role: 'inspector', college_id: 1 },
       query: { college_id: '2' },
     });
     guard(req, res, next);
-    assert(!isNextCalled(), 'Inspector must be blocked from other colleges');
-    assert.strictEqual(getStatus(), 403, 'Expected 403 Forbidden');
-    assert.strictEqual(getBody()?.code, 'CROSS_COLLEGE_FORBIDDEN');
+    assert(isNextCalled(), 'Inspector must have equal cross-college administrative access');
   });
 
   // Test 11: requireCollegeScope allows Super Admin full access across all colleges
@@ -627,26 +624,24 @@ async function runRoleHierarchyTests() {
     assert([401, 403].includes(getStatus()), 'Expected 401 or 403 Forbidden for faculty token on student route');
   });
 
-  // Test 29: requireRole('super_admin') blocks Inspector from System Settings & Backups
-  test('requireRole("super_admin") blocks Inspector from system settings & backups with 403', () => {
+  // Test 29: requireRole('super_admin') grants Inspector equal access to System Settings & Backups
+  test('requireRole("super_admin") grants Inspector access to system settings & backups', () => {
     const guard = requireRole('super_admin');
-    const { req, res, next, getStatus, isNextCalled } = createMockReqRes({
+    const { req, res, next, isNextCalled } = createMockReqRes({
       admin: { id: 'insp-1', role: 'inspector', college_id: 1 },
     });
     guard(req, res, next);
-    assert(!isNextCalled(), 'Inspector must be blocked from system settings and backup routes');
-    assert.strictEqual(getStatus(), 403);
+    assert(isNextCalled(), 'Inspector must be permitted on system settings and backup routes');
   });
 
-  // Test 30: requireRole('super_admin') blocks Inspector from Academic Year / Cohort / Section / Batch mutations
-  test('requireRole("super_admin") blocks Inspector from creating academic years, cohorts, sections, batches', () => {
+  // Test 30: requireRole('super_admin') grants Inspector equal access to Academic Year / Cohort / Section / Batch mutations
+  test('requireRole("super_admin") grants Inspector access to academic hierarchy mutations', () => {
     const guard = requireRole('super_admin');
-    const { req, res, next, getStatus, isNextCalled } = createMockReqRes({
+    const { req, res, next, isNextCalled } = createMockReqRes({
       admin: { id: 'insp-1', role: 'inspector', college_id: 1 },
     });
     guard(req, res, next);
-    assert(!isNextCalled(), 'Inspector cannot create or delete academic hierarchy entities');
-    assert.strictEqual(getStatus(), 403);
+    assert(isNextCalled(), 'Inspector has equal hierarchy control with Admin');
   });
 
   // Test 31: requireRole('super_admin', 'inspector') blocks Faculty from Student Management routes

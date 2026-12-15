@@ -71,7 +71,7 @@ export default function HierarchyManagementPage() {
   const currentUser = getStaffSessionUser();
 
   const [searchParams, setSearchParams] = useSearchParams();
-  const isSuperAdmin = currentUser.role === 'super_admin' || currentUser.role === 'admin';
+  const isSuperAdmin = currentUser.role === 'super_admin' || currentUser.role === 'admin' || currentUser.role === 'inspector';
   const isInspector = currentUser.role === 'inspector' || currentUser.role === 'college_admin';
 
   // State: Colleges & Hierarchy Tree

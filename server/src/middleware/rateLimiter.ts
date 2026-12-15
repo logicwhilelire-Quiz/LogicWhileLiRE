@@ -246,7 +246,7 @@ export const contactRateLimit = rateLimit({
  */
 export const generalRateLimit = rateLimit({
   windowMs: 60 * 1000,
-  max: 1500,
+  max: 5000,
   standardHeaders: true,
   legacyHeaders: false,
   validate: { keyGeneratorIpFallback: false },

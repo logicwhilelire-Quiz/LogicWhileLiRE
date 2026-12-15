@@ -196,7 +196,7 @@ export default function StudentControl() {
   };
 
   const currentUser = getStaffSessionUser();
-  const isSuperAdmin = currentUser.role === 'super_admin' || currentUser.role === 'admin';
+  const isSuperAdmin = currentUser.role === 'super_admin' || currentUser.role === 'admin' || currentUser.role === 'inspector';
 
   const handleCopyPass = (text: string) => {
     navigator.clipboard.writeText(text);
@@ -1097,6 +1097,45 @@ export default function StudentControl() {
                     >
                       <IconDownload size={14} color="#FFFFFF" />
                       <span>1-Click Full System Backup (.JSON)</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        try {
+                          const token = localStorage.getItem('admin_token') || sessionStorage.getItem('admin_token') || localStorage.getItem('inspector_token') || '';
+                          const res = await axios.get(`${API_BASE_URL}/api/admin/students/export`, {
+                            headers: { Authorization: `Bearer ${token}` },
+                            params: { format: 'xlsx' },
+                            responseType: 'blob',
+                          });
+                          const blob = new Blob([res.data], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
+                          const url = URL.createObjectURL(blob);
+                          const a = document.createElement('a');
+                          a.href = url;
+                          a.download = `LogicWhileLiRE_Students_Full_${new Date().toISOString().slice(0, 10)}.xlsx`;
+                          a.click();
+                          URL.revokeObjectURL(url);
+                          setUploadMsg('[EXPORT] Full institutional student Excel (.XLSX) downloaded.');
+                        } catch (err: any) {
+                          setUploadMsg(err?.response?.data?.error || '[EXPORT] Excel export failed.');
+                        }
+                      }}
+                      className="btn btn-sm btn-ghost"
+                      style={{
+                        border: '1px solid rgba(16, 185, 129, 0.45)',
+                        color: '#34D399',
+                        fontWeight: 700,
+                        padding: '9px 14px',
+                        borderRadius: 8,
+                        display: 'flex',
+                        alignItems: 'center',
+                        gap: 6,
+                      }}
+                      title="Export full student details per college/course/branch/section as Excel"
+                    >
+                      <IconDownload size={14} color="#34D399" />
+                      <span>Export Excel (.XLSX)</span>
                     </button>
 
                     <button

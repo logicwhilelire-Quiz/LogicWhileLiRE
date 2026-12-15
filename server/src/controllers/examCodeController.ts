@@ -2434,7 +2434,34 @@ export async function submitExamCodeAttempt(req: Request, res: Response): Promis
     return;
   }
   if (attempt.status === 'completed') {
-    res.status(409).json({ success: false, error: 'Already submitted' });
+    const scoreVal = attempt.score ?? 0;
+    const maxVal = attempt.max_score ?? 100;
+    const correctVal = attempt.correct_count ?? 0;
+    const wrongVal = attempt.wrong_count ?? 0;
+    const timeVal = attempt.time_taken_seconds ?? 0;
+    res.status(200).json({
+      success: true,
+      alreadySubmitted: true,
+      status: attempt.status,
+      score: scoreVal,
+      totalMarks: maxVal,
+      correctCount: correctVal,
+      wrongCount: wrongVal,
+      timeTakenSeconds: timeVal,
+      result: {
+        score: scoreVal,
+        totalMarks: maxVal,
+        max_score: maxVal,
+        correctAnswers: correctVal,
+        correct_count: correctVal,
+        wrongAnswers: wrongVal,
+        wrong_count: wrongVal,
+        timeTaken: timeVal,
+        time_taken_seconds: timeVal,
+        status: attempt.status,
+      },
+      message: 'Submission already recorded safely.',
+    });
     return;
   }
 
@@ -3101,14 +3128,26 @@ export async function saveExamCodeAnswer(req: Request, res: Response): Promise<v
     return;
   }
 
-  const existing = (attempt.partial_answers as Record<string, string>) || {};
+  const existing = { ...((attempt.partial_answers as Record<string, string>) || {}) };
+  const existingCode = { ...((attempt.code_answers as Record<string, string>) || {}) };
+  let codeDirty = false;
+  const reqType = String(req.body?.type || '').toLowerCase();
 
   // Single answer (null deletes cleared selection)
   if (question_id) {
+    const qKey = String(question_id);
     if (answer === null) {
-      delete existing[String(question_id)];
+      delete existing[qKey];
+      if (reqType === 'code' || reqType === 'essay') {
+        delete existingCode[qKey];
+        codeDirty = true;
+      }
     } else if (answer !== undefined) {
-      existing[String(question_id)] = String(answer);
+      existing[qKey] = String(answer);
+      if (reqType === 'code' || reqType === 'essay') {
+        existingCode[qKey] = String(answer);
+        codeDirty = true;
+      }
     }
   }
 
@@ -3128,15 +3167,27 @@ export async function saveExamCodeAnswer(req: Request, res: Response): Promise<v
     for (const item of items) {
       const qId = item.question_id || item.questionId;
       const ans = item.answer;
+      const itemType = String(item.type || '').toLowerCase();
       if (qId && ans === null) {
         delete existing[String(qId)];
+        if (itemType === 'code' || itemType === 'essay') {
+          delete existingCode[String(qId)];
+          codeDirty = true;
+        }
       } else if (qId && ans !== undefined) {
         existing[String(qId)] = String(ans);
+        if (itemType === 'code' || itemType === 'essay') {
+          existingCode[String(qId)] = String(ans);
+          codeDirty = true;
+        }
       }
     }
   }
 
   const upd: Record<string, unknown> = { partial_answers: existing };
+  if (codeDirty) {
+    upd.code_answers = existingCode;
+  }
   if (current_question_index !== undefined && Number.isInteger(Number(current_question_index))) {
     upd.last_question_index = Number(current_question_index);
   }
@@ -3244,6 +3295,7 @@ export async function getExamCodeResumeState(req: Request, res: Response): Promi
     attempt,
     answers: attempt.partial_answers || {},
     partial_answers: attempt.partial_answers || {},
+    code_answers: attempt.code_answers || {},
     last_question_index: attempt.last_question_index ?? 0,
     violation_count: Number(attempt.violation_count || attempt.violations_count || 0),
     fullscreen_exits: Number(attempt.fullscreen_exit_count || 0),
@@ -5562,7 +5614,7 @@ export async function getAdminMonitorSnapshot(req: Request, res: Response): Prom
 
     const examMeta: any = examCodeRow || legacyExamRow || null;
     if (
-      admin?.role === 'inspector' &&
+      admin?.role === 'college_admin' &&
       admin?.college_id &&
       examMeta?.college_id &&
       Number(examMeta.college_id) !== Number(admin.college_id)

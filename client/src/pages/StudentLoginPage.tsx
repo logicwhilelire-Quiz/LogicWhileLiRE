@@ -2,6 +2,7 @@ import { useState, useEffect } from 'react';
 import { useNavigate, Link, useSearchParams } from 'react-router-dom';
 import { motion, AnimatePresence } from 'framer-motion';
 import { studentLogin } from '../lib/api';
+import { collectClientLoginTelemetry } from '../lib/deviceTelemetry';
 import { API_BASE_URL } from '../lib/config';
 import PortalAuthShell from '../components/PortalAuthShell';
 import ServerWakeupModal from '../components/ServerWakeupModal';
@@ -59,7 +60,11 @@ export default function StudentLoginPage() {
     setLoading(true);
     setError('');
     try {
-      const res = await studentLogin({ login: loginQuery, password: form.password });
+      const res = await studentLogin({
+        login: loginQuery,
+        password: form.password,
+        client_telemetry: collectClientLoginTelemetry(),
+      } as any);
       if (res.data?.token) localStorage.setItem('student_token', res.data.token);
       if (res.data?.student) {
         localStorage.setItem(

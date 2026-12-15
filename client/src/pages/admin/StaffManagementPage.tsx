@@ -98,7 +98,7 @@ export default function StaffManagementPage() {
 
   const currentUser = getStaffSessionUser();
 
-  const isSuperAdmin = currentUser.role === 'super_admin' || currentUser.role === 'admin';
+  const isSuperAdmin = currentUser.role === 'super_admin' || currentUser.role === 'admin' || currentUser.role === 'inspector';
 
   useEffect(() => {
     if (!hasStaffToken()) {

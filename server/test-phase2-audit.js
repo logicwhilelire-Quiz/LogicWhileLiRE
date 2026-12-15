@@ -224,7 +224,7 @@ async function runPhase2Tests() {
   });
 
   // ── TEST 4: Role Boundaries on Activity / Audit Log Route ──
-  await asyncTest('Super admin can access /api/admin/activity while Faculty and Inspector are strictly blocked (HTTP 403)', async () => {
+  await asyncTest('Super admin and Inspector can access /api/admin/activity while Faculty is strictly blocked (HTTP 403)', async () => {
     // 1. Super admin call
     const adminCheck = requireRole('super_admin');
     const { req: adminReq, res: adminRes } = createMockReqRes({ role: 'super_admin' });
@@ -242,13 +242,12 @@ async function runPhase2Tests() {
     assert.strictEqual(facultyNextCalled, false, 'Faculty must NEVER pass requireRole for activity logs');
     assert.strictEqual(facultyRes.statusCode, 403, 'Faculty must receive HTTP 403 on activity logs');
 
-    // 3. Inspector call
+    // 3. Inspector call (equal administrative rights)
     const { req: inspectorReq, res: inspectorRes } = createMockReqRes({ role: 'inspector' });
     adminAuth(inspectorReq, inspectorRes, () => {});
     let inspectorNextCalled = false;
     adminCheck(inspectorReq, inspectorRes, () => { inspectorNextCalled = true; });
-    assert.strictEqual(inspectorNextCalled, false, 'Inspector must NEVER pass requireRole for activity logs');
-    assert.strictEqual(inspectorRes.statusCode, 403, 'Inspector must receive HTTP 403 on activity logs');
+    assert.strictEqual(inspectorNextCalled, true, 'Inspector must have equal access to pass requireRole for activity logs');
   });
 
   // ── TEST 5: Activity Log Filtering ──
@@ -333,7 +332,7 @@ async function runPhase2Tests() {
   });
 
   // ── TEST 7: Dashboard Widgets Role Boundary ──
-  test('Dashboard widgets endpoint blocks non-admin callers (Faculty & Inspector get HTTP 403)', () => {
+  test('Dashboard widgets endpoint grants Inspector equal rights and blocks Faculty (HTTP 403)', () => {
     const adminCheck = requireRole('super_admin');
 
     // Faculty check
@@ -344,13 +343,12 @@ async function runPhase2Tests() {
     assert.strictEqual(facultyPassed, false);
     assert.strictEqual(facultyRes.statusCode, 403);
 
-    // Inspector check
+    // Inspector check (equal admin rights)
     const { req: inspectorReq, res: inspectorRes } = createMockReqRes({ role: 'inspector' });
     adminAuth(inspectorReq, inspectorRes, () => {});
     let inspectorPassed = false;
     adminCheck(inspectorReq, inspectorRes, () => { inspectorPassed = true; });
-    assert.strictEqual(inspectorPassed, false);
-    assert.strictEqual(inspectorRes.statusCode, 403);
+    assert.strictEqual(inspectorPassed, true);
   });
 
   console.log('\n================================================================');

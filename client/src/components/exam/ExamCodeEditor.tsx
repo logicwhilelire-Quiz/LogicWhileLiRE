@@ -122,6 +122,20 @@ export default function ExamCodeEditor({
   const textareaRef = useRef<HTMLTextAreaElement>(null)
   const lineNumRef = useRef<HTMLDivElement>(null)
 
+  // Isolate per-question state cleanly when switching questions/sections
+  useEffect(() => {
+    setRunResult(null)
+    setOutputVisible(false)
+    setShowCustomStdin(false)
+    setCustomStdin('')
+    setCursorLine(1)
+    setLineCount((value || '').split('\n').length || 1)
+  }, [questionId])
+
+  useEffect(() => {
+    setLineCount((value || '').split('\n').length || 1)
+  }, [value])
+
   const handlePaste = useCallback((e: React.ClipboardEvent<HTMLTextAreaElement>) => {
     if (allowPaste) return
     e.preventDefault()

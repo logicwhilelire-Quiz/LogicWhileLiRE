@@ -52,23 +52,19 @@ export default function SiteHeader() {
 
   const isLoggedIn = !!studentUser;
 
-  // Clean, Uncluttered Institutional Navigation Links: All Core Portals
+  // Clean, Uncluttered Institutional Navigation Links: Student, Inspector & Admin Portals
   const navLinks = isLoggedIn
     ? [
         { label: 'Home', to: '/' },
         { label: 'Enter Exam', to: '/enter-exam' },
-        { label: 'Practice', to: '/practice' },
         { label: 'Student', to: '/student/dashboard' },
-        { label: 'Faculty', to: '/faculty' },
         { label: 'Inspector', to: '/inspector' },
         { label: 'Admin', to: '/admin' },
       ]
     : [
         { label: 'Home', to: '/' },
         { label: 'Enter Exam', to: '/enter-exam' },
-        { label: 'Practice', to: '/practice' },
         { label: 'Student', to: '/login' },
-        { label: 'Faculty', to: '/faculty' },
         { label: 'Inspector', to: '/inspector' },
         { label: 'Admin', to: '/admin' },
       ];

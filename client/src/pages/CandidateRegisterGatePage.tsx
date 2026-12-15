@@ -187,6 +187,17 @@ export default function CandidateRegisterGatePage() {
     return list;
   })();
 
+  const [customPassingYear, setCustomPassingYear] = useState(false);
+  const passingYearOptions = (() => {
+    const base = [2026, 2027, 2028, 2029, 2030, 2031, 2032, 2033, 2034, 2035];
+    const set = new Set<number>(base);
+    for (const y of allBatches) {
+      const n = Number(y);
+      if (Number.isInteger(n) && n >= 1990 && n <= 2045) set.add(n);
+    }
+    return Array.from(set).sort((a, b) => a - b);
+  })();
+
   // Streamlined 4 unified sections (A–D) or campus-configured sections when defined
   const sectionGroups = (() => {
     const collegeSecs = allSections.filter(
@@ -920,9 +931,16 @@ export default function CandidateRegisterGatePage() {
                       </label>
                       <select
                         id="gate-batch"
-                        value={form.year_of_passing}
-                        onChange={(e) => setForm((prev) => ({ ...prev, year_of_passing: Number(e.target.value) }))}
-                        required
+                        value={customPassingYear ? 'CUSTOM' : String(form.year_of_passing)}
+                        onChange={(e) => {
+                          if (e.target.value === 'CUSTOM') {
+                            setCustomPassingYear(true);
+                          } else {
+                            setCustomPassingYear(false);
+                            setForm((prev) => ({ ...prev, year_of_passing: Number(e.target.value) }));
+                          }
+                        }}
+                        required={!customPassingYear}
                         style={{
                           width: '100%',
                           padding: '10px 14px',
@@ -934,20 +952,36 @@ export default function CandidateRegisterGatePage() {
                           boxSizing: 'border-box',
                         }}
                       >
-                        {allBatches.length > 0 ? (
-                          allBatches.map((yr) => (
-                            <option key={yr} value={yr}>
-                              {yr}
-                            </option>
-                          ))
-                        ) : (
-                          [2026, 2027, 2028, 2029, 2030].map((yr) => (
-                            <option key={yr} value={yr}>
-                              {yr}
-                            </option>
-                          ))
-                        )}
+                        {passingYearOptions.map((yr) => (
+                          <option key={yr} value={String(yr)}>
+                            {yr}
+                          </option>
+                        ))}
+                        <option value="CUSTOM">Other / Custom Passing Year…</option>
                       </select>
+                      {customPassingYear && (
+                        <input
+                          id="gate-batch-custom"
+                          type="number"
+                          min={1990}
+                          max={2045}
+                          required
+                          placeholder="Enter passing year (e.g. 2036)"
+                          value={form.year_of_passing || ''}
+                          onChange={(e) => setForm((prev) => ({ ...prev, year_of_passing: Number(e.target.value) }))}
+                          style={{
+                            marginTop: 8,
+                            width: '100%',
+                            padding: '9px 12px',
+                            borderRadius: 6,
+                            border: '1px solid #CBD5E1',
+                            backgroundColor: '#FFFFFF',
+                            color: '#0F172A',
+                            fontSize: '0.9rem',
+                            boxSizing: 'border-box',
+                          }}
+                        />
+                      )}
                     </div>
 
                     <div>

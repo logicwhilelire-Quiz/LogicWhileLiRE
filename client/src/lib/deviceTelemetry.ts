@@ -1,0 +1,82 @@
+export interface ClientLoginTelemetry {
+  device_name: string;
+  os: string;
+  browser: string;
+  network_type: string;
+  effective_type: string;
+  downlink_mbps?: number;
+  timezone: string;
+  screen_resolution: string;
+  language: string;
+}
+
+/**
+ * Collects client device, OS/browser, timezone, and Network Information API (Wi-Fi / 4G)
+ * telemetry on login without blocking or prompting for OS permissions.
+ */
+export function collectClientLoginTelemetry(): ClientLoginTelemetry {
+  const nav = typeof navigator !== 'undefined' ? (navigator as any) : null;
+  const ua = String(nav?.userAgent || '');
+
+  // OS detection
+  let os = 'Unknown OS';
+  if (/Windows NT 10/i.test(ua)) os = 'Windows 10/11';
+  else if (/Windows/i.test(ua)) os = 'Windows';
+  else if (/Android/i.test(ua)) os = 'Android';
+  else if (/iPhone|iPad|iPod/i.test(ua)) os = 'iOS';
+  else if (/Mac OS X|Macintosh/i.test(ua)) os = 'macOS';
+  else if (/Linux/i.test(ua)) os = 'Linux';
+
+  // Browser detection
+  let browser = 'Unknown Browser';
+  if (/Edg\//i.test(ua)) browser = 'Microsoft Edge';
+  else if (/OPR\//i.test(ua) || /Opera/i.test(ua)) browser = 'Opera';
+  else if (/Chrome\//i.test(ua) && !/Edg\//i.test(ua)) browser = 'Google Chrome';
+  else if (/Firefox\//i.test(ua)) browser = 'Mozilla Firefox';
+  else if (/Safari\//i.test(ua) && !/Chrome\//i.test(ua)) browser = 'Apple Safari';
+
+  // Device form-factor / name
+  const uaDataPlatform = nav?.userAgentData?.platform || '';
+  const isMobile = /Mobi|Android|iPhone/i.test(ua);
+  const isTablet = /iPad|Tablet/i.test(ua);
+  const deviceClass = isTablet ? 'Tablet' : isMobile ? 'Mobile Phone' : 'Desktop / Laptop';
+  const deviceName = `${uaDataPlatform || os} (${deviceClass})`;
+
+  // Network / Wi-Fi detection via Network Information API
+  const conn = nav?.connection || nav?.mozConnection || nav?.webkitConnection;
+  const rawType = String(conn?.type || '').toLowerCase();
+  const effectiveType = String(conn?.effectiveType || '').toLowerCase();
+  let networkType = 'Unknown';
+  if (rawType === 'wifi') networkType = 'Wi-Fi';
+  else if (rawType === 'ethernet') networkType = 'Ethernet';
+  else if (rawType === 'cellular') networkType = `Cellular (${effectiveType || 'mobile'})`;
+  else if (typeof navigator !== 'undefined' && navigator.onLine === false) networkType = 'Offline';
+  else if (effectiveType === '4g') networkType = 'Wi-Fi / Broadband (4G)';
+  else if (effectiveType) networkType = `Network (${effectiveType.toUpperCase()})`;
+  else networkType = 'Wi-Fi / Broadband';
+
+  const timezone = (() => {
+    try {
+      return Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
+    } catch {
+      return 'UTC';
+    }
+  })();
+
+  const screenRes =
+    typeof window !== 'undefined' && window.screen
+      ? `${window.screen.width}x${window.screen.height}`
+      : 'Unknown';
+
+  return {
+    device_name: deviceName,
+    os,
+    browser,
+    network_type: networkType,
+    effective_type: effectiveType || rawType || 'unknown',
+    downlink_mbps: typeof conn?.downlink === 'number' ? conn.downlink : undefined,
+    timezone,
+    screen_resolution: screenRes,
+    language: String(nav?.language || 'en'),
+  };
+}

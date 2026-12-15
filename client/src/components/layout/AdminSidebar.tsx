@@ -35,12 +35,14 @@ export default function AdminSidebar({ activeTab }: AdminSidebarProps) {
   const currentUser = getStaffSessionUser(location.pathname);
 
   const role = currentUser.role || 'unauthenticated';
-  const isSuperAdmin = role === 'super_admin' || role === 'admin';
+  const isSuperAdmin = role === 'super_admin' || role === 'admin' || role === 'inspector';
   const isInspector = role === 'inspector' || role === 'college_admin';
   const isFaculty = role === 'faculty';
 
-  const roleTitle = isSuperAdmin
+  const roleTitle = role === 'super_admin' || role === 'admin'
     ? 'Master Authority (Super Admin)'
+    : role === 'inspector'
+    ? 'Chief Exam Inspector (Full Admin Rights)'
     : isInspector
     ? `College Inspector (${currentUser.college_name || 'Active Institution'})`
     : isFaculty
@@ -49,12 +51,12 @@ export default function AdminSidebar({ activeTab }: AdminSidebarProps) {
 
   const allNavItems = [
     // 0. Dashboard
-    { id: 'dashboard', label: 'Admin Dashboard', path: '/admin/dashboard', icon: <IconDashboard size={16} />, roles: ['super_admin', 'admin'] },
+    { id: 'dashboard', label: 'Admin Dashboard', path: '/admin/dashboard', icon: <IconDashboard size={16} />, roles: ['super_admin', 'admin', 'inspector'] },
 
     // Data Flow: 1. College -> 2. Branch/Year/Section -> 3. Students -> 4. Exams -> 5. Questions
-    { id: 'colleges', label: '1. Colleges & Institutions', path: '/admin/colleges', icon: <IconBuilding size={16} />, roles: ['super_admin', 'admin'] },
-    { id: 'hierarchy', label: '2. Structure (Branch/Year/Sec)', path: '/admin/hierarchy', icon: <IconHierarchy size={16} />, roles: ['super_admin', 'admin'] },
-    { id: 'students', label: '3. Student Management', path: '/admin/students', icon: <IconUsers size={16} />, roles: ['super_admin', 'admin'] },
+    { id: 'colleges', label: '1. Colleges & Institutions', path: '/admin/colleges', icon: <IconBuilding size={16} />, roles: ['super_admin', 'admin', 'inspector'] },
+    { id: 'hierarchy', label: '2. Structure (Branch/Year/Sec)', path: '/admin/hierarchy', icon: <IconHierarchy size={16} />, roles: ['super_admin', 'admin', 'inspector'] },
+    { id: 'students', label: '3. Student Management', path: '/admin/students', icon: <IconUsers size={16} />, roles: ['super_admin', 'admin', 'inspector'] },
     { id: 'exams', label: '4. Exam Control', path: '/admin/exams', icon: <IconSettings size={16} />, roles: ['super_admin', 'admin', 'inspector', 'faculty'] },
     { id: 'create', label: 'Create Exam', path: '/admin/create-exam', icon: <IconPlus size={16} />, roles: ['super_admin', 'admin', 'inspector'] },
     { id: 'exam-codes', label: 'Exam Codes', path: '/admin/exam-codes', icon: <IconKey size={16} />, roles: ['super_admin', 'admin', 'inspector'] },
@@ -67,13 +69,13 @@ export default function AdminSidebar({ activeTab }: AdminSidebarProps) {
 
     // Results, Analytics & Audits
     { id: 'results', label: 'Results & Reports', path: '/admin/results', icon: <IconAnalytics size={16} />, roles: ['super_admin', 'admin', 'inspector', 'faculty'] },
-    { id: 'analytics', label: 'Exam Analytics', path: '/admin/analytics', icon: <IconCpu size={16} />, roles: ['super_admin', 'admin'] },
-    { id: 'activity', label: 'Activity & Audit Logs', path: '/admin/activity', icon: <IconFileText size={16} />, roles: ['super_admin', 'admin'] },
-    { id: 'mail-logs', label: 'Email Dispatch Logs', path: '/admin/mail-logs', icon: <IconMail size={16} />, roles: ['super_admin', 'admin'] },
+    { id: 'analytics', label: 'Exam Analytics', path: '/admin/analytics', icon: <IconCpu size={16} />, roles: ['super_admin', 'admin', 'inspector'] },
+    { id: 'activity', label: 'Activity & Audit Logs', path: '/admin/activity', icon: <IconFileText size={16} />, roles: ['super_admin', 'admin', 'inspector'] },
+    { id: 'mail-logs', label: 'Email Dispatch Logs', path: '/admin/mail-logs', icon: <IconMail size={16} />, roles: ['super_admin', 'admin', 'inspector'] },
 
     // Master Governance
-    { id: 'staff', label: 'Staff & Permissions', path: '/admin/staff', icon: <IconShield size={16} />, roles: ['super_admin', 'admin'] },
-    { id: 'settings', label: 'System & Backups', path: '/admin/settings', icon: <IconLock size={16} />, roles: ['super_admin', 'admin'] },
+    { id: 'staff', label: 'Staff & Permissions', path: '/admin/staff', icon: <IconShield size={16} />, roles: ['super_admin', 'admin', 'inspector'] },
+    { id: 'settings', label: 'System & Backups', path: '/admin/settings', icon: <IconLock size={16} />, roles: ['super_admin', 'admin', 'inspector'] },
   ];
 
   const navItems = allNavItems.filter((item) => item.roles.includes(role));

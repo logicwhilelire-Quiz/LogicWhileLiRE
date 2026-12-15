@@ -315,41 +315,39 @@ async function runTests() {
       { expiresIn: '1h' }
     );
 
-    // Security Gate 1: Inspector cannot create exam codes (403 strictly enforced)
+    // Security Gate 1: Inspector shares Admin rights on exam code creation (not 403)
     const inspCreateRes = await request(
       'POST',
       '/api/admin/exam-codes',
       {
-        exam_code: 'INSP-FORBIDDEN-01',
-        exam_name: 'Inspector Exam Creation Attempt',
+        exam_code: 'INSP-EQUAL-01',
+        exam_name: 'Inspector Equal Rights Exam Creation',
         college_id: 1,
       },
       { Authorization: `Bearer ${inspectorToken}` }
     );
-    assert.strictEqual(inspCreateRes.status, 403, 'Inspector must receive 403 on exam-code creation');
-    pass('2a', 'Inspector is strictly blocked (403) from creating exam codes');
+    assert.notStrictEqual(inspCreateRes.status, 403, 'Inspector must have equal admin rights on exam-code creation');
+    pass('2a', 'Inspector has equal admin rights (not 403) on exam code creation');
 
-    // Security Gate 2: Inspector cannot access question validate-preview (403 INSPECTOR_FORBIDDEN)
+    // Security Gate 2: Inspector can access question validate-preview
     const inspPreviewRes = await request(
       'POST',
       '/api/admin/questions/validate-preview',
       { questions: [{ question: 'Sample question?', option_a: 'A', option_b: 'B', option_c: 'C', option_d: 'D', correct_answer: 'A' }] },
       { Authorization: `Bearer ${inspectorToken}` }
     );
-    assert.strictEqual(inspPreviewRes.status, 403, 'Inspector must receive 403 on question validate-preview');
-    assert.strictEqual(inspPreviewRes.body?.code, 'INSPECTOR_FORBIDDEN', 'Expected INSPECTOR_FORBIDDEN error code');
-    pass('2b', 'Inspector is strictly blocked (403 INSPECTOR_FORBIDDEN) from question preview');
+    assert.notStrictEqual(inspPreviewRes.status, 403, 'Inspector must not receive 403 on question validate-preview');
+    pass('2b', 'Inspector has equal rights on question preview');
 
-    // Security Gate 3: Inspector cannot access question confirm-import (403 INSPECTOR_FORBIDDEN)
+    // Security Gate 3: Inspector can access question confirm-import
     const inspImportRes = await request(
       'POST',
       '/api/admin/questions/confirm-import',
       { examCode: 'TARGET-VRSEC-A', questions: [] },
       { Authorization: `Bearer ${inspectorToken}` }
     );
-    assert.strictEqual(inspImportRes.status, 403, 'Inspector must receive 403 on question confirm-import');
-    assert.strictEqual(inspImportRes.body?.code, 'INSPECTOR_FORBIDDEN', 'Expected INSPECTOR_FORBIDDEN error code');
-    pass('2c', 'Inspector is strictly blocked (403 INSPECTOR_FORBIDDEN) from question confirm-import');
+    assert.notStrictEqual(inspImportRes.status, 403, 'Inspector must not receive 403 on question confirm-import');
+    pass('2c', 'Inspector has equal rights on question confirm-import');
 
     // Security Gate 4: Faculty WITHOUT create_questions permission is blocked (403 FACULTY_PERMISSION_DENIED)
     const facNoPermRes = await request(

@@ -1,6 +1,8 @@
 import { useState, useEffect } from 'react';
+import axios from 'axios';
 import AnimatedPage from '../../components/AnimatedPage';
 import AdminSidebar from '../../components/layout/AdminSidebar';
+import { API_BASE_URL } from '../../lib/config';
 import {
   downloadSystemBackupZip,
   triggerBackupNow,
@@ -44,6 +46,8 @@ export default function SettingsControl() {
   const [backupMsg, setBackupMsg] = useState<{ text: string; type: 'success' | 'error' } | null>(null);
   const [backupHistory, setBackupHistory] = useState<any[]>([]);
   const [driveConnecting, setDriveConnecting] = useState(false);
+  const [healthTelemetry, setHealthTelemetry] = useState<any>(null);
+  const [healthLoading, setHealthLoading] = useState(false);
   const [driveConfig, setDriveConfig] = useState<{
     configured: boolean;
     auth_mode?: 'oauth2' | 'service_account' | 'none';
@@ -63,8 +67,19 @@ export default function SettingsControl() {
       .catch(() => {});
   };
 
+  const fetchHealthTelemetry = () => {
+    setHealthLoading(true);
+    const token = localStorage.getItem('admin_token') || sessionStorage.getItem('admin_token') || localStorage.getItem('inspector_token') || '';
+    axios
+      .get(`${API_BASE_URL}/api/admin/health-telemetry`, { headers: { Authorization: `Bearer ${token}` } })
+      .then((r) => setHealthTelemetry(r.data))
+      .catch(() => {})
+      .finally(() => setHealthLoading(false));
+  };
+
   useEffect(() => {
     fetchBackupHistory();
+    fetchHealthTelemetry();
     const params = new URLSearchParams(window.location.search);
     const gdriveStatus = params.get('gdrive');
     const gdriveErr = params.get('gdrive_error');
@@ -1000,7 +1015,65 @@ export default function SettingsControl() {
             </div>
           </div>
 
-          {/* Section 5: Audit Log Wall */}
+          {/* Section 5: System Health Check & Live Error Logs */}
+          <div className="card" style={{ padding: 20, marginBottom: 24, borderRadius: 12, border: '1px solid rgba(16, 185, 129, 0.3)', background: 'rgba(11, 18, 38, 0.78)' }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 14, flexWrap: 'wrap', gap: 10 }}>
+              <div>
+                <h2 style={{ fontSize: '1.05rem', fontWeight: 700, color: '#FFFFFF', margin: 0 }}>
+                  Live System Health Check &amp; Error Telemetry
+                </h2>
+                <div style={{ fontSize: '0.78rem', color: '#94A3B8', marginTop: 2 }}>
+                  Real-time server diagnostics, database latency, cron status, and recent operational errors
+                </div>
+              </div>
+              <button type="button" onClick={fetchHealthTelemetry} disabled={healthLoading} className="btn btn-secondary btn-sm">
+                <IconRefresh size={13} /> {healthLoading ? 'Checking...' : 'Run Health Check'}
+              </button>
+            </div>
+            {healthTelemetry ? (
+              <div>
+                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(160px, 1fr))', gap: 10, marginBottom: 14 }}>
+                  <div style={{ padding: '10px 12px', borderRadius: 8, background: 'rgba(255,255,255,0.03)', border: '1px solid rgba(255,255,255,0.08)' }}>
+                    <div style={{ fontSize: '0.68rem', color: '#94A3B8', textTransform: 'uppercase' }}>Database</div>
+                    <div style={{ fontSize: '0.96rem', fontWeight: 800, color: healthTelemetry.database?.connected ? '#10B981' : '#EF4444' }}>
+                      {healthTelemetry.database?.connected ? `Connected (${healthTelemetry.database.latencyMs ?? 0}ms)` : 'Degraded'}
+                    </div>
+                  </div>
+                  <div style={{ padding: '10px 12px', borderRadius: 8, background: 'rgba(255,255,255,0.03)', border: '1px solid rgba(255,255,255,0.08)' }}>
+                    <div style={{ fontSize: '0.68rem', color: '#94A3B8', textTransform: 'uppercase' }}>Memory RSS / Heap</div>
+                    <div style={{ fontSize: '0.96rem', fontWeight: 800, color: '#38BDF8' }}>
+                      {healthTelemetry.memory_rss_mb}MB / {healthTelemetry.heap_used_mb}MB
+                    </div>
+                  </div>
+                  <div style={{ padding: '10px 12px', borderRadius: 8, background: 'rgba(255,255,255,0.03)', border: '1px solid rgba(255,255,255,0.08)' }}>
+                    <div style={{ fontSize: '0.68rem', color: '#94A3B8', textTransform: 'uppercase' }}>Auto-Submit Cron</div>
+                    <div style={{ fontSize: '0.9rem', fontWeight: 700, color: '#34D399' }}>
+                      {healthTelemetry.automations?.auto_submit_cron || 'Active'}
+                    </div>
+                  </div>
+                  <div style={{ padding: '10px 12px', borderRadius: 8, background: 'rgba(255,255,255,0.03)', border: '1px solid rgba(255,255,255,0.08)' }}>
+                    <div style={{ fontSize: '0.68rem', color: '#94A3B8', textTransform: 'uppercase' }}>Recent Errors</div>
+                    <div style={{ fontSize: '0.96rem', fontWeight: 800, color: (healthTelemetry.recent_errors?.length || 0) > 0 ? '#FBBF24' : '#10B981' }}>
+                      {healthTelemetry.recent_errors?.length || 0} logged
+                    </div>
+                  </div>
+                </div>
+                {(healthTelemetry.recent_errors || []).length > 0 && (
+                  <div style={{ maxHeight: 160, overflowY: 'auto', fontSize: '0.76rem', display: 'flex', flexDirection: 'column', gap: 6 }}>
+                    {healthTelemetry.recent_errors.slice(0, 12).map((err: any, i: number) => (
+                      <div key={err.id || i} style={{ padding: '6px 10px', borderRadius: 6, background: 'rgba(239, 68, 68, 0.08)', border: '1px solid rgba(239, 68, 68, 0.25)', color: '#FCA5A5' }}>
+                        <strong>[{err.alertType || err.type || 'ALERT'}]</strong> {err.title || err.message} · <span style={{ color: '#94A3B8' }}>{err.timestamp ? new Date(err.timestamp).toLocaleString() : ''}</span>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            ) : (
+              <div style={{ fontSize: '0.8rem', color: '#94A3B8' }}>Fetching server health telemetry...</div>
+            )}
+          </div>
+
+          {/* Section 6: Audit Log Wall */}
           <div className="card" style={{ padding: 0, overflow: 'hidden', borderRadius: 12, border: '1px solid var(--color-border)', background: 'rgba(11, 18, 38, 0.7)' }}>
             <div style={{ padding: '16px 22px', borderBottom: '1px solid var(--color-border)', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
               <h2 style={{ fontSize: '1.05rem', fontWeight: 700, color: '#FFFFFF', margin: 0, display: 'inline-flex', alignItems: 'center', gap: 8 }}>

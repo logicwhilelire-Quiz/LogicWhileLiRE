@@ -568,10 +568,10 @@ export function wrapBrandTemplate(title: string, innerHtml: string): string {
           <tr>
             <td style="padding:32px 32px 24px; text-align:center; background:linear-gradient(180deg, rgba(27,95,181,0.2) 0%, rgba(16,29,63,0) 100%); border-bottom:1px solid rgba(255,255,255,0.06);">
               <div style="margin-bottom:14px; text-align:center;">
-                <img src="${logoUrl}" alt="LogicWhileLiRE Logo" width="56" height="56" style="display:inline-block; border-radius:12px; border:1px solid rgba(56,189,248,0.3); background-color:#0b1329;" />
+                <img src="${logoUrl}" alt="LogicWhile LiRE Logo" width="56" height="56" style="display:inline-block; border-radius:12px; border:1px solid rgba(56,189,248,0.3); background-color:#0b1329;" />
               </div>
               <h1 style="margin:0 0 6px; font-size:24px; font-weight:800; color:#f0f4f8; letter-spacing:-0.5px;">
-                LogicWhile LIRE
+                LogicWhile LiRE
               </h1>
               <p style="margin:0; font-size:12px; font-weight:700; letter-spacing:2px; color:#38bdf8; text-transform:uppercase;">
                 LI: Live &bull; R: Rank &bull; E: Engine

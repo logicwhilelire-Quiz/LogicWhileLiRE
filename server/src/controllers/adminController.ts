@@ -19,6 +19,7 @@ import { getCache, setCache, invalidateCache } from '../services/cacheService';
 import { invalidateExamCaches } from './examCodeController';
 import { normalizeDifficulty, normalizeQuestionType } from '../utils/questionNormalize';
 import { getPrimaryClientOrigin } from '../utils/url';
+import { extractLoginTelemetry } from '../utils/loginTelemetry';
 import {
   getExamQuestionAnalytics,
   getExamTopicBreakdown,
@@ -623,9 +624,10 @@ export async function adminLogin(req: Request, res: Response): Promise<void> {
     path: '/',
   });
 
-  // Log successful login in forensic audit trail
-  const successIp = req.ip || req.socket?.remoteAddress || '127.0.0.1';
-  const successUserAgent = (req.headers['user-agent'] || (req.get ? req.get('user-agent') : '') || 'Unknown').toString();
+  // Log successful login with device, OS/browser, IP/location & network telemetry
+  const loginTelemetry = extractLoginTelemetry(req);
+  const successIp = loginTelemetry.ip_address;
+  const successUserAgent = loginTelemetry.user_agent;
   const successNow = new Date().toISOString();
 
   supabase
@@ -639,7 +641,7 @@ export async function adminLogin(req: Request, res: Response): Promise<void> {
       target_table: 'staff',
       target_id: staffRecord.id,
       college_id: staffRecord.college_id || null,
-      payload: { username: normalizedUser, ip: successIp },
+      payload: { username: normalizedUser, ip: successIp, telemetry: loginTelemetry },
       ip_address: successIp,
       user_agent: successUserAgent,
       timestamp: successNow,
@@ -838,8 +840,9 @@ export async function verifyLoginOtp(req: Request, res: Response): Promise<void>
     path: '/',
   });
 
-  const successIp = req.ip || req.socket?.remoteAddress || '127.0.0.1';
-  const successUserAgent = (req.headers['user-agent'] || (req.get ? req.get('user-agent') : '') || 'Unknown').toString();
+  const otpTelemetry = extractLoginTelemetry(req);
+  const successIp = otpTelemetry.ip_address;
+  const successUserAgent = otpTelemetry.user_agent;
   const successNow = new Date().toISOString();
 
   supabase
@@ -853,7 +856,7 @@ export async function verifyLoginOtp(req: Request, res: Response): Promise<void>
       target_table: 'staff',
       target_id: staffRecord.id,
       college_id: staffRecord.college_id || null,
-      payload: { username: userIdentifier, ip: successIp },
+      payload: { username: userIdentifier, ip: successIp, telemetry: otpTelemetry },
       ip: successIp,
       ip_address: successIp,
       user_agent: successUserAgent,
@@ -2143,20 +2146,29 @@ export async function listAuditLogs(req: Request, res: Response): Promise<void> 
     return;
   }
 
-  let logs = (data || []).map((l: any) => ({
-    id: l.id || `audit-${Math.random()}`,
-    user_id: l.user_id || l.admin_id || 'system',
-    role: l.role || 'super_admin',
-    action: l.action,
-    target: l.target || l.target_table || l.target_id || 'system',
-    target_table: l.target_table || null,
-    target_id: l.target_id || null,
-    ip: l.ip || l.ip_address || '127.0.0.1',
-    user_agent: l.user_agent || 'Unknown',
-    timestamp: l.timestamp || l.created_at || new Date().toISOString(),
-    created_at: l.created_at || l.timestamp || new Date().toISOString(),
-    payload: l.payload || null,
-  }));
+  let logs = (data || []).map((l: any) => {
+    const t = (l.payload && typeof l.payload === 'object' ? l.payload.telemetry : null) || null;
+    return {
+      id: l.id || `audit-${Math.random()}`,
+      user_id: l.user_id || l.admin_id || 'system',
+      role: l.role || 'super_admin',
+      action: l.action,
+      target: l.target || l.target_table || l.target_id || 'system',
+      target_table: l.target_table || null,
+      target_id: l.target_id || null,
+      ip: l.ip || l.ip_address || t?.ip_address || '127.0.0.1',
+      user_agent: l.user_agent || t?.user_agent || 'Unknown',
+      device_name: t?.device_name || null,
+      os: t?.os || null,
+      browser: t?.browser || null,
+      location: t?.location || null,
+      network_type: t?.network_type || null,
+      second_device_login: Boolean(l.payload?.second_device_login || String(l.action || '').includes('SECOND_DEVICE')),
+      timestamp: l.timestamp || l.created_at || new Date().toISOString(),
+      created_at: l.created_at || l.timestamp || new Date().toISOString(),
+      payload: l.payload || null,
+    };
+  });
 
   // Date filtering in memory
   if (date) {
@@ -3750,6 +3762,85 @@ export async function deleteMailDraftController(req: Request, res: Response): Pr
     res.json({ success: true, message: 'Mail draft deleted' });
   } catch (err: any) {
     res.status(500).json({ success: false, error: err?.message || 'Failed to delete mail draft' });
+  }
+}
+
+export async function bulkExamMailDispatchController(req: Request, res: Response): Promise<void> {
+  const { examCode, templateKey = 'exam_scheduled', collegeId, section, forceResend = false } = req.body || {};
+  const code = String(examCode || '').trim().toUpperCase();
+  if (!code) {
+    res.status(400).json({ success: false, error: 'examCode is required' });
+    return;
+  }
+
+  try {
+    const { data: exam } = await supabase
+      .from('exam_codes')
+      .select('id, exam_code, exam_name, college_id, branch, passout_year, duration_minutes, start_time')
+      .eq('exam_code', code)
+      .maybeSingle();
+
+    const examTitle = exam?.exam_name || `Exam ${code}`;
+    const targetCollege = collegeId && collegeId !== 'ALL' ? collegeId : exam?.college_id || null;
+
+    if (templateKey === 'exam_started_reminder') {
+      const { dispatchExamDayReminderToTargetedStudents } = await import('../services/mailService');
+      const summary = await dispatchExamDayReminderToTargetedStudents({
+        examTitle,
+        examCode: code,
+        collegeId: targetCollege,
+        section: section && section !== 'ALL' ? String(section) : null,
+        forceResend: Boolean(forceResend),
+      });
+      res.json({ success: true, templateKey, examCode: code, ...summary });
+      return;
+    }
+
+    const { dispatchExamScheduledToTargetedStudents } = await import('../services/mailService');
+    const summary = await dispatchExamScheduledToTargetedStudents({
+      examId: String(exam?.id || code),
+      examTitle,
+      examCode: code,
+      durationMinutes: Number(exam?.duration_minutes || 60),
+      scheduledAt: exam?.start_time || undefined,
+      collegeId: targetCollege,
+      branchCode: exam?.branch || null,
+      yearOfPassing: exam?.passout_year || null,
+      section: section && section !== 'ALL' ? String(section) : null,
+    });
+    res.json({ success: true, templateKey: 'exam_scheduled', examCode: code, ...summary });
+  } catch (err: any) {
+    res.status(500).json({ success: false, error: err?.message || 'Bulk exam mail dispatch failed' });
+  }
+}
+
+export async function getMailTemplateOverridesController(_req: Request, res: Response): Promise<void> {
+  try {
+    const { getMailTemplateOverrides } = await import('../services/mailService');
+    const overrides = await getMailTemplateOverrides();
+    res.json({ success: true, overrides });
+  } catch (err: any) {
+    res.status(500).json({ success: false, error: err?.message || 'Failed to load template overrides' });
+  }
+}
+
+export async function saveMailTemplateOverrideController(req: Request, res: Response): Promise<void> {
+  const key = String(req.params.key || '').trim();
+  const { subject, html } = req.body || {};
+  if (!key) {
+    res.status(400).json({ success: false, error: 'Template key is required' });
+    return;
+  }
+  try {
+    const { saveMailTemplateOverride } = await import('../services/mailService');
+    const actor = (req as any).admin?.username || (req as any).admin?.email || 'admin';
+    const overrides = await saveMailTemplateOverride(key, {
+      ...(subject !== undefined ? { subject: String(subject) } : {}),
+      ...(html !== undefined ? { html: String(html) } : {}),
+    }, actor);
+    res.json({ success: true, key, overrides });
+  } catch (err: any) {
+    res.status(500).json({ success: false, error: err?.message || 'Failed to save template override' });
   }
 }
 

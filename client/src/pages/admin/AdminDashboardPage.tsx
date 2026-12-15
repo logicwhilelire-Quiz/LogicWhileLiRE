@@ -1,6 +1,7 @@
 import { useState, useEffect, lazy, Suspense } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { listExams, activateExam, adminLogout, getQRUrl } from '../../lib/api';
+import { getStaffSessionUser } from '../../lib/staffSession';
 import { API_BASE_URL } from '../../lib/config';
 import AdminSidebar from '../../components/layout/AdminSidebar';
 import AnimatedPage from '../../components/AnimatedPage';
@@ -28,14 +29,11 @@ export default function AdminDashboardPage() {
   const [qrExamId, setQrExamId] = useState<string | null>(null);
   const [bulkEnrollExam, setBulkEnrollExam] = useState<Exam | null>(null);
 
-  const currentUser = (() => {
-    try {
-      return JSON.parse(localStorage.getItem('admin_user') || '{"role":"super_admin"}');
-    } catch {
-      return { role: 'super_admin' };
-    }
-  })();
-  const isSuperAdmin = currentUser.role === 'super_admin';
+  const currentUser = getStaffSessionUser();
+  const isSuperAdmin =
+    currentUser.role === 'super_admin' ||
+    currentUser.role === 'admin' ||
+    currentUser.role === 'inspector';
 
   const loadExams = () => {
     setLoading(true);

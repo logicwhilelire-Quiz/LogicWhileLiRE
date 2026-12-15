@@ -18,6 +18,7 @@ import { systemAlertAgent } from '../services/systemAlertService';
 import { sanitizePostgrestValue } from '../utils/sanitizeFilter';
 import { verifyOptionalAdmin, verifyOptionalStudent } from '../utils/requestAuth';
 import { getPrimaryClientOrigin } from '../utils/url';
+import { extractLoginTelemetry } from '../utils/loginTelemetry';
 
 const BCRYPT_ROUNDS = 12;
 const STUDENT_JWT_EXPIRY = (process.env.STUDENT_JWT_EXPIRY || '24h') as any;
@@ -770,6 +771,44 @@ export async function studentLogin(req: Request, res: Response): Promise<void> {
 
   const token = jwt.sign(payload, process.env.JWT_SECRET!, { expiresIn: STUDENT_JWT_EXPIRY });
   setStudentCookie(res, token);
+
+  // Persist login telemetry (device name, OS/browser, IP/location, network type) + flag second-device logins
+  try {
+    const telemetry = extractLoginTelemetry(req);
+    const nowIso = new Date().toISOString();
+    const fp = `${telemetry.device_name}|${telemetry.os}|${telemetry.browser}`;
+    const { data: prevLogins } = await supabase
+      .from('audit_log')
+      .select('payload, ip_address')
+      .eq('user_id', String(student.id))
+      .eq('action', 'STUDENT_LOGIN')
+      .order('created_at', { ascending: false })
+      .limit(1);
+    const prevTel = (prevLogins?.[0]?.payload as any)?.telemetry;
+    const prevFp = prevTel ? `${prevTel.device_name}|${prevTel.os}|${prevTel.browser}` : '';
+    const isSecondDevice = Boolean(prevFp && prevFp !== fp);
+
+    await supabase.from('audit_log').insert({
+      admin_id: student.roll_number || student.hall_ticket || student.email,
+      user_id: student.id,
+      role: 'student',
+      action: isSecondDevice ? 'STUDENT_SECOND_DEVICE_LOGIN' : 'STUDENT_LOGIN',
+      target: `student:${student.roll_number || student.hall_ticket || student.id}`,
+      target_table: 'students',
+      target_id: student.id,
+      college_id: student.college_id || null,
+      ip_address: telemetry.ip_address,
+      user_agent: telemetry.user_agent,
+      payload: {
+        roll_number: student.roll_number || student.hall_ticket,
+        email: student.email,
+        second_device_login: isSecondDevice,
+        previous_device: isSecondDevice ? prevFp : undefined,
+        telemetry,
+      },
+      created_at: nowIso,
+    });
+  } catch {}
 
   res.status(200).json({
     success: true,

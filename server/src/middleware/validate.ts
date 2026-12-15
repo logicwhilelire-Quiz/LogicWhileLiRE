@@ -133,10 +133,23 @@ export const createExamSchema = z.object({
   is_leaderboard_public: z.boolean().optional().default(true),
 });
 
+const clientTelemetrySchema = z.object({
+  device_name: z.string().max(160).optional(),
+  os: z.string().max(80).optional(),
+  browser: z.string().max(80).optional(),
+  network_type: z.string().max(80).optional(),
+  effective_type: z.string().max(40).optional(),
+  downlink_mbps: z.number().optional(),
+  timezone: z.string().max(80).optional(),
+  screen_resolution: z.string().max(40).optional(),
+  language: z.string().max(24).optional(),
+}).optional();
+
 export const adminLoginSchema = z.object({
   username: z.string().min(1, 'Username or email is required').trim(),
   password: z.string().min(1, 'Password is required'),
   totp_code: z.string().optional(),
+  client_telemetry: clientTelemetrySchema,
 });
 
 /**
@@ -225,6 +238,7 @@ export const studentLoginSchema = z.object({
   roll_number: z.string().trim().optional(),
   email: z.string().trim().optional(),
   password: z.string().min(1, 'Password is required'),
+  client_telemetry: clientTelemetrySchema,
 });
 
 export const forgotPasswordSchema = z

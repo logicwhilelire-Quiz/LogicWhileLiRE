@@ -1,6 +1,8 @@
 import { Router } from 'express';
 import jwt from 'jsonwebtoken';
-import { supabase } from '../db/supabase';
+import * as XLSX from 'xlsx';
+import { supabase, verifyDatabaseConnectivity } from '../db/supabase';
+import { resolveMasterLetterForStudentAnswer } from '../controllers/examCodeController';
 import {
   adminAuth,
   requireRole,
@@ -74,6 +76,9 @@ import {
   listMailLogsController,
   resendMailLogController,
   dispatchAdminEmailController,
+  bulkExamMailDispatchController,
+  getMailTemplateOverridesController,
+  saveMailTemplateOverrideController,
   forwardMailLogController,
   listMailForwardersController,
   saveMailForwarderController,
@@ -485,22 +490,25 @@ router.get('/system-alerts', requireRole('super_admin'), (req, res) => {
   });
 });
 
-// ——— Outbound Email Logs, Forwarding & Automated Forwarder Rules (super_admin, admin) ———
-router.get('/mail-logs', requireRole('super_admin', 'admin'), listMailLogsController);
-router.get('/mail-templates', requireRole('super_admin', 'admin'), listMailTemplatesController);
-router.post('/mail-templates/preview', requireRole('super_admin', 'admin'), previewMailTemplateController);
-router.post('/mail-logs/:id/resend', requireRole('super_admin', 'admin'), mailDispatchRateLimit, auditLog('RESEND_EMAIL', 'mail_logs'), resendMailLogController);
-router.post('/mail-logs/:id/forward', requireRole('super_admin', 'admin'), mailDispatchRateLimit, auditLog('FORWARD_EMAIL', 'mail_logs'), forwardMailLogController);
-router.post('/mail-logs/dispatch', requireRole('super_admin', 'admin'), mailDispatchRateLimit, auditLog('ADMIN_DIRECT_DISPATCH_EMAIL', 'mail_logs'), dispatchAdminEmailController);
-router.get('/mail-forwarders', requireRole('super_admin', 'admin'), listMailForwardersController);
-router.post('/mail-forwarders', requireRole('super_admin', 'admin'), auditLog('SAVE_MAIL_FORWARDER', 'platform_settings'), saveMailForwarderController);
-router.patch('/mail-forwarders/:id', requireRole('super_admin', 'admin'), auditLog('UPDATE_MAIL_FORWARDER', 'platform_settings'), saveMailForwarderController);
-router.delete('/mail-forwarders/:id', requireRole('super_admin', 'admin'), auditLog('DELETE_MAIL_FORWARDER', 'platform_settings'), deleteMailForwarderController);
-router.get('/mail-recipients/recent', requireRole('super_admin', 'admin'), listRecentMailRecipientsController);
-router.get('/mail-drafts', requireRole('super_admin', 'admin'), listMailDraftsController);
-router.post('/mail-drafts', requireRole('super_admin', 'admin'), auditLog('SAVE_MAIL_DRAFT', 'platform_settings'), saveMailDraftController);
-router.post('/mail-drafts/:id/send', requireRole('super_admin', 'admin'), mailDispatchRateLimit, auditLog('SEND_MAIL_DRAFT', 'mail_logs'), sendMailDraftController);
-router.delete('/mail-drafts/:id', requireRole('super_admin', 'admin'), auditLog('DELETE_MAIL_DRAFT', 'platform_settings'), deleteMailDraftController);
+// ——— Outbound Email Logs, Forwarding & Automated Forwarder Rules (super_admin, admin, inspector) ———
+router.get('/mail-logs', requireRole('super_admin', 'admin', 'inspector'), listMailLogsController);
+router.get('/mail-templates', requireRole('super_admin', 'admin', 'inspector'), listMailTemplatesController);
+router.get('/mail-templates/overrides', requireRole('super_admin', 'admin', 'inspector'), getMailTemplateOverridesController);
+router.put('/mail-templates/:key', requireRole('super_admin', 'admin', 'inspector'), auditLog('UPDATE_MAIL_TEMPLATE', 'platform_settings'), saveMailTemplateOverrideController);
+router.post('/mail-templates/preview', requireRole('super_admin', 'admin', 'inspector'), previewMailTemplateController);
+router.post('/mail-logs/:id/resend', requireRole('super_admin', 'admin', 'inspector'), mailDispatchRateLimit, auditLog('RESEND_EMAIL', 'mail_logs'), resendMailLogController);
+router.post('/mail-logs/:id/forward', requireRole('super_admin', 'admin', 'inspector'), mailDispatchRateLimit, auditLog('FORWARD_EMAIL', 'mail_logs'), forwardMailLogController);
+router.post('/mail-logs/dispatch', requireRole('super_admin', 'admin', 'inspector'), mailDispatchRateLimit, auditLog('ADMIN_DIRECT_DISPATCH_EMAIL', 'mail_logs'), dispatchAdminEmailController);
+router.post('/mail-logs/bulk-exam-dispatch', requireRole('super_admin', 'admin', 'inspector'), mailDispatchRateLimit, auditLog('BULK_EXAM_MAIL_DISPATCH', 'mail_logs'), bulkExamMailDispatchController);
+router.get('/mail-forwarders', requireRole('super_admin', 'admin', 'inspector'), listMailForwardersController);
+router.post('/mail-forwarders', requireRole('super_admin', 'admin', 'inspector'), auditLog('SAVE_MAIL_FORWARDER', 'platform_settings'), saveMailForwarderController);
+router.patch('/mail-forwarders/:id', requireRole('super_admin', 'admin', 'inspector'), auditLog('UPDATE_MAIL_FORWARDER', 'platform_settings'), saveMailForwarderController);
+router.delete('/mail-forwarders/:id', requireRole('super_admin', 'admin', 'inspector'), auditLog('DELETE_MAIL_FORWARDER', 'platform_settings'), deleteMailForwarderController);
+router.get('/mail-recipients/recent', requireRole('super_admin', 'admin', 'inspector'), listRecentMailRecipientsController);
+router.get('/mail-drafts', requireRole('super_admin', 'admin', 'inspector'), listMailDraftsController);
+router.post('/mail-drafts', requireRole('super_admin', 'admin', 'inspector'), auditLog('SAVE_MAIL_DRAFT', 'platform_settings'), saveMailDraftController);
+router.post('/mail-drafts/:id/send', requireRole('super_admin', 'admin', 'inspector'), mailDispatchRateLimit, auditLog('SEND_MAIL_DRAFT', 'mail_logs'), sendMailDraftController);
+router.delete('/mail-drafts/:id', requireRole('super_admin', 'admin', 'inspector'), auditLog('DELETE_MAIL_DRAFT', 'platform_settings'), deleteMailDraftController);
 
 router.get('/results', requireRole('super_admin', 'admin', 'inspector', 'faculty'), async (req, res) => {
   try {
@@ -532,9 +540,7 @@ router.get('/results', requireRole('super_admin', 'admin', 'inspector', 'faculty
       .select('id, college_id, exam_code, exam_name, branch, passout_year, section_id, section_ids, assigned_faculty_id, created_by_staff_id, duration_minutes, total_questions, total_marks, is_active, results_published, created_at, college:college_id ( college_name, college_code )')
       .order('created_at', { ascending: false });
 
-    if (callerRole === 'inspector' && (req as any).admin?.college_id) {
-      examsQuery = examsQuery.eq('college_id', (req as any).admin.college_id);
-    } else if (callerRole === 'faculty' && facultyCollegeId) {
+    if (callerRole === 'faculty' && facultyCollegeId) {
       examsQuery = examsQuery.eq('college_id', facultyCollegeId);
     } else if (filterCollegeId && filterCollegeId !== 'ALL') {
       examsQuery = examsQuery.eq('college_id', filterCollegeId);
@@ -898,16 +904,17 @@ router.post('/results/recalculate', requireRole('super_admin', 'admin', 'inspect
         let wrongCount = 0;
         let maxScore = 0;
 
+        const candKey = String((att as any).hall_ticket_no || (att as any).hall_ticket || att.id || 'GUEST').toUpperCase().trim();
         for (const [qid, q] of qMap.entries()) {
           const qMarks = Number(q.marks || 1);
           maxScore += qMarks;
           const givenAns = answers[qid];
           if (givenAns === undefined || givenAns === null || givenAns === '') continue;
 
-          const normGiven = String(givenAns).trim().toUpperCase();
+          const resolved = resolveMasterLetterForStudentAnswer(q, givenAns, String(code).toUpperCase(), candKey) || String(givenAns).trim().toUpperCase();
           const normCorr = String(q.correct_answer || '').trim().toUpperCase();
 
-          if (normGiven === normCorr) {
+          if (resolved === normCorr) {
             correctCount++;
             totalScore += qMarks;
           } else {
@@ -941,6 +948,271 @@ router.post('/results/recalculate', requireRole('super_admin', 'admin', 'inspect
     });
   } catch (err: any) {
     res.status(500).json({ success: false, error: err?.message });
+  }
+});
+
+// Filtered Excel / CSV Results Export (College, Course, Branch/Sub-course, Section, Batch)
+router.get('/results/export', requireRole('super_admin', 'admin', 'inspector', 'faculty'), async (req, res) => {
+  try {
+    const rawExamCode = String(req.query.examCode || '').trim().toUpperCase();
+    const filterCollegeId = String(req.query.college_id || 'ALL').trim();
+    const filterCourse = String(req.query.course || 'ALL').trim().toUpperCase();
+    const filterBranch = String(req.query.branch || 'ALL').trim().toUpperCase();
+    const filterSection = String(req.query.section || 'ALL').trim().toLowerCase().replace(/^section\s*/i, '');
+    const filterBatch = String(req.query.batch || 'ALL').trim().toLowerCase();
+    const format = String(req.query.format || 'xlsx').toLowerCase() === 'csv' ? 'csv' : 'xlsx';
+
+    let examsQ = supabase.from('exam_codes').select('exam_code, exam_name, college_id, branch, passout_year, total_questions, college:college_id(college_name)');
+    if (filterCollegeId !== 'ALL') examsQ = examsQ.eq('college_id', filterCollegeId);
+    const { data: examRows } = await examsQ;
+    const examByCode = new Map((examRows || []).map((e: any) => [String(e.exam_code || '').toUpperCase(), e]));
+
+    let attemptsQ = supabase.from('exam_code_attempts').select('*').order('score', { ascending: false });
+    if (rawExamCode && rawExamCode !== 'ALL') attemptsQ = attemptsQ.eq('exam_code', rawExamCode);
+    const { data: attempts } = await attemptsQ.limit(2000);
+
+    const hts = Array.from(new Set((attempts || []).map((a: any) => a.hall_ticket_no || a.hall_ticket).filter(Boolean)));
+    const stuMap = new Map<string, any>();
+    for (let i = 0; i < hts.length; i += 100) {
+      const batchHts = hts.slice(i, i + 100);
+      const { data: stus } = await supabase
+        .from('students')
+        .select('name, roll_number, hall_ticket, email, contact_number, college_id, college_name, branch_code, section, batch, year_of_passing')
+        .in('roll_number', batchHts);
+      for (const s of stus || []) {
+        if (s.roll_number) stuMap.set(String(s.roll_number).toUpperCase(), s);
+        if (s.hall_ticket) stuMap.set(String(s.hall_ticket).toUpperCase(), s);
+      }
+    }
+
+    const inferCourse = (b: string) => {
+      const up = b.toUpperCase();
+      if (['M.TECH', 'MTECH', 'VLSI', 'EMBEDDED', 'STRUCTURAL', 'POWER', 'SE'].includes(up)) return 'M.TECH';
+      if (['MBA', 'FINANCE', 'HR', 'MARKETING'].includes(up)) return 'MBA';
+      return 'B.TECH';
+    };
+
+    const enriched = (attempts || [])
+      .map((r: any) => {
+        const ht = String(r.hall_ticket_no || r.hall_ticket || '').toUpperCase();
+        const stu = stuMap.get(ht);
+        const ex = examByCode.get(String(r.exam_code || '').toUpperCase());
+        const branchCode = String(stu?.branch_code || ex?.branch || 'CSE').toUpperCase();
+        const course = inferCourse(branchCode);
+        const sec = String(stu?.section || 'A');
+        const batchVal = String(stu?.batch || (stu?.year_of_passing ? `Batch ${stu.year_of_passing}` : ''));
+        const totalQ = Number(ex?.total_questions || (Number(r.correct_count || 0) + Number(r.wrong_count || 0)));
+        const correct = Number(r.correct_count || 0);
+        const wrong = Number(r.wrong_count || 0);
+        const skipped = Math.max(0, totalQ - correct - wrong);
+        const score = (r.score_override !== null && r.score_override !== undefined ? Number(r.score_override) : Number(r.score || 0)) + Number(r.grace_marks || 0);
+        const maxScore = Number(r.max_score || 100);
+        const tb = r.topic_breakdown && typeof r.topic_breakdown === 'object'
+          ? Object.entries(r.topic_breakdown).map(([k, v]: [string, any]) => `${k}:${v?.score ?? 0}/${v?.maxScore ?? 0}`).join('; ')
+          : '';
+        return {
+          exam_code: r.exam_code,
+          exam_name: ex?.exam_name || r.exam_code,
+          college_id: String(stu?.college_id || ex?.college_id || ''),
+          college_name: stu?.college_name || ex?.college?.college_name || '',
+          hall_ticket: ht,
+          name: r.student_name || stu?.name || ht,
+          course,
+          branch: branchCode,
+          section: sec,
+          batch: batchVal,
+          email: stu?.email || '',
+          phone: stu?.contact_number || '',
+          correct,
+          wrong,
+          skipped,
+          score,
+          max_score: maxScore,
+          pct: maxScore > 0 ? Math.round((score / maxScore) * 100) : 0,
+          time_seconds: Number(r.time_taken_seconds || 0),
+          violations: Number(r.violation_count || 0),
+          section_scores: tb,
+          status: r.status || 'completed',
+        };
+      })
+      .filter((row) => {
+        if (filterCollegeId !== 'ALL' && row.college_id !== filterCollegeId) return false;
+        if (filterCourse !== 'ALL' && row.course !== filterCourse) return false;
+        if (filterBranch !== 'ALL' && row.branch !== filterBranch) return false;
+        if (filterSection !== 'all' && row.section.toLowerCase().replace(/^section\s*/i, '') !== filterSection) return false;
+        if (filterBatch !== 'all' && !row.batch.toLowerCase().includes(filterBatch)) return false;
+        return true;
+      })
+      .sort((a, b) => b.score - a.score || a.time_seconds - b.time_seconds);
+
+    const rowsOut = enriched.map((row, i) => ({
+      Rank: i + 1,
+      'Roll Number': row.hall_ticket,
+      Name: row.name,
+      College: row.college_name,
+      Course: row.course,
+      'Branch / Sub-Course': row.branch,
+      Batch: row.batch,
+      Section: row.section,
+      Email: row.email,
+      Phone: row.phone,
+      'Exam Code': row.exam_code,
+      Correct: row.correct,
+      Wrong: row.wrong,
+      Skipped: row.skipped,
+      Score: row.score,
+      'Max Score': row.max_score,
+      'Percentage (%)': row.pct,
+      'Section-Wise Breakdown': row.section_scores,
+      'Time Taken (s)': row.time_seconds,
+      Violations: row.violations,
+      Status: row.status,
+      Platform: 'LogicWhile LiRE',
+    }));
+
+    const wb = XLSX.utils.book_new();
+    const ws = XLSX.utils.json_to_sheet(rowsOut);
+    XLSX.utils.book_append_sheet(wb, ws, 'Results');
+
+    if (format === 'csv') {
+      const csv = XLSX.utils.sheet_to_csv(ws);
+      res.setHeader('Content-Type', 'text/csv; charset=utf-8');
+      res.setHeader('Content-Disposition', `attachment; filename="LogicWhileLiRE_Results_${rawExamCode || 'ALL'}.csv"`);
+      res.send(csv);
+      return;
+    }
+
+    const buf = XLSX.write(wb, { type: 'buffer', bookType: 'xlsx' });
+    res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+    res.setHeader('Content-Disposition', `attachment; filename="LogicWhileLiRE_Results_${rawExamCode || 'ALL'}.xlsx"`);
+    res.send(buf);
+  } catch (err: any) {
+    res.status(500).json({ success: false, error: err?.message || 'Results export failed' });
+  }
+});
+
+// Per-Student Question-by-Question Answer Sheet (Correct vs Wrong vs Skipped)
+router.get('/results/:attemptId/answer-sheet', requireRole('super_admin', 'admin', 'inspector', 'faculty'), async (req, res) => {
+  try {
+    const attemptId = String(req.params.attemptId || '').trim();
+    const { data: attempt } = await supabase
+      .from('exam_code_attempts')
+      .select('*')
+      .eq('id', attemptId)
+      .maybeSingle();
+
+    if (!attempt) {
+      res.status(404).json({ success: false, error: 'Attempt not found' });
+      return;
+    }
+
+    const examCode = String(attempt.exam_code || '').toUpperCase();
+    const candKey = String(attempt.hall_ticket_no || attempt.hall_ticket || attempt.id || '').toUpperCase().trim();
+    const { data: questions } = await supabase
+      .from('questions_ec')
+      .select('id, question_text, question_type, topic, section, option_a, option_b, option_c, option_d, correct_answer, marks, explanation')
+      .eq('exam_code', examCode)
+      .order('created_at', { ascending: true });
+
+    const ansMap = ((attempt.answers || attempt.partial_answers || {}) as Record<string, any>);
+    const codeMap = ((attempt.code_answers || {}) as Record<string, any>);
+
+    const items = (questions || []).map((q: any, idx: number) => {
+      const qt = String(q.question_type || 'mcq').toLowerCase();
+      const isManual = qt === 'code' || qt === 'coding' || qt === 'essay' || qt === 'writing' || qt === 'subjective';
+      const rawAns = isManual ? (codeMap[q.id] ?? ansMap[q.id]) : ansMap[q.id];
+      const hasAns = rawAns !== undefined && rawAns !== null && String(rawAns).trim() !== '';
+
+      if (isManual) {
+        return {
+          index: idx + 1,
+          question_id: q.id,
+          question_text: q.question_text,
+          question_type: qt,
+          section: q.section || q.topic || 'General',
+          student_answer: hasAns ? String(rawAns) : null,
+          correct_answer: 'Manual Review',
+          status: hasAns ? 'manual_review' : 'skipped',
+          marks_awarded: Number(attempt.subjective_grades?.[q.id]?.marks ?? 0),
+          max_marks: Number(q.marks || 1),
+        };
+      }
+
+      const resolvedLetter = hasAns
+        ? (resolveMasterLetterForStudentAnswer(q, rawAns, examCode, candKey) || String(rawAns).trim().toUpperCase())
+        : null;
+      const expectedLetter = String(q.correct_answer || 'A').trim().toUpperCase();
+      const optText = (letter: string | null) => {
+        if (!letter) return null;
+        const map: Record<string, any> = { A: q.option_a, B: q.option_b, C: q.option_c, D: q.option_d };
+        return map[letter] ? `${letter}) ${map[letter]}` : letter;
+      };
+      const isCorrect = Boolean(resolvedLetter && resolvedLetter === expectedLetter);
+      return {
+        index: idx + 1,
+        question_id: q.id,
+        question_text: q.question_text,
+        question_type: qt,
+        section: q.section || q.topic || 'General',
+        student_answer: hasAns ? optText(resolvedLetter) : 'Skipped',
+        correct_answer: optText(expectedLetter),
+        status: !hasAns ? 'skipped' : isCorrect ? 'correct' : 'wrong',
+        marks_awarded: isCorrect ? Number(q.marks || 1) : 0,
+        max_marks: Number(q.marks || 1),
+      };
+    });
+
+    res.json({
+      success: true,
+      attempt: {
+        id: attempt.id,
+        exam_code: examCode,
+        hall_ticket: candKey,
+        student_name: attempt.student_name || candKey,
+        score: attempt.score ?? 0,
+        max_score: attempt.max_score ?? 100,
+        correct_count: attempt.correct_count ?? 0,
+        wrong_count: attempt.wrong_count ?? 0,
+        time_taken_seconds: attempt.time_taken_seconds ?? 0,
+        violation_count: attempt.violation_count ?? 0,
+      },
+      items,
+    });
+  } catch (err: any) {
+    res.status(500).json({ success: false, error: err?.message || 'Failed to build answer sheet' });
+  }
+});
+
+// Admin System Health-Check & Error Telemetry Endpoint
+router.get('/health-telemetry', requireRole('super_admin', 'admin', 'inspector'), async (_req, res) => {
+  try {
+    const dbCheck = await verifyDatabaseConnectivity(6000, true);
+    const recentAlerts = systemAlertAgent.getRecentAlerts(60);
+    const { data: failedMails } = await supabase
+      .from('email_queue')
+      .select('id, recipient_email, template, error_message, status, created_at')
+      .in('status', ['failed', 'bounced'])
+      .order('created_at', { ascending: false })
+      .limit(20);
+    const mem = process.memoryUsage();
+    res.json({
+      success: true,
+      service: 'LogicWhile LiRE Assessment Engine',
+      uptime_seconds: Math.round(process.uptime()),
+      memory_rss_mb: Math.round(mem.rss / (1024 * 1024)),
+      heap_used_mb: Math.round(mem.heapUsed / (1024 * 1024)),
+      database: dbCheck,
+      automations: {
+        auto_submit_cron: 'active (every 30s)',
+        nightly_drive_backup_cron: process.env.BACKUP_CRON_SCHEDULE || '0 2 * * *',
+        alert_agent: 'active',
+      },
+      recent_errors: recentAlerts,
+      failed_emails: failedMails || [],
+      timestamp: new Date().toISOString(),
+    });
+  } catch (err: any) {
+    res.status(500).json({ success: false, error: err?.message || 'Health telemetry failed' });
   }
 });
 

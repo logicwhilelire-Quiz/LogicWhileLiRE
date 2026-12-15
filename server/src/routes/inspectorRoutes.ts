@@ -256,13 +256,52 @@ router.post('/report-issue', mailDispatchRateLimit, async (req: Request, res: Re
     const issueRecord: AuditEvent = {
       id: `iss-${Date.now()}`,
       examCode: String(examCode).toUpperCase(),
-      hallTicket: String(hallTicket),
-      eventType: `ANOMALY_${issueType.toUpperCase()}`,
-      actionBy: 'SYSTEM_WATCHDOG',
+      hallTicket: String(hallTicket).toUpperCase(),
+      eventType: `STUDENT_ISSUE_${String(issueType).toUpperCase()}`,
+      actionBy: resolvedName,
       details: resolvedDetails,
       timestamp: new Date().toISOString(),
     };
     AUDIT_LEDGER.push(issueRecord);
+
+    // Persist issue into Supabase proctor_logs & audit_log so reloads and both Admin & Inspector see it
+    try {
+      await supabase.from('proctor_logs').insert({
+        exam_id: issueRecord.examCode,
+        candidate_id: issueRecord.hallTicket,
+        event_type: issueRecord.eventType,
+        metadata: {
+          issue_id: issueRecord.id,
+          student_name: resolvedName,
+          issue_type: String(issueType),
+          severity: String(severity || 'warning'),
+          message: resolvedDetails,
+          is_student_issue: true,
+        },
+        created_at: issueRecord.timestamp,
+      });
+    } catch { /* fallback if mock */ }
+
+    try {
+      await supabase.from('audit_log').insert({
+        admin_id: issueRecord.hallTicket,
+        user_id: issueRecord.hallTicket,
+        role: 'student',
+        action: 'STUDENT_ISSUE_REPORTED',
+        target_table: 'proctor_logs',
+        target_id: issueRecord.examCode,
+        payload: {
+          issue_id: issueRecord.id,
+          exam_code: issueRecord.examCode,
+          hall_ticket: issueRecord.hallTicket,
+          student_name: resolvedName,
+          issue_type: issueType,
+          severity,
+          details: resolvedDetails,
+        },
+        created_at: issueRecord.timestamp,
+      });
+    } catch {}
 
     // Real-time dispatch to Inspector Console and Admin Monitor
     try {
@@ -270,14 +309,20 @@ router.post('/report-issue', mailDispatchRateLimit, async (req: Request, res: Re
       if (io) {
         const socketPayload = {
           id: issueRecord.id,
-          hall_ticket: hallTicket,
+          examCode: issueRecord.examCode,
+          hall_ticket: issueRecord.hallTicket,
           student_name: resolvedName,
-          violation_type: `STUDENT_ISSUE_${String(issueType).toUpperCase()}`,
+          issue_type: String(issueType),
+          severity: String(severity || 'warning'),
+          violation_type: issueRecord.eventType,
           strike: 0,
           timestamp: new Date().toLocaleTimeString(),
+          created_at: issueRecord.timestamp,
           details: resolvedDetails,
+          is_student_issue: true,
         };
-        io.to(`monitor:${String(examCode).toUpperCase()}`).emit('proctor:violation', socketPayload);
+        io.to(`monitor:${issueRecord.examCode}`).emit('student:issue', socketPayload);
+        io.to(`monitor:${issueRecord.examCode}`).emit('proctor:violation', socketPayload);
         io.emit('student:issue', socketPayload);
         io.emit('violation:new', socketPayload);
       }
@@ -289,10 +334,126 @@ router.post('/report-issue', mailDispatchRateLimit, async (req: Request, res: Re
       success: true,
       message: `Issue logged and inspector alert triggered for ${hallTicket}`,
       issueId: issueRecord.id,
+      issue: issueRecord,
     });
   } catch (err: unknown) {
     const msg = err instanceof Error ? err.message : 'Reporting issue failed';
     res.status(500).json({ success: false, error: msg });
+  }
+});
+
+/**
+ * GET /api/v1/inspector/issues
+ * Returns live & persisted student issue reports for Admin & Inspector portals
+ */
+router.get('/issues', adminAuth, async (req: Request, res: Response) => {
+  try {
+    const examCode = String(req.query.examCode || '').toUpperCase().trim();
+    const issuesMap = new Map<string, any>();
+
+    let query = supabase
+      .from('proctor_logs')
+      .select('id, exam_id, candidate_id, event_type, metadata, created_at')
+      .ilike('event_type', 'STUDENT_ISSUE_%')
+      .order('created_at', { ascending: false })
+      .limit(100);
+
+    if (examCode) {
+      query = query.eq('exam_id', examCode);
+    }
+
+    const { data: rows } = await query;
+    for (const r of rows || []) {
+      const meta = (r.metadata && typeof r.metadata === 'object' ? r.metadata : {}) as Record<string, any>;
+      issuesMap.set(String(meta.issue_id || r.id), {
+        id: String(r.id),
+        issue_id: meta.issue_id || String(r.id),
+        examCode: r.exam_id,
+        hall_ticket: r.candidate_id,
+        student_name: meta.student_name || r.candidate_id,
+        issue_type: meta.issue_type || r.event_type,
+        severity: meta.severity || 'warning',
+        status: meta.status === 'resolved' ? 'resolved' : 'open',
+        resolved_by: meta.resolved_by || null,
+        resolved_at: meta.resolved_at || null,
+        details: meta.message || '',
+        created_at: r.created_at,
+      });
+    }
+
+    for (const ev of AUDIT_LEDGER) {
+      if (ev.eventType.startsWith('STUDENT_ISSUE_') && (!examCode || ev.examCode === examCode)) {
+        if (!issuesMap.has(ev.id)) {
+          issuesMap.set(ev.id, {
+            id: ev.id,
+            issue_id: ev.id,
+            examCode: ev.examCode,
+            hall_ticket: ev.hallTicket,
+            student_name: ev.actionBy || ev.hallTicket,
+            issue_type: ev.eventType,
+            severity: 'warning',
+            status: 'open',
+            resolved_by: null,
+            resolved_at: null,
+            details: ev.details,
+            created_at: ev.timestamp,
+          });
+        }
+      }
+    }
+
+    const issues = Array.from(issuesMap.values()).sort(
+      (a, b) => new Date(b.created_at || 0).getTime() - new Date(a.created_at || 0).getTime()
+    );
+    const openCount = issues.filter((i) => i.status !== 'resolved').length;
+    res.json({ success: true, count: issues.length, open_count: openCount, issues });
+  } catch (err: any) {
+    res.status(500).json({ success: false, error: err?.message || 'Failed to fetch student issues' });
+  }
+});
+
+/**
+ * PATCH /api/v1/inspector/issues/:id/resolve
+ * Marks a student issue open/resolved in proctor_logs and notifies connected consoles
+ */
+router.patch('/issues/:id/resolve', adminAuth, async (req: Request, res: Response) => {
+  try {
+    const id = String(req.params.id || '').trim();
+    const statusVal = req.body?.status === 'open' ? 'open' : 'resolved';
+    const actor = (req as any).admin?.name || (req as any).admin?.username || (req as any).admin?.email || 'Admin/Inspector';
+    const nowIso = new Date().toISOString();
+
+    const { data: existing } = await supabase
+      .from('proctor_logs')
+      .select('id, exam_id, candidate_id, metadata')
+      .eq('id', id)
+      .maybeSingle();
+
+    if (existing) {
+      const prevMeta = (existing.metadata && typeof existing.metadata === 'object' ? existing.metadata : {}) as Record<string, any>;
+      const nextMeta = {
+        ...prevMeta,
+        status: statusVal,
+        resolved_by: statusVal === 'resolved' ? actor : null,
+        resolved_at: statusVal === 'resolved' ? nowIso : null,
+      };
+      await supabase.from('proctor_logs').update({ metadata: nextMeta }).eq('id', id);
+      try {
+        const { io } = await import('../services/socketService');
+        if (io) {
+          io.to(`monitor:${String(existing.exam_id || '').toUpperCase()}`).emit('student:issue:updated', {
+            id,
+            status: statusVal,
+            resolved_by: actor,
+            resolved_at: nowIso,
+          });
+        }
+      } catch {}
+    }
+
+    res.json({ success: true, id, status: statusVal, resolved_by: actor, resolved_at: nowIso });
+  } catch (err: any) {
+    res.status(500).json({ success: false, error: err?.message || 'Failed to update student issue status' });
   }
 });
 

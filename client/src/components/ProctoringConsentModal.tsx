@@ -20,7 +20,7 @@ interface ProctoringConsentModalProps {
 export default function ProctoringConsentModal({
   isOpen,
   onConsent,
-  examName = 'LogicWhileLiRE Assessment',
+  examName = 'LogicWhile LiRE Assessment',
 }: ProctoringConsentModalProps) {
   const [cameraActive, setCameraActive] = useState(false);
   const [cameraError, setCameraError] = useState('');

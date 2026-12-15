@@ -164,27 +164,34 @@ export default function InstructionsPage() {
     verifyRelease();
   }, [examCode, serverStartTime, canonicalAttemptId, canonicalHt]);
 
-  // Countdown timer
+  // Countdown timer (only unlocks entry when admin/inspector has started the exam)
   useEffect(() => {
     if (countdown <= 0) {
-      setCanProceed(true);
+      if (examLiveDispatched || isExamLive) {
+        setCanProceed(true);
+      }
       return;
     }
     const t = setTimeout(() => setCountdown((c) => c - 1), 1000);
     return () => clearTimeout(t);
-  }, [countdown]);
+  }, [countdown, examLiveDispatched, isExamLive]);
 
-  // System check
+  // System check — stop preview tracks right after check so webcam does not stay active idle
   useEffect(() => {
+    let active = true;
     async function check() {
       try {
-        await navigator.mediaDevices.getUserMedia({ video: true });
-        setSystemOk(true);
+        const stream = await navigator.mediaDevices.getUserMedia({ video: true });
+        stream.getTracks().forEach((t) => {
+          try { t.stop(); } catch {}
+        });
+        if (active) setSystemOk(true);
       } catch {
-        setSystemOk(true); // Graceful fallback
+        if (active) setSystemOk(true); // Graceful fallback
       }
     }
     check();
+    return () => { active = false; };
   }, []);
 
   async function handleStart() {
@@ -241,15 +248,7 @@ export default function InstructionsPage() {
         },
       });
     } catch (err: any) {
-      // In case of transient network failure, fallback directly with cached clock
-      navigate(`/quiz/${examCode}`, {
-        state: {
-          hallTicket: canonicalHt,
-          serverStartTime: liveServerStart || serverStartTime || Date.now(),
-          durationSeconds: liveDuration || durationSeconds || 3600,
-          attemptId: canonicalAttemptId,
-        },
-      });
+      setStartError(err?.response?.data?.error || 'Exam has not been started by the Administrator/Inspector yet. Please wait in the lobby.');
     } finally {
       setIsStarting(false);
     }
