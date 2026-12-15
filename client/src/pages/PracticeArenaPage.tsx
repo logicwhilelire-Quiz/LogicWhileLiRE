@@ -8,6 +8,7 @@ import GlowCard from '../components/3d/GlowCard';
 import MagneticButton from '../components/3d/MagneticButton';
 import FlightPathLines from '../components/3d/FlightPathLines';
 import CodeEditorHolo from '../components/3d/CodeEditorHolo';
+import { INFOSYS_CODING_QUESTIONS, INFOSYS_CODING_SOLUTIONS } from '../constants/infosysPaperPreset';
 import SectorRadar3D, { type SectorScore } from '../components/3d/SectorRadar3D';
 import { sound } from '../lib/soundService';
 
@@ -657,6 +658,49 @@ if __name__ == '__main__':
       { id: '2', input_text: '1 3\nPUT 1 5\nPUT 2 8\nGET 1', expected_output: '-1', is_hidden: false, marks: 30 },
       { id: '3', input_text: '2 5\nPUT 1 1\nPUT 2 2\nGET 1\nPUT 3 3\nGET 2', expected_output: '1 -1', is_hidden: true, marks: 20 },
     ],
+  },
+  // ── INFOSYS CODING ASSESSMENT PACK (Ready to Compile & Test) ──
+  {
+    id: 'infosys-code-1',
+    title: 'Infosys 01: Smallest Subarray Sum >= Target',
+    difficulty: 'Medium',
+    xp: 200,
+    topic: 'Sliding Window / Arrays (Infosys Pattern)',
+    sectorId: 'sector-dsa',
+    sectorName: 'Data Structures & Algorithms',
+    sectorBadge: 'Infosys Coding · C1',
+    sectorColor: '#38BDF8',
+    description: INFOSYS_CODING_QUESTIONS[0].question_text,
+    starterCode: INFOSYS_CODING_SOLUTIONS.subarraySum.python,
+    testCases: INFOSYS_CODING_QUESTIONS[0].test_cases || [],
+  },
+  {
+    id: 'infosys-code-2',
+    title: 'Infosys 02: Balanced Brackets & Nesting Depth',
+    difficulty: 'Easy',
+    xp: 160,
+    topic: 'Stacks & Strings (Infosys Pattern)',
+    sectorId: 'sector-dsa',
+    sectorName: 'Data Structures & Algorithms',
+    sectorBadge: 'Infosys Coding · C2',
+    sectorColor: '#38BDF8',
+    description: INFOSYS_CODING_QUESTIONS[1].question_text,
+    starterCode: INFOSYS_CODING_SOLUTIONS.balancedBrackets.python,
+    testCases: INFOSYS_CODING_QUESTIONS[1].test_cases || [],
+  },
+  {
+    id: 'infosys-code-3',
+    title: 'Infosys 03: Anagram Cluster Analytics',
+    difficulty: 'Medium',
+    xp: 220,
+    topic: 'Hashing & Strings (Infosys Pattern)',
+    sectorId: 'sector-dsa',
+    sectorName: 'Data Structures & Algorithms',
+    sectorBadge: 'Infosys Coding · C3',
+    sectorColor: '#38BDF8',
+    description: INFOSYS_CODING_QUESTIONS[2].question_text,
+    starterCode: INFOSYS_CODING_SOLUTIONS.anagramAnalytics.python,
+    testCases: INFOSYS_CODING_QUESTIONS[2].test_cases || [],
   },
 ];
 

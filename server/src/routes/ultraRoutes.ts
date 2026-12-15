@@ -136,6 +136,7 @@ async function runWandbox(language: string, code: string, stdin = ''): Promise<{
     const res = await fetch('https://wandbox.org/api/compile.json', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
+      signal: AbortSignal.timeout(8000),
       body: JSON.stringify({
         compiler,
         code,
@@ -179,6 +180,7 @@ async function executeProgram(language: string, code: string, stdin = ''): Promi
       const pistonRes = await fetch(pistonUrl, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
+        signal: AbortSignal.timeout(8000),
         body: JSON.stringify({
           language: norm,
           version: '*',
@@ -240,7 +242,7 @@ router.post('/execute', answerRateLimit, async (req: Request, res: Response) => 
       return res.status(401).json({ success: false, error: 'Authentication or active exam session required to execute code' });
     }
 
-    const { language, code, testCases = [] } = req.body;
+    const { language, code, testCases = [], stdin = '' } = req.body;
 
     if (typeof language !== 'string' || typeof code !== 'string' || !language.trim() || !code) {
       return res.status(400).json({ success: false, error: 'language and code are required' });
@@ -253,7 +255,8 @@ router.post('/execute', answerRateLimit, async (req: Request, res: Response) => 
     }
 
     if (!testCases || testCases.length === 0) {
-      const result = await executeProgram(language, code, '');
+      const safeStdin = typeof stdin === 'string' ? stdin.slice(0, 20000) : '';
+      const result = await executeProgram(language, code, safeStdin);
       return res.json({
         success: true,
         output: result.stdout,
@@ -1277,6 +1280,12 @@ router.post(
         explanation: q.explanation ? String(q.explanation) : null,
         starter_code: q.starter_code ? String(q.starter_code) : null,
         test_cases: parsedTestCases,
+        ...(dbType === 'essay' || q.word_limit_min !== undefined
+          ? {
+              word_limit_min: q.word_limit_min ? Number(q.word_limit_min) : 150,
+              word_limit_max: q.word_limit_max ? Number(q.word_limit_max) : 200,
+            }
+          : {}),
         display_order: i + 1,
       };
     });

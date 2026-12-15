@@ -5,7 +5,7 @@ import { normalizeDifficulty, normalizeQuestionType } from '../utils/questionNor
 
 export const questionRowSchema = z.object({
   question: z.string().min(1, 'Question text is required'),
-  question_type: z.enum(['mcq', 'coding', 'programming', 'dsa', 'logical_reasoning', 'diagram']).default('mcq'),
+  question_type: z.enum(['mcq', 'coding', 'programming', 'dsa', 'logical_reasoning', 'diagram', 'essay']).default('mcq'),
   option_a: z.string().min(1, 'Option A is required'),
   option_b: z.string().min(1, 'Option B is required'),
   option_c: z.string().min(1, 'Option C is required'),
@@ -160,6 +160,8 @@ export function parseAndValidateXlsx(buffer: Buffer): ParseResult {
         qType = 'logical_reasoning';
       } else if (['diagram', 'image', 'visual'].includes(rawType)) {
         qType = 'diagram';
+      } else if (['essay', 'writing', 'english_writing', 'subjective', 'descriptive', 'long_answer', 'paragraph'].includes(rawType)) {
+        qType = 'essay';
       } else {
         qType = 'mcq';
       }
@@ -216,7 +218,7 @@ export function parseAndValidateXlsx(buffer: Buffer): ParseResult {
       correctOption = 'a';
     }
 
-    // Handle Programming / DSA questions where options are not applicable
+    // Handle Programming / DSA / Essay questions where MCQ options are not applicable
     if (qType === 'coding' || qType === 'programming' || qType === 'dsa') {
       if (!optA) optA = 'Code Submission';
       if (!optB) optB = 'Automated Evaluation';
@@ -224,6 +226,13 @@ export function parseAndValidateXlsx(buffer: Buffer): ParseResult {
       if (!optD) optD = 'Syntax Error';
       correctOption = 'a';
       if (!topicRaw || topicRaw === 'General') topicRaw = 'Data Structures & Algorithms';
+    } else if (qType === 'essay') {
+      if (!optA) optA = 'Essay Response';
+      if (!optB) optB = '-';
+      if (!optC) optC = '-';
+      if (!optD) optD = '-';
+      correctOption = 'a';
+      if (!topicRaw || topicRaw === 'General') topicRaw = 'English Writing';
     }
 
     // Handle Logical Reasoning
@@ -245,7 +254,7 @@ export function parseAndValidateXlsx(buffer: Buffer): ParseResult {
 
     const normalized = {
       question: qText,
-      question_type: qType === 'coding' ? 'coding' : qType === 'logical_reasoning' ? 'logical_reasoning' : qType === 'diagram' ? 'diagram' : 'mcq',
+      question_type: qType === 'essay' ? 'essay' : qType === 'coding' ? 'coding' : qType === 'logical_reasoning' ? 'logical_reasoning' : qType === 'diagram' ? 'diagram' : 'mcq',
       option_a: optA,
       option_b: optB,
       option_c: optC,

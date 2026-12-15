@@ -1,7 +1,7 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
 
 export type CanonicalDifficulty = 'Easy' | 'Medium' | 'Hard';
-export type DbQuestionType = 'mcq' | 'coding';
+export type DbQuestionType = 'mcq' | 'coding' | 'essay';
 
 const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -16,14 +16,17 @@ export function normalizeDifficulty(raw: unknown): CanonicalDifficulty {
 }
 
 /**
- * Normalizes incoming question_type / type to the DB-safe value ('mcq' | 'coding')
- * while returning the semantic type label so aptitude/diagram metadata is preserved in tags.
+ * Normalizes incoming question_type / type to the DB-safe value ('mcq' | 'coding' | 'essay')
+ * while returning the semantic type label so aptitude/diagram/essay metadata is preserved.
  */
 export function normalizeQuestionType(raw: unknown): {
   dbType: DbQuestionType;
-  semanticType: 'mcq' | 'coding' | 'aptitude' | 'diagram';
+  semanticType: 'mcq' | 'coding' | 'aptitude' | 'diagram' | 'essay';
 } {
   const val = String(raw ?? 'mcq').trim().toLowerCase();
+  if (val === 'essay' || val === 'writing' || val === 'english_writing' || val === 'subjective' || val === 'descriptive' || val === 'long_answer' || val === 'paragraph') {
+    return { dbType: 'essay', semanticType: 'essay' };
+  }
   if (val === 'coding' || val === 'code' || val === 'programming' || val === 'dsa') {
     return { dbType: 'coding', semanticType: 'coding' };
   }
@@ -62,8 +65,9 @@ export function extractQuestionOptions(q: Record<string, any>, dbType: DbQuestio
   let optC = String(q.option_c ?? objOpts.c ?? objOpts.C ?? arrOpts[2] ?? '').trim();
   let optD = String(q.option_d ?? objOpts.d ?? objOpts.D ?? arrOpts[3] ?? '').trim();
 
-  if (dbType === 'coding') {
-    if (!optA) optA = 'Code Submission';
+  if (dbType === 'coding' || dbType === 'essay') {
+    const label = dbType === 'essay' ? 'Essay Response' : 'Code Submission';
+    if (!optA) optA = label;
     if (!optB) optB = '-';
     if (!optC) optC = '-';
     if (!optD) optD = '-';
@@ -77,6 +81,10 @@ export function extractQuestionOptions(q: Record<string, any>, dbType: DbQuestio
  * Normalizes correct_answer for DB storage ('A' | 'B' | 'C' | 'D' for MCQ; safe fallback for coding).
  */
 export function normalizeCorrectAnswer(raw: unknown, dbType: DbQuestionType): string {
+  if (dbType === 'essay') {
+    const rawStr = String(raw ?? '').trim();
+    return rawStr ? rawStr.slice(0, 4000) : 'ESSAY';
+  }
   const str = String(raw ?? '').trim().toUpperCase();
   if (str === '0') return 'A';
   if (str === '1') return 'B';

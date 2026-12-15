@@ -46,7 +46,7 @@ interface TestCase {
 interface QuestionItem {
   id: string;
   question: string;
-  question_type: 'mcq' | 'coding' | 'code' | 'aptitude' | 'diagram';
+  question_type: 'mcq' | 'coding' | 'code' | 'aptitude' | 'diagram' | 'essay';
   options?: { a: string; b: string; c: string; d: string };
   option_a?: string;
   option_b?: string;
@@ -119,7 +119,7 @@ export default function QuestionControl() {
   // Form State
   const [form, setForm] = useState({
     question: '',
-    question_type: 'mcq' as 'mcq' | 'coding' | 'aptitude' | 'diagram',
+    question_type: 'mcq' as 'mcq' | 'coding' | 'aptitude' | 'diagram' | 'essay',
     option_a: '',
     option_b: '',
     option_c: '',
@@ -298,6 +298,13 @@ export default function QuestionControl() {
       if (form.question_type === 'diagram') {
         payload.diagram_url = form.diagram_url;
       }
+    } else if (form.question_type === 'essay') {
+      payload.option_a = 'Essay Response';
+      payload.option_b = '-';
+      payload.option_c = '-';
+      payload.option_d = '-';
+      payload.correct_option = 'a';
+      payload.correct_answer = 'A';
     } else if (form.question_type === 'coding') {
       payload.test_cases = form.test_cases.filter(
         (tc) => tc.expected_output && tc.expected_output.trim() !== ''
@@ -580,6 +587,7 @@ export default function QuestionControl() {
                 { id: 'coding', label: 'Coding Challenges' },
                 { id: 'aptitude', label: 'Aptitude & Velocity' },
                 { id: 'diagram', label: 'Diagram & Visual' },
+                { id: 'essay', label: 'Essay Writing' },
               ].map((tab) => (
                 <button
                   key={tab.id}
@@ -696,6 +704,8 @@ export default function QuestionControl() {
                               background:
                                 rawType === 'coding'
                                   ? 'rgba(139, 92, 246, 0.2)'
+                                  : rawType === 'essay'
+                                  ? 'rgba(236, 72, 153, 0.2)'
                                   : rawType === 'diagram'
                                   ? 'rgba(245, 158, 11, 0.2)'
                                   : rawType === 'aptitude'
@@ -704,6 +714,8 @@ export default function QuestionControl() {
                               color:
                                 rawType === 'coding'
                                   ? '#A78BFA'
+                                  : rawType === 'essay'
+                                  ? '#F472B6'
                                   : rawType === 'diagram'
                                   ? '#FBBF24'
                                   : rawType === 'aptitude'
@@ -714,6 +726,8 @@ export default function QuestionControl() {
                           >
                             {rawType === 'coding'
                               ? 'Coding Challenge'
+                              : rawType === 'essay'
+                              ? 'Essay Writing'
                               : rawType === 'diagram'
                               ? 'Diagram Question'
                               : rawType === 'aptitude'
@@ -1102,6 +1116,7 @@ export default function QuestionControl() {
                         <option value="coding">Coding Challenge (Execution Suite)</option>
                         <option value="aptitude">Analytical &amp; Quantitative Aptitude</option>
                         <option value="diagram">Diagram / Visual Question</option>
+                        <option value="essay">Essay Writing (Subjective)</option>
                       </select>
                     </div>
 
@@ -1161,7 +1176,7 @@ export default function QuestionControl() {
                   )}
 
                   {/* Options inputs for MCQ, Diagram, Aptitude */}
-                  {form.question_type !== 'coding' ? (
+                  {form.question_type !== 'coding' && form.question_type !== 'essay' ? (
                     <>
                       <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12 }}>
                         <div>

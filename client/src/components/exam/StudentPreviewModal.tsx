@@ -1,5 +1,6 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useState, useMemo } from 'react';
 import ExamQuestionCard from './ExamQuestionCard';
+import ExamCodeEditor from './ExamCodeEditor';
 import { getAdminStudentPreview } from '../../lib/api';
 import { IconAlert, IconClock, IconEye, IconCheck } from '../icons/HumanIcons';
 
@@ -13,7 +14,7 @@ interface PreviewQuestionData {
   id: string;
   text: string;
   options?: string[];
-  type: 'mcq' | 'code' | 'aptitude';
+  type: 'mcq' | 'code' | 'aptitude' | 'essay' | 'diagram';
   marks?: number;
   difficulty?: string;
   topic?: string;
@@ -22,6 +23,8 @@ interface PreviewQuestionData {
   code?: string;
   diagram_url?: string;
   image_url?: string;
+  word_limit_min?: number;
+  word_limit_max?: number;
   test_cases?: Array<{ id: string; input_text: string; expected_output?: string; is_hidden: boolean; marks?: number }>;
 }
 
@@ -32,6 +35,17 @@ export default function StudentPreviewModal({ examCode, examTitle, onClose }: St
   const [questions, setQuestions] = useState<PreviewQuestionData[]>([]);
   const [currentIndex, setCurrentIndex] = useState(0);
   const [selectedAnswers, setSelectedAnswers] = useState<Record<string, number>>({});
+  const [textAnswers, setTextAnswers] = useState<Record<string, string>>({});
+
+  const sectionTabs = useMemo(() => {
+    const map = new Map<string, number[]>();
+    questions.forEach((q, idx) => {
+      const sec = (q.section || q.topic || 'General').trim() || 'General';
+      if (!map.has(sec)) map.set(sec, []);
+      map.get(sec)!.push(idx);
+    });
+    return Array.from(map.entries());
+  }, [questions]);
 
   const loadPreview = async () => {
     setLoading(true);
@@ -78,7 +92,7 @@ export default function StudentPreviewModal({ examCode, examTitle, onClose }: St
         onClick={(e) => e.stopPropagation()}
         style={{
           width: '100%',
-          maxWidth: 1020,
+          maxWidth: currentQuestion?.type === 'code' ? 1240 : 1040,
           maxHeight: '92vh',
           display: 'flex',
           flexDirection: 'column',
@@ -188,96 +202,145 @@ export default function StudentPreviewModal({ examCode, examTitle, onClose }: St
               </p>
             </div>
           ) : (
-            <div style={{ display: 'grid', gridTemplateColumns: 'minmax(0, 1fr) 230px', gap: 20, alignItems: 'start' }}>
-              <div>
-                {currentQuestion && (
-                  <ExamQuestionCard
-                    question={currentQuestion}
-                    questionIndex={currentIndex}
-                    selectedOption={selectedAnswers[currentQuestion.id] ?? null}
-                    onOptionSelect={(optIdx) => setSelectedAnswers((prev) => ({ ...prev, [currentQuestion.id]: optIdx }))}
-                    onClearSelection={() =>
-                      setSelectedAnswers((prev) => {
-                        const copy = { ...prev };
-                        delete copy[currentQuestion.id];
-                        return copy;
-                      })
-                    }
-                    sector={{ name: currentQuestion.topic || currentQuestion.section || 'General', color: '#38BDF8' }}
-                  />
-                )}
-
-                {currentQuestion?.type === 'code' && currentQuestion.test_cases && currentQuestion.test_cases.length > 0 && (
-                  <div style={{ marginTop: 14, padding: '14px 16px', borderRadius: 10, background: 'rgba(15, 23, 42, 0.75)', border: '1px solid rgba(147, 51, 234, 0.3)' }}>
-                    <div style={{ fontSize: '0.78rem', fontWeight: 800, color: '#c084fc', marginBottom: 8 }}>
-                      Sample Visible Test Cases
-                    </div>
-                    {currentQuestion.test_cases.map((tc, i) => (
-                      <div key={tc.id || i} style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10, fontSize: '0.78rem', fontFamily: 'monospace', color: '#e2e8f0', padding: '6px 0', borderTop: i > 0 ? '1px solid rgba(255,255,255,0.06)' : 'none' }}>
-                        <div><strong>Input:</strong> {tc.input_text || '(empty)'}</div>
-                        <div><strong>Expected:</strong> {tc.expected_output || '(empty)'}</div>
-                      </div>
-                    ))}
-                  </div>
-                )}
-
-                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginTop: 16 }}>
-                  <button
-                    type="button"
-                    disabled={currentIndex === 0}
-                    onClick={() => setCurrentIndex((i) => Math.max(0, i - 1))}
-                    className="btn btn-outline btn-sm"
-                  >
-                    &larr; Previous
-                  </button>
-                  <span style={{ fontSize: '0.8rem', color: '#94a3b8' }}>
-                    Question {currentIndex + 1} of {questions.length}
-                  </span>
-                  <button
-                    type="button"
-                    disabled={currentIndex >= questions.length - 1}
-                    onClick={() => setCurrentIndex((i) => Math.min(questions.length - 1, i + 1))}
-                    className="btn btn-primary btn-sm"
-                  >
-                    Next &rarr;
-                  </button>
-                </div>
-              </div>
-
-              {/* Right Mini Palette */}
-              <div style={{ padding: 16, borderRadius: 12, background: 'rgba(15, 23, 42, 0.7)', border: '1px solid rgba(255, 255, 255, 0.08)' }}>
-                <div style={{ fontSize: '0.78rem', fontWeight: 800, color: '#cbd5e1', textTransform: 'uppercase', marginBottom: 10 }}>
-                  Question Palette
-                </div>
-                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: 8 }}>
-                  {questions.map((q, idx) => {
-                    const isAnswered = selectedAnswers[q.id] !== undefined;
-                    const isActive = idx === currentIndex;
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+              {sectionTabs.length > 1 && (
+                <div style={{ display: 'flex', gap: 8, overflowX: 'auto', paddingBottom: 4 }}>
+                  {sectionTabs.map(([secName, indices]) => {
+                    const active = indices.includes(currentIndex);
                     return (
                       <button
-                        key={q.id}
+                        key={secName}
                         type="button"
-                        onClick={() => setCurrentIndex(idx)}
+                        onClick={() => setCurrentIndex(indices[0])}
                         style={{
-                          padding: '8px 0',
+                          padding: '5px 12px',
                           borderRadius: 8,
-                          fontSize: '0.82rem',
-                          fontWeight: 800,
+                          fontSize: '0.75rem',
+                          fontWeight: 700,
+                          whiteSpace: 'nowrap',
                           cursor: 'pointer',
-                          border: isActive ? '2px solid #38BDF8' : '1px solid rgba(255,255,255,0.12)',
-                          background: isAnswered ? 'rgba(34, 197, 94, 0.25)' : isActive ? 'rgba(56, 189, 248, 0.18)' : 'rgba(255,255,255,0.04)',
-                          color: isAnswered ? '#4ade80' : '#f8fafc',
+                          border: active ? '1.5px solid #EAA812' : '1px solid rgba(255,255,255,0.12)',
+                          background: active ? 'rgba(234, 168, 18, 0.16)' : 'rgba(15,23,42,0.75)',
+                          color: active ? '#FDE047' : '#CBD5E1',
                         }}
                       >
-                        {idx + 1}
+                        {secName} ({indices.length})
                       </button>
                     );
                   })}
                 </div>
-                <div style={{ marginTop: 14, paddingTop: 10, borderTop: '1px solid rgba(255,255,255,0.08)', fontSize: '0.74rem', color: '#94a3b8', display: 'flex', alignItems: 'center', gap: 6 }}>
-                  <IconCheck size={14} color="#4ade80" />
-                  Read-only admin preview — test selections do not record an attempt.
+              )}
+
+              <div style={{ display: 'grid', gridTemplateColumns: currentQuestion?.type === 'code' ? 'minmax(0, 1fr) minmax(0, 1fr)' : 'minmax(0, 1fr) 230px', gap: 20, alignItems: 'start' }}>
+                <div style={{ minWidth: 0 }}>
+                  {currentQuestion && (
+                    <ExamQuestionCard
+                      question={currentQuestion}
+                      questionIndex={currentIndex}
+                      selectedOption={selectedAnswers[currentQuestion.id] ?? null}
+                      onOptionSelect={(optIdx) => setSelectedAnswers((prev) => ({ ...prev, [currentQuestion.id]: optIdx }))}
+                      onClearSelection={() =>
+                        setSelectedAnswers((prev) => {
+                          const copy = { ...prev };
+                          delete copy[currentQuestion.id];
+                          return copy;
+                        })
+                      }
+                      essayValue={textAnswers[currentQuestion.id] || ''}
+                      onEssayChange={(val) => setTextAnswers((prev) => ({ ...prev, [currentQuestion.id]: val }))}
+                      sector={{ name: currentQuestion.section || currentQuestion.topic || 'General', color: '#38BDF8' }}
+                    />
+                  )}
+
+                  {currentQuestion?.type === 'code' && currentQuestion.test_cases && currentQuestion.test_cases.length > 0 && (
+                    <div style={{ marginTop: 14, padding: '14px 16px', borderRadius: 10, background: 'rgba(15, 23, 42, 0.75)', border: '1px solid rgba(147, 51, 234, 0.3)' }}>
+                      <div style={{ fontSize: '0.78rem', fontWeight: 800, color: '#c084fc', marginBottom: 8 }}>
+                        Sample Visible Test Cases
+                      </div>
+                      {currentQuestion.test_cases.map((tc, i) => (
+                        <div key={tc.id || i} style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10, fontSize: '0.78rem', fontFamily: 'monospace', color: '#e2e8f0', padding: '6px 0', borderTop: i > 0 ? '1px solid rgba(255,255,255,0.06)' : 'none' }}>
+                          <div><strong>Input:</strong> {tc.input_text || '(empty)'}</div>
+                          <div><strong>Expected:</strong> {tc.expected_output || '(empty)'}</div>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginTop: 16 }}>
+                    <button
+                      type="button"
+                      disabled={currentIndex === 0}
+                      onClick={() => setCurrentIndex((i) => Math.max(0, i - 1))}
+                      className="btn btn-outline btn-sm"
+                    >
+                      &larr; Previous
+                    </button>
+                    <span style={{ fontSize: '0.8rem', color: '#94a3b8' }}>
+                      Question {currentIndex + 1} of {questions.length}
+                    </span>
+                    <button
+                      type="button"
+                      disabled={currentIndex >= questions.length - 1}
+                      onClick={() => setCurrentIndex((i) => Math.min(questions.length - 1, i + 1))}
+                      className="btn btn-primary btn-sm"
+                    >
+                      Next &rarr;
+                    </button>
+                  </div>
                 </div>
+
+                {currentQuestion?.type === 'code' ? (
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+                    <div style={{ fontSize: '0.76rem', color: '#38BDF8', fontWeight: 700, padding: '6px 10px', borderRadius: 8, background: 'rgba(56,189,248,0.08)', border: '1px solid rgba(56,189,248,0.25)' }}>
+                      Live Compiler Preview — Paste or write code and click Run Code to test against visible test cases or custom stdin.
+                    </div>
+                    <ExamCodeEditor
+                      value={textAnswers[currentQuestion.id] ?? currentQuestion.starter_code ?? ''}
+                      onChange={(val) => setTextAnswers((prev) => ({ ...prev, [currentQuestion.id]: val }))}
+                      height={340}
+                      questionId={currentQuestion.id}
+                      examCode={examCode}
+                      testCases={currentQuestion.test_cases || []}
+                      allowPaste={true}
+                    />
+                  </div>
+                ) : (
+                  /* Right Mini Palette */
+                  <div style={{ padding: 16, borderRadius: 12, background: 'rgba(15, 23, 42, 0.7)', border: '1px solid rgba(255, 255, 255, 0.08)' }}>
+                    <div style={{ fontSize: '0.78rem', fontWeight: 800, color: '#cbd5e1', textTransform: 'uppercase', marginBottom: 10 }}>
+                      Question Palette
+                    </div>
+                    <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: 8 }}>
+                      {questions.map((q, idx) => {
+                        const isAnswered = q.type === 'code' || q.type === 'essay' ? Boolean(textAnswers[q.id]?.trim()) : selectedAnswers[q.id] !== undefined;
+                        const isActive = idx === currentIndex;
+                        return (
+                          <button
+                            key={q.id}
+                            type="button"
+                            onClick={() => setCurrentIndex(idx)}
+                            style={{
+                              padding: '8px 0',
+                              borderRadius: 8,
+                              fontSize: '0.82rem',
+                              fontWeight: 800,
+                              cursor: 'pointer',
+                              border: isActive ? '2px solid #38BDF8' : '1px solid rgba(255,255,255,0.12)',
+                              background: isAnswered ? 'rgba(34, 197, 94, 0.25)' : isActive ? 'rgba(56, 189, 248, 0.18)' : 'rgba(255,255,255,0.04)',
+                              color: isAnswered ? '#4ade80' : '#f8fafc',
+                            }}
+                          >
+                            {idx + 1}
+                          </button>
+                        );
+                      })}
+                    </div>
+                    <div style={{ marginTop: 14, paddingTop: 10, borderTop: '1px solid rgba(255,255,255,0.08)', fontSize: '0.74rem', color: '#94a3b8', display: 'flex', alignItems: 'center', gap: 6 }}>
+                      <IconCheck size={14} color="#4ade80" />
+                      Read-only admin preview — test selections do not record an attempt.
+                    </div>
+                  </div>
+                )}
               </div>
             </div>
           )}

@@ -70,7 +70,8 @@ export async function autoSubmitExpiredExamCodeAttempts(now: string = new Date()
         }
         topicBreakdown[topic].maxScore += qMarks;
 
-        if (String(q.question_type || '').toLowerCase() === 'code' || String(q.question_type || '').toLowerCase() === 'coding') {
+        const qtLower = String(q.question_type || '').toLowerCase();
+        if (qtLower === 'code' || qtLower === 'coding' || qtLower === 'essay' || qtLower === 'writing' || qtLower === 'subjective') {
           continue;
         }
 

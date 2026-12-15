@@ -246,19 +246,25 @@ export async function getQuestionsForExamCached(examCode: string): Promise<any[]
         const qTags: string[] = Array.isArray(q.tags) ? q.tags : [];
         if (q.is_archived === true || qTags.includes('status:archived')) continue;
         const qid = String(q.id || '').trim();
-        const qNorm = String(q.question || q.question_text || '').toLowerCase().replace(/\s+/g, ' ').trim();
-        if ((qid && seenIds.has(qid)) || (qNorm && seenTexts.has(qNorm))) continue;
-        if (qid) seenIds.add(qid);
-        if (qNorm) seenTexts.add(qNorm);
-
         const { dbType } = normalizeQuestionType(q.question_type || q.type || 'mcq');
         const extracted = extractQuestionOptions(q, dbType);
+        const optA = q.option_a ?? (extracted.option_a || null);
+        const optB = q.option_b ?? (extracted.option_b || null);
+        const optC = q.option_c ?? (extracted.option_c || null);
+        const optD = q.option_d ?? (extracted.option_d || null);
+        const qNorm = String(q.question || q.question_text || '').toLowerCase().replace(/\s+/g, ' ').trim();
+        const optSig = [optA, optB, optC, optD].map((o) => String(o || '').toLowerCase().trim()).join('|');
+        const dedupKey = qNorm ? `${qNorm}||${optSig}` : '';
+        if ((qid && seenIds.has(qid)) || (dedupKey && seenTexts.has(dedupKey))) continue;
+        if (qid) seenIds.add(qid);
+        if (dedupKey) seenTexts.add(dedupKey);
+
         deduped.push({
           ...q,
-          option_a: q.option_a ?? (extracted.option_a || null),
-          option_b: q.option_b ?? (extracted.option_b || null),
-          option_c: q.option_c ?? (extracted.option_c || null),
-          option_d: q.option_d ?? (extracted.option_d || null),
+          option_a: optA,
+          option_b: optB,
+          option_c: optC,
+          option_d: optD,
         });
       }
       list = deduped;
@@ -2268,11 +2274,14 @@ export async function getExamCodeQuestions(req: Request, res: Response): Promise
     const shuffledOpts = deterministicShuffle(opts, studentSeed);
     const { correct_answer, correct_option, explanation, ...safeQ } = q;
     const rawTypeLower = String(q.question_type || q.type || '').toLowerCase();
-    const rawType = (rawTypeLower === 'coding' || rawTypeLower === 'code' || q.test_cases?.length || q.starter_code)
-      ? 'code'
-      : rawTypeLower === 'aptitude'
-        ? 'aptitude'
-        : 'mcq';
+    const isEssayType = rawTypeLower === 'essay' || rawTypeLower === 'writing' || rawTypeLower === 'subjective' || rawTypeLower === 'descriptive';
+    const rawType = isEssayType
+      ? 'essay'
+      : (rawTypeLower === 'coding' || rawTypeLower === 'code' || q.test_cases?.length || q.starter_code)
+        ? 'code'
+        : rawTypeLower === 'aptitude'
+          ? 'aptitude'
+          : 'mcq';
 
     const diagramTag = Array.isArray(q.tags)
       ? q.tags.find((t: any) => String(t).startsWith('diagram:'))
@@ -2297,16 +2306,18 @@ export async function getExamCodeQuestions(req: Request, res: Response): Promise
       question_type: rawType,
       type: rawType,
       test_cases: candidateTestCases,
-      options: rawType === 'code' ? [] : shuffledOpts.map((o) => o.text),
-      option_ids: rawType === 'code' ? [] : shuffledOpts.map((o) => makeOptionId(effectiveCode, canonicalCandidate, String(q.id), o.key)),
-      option_items: rawType === 'code' ? [] : shuffledOpts.map((o) => ({
+      options: (rawType === 'code' || rawType === 'essay') ? [] : shuffledOpts.map((o) => o.text),
+      option_ids: (rawType === 'code' || rawType === 'essay') ? [] : shuffledOpts.map((o) => makeOptionId(effectiveCode, canonicalCandidate, String(q.id), o.key)),
+      option_items: (rawType === 'code' || rawType === 'essay') ? [] : shuffledOpts.map((o) => ({
         id: makeOptionId(effectiveCode, canonicalCandidate, String(q.id), o.key),
         text: o.text,
       })),
-      option_a: rawType === 'code' ? null : (shuffledOpts[0]?.text ?? null),
-      option_b: rawType === 'code' ? null : (shuffledOpts[1]?.text ?? null),
-      option_c: rawType === 'code' ? null : (shuffledOpts[2]?.text ?? null),
-      option_d: rawType === 'code' ? null : (shuffledOpts[3]?.text ?? null),
+      option_a: (rawType === 'code' || rawType === 'essay') ? null : (shuffledOpts[0]?.text ?? null),
+      option_b: (rawType === 'code' || rawType === 'essay') ? null : (shuffledOpts[1]?.text ?? null),
+      option_c: (rawType === 'code' || rawType === 'essay') ? null : (shuffledOpts[2]?.text ?? null),
+      option_d: (rawType === 'code' || rawType === 'essay') ? null : (shuffledOpts[3]?.text ?? null),
+      word_limit_min: q.word_limit_min ?? (rawType === 'essay' ? 150 : undefined),
+      word_limit_max: q.word_limit_max ?? (rawType === 'essay' ? 200 : undefined),
       penalty: Number(q.penalty ?? q.negative_marks ?? 0),
     };
   });
@@ -2470,7 +2481,9 @@ export async function submitExamCodeAttempt(req: Request, res: Response): Promis
   const studentIdentifier = `${canonicalCandidate}_${effectiveCode}`;
 
   for (const q of questions) {
-    const isCodingQ = q.question_type === 'code' || (!q.option_a && !q.option_b && (String(q.topic || '').toLowerCase().includes('algorithm') || String(q.topic || '').toLowerCase().includes('code')));
+    const qTypeNorm = String(q.question_type || q.type || '').toLowerCase();
+    const isEssayQ = qTypeNorm === 'essay' || qTypeNorm === 'writing' || qTypeNorm === 'subjective' || qTypeNorm === 'descriptive';
+    const isCodingQ = !isEssayQ && (qTypeNorm === 'code' || qTypeNorm === 'coding' || (!q.option_a && !q.option_b && (String(q.topic || '').toLowerCase().includes('algorithm') || String(q.topic || '').toLowerCase().includes('code'))));
     const qMarks = Number(q.marks || 1);
     maxScore += qMarks;
     const topic = q.topic || 'General';
@@ -2479,16 +2492,16 @@ export async function submitExamCodeAttempt(req: Request, res: Response): Promis
     }
     topicBreakdown[topic].maxScore += qMarks;
 
-    if (isCodingQ) {
+    if (isCodingQ || isEssayQ) {
       const codeAns = codeAnswers ? codeAnswers[q.id] : undefined;
       const isSubmitted = typeof codeAns === 'string' && codeAns.trim().length > 0;
       codingQuestionsList.push({
         id: q.id,
-        title: q.question || 'Coding Challenge',
+        title: q.question || (isEssayQ ? 'Essay Writing' : 'Coding Challenge'),
         marks: qMarks,
         submitted: isSubmitted,
       });
-      // Coding questions are evaluated manually; not scored by MCQ letter matcher
+      // Coding & Essay responses are evaluated manually; not scored by MCQ letter matcher
       continue;
     }
 
@@ -4138,7 +4151,9 @@ export async function getAdminStudentPreview(req: Request, res: Response): Promi
 
     const sanitizedQuestions = rawQuestions.map((q: any, idx: number) => {
       const rawType = String(q.question_type || q.type || 'mcq').toLowerCase();
-      const normType = rawType === 'coding' || rawType === 'code'
+      const normType = (rawType === 'essay' || rawType === 'writing' || rawType === 'subjective' || rawType === 'descriptive')
+        ? 'essay'
+        : rawType === 'coding' || rawType === 'code'
         ? 'code'
         : rawType === 'aptitude'
         ? 'aptitude'
@@ -4165,7 +4180,7 @@ export async function getAdminStudentPreview(req: Request, res: Response): Promi
       return {
         id: String(q.id),
         text: String(q.question_text || q.question || q.text || ''),
-        options: normType === 'code' ? [] : opts,
+        options: (normType === 'code' || normType === 'essay') ? [] : opts,
         type: normType,
         marks: Number(q.marks || 1),
         difficulty: String(q.difficulty || 'Medium'),
@@ -4175,6 +4190,8 @@ export async function getAdminStudentPreview(req: Request, res: Response): Promi
         code: q.starter_code || undefined,
         diagram_url: diagramUrl,
         image_url: diagramUrl,
+        word_limit_min: q.word_limit_min ?? (normType === 'essay' ? 150 : undefined),
+        word_limit_max: q.word_limit_max ?? (normType === 'essay' ? 200 : undefined),
         test_cases: testCases,
         display_order: q.display_order || idx + 1,
       };

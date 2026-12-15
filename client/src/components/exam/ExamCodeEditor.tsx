@@ -85,6 +85,7 @@ interface ExamCodeEditorProps {
   testCases?: Array<{ id: string; input_text: string; is_hidden: boolean; marks?: number }>
   onRunComplete?: (result: RunResult) => void
   showRunButton?: boolean
+  allowPaste?: boolean
 }
 
 /**
@@ -104,6 +105,7 @@ export default function ExamCodeEditor({
   testCases = [],
   onRunComplete,
   showRunButton = true,
+  allowPaste = false,
 }: ExamCodeEditorProps) {
   const [selectedLang, setSelectedLang] = useState(initialLang)
   const [lineCount, setLineCount] = useState(value.split('\n').length || 1)
@@ -112,15 +114,18 @@ export default function ExamCodeEditor({
   const [running, setRunning] = useState(false)
   const [outputVisible, setOutputVisible] = useState(false)
   const [pasteBlockedNotice, setPasteBlockedNotice] = useState(false)
+  const [showCustomStdin, setShowCustomStdin] = useState(false)
+  const [customStdin, setCustomStdin] = useState('')
   const textareaRef = useRef<HTMLTextAreaElement>(null)
   const lineNumRef = useRef<HTMLDivElement>(null)
 
   const handlePaste = useCallback((e: React.ClipboardEvent<HTMLTextAreaElement>) => {
+    if (allowPaste) return
     e.preventDefault()
     e.stopPropagation()
     setPasteBlockedNotice(true)
     setTimeout(() => setPasteBlockedNotice(false), 3500)
-  }, [])
+  }, [allowPaste])
 
   const lang = LANGUAGES.find((l) => l.id === selectedLang) || LANGUAGES[0]
 
@@ -180,21 +185,32 @@ export default function ExamCodeEditor({
     }
   }
 
-  const handleRun = useCallback(async () => {
+  const executeCode = useCallback(async (useCustomStdin = false) => {
     if (!value.trim() || running) return
     setRunning(true)
     setRunResult(null)
     setOutputVisible(true)
 
     try {
-      const { data } = await axios.post(`${BASE}/api/execute`, {
-        language: selectedLang,
-        code: value,
-        testCases: testCases || [],
-        questionId,
-        ...(examCode ? { examCode } : {}),
-        ...(sessionToken ? { session_token: sessionToken } : {}),
-      })
+      const authToken =
+        localStorage.getItem('student_token') ||
+        sessionStorage.getItem('student_token') ||
+        localStorage.getItem('admin_token') ||
+        sessionStorage.getItem('admin_token') ||
+        ''
+      const { data } = await axios.post(
+        `${BASE}/api/execute`,
+        {
+          language: selectedLang,
+          code: value,
+          testCases: useCustomStdin ? [] : (testCases || []),
+          stdin: useCustomStdin ? customStdin : '',
+          questionId,
+          ...(examCode ? { examCode } : {}),
+          ...(sessionToken ? { session_token: sessionToken } : {}),
+        },
+        authToken ? { headers: { Authorization: `Bearer ${authToken}` } } : undefined
+      )
 
       const result: RunResult = {
         output: data.output || data.stdout || '',
@@ -217,7 +233,9 @@ export default function ExamCodeEditor({
     } finally {
       setRunning(false)
     }
-  }, [value, selectedLang, testCases, questionId, examCode, sessionToken, running, onRunComplete])
+  }, [value, selectedLang, testCases, customStdin, questionId, examCode, sessionToken, running, onRunComplete])
+
+  const handleRun = useCallback(() => executeCode(showCustomStdin && testCases.length === 0), [executeCode, showCustomStdin, testCases.length])
 
   useEffect(() => {
     const handler = (e: KeyboardEvent) => {
@@ -362,10 +380,12 @@ export default function ExamCodeEditor({
             autoCapitalize="off"
             onPaste={handlePaste}
             onCopy={(e) => {
+              if (allowPaste) return;
               e.preventDefault();
               e.stopPropagation();
             }}
             onCut={(e) => {
+              if (allowPaste) return;
               e.preventDefault();
               e.stopPropagation();
             }}
@@ -411,6 +431,39 @@ export default function ExamCodeEditor({
         </div>
       </div>
 
+      {/* Custom Stdin Drawer (optional) */}
+      {showRunButton && showCustomStdin && (
+        <div
+          style={{
+            borderTop: '1px solid rgba(56, 189, 248, 0.2)',
+            padding: '8px 12px',
+            background: 'rgba(15, 23, 42, 0.9)',
+          }}
+        >
+          <div style={{ fontSize: '0.7rem', fontWeight: 700, color: '#94A3B8', marginBottom: 4 }}>
+            Custom Stdin Input (used with Run Custom Input)
+          </div>
+          <textarea
+            rows={2}
+            value={customStdin}
+            onChange={(e) => setCustomStdin(e.target.value)}
+            placeholder="Enter custom stdin lines here..."
+            style={{
+              width: '100%',
+              background: '#070C18',
+              border: '1px solid rgba(148, 163, 184, 0.25)',
+              borderRadius: 6,
+              padding: '6px 10px',
+              color: '#E2E8F0',
+              fontFamily: 'var(--font-mono, monospace)',
+              fontSize: '0.78rem',
+              resize: 'vertical',
+              boxSizing: 'border-box',
+            }}
+          />
+        </div>
+      )}
+
       {/* Run Bar */}
       {showRunButton && (
         <div
@@ -418,14 +471,16 @@ export default function ExamCodeEditor({
             borderTop: '1px solid rgba(255,255,255,0.06)',
             padding: '8px 12px',
             display: 'flex',
-            gap: 10,
+            gap: 8,
             alignItems: 'center',
+            flexWrap: 'wrap',
             background: 'rgba(0,0,0,0.25)',
           }}
         >
           <button
+            type="button"
             className="btn btn-success btn-sm"
-            onClick={handleRun}
+            onClick={() => executeCode(false)}
             disabled={running || !value.trim()}
             style={{ minWidth: 110 }}
           >
@@ -433,10 +488,33 @@ export default function ExamCodeEditor({
               <>
                 <span className="btn-spinner" style={{ width: 12, height: 12, borderWidth: 1.5 }} /> Running...
               </>
+            ) : testCases.length > 0 ? (
+              '▶ Run Test Cases'
             ) : (
-              '▶ Run Code'
+              '▶ Compile & Run'
             )}
           </button>
+
+          <button
+            type="button"
+            className="btn btn-outline btn-sm"
+            onClick={() => setShowCustomStdin((v) => !v)}
+            style={{ fontSize: '0.72rem', padding: '5px 10px' }}
+          >
+            {showCustomStdin ? 'Hide Custom Input' : 'Custom Input (stdin)'}
+          </button>
+
+          {showCustomStdin && (
+            <button
+              type="button"
+              className="btn btn-secondary btn-sm"
+              onClick={() => executeCode(true)}
+              disabled={running || !value.trim()}
+              style={{ fontSize: '0.72rem', padding: '5px 10px' }}
+            >
+              ▶ Run Custom Stdin
+            </button>
+          )}
 
           {testCases.length > 0 && (
             <span style={{ fontSize: '0.75rem', color: 'var(--color-text-faint, #64748B)' }}>

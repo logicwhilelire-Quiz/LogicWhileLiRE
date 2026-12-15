@@ -1,6 +1,7 @@
 import { useState, useRef, useEffect } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { motion, AnimatePresence } from 'framer-motion'
+import * as XLSX from 'xlsx'
 import axios from 'axios'
 import GlowCard from '../../components/3d/GlowCard'
 import MagneticButton from '../../components/3d/MagneticButton'
@@ -16,6 +17,11 @@ import {
   inferCourseFromBranch,
   buildSectionChoices,
 } from '../../constants/academicCatalog'
+import {
+  INFOSYS_SECTIONS,
+  INFOSYS_PDF_60_QUESTIONS,
+  INFOSYS_ALL_QUESTIONS,
+} from '../../constants/infosysPaperPreset'
 import {
   IconBuilding,
   IconGraduation,
@@ -78,8 +84,9 @@ export function deriveStudyYearClient(passoutYear: number, currentDate: Date = n
 /* ── Types ─────────────────────────────────────────── */
 export interface ExamSectionMeta {
   name: string
-  type: 'mcq' | 'coding' | 'hybrid' | 'aptitude'
+  type: 'mcq' | 'coding' | 'hybrid' | 'aptitude' | 'essay'
   marks: number
+  duration_minutes?: number
   instructions: string
 }
 
@@ -120,6 +127,9 @@ export interface ParsedQuestion {
   topic: string
   section?: string
   question_type: string
+  explanation?: string
+  word_limit_min?: number
+  word_limit_max?: number
   starter_code?: string
   diagram_url?: string
   row_number?: number
@@ -766,12 +776,12 @@ function Step5QuestionPaper({
   const [uploadError, setUploadError] = useState('')
   const [showManualBuilder, setShowManualBuilder] = useState(false)
   const [newSecName, setNewSecName] = useState('')
-  const [newSecType, setNewSecType] = useState<'mcq' | 'coding' | 'hybrid' | 'aptitude'>('mcq')
+  const [newSecType, setNewSecType] = useState<'mcq' | 'coding' | 'hybrid' | 'aptitude' | 'essay'>('mcq')
   const [newSecMarks, setNewSecMarks] = useState(20)
   const [newSecInstr, setNewSecInstr] = useState('')
   const [manualQ, setManualQ] = useState({
     section: form.section_meta?.[0]?.name || 'Section 1 · Technical MCQ',
-    question_type: 'mcq' as 'mcq' | 'coding' | 'aptitude',
+    question_type: 'mcq' as 'mcq' | 'coding' | 'aptitude' | 'essay',
     question_text: '',
     option_a: '',
     option_b: '',
@@ -805,21 +815,59 @@ function Step5QuestionPaper({
     }
   }, [form.college_id])
 
+  const downloadInfosysExcelTemplate = () => {
+    const rows = INFOSYS_ALL_QUESTIONS.map((item) => ({
+      Section: item.section,
+      Topic: item.topic,
+      'Question Type': item.question_type,
+      Question: item.question_text,
+      'Option A': item.option_a,
+      'Option B': item.option_b,
+      'Option C': item.option_c,
+      'Option D': item.option_d,
+      'Correct Answer': item.correct_answer,
+      Marks: item.marks,
+      Difficulty: item.difficulty,
+      Explanation: item.explanation || '',
+      Diagram_URL: item.diagram_url || '',
+      Starter_Code: item.starter_code || '',
+      Test_Cases: item.test_cases ? JSON.stringify(item.test_cases) : '',
+    }))
+    const ws = XLSX.utils.json_to_sheet(rows)
+    const wb = XLSX.utils.book_new()
+    XLSX.utils.book_append_sheet(wb, ws, 'Infosys_Paper_Bank')
+    XLSX.writeFile(wb, 'infosys_pattern_exam_template.xlsx')
+  }
+
+  const loadInfosysPreset = (includeCoding: boolean) => {
+    const chosenSections = includeCoding
+      ? INFOSYS_SECTIONS
+      : INFOSYS_SECTIONS.filter((s) => s.type !== 'coding')
+    const chosenQuestions = includeCoding ? INFOSYS_ALL_QUESTIONS : INFOSYS_PDF_60_QUESTIONS
+    const totalMarksCalc = chosenQuestions.reduce((acc, q) => acc + (Number(q.marks) || 1), 0)
+    setForm((p) => ({
+      ...p,
+      exam_name: p.exam_name || (includeCoding ? 'Infosys Full Mock Paper 1 + Coding' : 'Infosys Completed Test Paper 1'),
+      subject: 'Aptitude, Verbal, Pseudocode, Essay & Coding',
+      duration_minutes: includeCoding ? 150 : 120,
+      total_marks: totalMarksCalc,
+      passing_marks: Math.round(totalMarksCalc * 0.4),
+      instructions:
+        'Section-wise assessment matching Infosys Test Paper 1 (Reasoning, Technical, Verbal, Pseudocode, Numerical Puzzles, Grammar, Essay Writing 150-200 words' +
+        (includeCoding ? ', and Live Coding Compiler).' : ').'),
+      section_meta: chosenSections.map((s) => ({
+        name: s.name,
+        type: s.type,
+        marks: s.marks,
+        duration_minutes: s.duration_minutes,
+        instructions: s.instructions,
+      })),
+    }))
+    setQuestions(chosenQuestions)
+  }
+
   const downloadSampleTemplate = () => {
-    const headers = 'question_text,type,option1 | option2 | option3 | option4,correct_index,marks\n'
-    const sampleRows = [
-      '"What is the average time complexity of searching in a Hash Map?",mcq,"O(1) | O(N) | O(log N) | O(N log N)",0,2',
-      '"Which scheduling algorithm selects the process with the shortest execution time?",mcq,"Round Robin | Shortest Job First | Priority Scheduling | Multi-level Queue",1,2',
-      '"Write a function to check if an input string is a valid palindrome.",code,"Submission | - | - | -",0,10',
-    ].join('\n')
-    const blob = new Blob([headers + sampleRows], { type: 'text/csv;charset=utf-8;' })
-    const url = URL.createObjectURL(blob)
-    const link = document.createElement('a')
-    link.href = url
-    link.setAttribute('download', 'questions_template.csv')
-    document.body.appendChild(link)
-    link.click()
-    document.body.removeChild(link)
+    downloadInfosysExcelTemplate()
   }
 
   const parseCSVText = (text: string): ParsedQuestion[] => {
@@ -863,7 +911,16 @@ function Step5QuestionPaper({
             const rawDiff = String(row.difficulty || 'Medium').trim().toLowerCase();
             const canonicalDiff = rawDiff === 'easy' ? 'Easy' : rawDiff === 'hard' ? 'Hard' : 'Medium';
             const rawType = String(row.type || 'mcq').trim().toLowerCase();
-            const canonicalType = rawType === 'coding' || rawType === 'code' ? 'coding' : rawType === 'aptitude' ? 'aptitude' : rawType === 'diagram' ? 'diagram' : 'mcq';
+            const canonicalType =
+              rawType === 'coding' || rawType === 'code'
+                ? 'coding'
+                : rawType === 'essay' || rawType === 'writing' || rawType === 'english_writing'
+                ? 'essay'
+                : rawType === 'aptitude'
+                ? 'aptitude'
+                : rawType === 'diagram'
+                ? 'diagram'
+                : 'mcq';
             return {
               question_text: row.question || '',
               option_a: row.option_a || '',
@@ -1074,9 +1131,43 @@ function Step5QuestionPaper({
               Define section names, focus type, marks, and instructions visible to candidates during the exam.
             </div>
           </div>
-          <span style={{ fontSize: '0.72rem', fontWeight: 700, color: '#38BDF8', background: 'rgba(56,189,248,0.12)', border: '1px solid rgba(56,189,248,0.3)', padding: '3px 9px', borderRadius: 999 }}>
-            {(form.section_meta || []).length} Configured
-          </span>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+            <button
+              type="button"
+              onClick={() => loadInfosysPreset(true)}
+              style={{
+                background: 'linear-gradient(135deg, rgba(234, 168, 18, 0.22), rgba(56, 189, 248, 0.18))',
+                border: '1px solid rgba(234, 168, 18, 0.5)',
+                color: '#FDE047',
+                borderRadius: 7,
+                padding: '5px 11px',
+                fontSize: '0.73rem',
+                fontWeight: 800,
+                cursor: 'pointer',
+              }}
+            >
+              ⚡ Load Infosys Paper (60 Qs + Essay + 3 Coding)
+            </button>
+            <button
+              type="button"
+              onClick={() => loadInfosysPreset(false)}
+              style={{
+                background: 'rgba(255,255,255,0.05)',
+                border: '1px solid rgba(255,255,255,0.18)',
+                color: '#CBD5E1',
+                borderRadius: 7,
+                padding: '5px 10px',
+                fontSize: '0.72rem',
+                fontWeight: 700,
+                cursor: 'pointer',
+              }}
+            >
+              60 PDF Qs Only
+            </button>
+            <span style={{ fontSize: '0.72rem', fontWeight: 700, color: '#38BDF8', background: 'rgba(56,189,248,0.12)', border: '1px solid rgba(56,189,248,0.3)', padding: '3px 9px', borderRadius: 999 }}>
+              {(form.section_meta || []).length} Configured
+            </span>
+          </div>
         </div>
 
         {(form.section_meta || []).length > 0 && (
@@ -1130,6 +1221,7 @@ function Step5QuestionPaper({
             <option value="mcq">MCQ</option>
             <option value="coding">Coding</option>
             <option value="aptitude">Aptitude</option>
+            <option value="essay">Essay Writing</option>
             <option value="hybrid">Hybrid</option>
           </select>
           <input
@@ -1203,7 +1295,7 @@ function Step5QuestionPaper({
               onClick={downloadSampleTemplate}
               style={{ background: 'none', border: 'none', color: '#10B981', fontSize: '0.76rem', fontWeight: 700, cursor: 'pointer' }}
             >
-              Download Sample Template (.csv)
+              Download Infosys Excel Template (.xlsx)
             </button>
           </div>
         </div>
@@ -1238,6 +1330,7 @@ function Step5QuestionPaper({
                   <option value="mcq">MCQ</option>
                   <option value="coding">Coding</option>
                   <option value="aptitude">Aptitude</option>
+                  <option value="essay">Essay Writing</option>
                 </select>
               </div>
               <div>
@@ -1301,6 +1394,10 @@ function Step5QuestionPaper({
                   />
                 </div>
               </div>
+            ) : manualQ.question_type === 'essay' ? (
+              <div style={{ marginBottom: 10, padding: '8px 12px', borderRadius: 8, background: 'rgba(236, 72, 153, 0.08)', border: '1px solid rgba(236, 72, 153, 0.25)', fontSize: '0.76rem', color: '#F9A8D4' }}>
+                Essay Writing subjective response (150-200 word target shown to candidate with live word counter).
+              </div>
             ) : (
               <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr 1fr 90px', gap: 8, marginBottom: 10 }}>
                 <input type="text" className="form-input" placeholder="Option A *" value={manualQ.option_a} onChange={e => setManualQ(p => ({ ...p, option_a: e.target.value }))} style={{ fontSize: '0.78rem' }} />
@@ -1323,18 +1420,21 @@ function Step5QuestionPaper({
                   const qt = manualQ.question_text.trim()
                   if (!qt) return
                   const isC = manualQ.question_type === 'coding'
+                  const isE = manualQ.question_type === 'essay'
                   const newItem: ParsedQuestion = {
                     question_text: qt,
-                    option_a: isC ? 'Code Submission' : (manualQ.option_a.trim() || 'Option A'),
-                    option_b: isC ? '-' : (manualQ.option_b.trim() || 'Option B'),
-                    option_c: isC ? '-' : manualQ.option_c.trim(),
-                    option_d: isC ? '-' : manualQ.option_d.trim(),
-                    correct_answer: isC ? (manualQ.starter_code || 'solve()') : manualQ.correct_answer,
+                    option_a: isC ? 'Code Submission' : isE ? 'Essay Response' : (manualQ.option_a.trim() || 'Option A'),
+                    option_b: isC || isE ? '-' : (manualQ.option_b.trim() || 'Option B'),
+                    option_c: isC || isE ? '-' : manualQ.option_c.trim(),
+                    option_d: isC || isE ? '-' : manualQ.option_d.trim(),
+                    correct_answer: isC ? (manualQ.starter_code || 'solve()') : isE ? 'A' : manualQ.correct_answer,
                     marks: manualQ.marks,
                     difficulty: manualQ.difficulty,
                     topic: manualQ.topic.trim() || 'General',
                     section: manualQ.section || 'General',
                     question_type: manualQ.question_type,
+                    word_limit_min: isE ? 150 : undefined,
+                    word_limit_max: isE ? 200 : undefined,
                     starter_code: isC ? manualQ.starter_code : undefined,
                     test_cases: isC && (manualQ.sample_input || manualQ.sample_output)
                       ? [{ id: `tc-${Date.now()}`, input_text: manualQ.sample_input, expected_output: manualQ.sample_output, is_hidden: false, marks: manualQ.marks }]

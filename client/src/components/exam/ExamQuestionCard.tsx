@@ -6,12 +6,14 @@ interface Question {
   id: string | number
   text: string
   options?: string[]
-  type?: 'mcq' | 'code' | 'aptitude'
+  type?: 'mcq' | 'code' | 'aptitude' | 'essay' | 'diagram'
   topic?: string
   starter_code?: string
   code?: string
   diagram_url?: string | null
   image_url?: string | null
+  word_limit_min?: number
+  word_limit_max?: number
 }
 
 interface ExamQuestionCardProps {
@@ -19,6 +21,8 @@ interface ExamQuestionCardProps {
   onOptionSelect?: (optionIdx: number) => void
   onClearSelection?: () => void
   selectedOption?: number | null
+  essayValue?: string
+  onEssayChange?: (val: string) => void
   questionIndex: number
   sector?: { name: string; color: string }
   fontSizeScale?: 'normal' | 'large' | 'xl'
@@ -338,6 +342,8 @@ export default function ExamQuestionCard({
   onOptionSelect,
   onClearSelection,
   selectedOption,
+  essayValue = '',
+  onEssayChange,
   questionIndex,
   sector,
   fontSizeScale = 'normal',
@@ -490,7 +496,11 @@ export default function ExamQuestionCard({
                   </button>
                 )}
                 <span style={{ fontSize: '0.78rem', color: '#64748B', fontWeight: 600 }}>
-                  Single Choice
+                  {question.type === 'essay'
+                    ? 'Subjective Essay'
+                    : question.type === 'code'
+                    ? 'Live Coding'
+                    : 'Single Choice'}
                 </span>
               </div>
             </div>
@@ -524,15 +534,15 @@ export default function ExamQuestionCard({
               </p>
             </div>
 
-            {/* Embedded Diagram / Image (when Excel Diagram URL or image exists) */}
+            {/* Embedded Diagram / Image (when Excel Diagram URL or SVG chart exists) */}
             {(question.diagram_url || question.image_url) && (
               <div
                 style={{
                   margin: '0 0 12px 0',
-                  padding: 8,
+                  padding: 10,
                   borderRadius: 10,
-                  background: 'rgba(10, 15, 30, 0.85)',
-                  border: '1px solid rgba(56, 189, 248, 0.25)',
+                  background: '#FFFFFF',
+                  border: '1px solid rgba(56, 189, 248, 0.35)',
                   textAlign: 'center',
                 }}
               >
@@ -541,7 +551,7 @@ export default function ExamQuestionCard({
                   alt={`Diagram for Question ${questionIndex + 1}`}
                   style={{
                     maxWidth: '100%',
-                    maxHeight: 240,
+                    maxHeight: 260,
                     borderRadius: 8,
                     objectFit: 'contain',
                     display: 'block',
@@ -559,8 +569,68 @@ export default function ExamQuestionCard({
               />
             )}
 
-            {/* Options list */}
-            {question.options && (
+            {/* Essay Writing Workspace */}
+            {question.type === 'essay' ? (
+              (() => {
+                const words = essayValue.trim() ? essayValue.trim().split(/\s+/).filter(Boolean).length : 0;
+                const minW = question.word_limit_min ?? 150;
+                const maxW = question.word_limit_max ?? 200;
+                const inRange = words >= minW && (maxW <= 0 || words <= maxW);
+                return (
+                  <div style={{ marginTop: 8, display: 'flex', flexDirection: 'column', gap: 10 }}>
+                    <div
+                      style={{
+                        display: 'flex',
+                        justifyContent: 'space-between',
+                        alignItems: 'center',
+                        flexWrap: 'wrap',
+                        gap: 8,
+                        padding: '8px 12px',
+                        borderRadius: 8,
+                        background: 'rgba(245, 158, 11, 0.1)',
+                        border: '1px solid rgba(245, 158, 11, 0.32)',
+                        fontSize: '0.78rem',
+                      }}
+                    >
+                      <span style={{ color: '#FDE68A', fontWeight: 700 }}>
+                        English Writing Response {minW > 0 && maxW > 0 ? `(Target: ${minW}–${maxW} words)` : ''}
+                      </span>
+                      <span
+                        style={{
+                          fontFamily: 'monospace',
+                          fontWeight: 800,
+                          color: inRange ? '#34D399' : words > maxW && maxW > 0 ? '#FBBF24' : '#38BDF8',
+                        }}
+                      >
+                        {words} words · {essayValue.length} chars
+                      </span>
+                    </div>
+                    <textarea
+                      aria-label="Essay writing response editor"
+                      rows={10}
+                      value={essayValue}
+                      onChange={(e) => onEssayChange?.(e.target.value)}
+                      placeholder="Write your essay here in clear paragraphs with formal English, accurate grammar, and punctuation..."
+                      style={{
+                        width: '100%',
+                        minHeight: 230,
+                        padding: '14px 16px',
+                        borderRadius: 10,
+                        background: 'rgba(9, 14, 29, 0.92)',
+                        border: '1.5px solid rgba(56, 189, 248, 0.35)',
+                        color: '#F8FAFC',
+                        fontSize: '0.95rem',
+                        lineHeight: 1.65,
+                        fontFamily: 'var(--font-body, "Inter", sans-serif)',
+                        resize: 'vertical',
+                        outline: 'none',
+                        boxSizing: 'border-box',
+                      }}
+                    />
+                  </div>
+                );
+              })()
+            ) : question.options && (
               <div style={{ display: 'flex', flexDirection: 'column', gap: 8, marginTop: 6 }}>
                 {question.options.map((opt, idx) => {
                   const isSelected = selectedOption === idx

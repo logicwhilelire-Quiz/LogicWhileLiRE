@@ -47,9 +47,11 @@ interface ExamQuestion {
   options?: string[]
   option_ids?: string[]
   option_items?: Array<{ id: string; text: string }>
-  type: 'mcq' | 'code' | 'aptitude'
+  type: 'mcq' | 'code' | 'aptitude' | 'essay' | 'diagram'
   marks?: number
   time_limit?: number
+  word_limit_min?: number
+  word_limit_max?: number
   difficulty?: string
   topic?: string
   section?: string
@@ -64,11 +66,13 @@ interface ExamQuestion {
 interface ExamSectionSummaryItem {
   name: string
   title: string
-  type: 'coding' | 'mcq' | 'aptitude' | 'hybrid'
+  type: 'coding' | 'mcq' | 'aptitude' | 'essay' | 'hybrid'
   total_questions: number
   mcq_count: number
   coding_count: number
   aptitude_count: number
+  essay_count?: number
+  duration_minutes?: number
   total_marks: number
   instructions?: string
 }
@@ -1444,7 +1448,11 @@ export default function QuizPage() {
 
   /* ── Helpers ── */
   const currentQuestion = session?.questions[currentQ]
-  const answeredCount = Object.keys(answers).length + Object.keys(codeAnswers).length
+  const isQuestionAnswered = (q: ExamQuestion) =>
+    q.type === 'code' || q.type === 'essay'
+      ? Boolean((codeAnswers[q.id] || '').trim())
+      : answers[q.id] !== undefined
+  const answeredCount = session ? session.questions.filter(isQuestionAnswered).length : 0
 
   const formatTime = (secs: number) => {
     const h = Math.floor(secs / 3600)
@@ -1936,21 +1944,23 @@ export default function QuizPage() {
   }
 
   const isCode = currentQuestion.type === 'code'
-  const answered = isCode ? !!codeAnswers[currentQuestion.id] : answers[currentQuestion.id] !== undefined
+  const isEssay = currentQuestion.type === 'essay'
+  const answered = isQuestionAnswered(currentQuestion)
   const isFlagged = flagged.has(currentQuestion.id)
 
   // Shared Section Grouping + Details Helpers (consistent across MCQ & Coding sections)
   const sectionGroups = (() => {
-    const secMap = new Map<string, { indices: number[]; marks: number; mcq: number; code: number; apt: number }>()
+    const secMap = new Map<string, { indices: number[]; marks: number; mcq: number; code: number; apt: number; essay: number }>()
     session.questions.forEach((q, idx) => {
       const secLabel = (q.section || q.module_name || q.topic || 'General').trim() || 'General'
       if (!secMap.has(secLabel)) {
-        secMap.set(secLabel, { indices: [], marks: 0, mcq: 0, code: 0, apt: 0 })
+        secMap.set(secLabel, { indices: [], marks: 0, mcq: 0, code: 0, apt: 0, essay: 0 })
       }
       const bucket = secMap.get(secLabel)!
       bucket.indices.push(idx)
       bucket.marks += Number(q.marks) || 1
       if (q.type === 'code') bucket.code += 1
+      else if (q.type === 'essay') bucket.essay += 1
       else if (q.type === 'aptitude') bucket.apt += 1
       else bucket.mcq += 1
     })
@@ -1994,15 +2004,12 @@ export default function QuizPage() {
           Sections:
         </span>
         {entries.map(([label, bucket]) => {
-          const doneInSec = bucket.indices.filter((i) => {
-            const q = session.questions[i]
-            return q.type === 'code' ? !!codeAnswers[q.id] : answers[q.id] !== undefined
-          }).length
+          const doneInSec = bucket.indices.filter((i) => isQuestionAnswered(session.questions[i])).length
           const isCurrSec = activeSec === label
           const meta = metaByName.get(label.toLowerCase())
-          const kindCount = (bucket.code > 0 ? 1 : 0) + (bucket.mcq > 0 ? 1 : 0) + (bucket.apt > 0 ? 1 : 0)
-          const secBadge = kindCount > 1 ? 'MIX' : bucket.code > 0 ? 'CODE' : bucket.apt > 0 ? 'APT' : 'MCQ'
-          const badgeColor = secBadge === 'CODE' ? '#38BDF8' : secBadge === 'MIX' ? '#FBBF24' : secBadge === 'APT' ? '#A78BFA' : '#34D399'
+          const kindCount = (bucket.code > 0 ? 1 : 0) + (bucket.mcq > 0 ? 1 : 0) + (bucket.apt > 0 ? 1 : 0) + (bucket.essay > 0 ? 1 : 0)
+          const secBadge = kindCount > 1 ? 'MIX' : bucket.code > 0 ? 'CODE' : bucket.essay > 0 ? 'WRITING' : bucket.apt > 0 ? 'APT' : 'MCQ'
+          const badgeColor = secBadge === 'CODE' ? '#38BDF8' : secBadge === 'WRITING' ? '#EC4899' : secBadge === 'MIX' ? '#FBBF24' : secBadge === 'APT' ? '#A78BFA' : '#34D399'
           return (
             <button
               key={label}
@@ -2031,7 +2038,7 @@ export default function QuizPage() {
                 {secBadge}
               </span>
               <span style={{ fontFamily: 'monospace', fontSize: '0.68rem', color: doneInSec === bucket.indices.length ? '#34D399' : '#94A3B8' }}>
-                {doneInSec}/{bucket.indices.length} • {bucket.marks}m
+                {doneInSec}/{bucket.indices.length} • {bucket.marks}m{meta?.duration_minutes ? ` • ${meta.duration_minutes}m` : ''}
               </span>
             </button>
           )
@@ -2584,12 +2591,14 @@ export default function QuizPage() {
             })()}
             onOptionSelect={handleAnswer}
             onClearSelection={handleClearAnswer}
+            essayValue={isEssay ? (codeAnswers[currentQuestion.id] || '') : undefined}
+            onEssayChange={isEssay ? handleCodeAnswer : undefined}
             sector={(() => {
               const secTitle = (currentQuestion.section || currentQuestion.module_name || currentQuestion.topic || '').trim()
               if (secTitle && secTitle !== 'General') {
                 return {
                   name: secTitle,
-                  color: currentQuestion.type === 'code' ? '#38BDF8' : currentQuestion.type === 'aptitude' ? '#A78BFA' : '#10B981',
+                  color: currentQuestion.type === 'code' ? '#38BDF8' : currentQuestion.type === 'essay' ? '#EC4899' : currentQuestion.type === 'aptitude' ? '#A78BFA' : '#10B981',
                 }
               }
               return getSectorForQuestion(currentQuestion, currentQ)
@@ -2718,7 +2727,7 @@ export default function QuizPage() {
                 </div>
                 <div style={{ display: 'flex', flexWrap: 'wrap', gap: 5 }}>
                   {session.questions.map((q, i) => {
-                    const isAns = q.type === 'code' ? !!codeAnswers[q.id] : answers[q.id] !== undefined
+                    const isAns = isQuestionAnswered(q)
                     const isFlag = flagged.has(q.id)
                     const isCurr = i === currentQ
                     return (
@@ -2869,7 +2878,7 @@ export default function QuizPage() {
 
             <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, maxHeight: 240, overflowY: 'auto', paddingRight: 4 }}>
               {session.questions.map((q, i) => {
-                const isAns  = q.type === 'code' ? !!codeAnswers[q.id] : answers[q.id] !== undefined
+                const isAns  = isQuestionAnswered(q)
                 const isFlag = flagged.has(q.id)
                 const isCurr = i === currentQ
 

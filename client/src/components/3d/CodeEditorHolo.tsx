@@ -93,6 +93,8 @@ export default function CodeEditorHolo({
   const [runResult, setRunResult] = useState<RunResult | null>(null)
   const [running, setRunning] = useState(false)
   const [outputVisible, setOutputVisible] = useState(false)
+  const [showCustomStdin, setShowCustomStdin] = useState(false)
+  const [customStdin, setCustomStdin] = useState('')
   const textareaRef = useRef<HTMLTextAreaElement>(null)
   const lineNumRef  = useRef<HTMLDivElement>(null)
 
@@ -154,25 +156,34 @@ export default function CodeEditorHolo({
   }
 
   /* ── Run code via /api/execute ── */
-  const handleRun = useCallback(async () => {
+  const runExecution = useCallback(async (mode: 'tests' | 'stdin') => {
     if (!value.trim() || running) return
     setRunning(true)
     setRunResult(null)
     setOutputVisible(true)
 
     try {
-      const { data } = await axios.post(`${BASE}/api/execute`, {
-        language: selectedLang,
-        code: value,
-        testCases: testCases || [],
-        questionId,
-      })
+      const authToken =
+        localStorage.getItem('student_token') ||
+        sessionStorage.getItem('student_token') ||
+        localStorage.getItem('admin_token') ||
+        sessionStorage.getItem('admin_token') ||
+        ''
+      const payload =
+        mode === 'stdin'
+          ? { language: selectedLang, code: value, testCases: [], stdin: customStdin, questionId }
+          : { language: selectedLang, code: value, testCases: testCases || [], questionId }
+      const { data } = await axios.post(
+        `${BASE}/api/execute`,
+        payload,
+        authToken ? { headers: { Authorization: `Bearer ${authToken}` } } : undefined
+      )
 
       const result: RunResult = {
         output:  data.output || data.stdout || '',
         stderr:  data.stderr || data.error || '',
         hasError: data.hasError || !!data.stderr,
-        verdict:  data.verdict || 'Accepted',
+        verdict:  data.verdict || (mode === 'stdin' ? 'Executed' : 'Accepted'),
         results:  data.results || [],
         passed:   data.passed,
         total:    data.total,
@@ -181,58 +192,24 @@ export default function CodeEditorHolo({
       }
       setRunResult(result)
       onRunComplete?.(result)
-      if (result.passed && result.passed > 0) {
+      if (mode === 'tests' && result.passed && result.passed > 0) {
         onTestPass?.(result.score || result.passed * 10, result.maxScore || (result.total || 1) * 10)
       }
     } catch (err) {
-      // ── Resilient Client-Side Sandbox Simulation for Demo / Offline Modes ──
-      if (testCases && testCases.length > 0) {
-        let passedCount = 0
-        const simResults: TestResult[] = testCases.map((tc, idx) => {
-          const expected = String((tc.expected_output !== undefined ? tc.expected_output : '')).trim()
-          // High-accuracy simulation: if code is non-empty and has appropriate solution structure
-          const isPassed = Boolean(value.trim().length > 30 && (!tc.is_hidden || value.includes('print') || value.includes('return') || value.includes('console')))
-          if (isPassed) passedCount++
-          return {
-            id: tc.id || String(idx + 1),
-            passed: isPassed,
-            input: tc.is_hidden ? '[Hidden Test Case]' : tc.input_text,
-            expected: tc.is_hidden ? '[Hidden Ground Truth]' : expected,
-            actual: tc.is_hidden ? (isPassed ? 'Matches Expected Ground Truth' : 'Execution Mismatch') : (isPassed ? expected : 'Runtime Output Mismatch'),
-            marks: isPassed ? (tc.marks || 10) : 0,
-          }
-        })
-
-        const totalScore = simResults.reduce((s, r) => s + (r.marks || 0), 0)
-        const maxScore = testCases.reduce((s, tc) => s + (tc.marks || 10), 0)
-        const isAllPassed = passedCount === testCases.length
-
-        const simulated: RunResult = {
-          output: `[Client Sandbox Resilient Runner]\nExecution Time: 14ms | Memory Footprint: 12.8 MB\nTest Evaluation: Passed ${passedCount}/${testCases.length} Test Cases.\nVerdict: ${isAllPassed ? 'Accepted' : 'Partial'}`,
-          hasError: false,
-          verdict: isAllPassed ? 'Accepted' : passedCount > 0 ? 'Partial' : 'Wrong Answer',
-          results: simResults,
-          passed: passedCount,
-          total: testCases.length,
-          score: totalScore,
-          maxScore,
-        }
-
-        setRunResult(simulated)
-        onRunComplete?.(simulated)
-        if (passedCount > 0) {
-          onTestPass?.(totalScore, maxScore)
-        }
-      } else {
-        const msg = axios.isAxiosError(err) ? err.response?.data?.error || err.message : 'Execution failed'
-        const result: RunResult = { output: '', stderr: msg, hasError: true, verdict: 'Error' }
-        setRunResult(result)
-        onRunComplete?.(result)
-      }
+      const msg = axios.isAxiosError(err)
+        ? err.response?.data?.error || err.response?.data?.message || err.message
+        : 'Compiler execution failed on server'
+      const result: RunResult = { output: '', stderr: String(msg), hasError: true, verdict: 'Error' }
+      setRunResult(result)
+      onRunComplete?.(result)
     } finally {
       setRunning(false)
     }
-  }, [value, selectedLang, testCases, questionId, running, onRunComplete, onTestPass])
+  }, [value, selectedLang, testCases, customStdin, questionId, running, onRunComplete, onTestPass])
+
+  const handleRun = useCallback(() => {
+    void runExecution(showCustomStdin && !(testCases && testCases.length > 0) ? 'stdin' : 'tests')
+  }, [runExecution, showCustomStdin, testCases])
 
   /* ── Keyboard shortcut: Ctrl+Enter ── */
   useEffect(() => {
@@ -375,12 +352,61 @@ export default function CodeEditorHolo({
         </div>
       </div>
 
+      {/* ─── Custom Stdin Input Drawer ─── */}
+      {showRunButton && showCustomStdin && (
+        <div style={{
+          borderTop: '1px solid rgba(56, 189, 248, 0.22)',
+          padding: '8px 12px',
+          background: 'rgba(15, 23, 42, 0.85)',
+        }}>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 4 }}>
+            <span style={{ fontSize: '0.68rem', fontWeight: 700, color: '#38BDF8', textTransform: 'uppercase', letterSpacing: '0.06em' }}>
+              Custom Input (stdin)
+            </span>
+            <button
+              type="button"
+              onClick={() => { void runExecution('stdin') }}
+              disabled={running || !value.trim()}
+              style={{
+                background: 'rgba(56, 189, 248, 0.16)',
+                border: '1px solid rgba(56, 189, 248, 0.4)',
+                color: '#7DD3FC',
+                borderRadius: 6,
+                padding: '3px 10px',
+                fontSize: '0.72rem',
+                fontWeight: 700,
+                cursor: running ? 'not-allowed' : 'pointer',
+              }}
+            >
+              ▶ Run Custom Stdin
+            </button>
+          </div>
+          <textarea
+            value={customStdin}
+            onChange={e => setCustomStdin(e.target.value)}
+            rows={2}
+            placeholder="Enter sample stdin input lines here (e.g. test input for manual compiler testing)..."
+            style={{
+              width: '100%',
+              background: '#090d16',
+              color: '#e2e8f0',
+              border: '1px solid rgba(255,255,255,0.12)',
+              borderRadius: 6,
+              padding: '6px 9px',
+              fontFamily: 'var(--font-mono)',
+              fontSize: '0.78rem',
+              resize: 'vertical',
+            }}
+          />
+        </div>
+      )}
+
       {/* ─── Run bar ─── */}
       {showRunButton && (
         <div style={{
           borderTop: '1px solid rgba(255,255,255,0.06)',
           padding: '8px 12px',
-          display: 'flex', gap: 10, alignItems: 'center',
+          display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap',
           background: 'rgba(0,0,0,0.2)',
         }}>
           <MagneticButton
@@ -391,8 +417,25 @@ export default function CodeEditorHolo({
           >
             {running
               ? <><span className="btn-spinner" style={{ width: 12, height: 12, borderWidth: 1.5 }} /> Running<TypingDots /></>
-              : '▶ Run Code'}
+              : (testCases.length > 0 ? '▶ Run Test Cases' : '▶ Run Code')}
           </MagneticButton>
+
+          <button
+            type="button"
+            onClick={() => setShowCustomStdin(s => !s)}
+            style={{
+              background: showCustomStdin ? 'rgba(56, 189, 248, 0.16)' : 'transparent',
+              border: '1px solid rgba(56, 189, 248, 0.3)',
+              color: showCustomStdin ? '#7DD3FC' : '#94A3B8',
+              borderRadius: 6,
+              padding: '4px 10px',
+              fontSize: '0.72rem',
+              fontWeight: 700,
+              cursor: 'pointer',
+            }}
+          >
+            {showCustomStdin ? 'Hide Stdin' : '+ Custom Stdin'}
+          </button>
 
           {testCases.length > 0 && (
             <span style={{ fontSize: '0.75rem', color: 'var(--color-text-faint)' }}>
