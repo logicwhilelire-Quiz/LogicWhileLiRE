@@ -97,9 +97,14 @@ function spawnLimitedProcess(
     });
 
     if (stdin) {
-      try { child.stdin.write(stdin); } catch {}
+      try {
+        child.stdin.end(stdin);
+      } catch {
+        try { child.stdin.end(); } catch {}
+      }
+    } else {
+      try { child.stdin.end(); } catch {}
     }
-    try { child.stdin.end(); } catch {}
   });
 }
 
@@ -428,7 +433,7 @@ router.post('/execute', answerRateLimit, async (req: Request, res: Response) => 
     }
 
     if (!testCases || testCases.length === 0) {
-      const safeStdin = typeof stdin === 'string' ? stdin.slice(0, 20000) : '';
+      const safeStdin = typeof stdin === 'string' ? stdin.slice(0, 1_000_000) : '';
       const result = await executeProgram(language, code, safeStdin);
       return res.json({
         success: true,
