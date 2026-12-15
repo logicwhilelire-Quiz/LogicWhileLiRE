@@ -1,245 +1,396 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, useCallback } from 'react';
 import { sound } from '../lib/soundService';
+
+type CursorShape = 'arrow' | 'cross' | 'pen' | 'ibeam' | 'dup';
 
 interface SwarmAgent {
   id: string;
   name: string;
   badge: string;
   color: string;
+  shape: CursorShape;
   x: number;
   y: number;
-  targetX: number;
-  targetY: number;
   vx: number;
   vy: number;
+  phase: number;
+  orbitRadius: number;
   isPressing: boolean;
-  action: string;
 }
 
-const PEER_ROSTER = [
-  { name: 'Candidate Hub', badge: 'Live Lobby', color: '#3B82F6', action: 'Verified Entry' },
-  { name: 'Rank Engine', badge: 'LiRE · Real-Time', color: '#FFB400', action: 'Live Standings' },
-  { name: 'Inspector Console', badge: 'Proctor Sync', color: '#8B5CF6', action: 'Monitoring' },
-  { name: 'Code Runner', badge: 'Multi-Lang', color: '#10B981', action: 'Isolated Sandbox' },
-  { name: 'Admin Control', badge: 'Security Audit', color: '#FF7A00', action: 'Governance' },
+interface TraceRect {
+  id: string;
+  label: string;
+  left: number;
+  top: number;
+  width: number;
+  height: number;
+  color: string;
+}
+
+const SWARM_ROLES: Array<{ name: string; badge: string; color: string; shape: CursorShape }> = [
+  { name: 'Rank Engine', badge: 'LiRE · Live', color: '#FFB400', shape: 'arrow' },
+  { name: 'Candidate Hub', badge: 'Lobby Sync', color: '#3B82F6', shape: 'dup' },
+  { name: 'Inspector Sync', badge: 'Proctor Guard', color: '#8B5CF6', shape: 'cross' },
+  { name: 'Compiler', badge: 'Multi-Lang', color: '#10B981', shape: 'pen' },
+  { name: 'Security', badge: 'RLS · JWT', color: '#FF7A00', shape: 'arrow' },
+  { name: 'Analytics', badge: 'Rank Metrics', color: '#00B5CE', shape: 'ibeam' },
+  { name: 'Section Grid', badge: 'Per-Section', color: '#E8467C', shape: 'cross' },
+  { name: 'Vault Sync', badge: 'Auto-Save', color: '#14AE5C', shape: 'arrow' },
 ];
 
-export default function SwarmPresence({ active = true, maxAgents = 4 }: { active?: boolean; maxAgents?: number }) {
+function CursorGlyph({ shape, color }: { shape: CursorShape; color: string }) {
+  if (shape === 'cross') {
+    return (
+      <g strokeLinecap="round">
+        <path d="M12 3.5 V20.5 M3.5 12 H20.5" stroke="#FFFFFF" strokeWidth="3.6" />
+        <path d="M12 3.5 V20.5 M3.5 12 H20.5" stroke={color} strokeWidth="1.7" />
+      </g>
+    );
+  }
+  if (shape === 'ibeam') {
+    const d =
+      'M8.5 4.5 H10.5 Q12 4.5 12 6 Q12 4.5 13.5 4.5 H15.5 M12 6 V18 M8.5 19.5 H10.5 Q12 19.5 12 18 Q12 19.5 13.5 19.5 H15.5';
+    return (
+      <g fill="none" strokeLinecap="round">
+        <path d={d} stroke="#FFFFFF" strokeWidth="3.4" />
+        <path d={d} stroke={color} strokeWidth="1.6" />
+      </g>
+    );
+  }
+  if (shape === 'pen') {
+    return (
+      <g strokeLinejoin="round">
+        <path d="M17.4 10.6 L20.6 13.8 L13.8 20.6 L10.6 17.4 Z" fill={color} stroke="#FFFFFF" strokeWidth="1.4" />
+        <path d="M3 3 L13.1 6.3 L17.4 10.6 L10.6 17.4 L6.3 13.1 Z" fill={color} stroke="#FFFFFF" strokeWidth="1.4" />
+        <circle cx="10.2" cy="10.2" r="1.7" fill="none" stroke="#FFFFFF" strokeWidth="1.2" />
+      </g>
+    );
+  }
+  const arrowPath =
+    'M4.6 3.9 C4.2 3.1 4.9 2.4 5.7 2.8 L20.6 9.4 C21.5 9.8 21.4 11.1 20.4 11.3 L13.9 12.9 C13.4 13 13 13.4 12.9 13.9 L11.3 20.4 C11.1 21.4 9.8 21.5 9.4 20.6 Z';
+  if (shape === 'dup') {
+    return (
+      <g strokeLinejoin="round">
+        <path d={arrowPath} transform="translate(3.5 3)" fill="#FFFFFF" stroke={color} strokeWidth="1.2" />
+        <path d={arrowPath} fill={color} stroke="#FFFFFF" strokeWidth="1.5" />
+      </g>
+    );
+  }
+  return <path d={arrowPath} fill={color} stroke="#FFFFFF" strokeWidth="1.5" strokeLinejoin="round" />;
+}
+
+/**
+ * Clean-room Swarm Cursors ambient visual effect for the Homepage (/) ONLY.
+ * Renders multi-shape collaborative cursors with boids flocking, mouse-avoidance
+ * repulsion, and an optional wireframe blueprint trace pass over homepage cards.
+ */
+export default function SwarmPresence({
+  active = true,
+  maxAgents = 6,
+}: {
+  active?: boolean;
+  maxAgents?: number;
+}) {
+  const isHomepage =
+    typeof window !== 'undefined' && (window.location.pathname === '/' || window.location.pathname === '');
+
   const [enabled, setEnabled] = useState(active);
-  const [soundMuted, setSoundMuted] = useState(sound.getMuted());
+  const [soundMuted, setSoundMuted] = useState(true);
   const [renderedAgents, setRenderedAgents] = useState<SwarmAgent[]>([]);
-  const mousePos = useRef({
-    x: typeof window !== 'undefined' ? window.innerWidth * 0.82 : 1050,
-    y: typeof window !== 'undefined' ? window.innerHeight * 0.68 : 520,
-  });
+  const [traceBoxes, setTraceBoxes] = useState<TraceRect[]>([]);
+
   const agentsRef = useRef<SwarmAgent[]>([]);
-  const containerRef = useRef<HTMLDivElement>(null);
   const animFrameRef = useRef<number>(0);
+  const traceTimersRef = useRef<number[]>([]);
+  const pointerRef = useRef({
+    x: -9999,
+    y: -9999,
+    active: false,
+  });
 
-  // Homepage-only guard: never render on /quiz/, /admin/, or student portals
-  const isHomepage = typeof window !== 'undefined' && (window.location.pathname === '/' || window.location.pathname === '');
+  const runTraceSweep = useCallback(() => {
+    if (!isHomepage || typeof document === 'undefined') return;
+    traceTimersRef.current.forEach((id) => window.clearTimeout(id));
+    traceTimersRef.current = [];
 
-  // Initialize swarm agents
+    const els = Array.from(document.querySelectorAll<HTMLElement>('[data-swarm-box]')).slice(0, 5);
+    if (els.length === 0) return;
+
+    const picked: TraceRect[] = [];
+    els.forEach((el, idx) => {
+      const r = el.getBoundingClientRect();
+      if (r.width <= 0 || r.height <= 0 || r.bottom < 0 || r.top > window.innerHeight) return;
+      const role = SWARM_ROLES[idx % SWARM_ROLES.length];
+      const box: TraceRect = {
+        id: `trace-${idx}`,
+        label: `${el.dataset.swarmBox || role.name} · ${Math.round(r.width)} × ${Math.round(r.height)}`,
+        left: r.left,
+        top: r.top,
+        width: r.width,
+        height: r.height,
+        color: role.color,
+      };
+      picked.push(box);
+
+      // Steer matching cursor briefly toward corner of traced element
+      const ag = agentsRef.current[idx];
+      if (ag) {
+        ag.x = Math.max(24, r.right - 36);
+        ag.y = Math.max(72, r.top + 14);
+        ag.isPressing = true;
+      }
+    });
+
+    setTraceBoxes(picked);
+    const t1 = window.setTimeout(() => {
+      agentsRef.current.forEach((a) => {
+        a.isPressing = false;
+      });
+    }, 550);
+    const t2 = window.setTimeout(() => {
+      setTraceBoxes([]);
+    }, 2400);
+    traceTimersRef.current.push(t1, t2);
+  }, [isHomepage]);
+
   useEffect(() => {
     if (!isHomepage) return;
-    const list: SwarmAgent[] = [];
-    const count = Math.min(maxAgents, PEER_ROSTER.length);
+
+    const w = window.innerWidth;
+    const h = window.innerHeight;
+    const count = Math.min(maxAgents, SWARM_ROLES.length);
+    const created: SwarmAgent[] = [];
 
     for (let i = 0; i < count; i++) {
-      const template = PEER_ROSTER[i];
-      const startX = Math.random() * (window.innerWidth - 220) + 80;
-      const startY = Math.random() * (window.innerHeight - 200) + 90;
-
-      list.push({
-        id: `agent-${i}`,
-        name: template.name,
-        badge: template.badge,
-        color: template.color,
-        action: template.action,
-        x: startX,
-        y: startY,
-        targetX: startX,
-        targetY: startY,
-        vx: 0,
-        vy: 0,
+      const tpl = SWARM_ROLES[i];
+      const angle = (i / count) * Math.PI * 2;
+      const rx = Math.max(220, w * 0.34);
+      const ry = Math.max(150, h * 0.32);
+      created.push({
+        id: `swarm-cursor-${i}`,
+        name: tpl.name,
+        badge: tpl.badge,
+        color: tpl.color,
+        shape: tpl.shape,
+        x: Math.max(40, Math.min(w - 190, w * 0.5 + Math.cos(angle) * rx)),
+        y: Math.max(84, Math.min(h - 90, h * 0.5 + Math.sin(angle) * ry)),
+        vx: Math.cos(angle + 1.2) * 0.9,
+        vy: Math.sin(angle + 1.2) * 0.9,
+        phase: angle,
+        orbitRadius: 240 + (i % 3) * 75,
         isPressing: false,
       });
     }
-    agentsRef.current = list;
-    setRenderedAgents(list);
-  }, [maxAgents, isHomepage]);
 
-  // Track user mouse
+    agentsRef.current = created;
+    setRenderedAgents(created);
+
+    const startupTimer = window.setTimeout(() => {
+      if (active) runTraceSweep();
+    }, 450);
+
+    return () => {
+      window.clearTimeout(startupTimer);
+      traceTimersRef.current.forEach((id) => window.clearTimeout(id));
+    };
+  }, [active, isHomepage, maxAgents, runTraceSweep]);
+
   useEffect(() => {
     if (!isHomepage) return;
-    const onMouseMove = (e: MouseEvent) => {
-      mousePos.current = { x: e.clientX, y: e.clientY };
+    const onMove = (e: MouseEvent) => {
+      pointerRef.current = { x: e.clientX, y: e.clientY, active: true };
     };
-    window.addEventListener('mousemove', onMouseMove, { passive: true });
-    return () => window.removeEventListener('mousemove', onMouseMove);
+    const onLeave = () => {
+      pointerRef.current.active = false;
+    };
+    window.addEventListener('mousemove', onMove, { passive: true });
+    window.addEventListener('mouseleave', onLeave);
+    return () => {
+      window.removeEventListener('mousemove', onMove);
+      window.removeEventListener('mouseleave', onLeave);
+    };
   }, [isHomepage]);
 
-  // Flocking and animation loop
   useEffect(() => {
     if (!enabled || !isHomepage) return;
 
-    let lastTick = performance.now();
-    let actionTimer = 0;
+    let last = performance.now();
+    let pulseTimer = 0;
 
-    const tick = (now: number) => {
-      const dt = Math.min((now - lastTick) / 1000, 0.1);
-      lastTick = now;
-      actionTimer += dt;
-
-      // Periodically trigger subtle cursor press pulse (silent ambient motion)
-      if (actionTimer > 3.5) {
-        actionTimer = 0;
-        const randomAgent = agentsRef.current[Math.floor(Math.random() * agentsRef.current.length)];
-        if (randomAgent) {
-          randomAgent.isPressing = true;
-          setTimeout(() => {
-            if (randomAgent) randomAgent.isPressing = false;
-          }, 180);
-        }
-      }
+    const frame = (now: number) => {
+      const dt = Math.min((now - last) / 1000, 0.05);
+      last = now;
+      pulseTimer += dt;
 
       const agents = agentsRef.current;
-      const mx = mousePos.current.x;
-      const my = mousePos.current.y;
+      const w = window.innerWidth;
+      const h = window.innerHeight;
+      const cx = w * 0.5;
+      const cy = h * 0.5;
+
+      if (pulseTimer > 2.8 && agents.length > 0) {
+        pulseTimer = 0;
+        const pick = agents[Math.floor(Math.random() * agents.length)];
+        pick.isPressing = true;
+        window.setTimeout(() => {
+          pick.isPressing = false;
+        }, 190);
+      }
 
       for (let i = 0; i < agents.length; i++) {
-        const ag = agents[i];
+        const a = agents[i];
 
-        // Pick new organic target around interactive areas or user cursor
-        if (Math.hypot(ag.x - ag.targetX, ag.y - ag.targetY) < 40 || Math.random() < 0.015) {
-          // Orbit loosely with wider radius so the hero title and buttons stay crisp
-          const angle = (now / 1500) + (i * (Math.PI * 2 / agents.length));
-          const radius = 250 + (i * 55);
-          ag.targetX = Math.max(40, Math.min(window.innerWidth - 220, mx + Math.cos(angle) * radius));
-          ag.targetY = Math.max(84, Math.min(window.innerHeight - 100, my + Math.sin(angle) * (radius * 0.7)));
+        // 1. Wide perimeter orbit target so central hero headline stays readable
+        const theta = now * 0.00042 + a.phase;
+        const targetX = cx + Math.cos(theta) * Math.min(w * 0.42, a.orbitRadius + 140);
+        const targetY = cy + Math.sin(theta * 1.15) * Math.min(h * 0.37, a.orbitRadius * 0.85);
+
+        let ax = (targetX - a.x) * 1.35;
+        let ay = (targetY - a.y) * 1.35;
+
+        // 2. Boids separation + gentle alignment
+        for (let j = 0; j < agents.length; j++) {
+          if (i === j) continue;
+          const b = agents[j];
+          const dx = a.x - b.x;
+          const dy = a.y - b.y;
+          const d = Math.hypot(dx, dy);
+          if (d > 0 && d < 150) {
+            const force = (150 - d) / 150;
+            ax += (dx / d) * force * 240;
+            ay += (dy / d) * force * 240;
+          } else if (d > 0 && d < 280) {
+            ax += (b.vx - a.vx) * 0.25;
+            ay += (b.vy - a.vy) * 0.25;
+          }
         }
 
-        // Spring acceleration
-        const k = 2.8;
-        const damping = 0.82;
-        const ax = (ag.targetX - ag.x) * k;
-        const ay = (ag.targetY - ag.y) * k;
+        // 3. Mouse-avoidance bubble (145px) so user buttons/text stay clear
+        if (pointerRef.current.active) {
+          const mx = a.x - pointerRef.current.x;
+          const my = a.y - pointerRef.current.y;
+          const md = Math.hypot(mx, my);
+          if (md > 0 && md < 145) {
+            const repel = ((145 - md) / 145) * 480;
+            ax += (mx / md) * repel;
+            ay += (my / md) * repel;
+          }
+        }
 
-        ag.vx = (ag.vx + ax * dt) * damping;
-        ag.vy = (ag.vy + ay * dt) * damping;
+        a.vx = (a.vx + ax * dt) * 0.9;
+        a.vy = (a.vy + ay * dt) * 0.9;
 
-        ag.x += ag.vx * dt * 60;
-        ag.y += ag.vy * dt * 60;
+        const speed = Math.hypot(a.vx, a.vy);
+        if (speed > 260) {
+          a.vx = (a.vx / speed) * 260;
+          a.vy = (a.vy / speed) * 260;
+        }
 
-        // Render DOM directly for maximum 60+ FPS performance
-        const el = document.getElementById(ag.id);
+        a.x = Math.max(20, Math.min(w - 190, a.x + a.vx * dt));
+        a.y = Math.max(76, Math.min(h - 90, a.y + a.vy * dt));
+
+        const el = document.getElementById(a.id);
         if (el) {
-          el.style.transform = `translate3d(${ag.x.toFixed(1)}px, ${ag.y.toFixed(1)}px, 0)`;
+          const tilt = Math.max(-14, Math.min(14, a.vx * 0.06));
+          el.style.transform = `translate3d(${a.x.toFixed(1)}px, ${a.y.toFixed(1)}px, 0) rotate(${tilt.toFixed(1)}deg)`;
           const svg = el.querySelector('svg');
           if (svg) {
-            svg.style.transform = ag.isPressing ? 'scale(0.88)' : 'scale(1)';
+            svg.style.transform = a.isPressing ? 'scale(0.84)' : 'scale(1)';
           }
         }
       }
 
-      animFrameRef.current = requestAnimationFrame(tick);
+      animFrameRef.current = requestAnimationFrame(frame);
     };
 
-    animFrameRef.current = requestAnimationFrame(tick);
+    animFrameRef.current = requestAnimationFrame(frame);
     return () => cancelAnimationFrame(animFrameRef.current);
   }, [enabled, isHomepage]);
-
-  const toggleSound = () => {
-    const muted = sound.toggleMute();
-    setSoundMuted(muted);
-  };
 
   if (!isHomepage) return null;
 
   return (
     <>
-      {/* Floating Swarm & Sound Quick HUD */}
-      <div
-        style={{
-          position: 'fixed',
-          bottom: 20,
-          right: 20,
-          zIndex: 9998,
-          display: 'flex',
-          alignItems: 'center',
-          gap: 8,
-          background: 'rgba(10, 18, 36, 0.85)',
-          backdropFilter: 'blur(12px)',
-          border: '1px solid rgba(255, 255, 255, 0.12)',
-          borderRadius: 999,
-          padding: '6px 14px',
-          boxShadow: '0 8px 24px rgba(0, 0, 0, 0.45)',
-          fontSize: '12px',
-          color: '#F8FAFC',
-          userSelect: 'none',
-        }}
-      >
-        <button
-          onClick={() => {
-            setEnabled(!enabled);
-            sound.playClick();
-          }}
-          style={{
-            background: enabled ? 'rgba(13, 153, 255, 0.2)' : 'rgba(255, 255, 255, 0.05)',
-            border: enabled ? '1px solid rgba(13, 153, 255, 0.5)' : '1px solid rgba(255, 255, 255, 0.1)',
-            color: enabled ? '#38BDF8' : '#94A3B8',
-            borderRadius: 999,
-            padding: '3px 10px',
-            fontSize: '11.5px',
-            fontWeight: 700,
-            cursor: 'pointer',
-            display: 'inline-flex',
-            alignItems: 'center',
-            gap: 5,
-            transition: 'all 0.2s',
-          }}
-          title="Toggle multiplayer live swarm presence"
-        >
-          <span
-            style={{
-              width: 7,
-              height: 7,
-              borderRadius: '50%',
-              background: enabled ? '#10B981' : '#64748B',
-              boxShadow: enabled ? '0 0 8px #10B981' : 'none',
-            }}
-          />
-          Swarm: {enabled ? 'Live' : 'Paused'}
-        </button>
-
-        <button
-          onClick={toggleSound}
-          style={{
-            background: 'transparent',
-            border: 'none',
-            color: soundMuted ? '#94A3B8' : '#FBBF24',
-            cursor: 'pointer',
-            fontSize: '13px',
-            padding: '2px 4px',
-            display: 'inline-flex',
-            alignItems: 'center',
-            justifyContent: 'center',
-          }}
-          title={soundMuted ? 'Unmute Tactile Sound FX' : 'Mute Tactile Sound FX'}
-        >
-          <span style={{ fontSize: '0.62rem', fontWeight: 800 }}>{soundMuted ? 'MUTE' : 'AUDIO'}</span>
-        </button>
-      </div>
-
-      {/* Swarm Cursors Overlay */}
-      {enabled && (
+      {/* Wireframe Blueprint Trace Pass (Homepage cards, transient & non-blocking) */}
+      {enabled && traceBoxes.length > 0 && (
         <div
-          ref={containerRef}
+          aria-hidden="true"
           style={{
             position: 'fixed',
             inset: 0,
             pointerEvents: 'none',
-            opacity: 0.82,
+            zIndex: 9996,
+            overflow: 'hidden',
+          }}
+        >
+          {traceBoxes.map((b) => (
+            <div
+              key={b.id}
+              style={{
+                position: 'fixed',
+                left: b.left,
+                top: b.top,
+                width: b.width,
+                height: b.height,
+                border: `1.5px solid ${b.color}`,
+                borderRadius: 12,
+                boxShadow: `0 0 18px ${b.color}33`,
+                pointerEvents: 'none',
+                transition: 'opacity 0.35s ease',
+              }}
+            >
+              {/* Figma-style corner handles */}
+              {[
+                { top: -4, left: -4 },
+                { top: -4, right: -4 },
+                { bottom: -4, left: -4 },
+                { bottom: -4, right: -4 },
+              ].map((pos, idx) => (
+                <span
+                  key={idx}
+                  style={{
+                    position: 'absolute',
+                    ...pos,
+                    width: 7,
+                    height: 7,
+                    background: '#FFFFFF',
+                    border: `1.5px solid ${b.color}`,
+                    borderRadius: 1.5,
+                  }}
+                />
+              ))}
+              <div
+                style={{
+                  position: 'absolute',
+                  top: -22,
+                  left: 0,
+                  background: b.color,
+                  color: '#050B22',
+                  fontSize: '10px',
+                  fontWeight: 800,
+                  padding: '2px 7px',
+                  borderRadius: 5,
+                  whiteSpace: 'nowrap',
+                  letterSpacing: '0.02em',
+                }}
+              >
+                {b.label}
+              </div>
+            </div>
+          ))}
+        </div>
+      )}
+
+      {/* Multi-cursor Flocking Overlay */}
+      {enabled && (
+        <div
+          aria-hidden="true"
+          style={{
+            position: 'fixed',
+            inset: 0,
+            pointerEvents: 'none',
+            opacity: 0.86,
             zIndex: 9997,
             overflow: 'hidden',
           }}
@@ -256,56 +407,46 @@ export default function SwarmPresence({ active = true, maxAgents = 4 }: { active
                 display: 'flex',
                 flexDirection: 'column',
                 alignItems: 'flex-start',
-                transition: 'opacity 0.2s',
+                pointerEvents: 'none',
               }}
             >
-              {/* Figma-Style Precision Cursor SVG */}
               <svg
-                width="24"
-                height="24"
+                width="22"
+                height="22"
                 viewBox="0 0 24 24"
                 style={{
-                  filter: `drop-shadow(0 2px 6px ${ag.color}40)`,
-                  transition: 'transform 0.12s cubic-bezier(0.34, 1.56, 0.64, 1)',
+                  filter: `drop-shadow(0 2px 6px ${ag.color}55)`,
+                  transition: 'transform 0.14s cubic-bezier(0.34, 1.56, 0.64, 1)',
                   transformOrigin: 'top left',
                 }}
               >
-                <path
-                  d="M4.6 3.9 C4.2 3.1 4.9 2.4 5.7 2.8 L20.6 9.4 C21.5 9.8 21.4 11.1 20.4 11.3 L13.9 12.9 C13.4 13 13 13.4 12.9 13.9 L11.3 20.4 C11.1 21.4 9.8 21.5 9.4 20.6 Z"
-                  fill={ag.color}
-                  stroke="#FFFFFF"
-                  strokeWidth="1.5"
-                  strokeLinejoin="round"
-                />
+                <CursorGlyph shape={ag.shape} color={ag.color} />
               </svg>
-
-              {/* Peer Name & Action Badge */}
               <div
                 style={{
-                  marginLeft: 14,
+                  marginLeft: 13,
                   marginTop: -4,
                   background: ag.color,
-                  color: '#FFFFFF',
-                  padding: '2px 8px',
+                  color: ag.color === '#FFB400' ? '#050B22' : '#FFFFFF',
+                  padding: '2px 7px',
                   borderRadius: 6,
-                  fontSize: '11px',
-                  fontWeight: 700,
+                  fontSize: '10.5px',
+                  fontWeight: 800,
                   whiteSpace: 'nowrap',
-                  boxShadow: '0 4px 12px rgba(0,0,0,0.3)',
+                  boxShadow: '0 4px 12px rgba(0,0,0,0.35)',
                   display: 'flex',
                   alignItems: 'center',
                   gap: 5,
-                  pointerEvents: 'none',
                 }}
               >
                 <span>{ag.name}</span>
                 <span
                   style={{
-                    background: 'rgba(0,0,0,0.22)',
+                    background: ag.color === '#FFB400' ? 'rgba(5,11,34,0.16)' : 'rgba(0,0,0,0.22)',
                     padding: '1px 5px',
                     borderRadius: 4,
-                    fontSize: '9.5px',
-                    fontWeight: 600,
+                    fontSize: '9px',
+                    fontWeight: 700,
                   }}
                 >
                   {ag.badge}
@@ -315,6 +456,112 @@ export default function SwarmPresence({ active = true, maxAgents = 4 }: { active
           ))}
         </div>
       )}
+
+      {/* Homepage Floating Swarm Controls */}
+      <div
+        style={{
+          position: 'fixed',
+          bottom: 18,
+          right: 18,
+          zIndex: 9998,
+          display: 'flex',
+          alignItems: 'center',
+          gap: 6,
+          background: 'rgba(8, 18, 50, 0.9)',
+          backdropFilter: 'blur(12px)',
+          border: '1px solid rgba(255, 180, 0, 0.28)',
+          borderRadius: 999,
+          padding: '5px 10px',
+          boxShadow: '0 8px 26px rgba(0, 0, 0, 0.48)',
+          fontSize: '11.5px',
+          color: '#F8FAFC',
+          userSelect: 'none',
+        }}
+      >
+        <button
+          type="button"
+          onClick={() => {
+            const next = !enabled;
+            setEnabled(next);
+            if (!soundMuted) sound.playClick();
+            if (next) window.setTimeout(() => runTraceSweep(), 80);
+          }}
+          style={{
+            background: enabled ? 'rgba(255, 180, 0, 0.16)' : 'rgba(255, 255, 255, 0.05)',
+            border: enabled ? '1px solid rgba(255, 180, 0, 0.45)' : '1px solid rgba(255, 255, 255, 0.1)',
+            color: enabled ? '#FDE047' : '#94A3B8',
+            borderRadius: 999,
+            padding: '3px 10px',
+            fontSize: '11px',
+            fontWeight: 800,
+            cursor: 'pointer',
+            display: 'inline-flex',
+            alignItems: 'center',
+            gap: 5,
+          }}
+          title="Toggle Swarm Cursors effect on homepage"
+        >
+          <span
+            style={{
+              width: 7,
+              height: 7,
+              borderRadius: '50%',
+              background: enabled ? '#10B981' : '#64748B',
+              boxShadow: enabled ? '0 0 8px #10B981' : 'none',
+            }}
+          />
+          Swarm: {enabled ? 'Live' : 'Paused'}
+        </button>
+
+        {enabled && (
+          <button
+            type="button"
+            onClick={() => {
+              if (!soundMuted) sound.playClick(1.25);
+              runTraceSweep();
+            }}
+            style={{
+              background: 'rgba(59, 130, 246, 0.16)',
+              border: '1px solid rgba(59, 130, 246, 0.4)',
+              color: '#93C5FD',
+              borderRadius: 999,
+              padding: '3px 9px',
+              fontSize: '11px',
+              fontWeight: 700,
+              cursor: 'pointer',
+            }}
+            title="Replay wireframe trace over homepage cards"
+          >
+            Replay
+          </button>
+        )}
+
+        <button
+          type="button"
+          onClick={() => {
+            if (soundMuted) {
+              if (sound.getMuted()) sound.toggleMute();
+              setSoundMuted(false);
+              sound.playClick(1.1);
+            } else {
+              if (!sound.getMuted()) sound.toggleMute();
+              setSoundMuted(true);
+            }
+          }}
+          style={{
+            background: 'transparent',
+            border: 'none',
+            color: soundMuted ? '#94A3B8' : '#FFB400',
+            cursor: 'pointer',
+            fontSize: '10.5px',
+            fontWeight: 800,
+            padding: '2px 5px',
+          }}
+          title={soundMuted ? 'Enable subtle Swarm UI click sound' : 'Mute Swarm UI click sound'}
+        >
+          {soundMuted ? 'MUTE' : 'AUDIO'}
+        </button>
+      </div>
     </>
   );
 }
