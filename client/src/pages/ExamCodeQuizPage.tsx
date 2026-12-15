@@ -2300,7 +2300,7 @@ export default function QuizPage() {
   }
 
   return (
-    <div style={{ height: '100vh', maxHeight: '100vh', overflow: 'hidden', background: '#080E1E', display: 'flex', flexDirection: 'column', position: 'relative', userSelect: 'none', WebkitUserSelect: 'none' }}>
+    <div className="exam-viewport-shell">
 
       {/* ── Anti-Screenshot & Print Shield ── */}
       <style>{`
@@ -2863,15 +2863,7 @@ export default function QuizPage() {
           {sectionLockNotice}
         </div>
       )}
-      <div style={{
-        flex: 1, position: 'relative', zIndex: 1,
-        display: 'grid',
-        gridTemplateColumns: isCode ? '1fr 1fr' : 'minmax(0, 1fr) 232px',
-        gap: 12, padding: '8px 16px 10px', maxWidth: 1480, margin: '0 auto', width: '100%',
-        minHeight: 0,
-        overflow: 'hidden',
-        boxSizing: 'border-box',
-      }}>
+      <div className={`exam-main-grid ${isCode ? 'exam-main-grid--code' : ''}`}>
 
         {/* ── Left Column: Question & Answer Viewport (Occupies maximum space) ── */}
         <div style={{ display: 'flex', flexDirection: 'column', gap: 10, minHeight: 0, height: '100%', overflowY: 'auto', paddingRight: 4, paddingBottom: 10 }}>
