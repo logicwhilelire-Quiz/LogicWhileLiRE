@@ -28,7 +28,10 @@ export default function SwarmPresence({ active = true, maxAgents = 4 }: { active
   const [enabled, setEnabled] = useState(active);
   const [soundMuted, setSoundMuted] = useState(sound.getMuted());
   const [renderedAgents, setRenderedAgents] = useState<SwarmAgent[]>([]);
-  const mousePos = useRef({ x: typeof window !== 'undefined' ? window.innerWidth / 2 : 600, y: typeof window !== 'undefined' ? window.innerHeight / 3 : 300 });
+  const mousePos = useRef({
+    x: typeof window !== 'undefined' ? window.innerWidth * 0.82 : 1050,
+    y: typeof window !== 'undefined' ? window.innerHeight * 0.68 : 520,
+  });
   const agentsRef = useRef<SwarmAgent[]>([]);
   const containerRef = useRef<HTMLDivElement>(null);
   const animFrameRef = useRef<number>(0);
@@ -109,11 +112,11 @@ export default function SwarmPresence({ active = true, maxAgents = 4 }: { active
 
         // Pick new organic target around interactive areas or user cursor
         if (Math.hypot(ag.x - ag.targetX, ag.y - ag.targetY) < 40 || Math.random() < 0.015) {
-          // Orbit towards mouse with loose offset
+          // Orbit loosely with wider radius so the hero title and buttons stay crisp
           const angle = (now / 1500) + (i * (Math.PI * 2 / agents.length));
-          const radius = 140 + (i * 35);
+          const radius = 250 + (i * 55);
           ag.targetX = Math.max(40, Math.min(window.innerWidth - 220, mx + Math.cos(angle) * radius));
-          ag.targetY = Math.max(60, Math.min(window.innerHeight - 100, my + Math.sin(angle) * (radius * 0.7)));
+          ag.targetY = Math.max(84, Math.min(window.innerHeight - 100, my + Math.sin(angle) * (radius * 0.7)));
         }
 
         // Spring acceleration
@@ -236,6 +239,7 @@ export default function SwarmPresence({ active = true, maxAgents = 4 }: { active
             position: 'fixed',
             inset: 0,
             pointerEvents: 'none',
+            opacity: 0.82,
             zIndex: 9997,
             overflow: 'hidden',
           }}
