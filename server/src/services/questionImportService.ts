@@ -5,7 +5,7 @@ import { normalizeDifficulty, normalizeQuestionType } from '../utils/questionNor
 
 export const questionRowSchema = z.object({
   question: z.string().min(1, 'Question text is required'),
-  question_type: z.enum(['mcq', 'coding', 'programming', 'dsa', 'logical_reasoning', 'diagram', 'essay']).default('mcq'),
+  question_type: z.enum(['mcq', 'coding', 'programming', 'dsa', 'logical_reasoning', 'pseudocode', 'diagram', 'essay']).default('mcq'),
   option_a: z.string().min(1, 'Option A is required'),
   option_b: z.string().min(1, 'Option B is required'),
   option_c: z.string().min(1, 'Option C is required'),
@@ -156,6 +156,8 @@ export function parseAndValidateXlsx(buffer: Buffer): ParseResult {
       const rawType = String(normObj['type'] ?? normObj['questiontype'] ?? normObj['category'] ?? 'mcq').trim().toLowerCase();
       if (['coding', 'code', 'programming', 'dsa'].includes(rawType)) {
         qType = 'coding';
+      } else if (['pseudocode', 'pseudo_code', 'pseudo'].includes(rawType)) {
+        qType = 'pseudocode';
       } else if (['logical', 'logicalreasoning', 'reasoning', 'aptitude'].includes(rawType)) {
         qType = 'logical_reasoning';
       } else if (['diagram', 'image', 'visual'].includes(rawType)) {

@@ -912,7 +912,7 @@ export default function ExamCodesPage() {
                 <span>Upload &amp; Preview Questions</span>
               </h3>
               <p className="text-muted text-sm" style={{ marginBottom: 4 }}>Exam code: <strong style={{ color: '#a29bfe', fontFamily: 'monospace' }}>{importModal.exam_code}</strong></p>
-              <p className="text-muted text-xs" style={{ marginBottom: 14 }}>Choose an .xlsx or .csv file to inspect every parsed question, options, code blocks, images, and row errors before saving.</p>
+              <p className="text-muted text-xs" style={{ marginBottom: 14 }}>Choose an .xlsx, .xls, .csv, or .docx file to inspect every parsed question, section duration, options, code blocks, images, and row errors before saving.</p>
 
               {error && <div className="alert alert-error mb-2" style={{ fontSize: '0.88rem' }}>{error}</div>}
 
@@ -924,9 +924,9 @@ export default function ExamCodesPage() {
                 <div className="upload-icon" style={{ display: 'flex', justifyContent: 'center', marginBottom: 6 }}>
                   <IconChart size={28} color="#38BDF8" />
                 </div>
-                <div className="upload-text">{importFile ? importFile.name : 'Click to select Excel (.xlsx) or CSV file'}</div>
+                <div className="upload-text">{importFile ? importFile.name : 'Click to select Excel (.xlsx/.xls), CSV, or Word (.docx)'}</div>
                 <div className="upload-hint">Max 5MB &bull; Preview loads automatically before saving</div>
-                <input ref={fileRef} type="file" accept=".xlsx,.csv" style={{ display: 'none' }} onChange={e => handleModalFileSelected(e.target.files?.[0] || null, importModal)} />
+                <input ref={fileRef} type="file" accept=".xlsx,.xls,.csv,.docx" style={{ display: 'none' }} onChange={e => handleModalFileSelected(e.target.files?.[0] || null, importModal)} />
               </div>
 
               {modalValidating && (

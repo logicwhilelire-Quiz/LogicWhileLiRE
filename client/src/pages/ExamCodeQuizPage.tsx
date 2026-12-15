@@ -207,6 +207,11 @@ export default function QuizPage() {
   /* ── Enhanced Candidate Controls & Telemetry ── */
   const [fontSizeScale, setFontSizeScale] = useState<'normal' | 'large' | 'xl'>('normal')
   const [paletteFilter, setPaletteFilter] = useState<'all' | 'answered' | 'unanswered' | 'flagged'>('all')
+  const [paletteScope, setPaletteScope] = useState<'section' | 'all'>('section')
+  const [sectionTimers, setSectionTimers] = useState<Record<string, { remaining: number; total: number; expired: boolean }>>({})
+  const sectionTimersRef = useRef<Record<string, { remaining: number; total: number; expired: boolean }>>({})
+  const [sectionLockNotice, setSectionLockNotice] = useState('')
+  const [lastAutoSavedAt, setLastAutoSavedAt] = useState<string>('')
   const [batteryLevel, setBatteryLevel] = useState<number | null>(null)
 
   useEffect(() => {
@@ -251,6 +256,7 @@ export default function QuizPage() {
       if (data?.success) {
         await markAnswersSynced(pending.map(p => p.id))
         setPendingSyncCount(0)
+        setLastAutoSavedAt(new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' }))
       }
     } catch (err: any) {
       if (err?.response?.data?.code === 'SESSION_EVICTED' || (err?.response?.status === 409 && err?.response?.data?.error?.includes('device'))) {
@@ -419,6 +425,56 @@ export default function QuizPage() {
 
       setTimeLeft(initialTimeLeft)
 
+      // Initialize per-section timers (persisted in localStorage across refresh)
+      try {
+        const secGroupsInit = new Map<string, number>()
+        randomizedQuestions.forEach((q) => {
+          const sl = (q.section || q.module_name || q.topic || 'General').trim() || 'General'
+          secGroupsInit.set(sl, (secGroupsInit.get(sl) || 0) + 1)
+        })
+        const metaDurMap = new Map<string, number>()
+        if (Array.isArray(exam?.section_summary)) {
+          for (const sm of exam.section_summary) {
+            const k = String(sm?.name || sm?.title || '').trim().toLowerCase()
+            if (k && Number(sm?.duration_minutes) > 0) {
+              metaDurMap.set(k, Math.round(Number(sm.duration_minutes) * 60))
+            }
+          }
+        }
+        const secEntriesInit = Array.from(secGroupsInit.entries())
+        let savedSecTimers: Record<string, { remaining: number; total: number; expired: boolean }> = {}
+        try {
+          const rawSaved = localStorage.getItem(`logicwhilelire_sec_timers_${examCode}_${hallTicket}`)
+          if (rawSaved) savedSecTimers = JSON.parse(rawSaved) || {}
+        } catch { }
+
+        const totalQ = randomizedQuestions.length || 1
+        const builtTimers: Record<string, { remaining: number; total: number; expired: boolean }> = {}
+        secEntriesInit.forEach(([secName, qCount]) => {
+          const explicitSecs = metaDurMap.get(secName.toLowerCase())
+          const allocSecs = explicitSecs || (secEntriesInit.length === 1
+            ? initialTimeLeft
+            : Math.max(60, Math.round((qCount / totalQ) * fullDuration)))
+          const existing = savedSecTimers[secName]
+          if (existing && typeof existing.remaining === 'number') {
+            builtTimers[secName] = {
+              remaining: Math.max(0, existing.remaining),
+              total: existing.total || allocSecs,
+              expired: Boolean(existing.expired || existing.remaining <= 0),
+            }
+          } else {
+            builtTimers[secName] = { remaining: allocSecs, total: allocSecs, expired: false }
+          }
+        })
+        sectionTimersRef.current = builtTimers
+        setSectionTimers(builtTimers)
+        const firstActiveIdx = randomizedQuestions.findIndex((q) => {
+          const sl = (q.section || q.module_name || q.topic || 'General').trim() || 'General'
+          return !builtTimers[sl]?.expired
+        })
+        if (firstActiveIdx > 0) setCurrentQ(firstActiveIdx)
+      } catch { }
+
       // ── 1.4 Offline answer restoration ──
       try {
         const cached = await getAllCachedAnswers(examCode, hallTicket)
@@ -449,7 +505,7 @@ export default function QuizPage() {
         } catch { }
 
         for (const [qid, entry] of Object.entries(cached)) {
-          if (entry.type === 'code') {
+          if (entry.type === 'code' || entry.type === 'essay') {
             restoredCode[qid] = String(entry.answer ?? '')
           } else if (entry.answer === null) {
             delete restoredAnswers[qid]
@@ -1305,7 +1361,7 @@ export default function QuizPage() {
     } catch { }
   }, [examCode, hallTicket, answers, codeAnswers])
 
-  /* ── Timer (Sprint 2, Item 2 & 3: Server-authoritative countdown) ── */
+  /* ── Timer (Server-authoritative global + active per-section countdown & auto-lock) ── */
   useEffect(() => {
     if (!session || isInWaitingList) return
     timerRef.current = setInterval(() => {
@@ -1314,7 +1370,6 @@ export default function QuizPage() {
         let rem: number
         const nowSynced = Date.now() + serverClockOffsetRef.current
         if (session.endTimeMs) {
-          // Single authoritative deadline anchored from server time_left_seconds / started_at
           rem = Math.max(0, Math.floor((session.endTimeMs - nowSynced) / 1000))
         } else {
           rem = Math.max(0, prev - 1)
@@ -1326,9 +1381,62 @@ export default function QuizPage() {
         }
         return rem
       })
+
+      // Tick ONLY the currently active section's countdown
+      const currQObj = session.questions[currentQ]
+      if (currQObj) {
+        const curSec = (currQObj.section || currQObj.module_name || currQObj.topic || 'General').trim() || 'General'
+        const prevMap = sectionTimersRef.current
+        const curEntry = prevMap[curSec]
+        if (curEntry && !curEntry.expired) {
+          const nextRem = Math.max(0, curEntry.remaining - 1)
+          const nowExpired = nextRem <= 0
+          const updatedMap = {
+            ...prevMap,
+            [curSec]: { ...curEntry, remaining: nextRem, expired: nowExpired },
+          }
+          sectionTimersRef.current = updatedMap
+          setSectionTimers(updatedMap)
+          try {
+            localStorage.setItem(`logicwhilelire_sec_timers_${examCode}_${hallTicket}`, JSON.stringify(updatedMap))
+          } catch { }
+
+          if (nowExpired) {
+            setSectionLockNotice(`Time for section "${curSec}" is over. Returning to this section is now locked.`)
+            setTimeout(() => setSectionLockNotice(''), 6000)
+            const nextIdx = session.questions.findIndex((q) => {
+              const sl = (q.section || q.module_name || q.topic || 'General').trim() || 'General'
+              return !updatedMap[sl]?.expired
+            })
+            if (nextIdx >= 0) {
+              setCurrentQ(nextIdx)
+            } else {
+              handleSubmit()
+            }
+          }
+        }
+      }
     }, 1000)
     return () => clearInterval(timerRef.current)
-  }, [session, isInWaitingList, handleSubmit])
+  }, [session, isInWaitingList, handleSubmit, currentQ, examCode, hallTicket])
+
+  /* ── Essay & Code 10-Second Continuous Autosave Interval ── */
+  useEffect(() => {
+    if (!session || isInWaitingList || submitting) return
+    const autosaveInterval = setInterval(() => {
+      const qObj = session.questions[currentQ]
+      if (qObj && (qObj.type === 'essay' || qObj.type === 'code')) {
+        const val = codeAnswers[qObj.id]
+        if (val !== undefined && examCode && hallTicket) {
+          bufferAnswer(examCode, hallTicket, qObj.id, val, qObj.type === 'essay' ? 'essay' : 'code')
+        }
+      }
+      if (examCode && hallTicket) {
+        syncPendingAnswers().catch(() => { })
+      }
+    }, 10000)
+    return () => clearInterval(autosaveInterval)
+  }, [session, isInWaitingList, submitting, currentQ, codeAnswers, examCode, hallTicket, syncPendingAnswers])
 
 
 
@@ -1487,14 +1595,34 @@ export default function QuizPage() {
 
   const handleCodeAnswer = (code: string) => {
     if (!currentQuestion) return
+    const secLabel = (currentQuestion.section || currentQuestion.module_name || currentQuestion.topic || 'General').trim() || 'General'
+    if (sectionTimersRef.current[secLabel]?.expired) {
+      setSectionLockNotice(`Section "${secLabel}" time has expired — answers are locked.`)
+      return
+    }
     setCodeAnswers(prev => ({ ...prev, [currentQuestion.id]: code }))
     if (examCode && hallTicket) {
-      bufferAnswer(examCode, hallTicket, currentQuestion.id, code, 'code')
+      bufferAnswer(examCode, hallTicket, currentQuestion.id, code, currentQuestion.type === 'essay' ? 'essay' : 'code')
       if (debounceSyncTimeoutRef.current) clearTimeout(debounceSyncTimeoutRef.current)
       debounceSyncTimeoutRef.current = setTimeout(() => {
         syncPendingAnswers().catch(() => { })
       }, 1200)
     }
+  }
+
+  const getSectionLabelForQuestion = (q: ExamQuestion) =>
+    (q.section || q.module_name || q.topic || 'General').trim() || 'General'
+
+  const navigateToQuestion = (targetIdx: number) => {
+    if (!session || targetIdx < 0 || targetIdx >= session.questions.length) return
+    const targetQ = session.questions[targetIdx]
+    const targetSec = getSectionLabelForQuestion(targetQ)
+    if (sectionTimersRef.current[targetSec]?.expired) {
+      setSectionLockNotice(`Blocked: Section "${targetSec}" time is over and cannot be reopened.`)
+      setTimeout(() => setSectionLockNotice(''), 4000)
+      return
+    }
+    setCurrentQ(targetIdx)
   }
 
   const toggleFlag = () => {
@@ -1534,7 +1662,14 @@ export default function QuizPage() {
       return next
     })
     if (session && currentQ < session.questions.length - 1) {
-      setCurrentQ(q => q + 1)
+      // Advance to the next accessible (non-expired section) question
+      for (let idx = currentQ + 1; idx < session.questions.length; idx++) {
+        const sec = getSectionLabelForQuestion(session.questions[idx])
+        if (!sectionTimersRef.current[sec]?.expired) {
+          setCurrentQ(idx)
+          break
+        }
+      }
     }
   }
 
@@ -2007,6 +2142,8 @@ export default function QuizPage() {
           const doneInSec = bucket.indices.filter((i) => isQuestionAnswered(session.questions[i])).length
           const isCurrSec = activeSec === label
           const meta = metaByName.get(label.toLowerCase())
+          const secTimer = sectionTimers[label]
+          const isSecExpired = Boolean(secTimer?.expired)
           const kindCount = (bucket.code > 0 ? 1 : 0) + (bucket.mcq > 0 ? 1 : 0) + (bucket.apt > 0 ? 1 : 0) + (bucket.essay > 0 ? 1 : 0)
           const secBadge = kindCount > 1 ? 'MIX' : bucket.code > 0 ? 'CODE' : bucket.essay > 0 ? 'WRITING' : bucket.apt > 0 ? 'APT' : 'MCQ'
           const badgeColor = secBadge === 'CODE' ? '#38BDF8' : secBadge === 'WRITING' ? '#EC4899' : secBadge === 'MIX' ? '#FBBF24' : secBadge === 'APT' ? '#A78BFA' : '#34D399'
@@ -2014,31 +2151,33 @@ export default function QuizPage() {
             <button
               key={label}
               type="button"
-              onClick={() => setCurrentQ(bucket.indices[0])}
-              title={meta?.instructions || `Switch to ${label} (${bucket.marks} marks)`}
+              disabled={isSecExpired}
+              onClick={() => navigateToQuestion(bucket.indices[0])}
+              title={isSecExpired ? `Locked: ${label} time is over` : (meta?.instructions || `Switch to ${label} (${bucket.marks} marks)`)}
               style={{
                 display: 'inline-flex',
                 alignItems: 'center',
                 gap: 7,
                 padding: '5px 11px',
                 borderRadius: 8,
-                background: isCurrSec ? 'rgba(234, 168, 18, 0.16)' : 'rgba(15, 23, 42, 0.78)',
-                border: isCurrSec ? '1.5px solid #EAA812' : '1px solid rgba(255, 255, 255, 0.12)',
-                color: isCurrSec ? '#FDE047' : '#CBD5E1',
+                background: isSecExpired ? 'rgba(239, 68, 68, 0.12)' : isCurrSec ? 'rgba(234, 168, 18, 0.16)' : 'rgba(15, 23, 42, 0.78)',
+                border: isSecExpired ? '1px solid rgba(239, 68, 68, 0.35)' : isCurrSec ? '1.5px solid #EAA812' : '1px solid rgba(255, 255, 255, 0.12)',
+                color: isSecExpired ? '#94A3B8' : isCurrSec ? '#FDE047' : '#CBD5E1',
+                opacity: isSecExpired ? 0.65 : 1,
                 fontSize: '0.74rem',
                 fontWeight: 700,
-                cursor: 'pointer',
+                cursor: isSecExpired ? 'not-allowed' : 'pointer',
                 whiteSpace: 'nowrap',
                 flexShrink: 0,
                 transition: 'all 0.15s ease',
               }}
             >
-              <span>{label}</span>
+              <span>{isSecExpired ? `🔒 ${label}` : label}</span>
               <span style={{ fontSize: '0.6rem', fontWeight: 800, color: badgeColor, border: `1px solid ${badgeColor}55`, padding: '0 4px', borderRadius: 4 }}>
                 {secBadge}
               </span>
-              <span style={{ fontFamily: 'monospace', fontSize: '0.68rem', color: doneInSec === bucket.indices.length ? '#34D399' : '#94A3B8' }}>
-                {doneInSec}/{bucket.indices.length} • {bucket.marks}m{meta?.duration_minutes ? ` • ${meta.duration_minutes}m` : ''}
+              <span style={{ fontFamily: 'monospace', fontSize: '0.68rem', color: isSecExpired ? '#F87171' : doneInSec === bucket.indices.length ? '#34D399' : '#94A3B8' }}>
+                {doneInSec}/{bucket.indices.length} • {isSecExpired ? 'TIME OVER' : secTimer ? formatTime(secTimer.remaining) : `${bucket.marks}m`}
               </span>
             </button>
           )
@@ -2228,8 +2367,31 @@ export default function QuizPage() {
             title="Real-time dual-layer answer auto-save vault active."
           >
             <span style={{ width: 6, height: 6, borderRadius: '50%', background: '#10B981', boxShadow: '0 0 6px #10B981' }} />
-            <span>Auto-Saved</span>
+            <span>{lastAutoSavedAt ? `Saved ${lastAutoSavedAt}` : 'Auto-Save 10s'}</span>
           </div>
+
+          {sectionTimers[sectionGroups.activeSec] && (
+            <div
+              data-testid="active-section-timer"
+              style={{
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: 5,
+                padding: '4px 9px',
+                borderRadius: 7,
+                background: sectionTimers[sectionGroups.activeSec].remaining <= 60 ? 'rgba(239, 68, 68, 0.16)' : 'rgba(234, 168, 18, 0.12)',
+                border: `1px solid ${sectionTimers[sectionGroups.activeSec].remaining <= 60 ? 'rgba(239, 68, 68, 0.4)' : 'rgba(234, 168, 18, 0.35)'}`,
+                color: sectionTimers[sectionGroups.activeSec].remaining <= 60 ? '#FCA5A5' : '#FDE047',
+                fontSize: '0.7rem',
+                fontWeight: 800,
+                fontFamily: 'monospace',
+                whiteSpace: 'nowrap',
+              }}
+              title={`Section timer for ${sectionGroups.activeSec}`}
+            >
+              <span>Sec {formatTime(sectionTimers[sectionGroups.activeSec].remaining)}</span>
+            </div>
+          )}
 
           {session?.proctoringMode !== 'webcam' && (
             <div
@@ -2560,6 +2722,26 @@ export default function QuizPage() {
       {isFullscreen ? (
       <>
       {renderSectionTabsBar()}
+      {sectionLockNotice && (
+        <div
+          style={{
+            position: 'relative',
+            zIndex: 5,
+            maxWidth: 1480,
+            width: 'calc(100% - 36px)',
+            margin: '4px auto 0',
+            padding: '7px 14px',
+            borderRadius: 8,
+            background: 'rgba(239, 68, 68, 0.16)',
+            border: '1px solid rgba(239, 68, 68, 0.45)',
+            color: '#FCA5A5',
+            fontSize: '0.78rem',
+            fontWeight: 700,
+          }}
+        >
+          {sectionLockNotice}
+        </div>
+      )}
       <div style={{
         flex: 1, position: 'relative', zIndex: 1,
         display: 'grid',
@@ -2624,10 +2806,10 @@ export default function QuizPage() {
               <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
                 <button
                   className="btn btn-secondary"
-                  disabled={currentQ === 0}
-                  onClick={() => setCurrentQ(q => q - 1)}
+                  disabled={currentQ === 0 || Boolean(currentQ > 0 && sectionTimers[getSectionLabelForQuestion(session.questions[currentQ - 1])]?.expired)}
+                  onClick={() => navigateToQuestion(currentQ - 1)}
                   style={{ display: 'flex', alignItems: 'center', gap: 6, fontWeight: 700 }}
-                  title="Go to previous question (Shortcut: P or ArrowLeft)"
+                  title="Go to previous question (blocked if previous section expired)"
                 >
                   ← Previous
                 </button>
@@ -2693,7 +2875,7 @@ export default function QuizPage() {
                 {currentQ < session.questions.length - 1 ? (
                   <button
                     className="btn btn-primary"
-                    onClick={() => setCurrentQ(q => q + 1)}
+                    onClick={() => navigateToQuestion(currentQ + 1)}
                     style={{ display: 'flex', alignItems: 'center', gap: 6, fontWeight: 700, padding: '8px 20px' }}
                     title="Save & advance to next question (Shortcut: N or Enter)"
                   >
@@ -2727,6 +2909,8 @@ export default function QuizPage() {
                 </div>
                 <div style={{ display: 'flex', flexWrap: 'wrap', gap: 5 }}>
                   {session.questions.map((q, i) => {
+                    const secName = getSectionLabelForQuestion(q)
+                    if (secName !== sectionGroups.activeSec) return null
                     const isAns = isQuestionAnswered(q)
                     const isFlag = flagged.has(q.id)
                     const isCurr = i === currentQ
@@ -2734,7 +2918,7 @@ export default function QuizPage() {
                       <button
                         key={q.id}
                         className={`q-nav-btn ${isCurr ? 'current' : isAns ? 'answered' : isFlag ? 'flagged' : ''}`}
-                        onClick={() => setCurrentQ(i)}
+                        onClick={() => navigateToQuestion(i)}
                         style={{ width: 28, height: 28, fontSize: '0.72rem' }}
                       >
                         {isFlag ? '•' : i + 1}
@@ -2785,8 +2969,8 @@ export default function QuizPage() {
             <div style={{ display: 'flex', justifyContent: 'space-between', gap: 10 }}>
               <button
                 className="btn btn-secondary"
-                disabled={currentQ === 0}
-                onClick={() => setCurrentQ(q => q - 1)}
+                disabled={currentQ === 0 || Boolean(currentQ > 0 && sectionTimers[getSectionLabelForQuestion(session.questions[currentQ - 1])]?.expired)}
+                onClick={() => navigateToQuestion(currentQ - 1)}
               >
                 ← Previous
               </button>
@@ -2801,7 +2985,7 @@ export default function QuizPage() {
                 {currentQ < session.questions.length - 1 ? (
                   <button
                     className="btn btn-primary"
-                    onClick={() => setCurrentQ(q => q + 1)}
+                    onClick={() => navigateToQuestion(currentQ + 1)}
                   >
                     Next Question →
                   </button>
@@ -2822,27 +3006,59 @@ export default function QuizPage() {
             {renderExamDetailsCard(false)}
 
             <div className="glow-card" style={{ padding: 13 }}>
-              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 8 }}>
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 8, gap: 6 }}>
                 <h4 style={{
                   fontFamily: 'var(--font-display)',
-                  fontSize: '0.76rem', fontWeight: 700,
-                  letterSpacing: '0.08em', textTransform: 'uppercase',
+                  fontSize: '0.74rem', fontWeight: 700,
+                  letterSpacing: '0.07em', textTransform: 'uppercase',
                   color: 'var(--color-text-muted)', margin: 0,
                 }}>
-                  Question Palette
+                  {paletteScope === 'section' ? 'Section Palette' : 'All Questions'}
                 </h4>
-                <span style={{ fontSize: '0.72rem', color: '#EAA812', fontWeight: 700 }}>
-                  {Math.round((answeredCount / (session.questions.length || 1)) * 100)}% Done
-                </span>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
+                  <button
+                    type="button"
+                    onClick={() => setPaletteScope((s) => (s === 'section' ? 'all' : 'section'))}
+                    style={{
+                      fontSize: '0.64rem',
+                      fontWeight: 700,
+                      padding: '2px 6px',
+                      borderRadius: 5,
+                      cursor: 'pointer',
+                      border: '1px solid rgba(56, 189, 248, 0.35)',
+                      background: 'rgba(56, 189, 248, 0.12)',
+                      color: '#7DD3FC',
+                    }}
+                    title="Toggle between current section palette and full exam overview"
+                  >
+                    {paletteScope === 'section' ? 'All Secs' : 'This Sec'}
+                  </button>
+                  <span style={{ fontSize: '0.7rem', color: '#EAA812', fontWeight: 700 }}>
+                    {(() => {
+                      const scopeQs = paletteScope === 'section'
+                        ? session.questions.filter((q) => getSectionLabelForQuestion(q) === sectionGroups.activeSec)
+                        : session.questions
+                      const scopeAns = scopeQs.filter(isQuestionAnswered).length
+                      return `${scopeAns}/${scopeQs.length}`
+                    })()}
+                  </span>
+                </div>
               </div>
 
-              {/* Interactive Palette Filter Tabs */}
+              {/* Interactive Palette Filter Tabs (scoped to Active Section when Section Palette active) */}
+              {(() => {
+                const scopeQs = paletteScope === 'section'
+                  ? session.questions.filter((q) => getSectionLabelForQuestion(q) === sectionGroups.activeSec)
+                  : session.questions
+                const scopeAns = scopeQs.filter(isQuestionAnswered).length
+                const scopeFlag = scopeQs.filter((q) => flagged.has(q.id)).length
+                return (
               <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: 4, marginBottom: 12 }}>
                 {[
-                  { id: 'all', label: 'All', count: session.questions.length },
-                  { id: 'answered', label: 'Ans', count: answeredCount, color: '#10B981' },
-                  { id: 'unanswered', label: 'Left', count: session.questions.length - answeredCount, color: '#94A3B8' },
-                  { id: 'flagged', label: 'Flag', count: flagged.size, color: '#F59E0B' },
+                  { id: 'all', label: 'All', count: scopeQs.length },
+                  { id: 'answered', label: 'Ans', count: scopeAns, color: '#10B981' },
+                  { id: 'unanswered', label: 'Left', count: scopeQs.length - scopeAns, color: '#94A3B8' },
+                  { id: 'flagged', label: 'Flag', count: scopeFlag, color: '#F59E0B' },
                 ].map(f => {
                   const isActive = paletteFilter === f.id
                   return (
@@ -2875,9 +3091,14 @@ export default function QuizPage() {
                   )
                 })}
               </div>
+                )
+              })()}
 
             <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, maxHeight: 240, overflowY: 'auto', paddingRight: 4 }}>
               {session.questions.map((q, i) => {
+                const secLabel = getSectionLabelForQuestion(q)
+                if (paletteScope === 'section' && secLabel !== sectionGroups.activeSec) return null
+                const isSecExpired = Boolean(sectionTimers[secLabel]?.expired)
                 const isAns  = isQuestionAnswered(q)
                 const isFlag = flagged.has(q.id)
                 const isCurr = i === currentQ
@@ -2891,12 +3112,14 @@ export default function QuizPage() {
                     <motion.button
                       key={q.id}
                       className={`q-nav-btn ${isCurr ? 'current' : isAns ? 'answered' : isFlag ? 'flagged' : ''}`}
-                      onClick={() => setCurrentQ(i)}
-                      whileHover={{ scale: 1.12 }}
-                      whileTap={{ scale: 0.95 }}
-                      title={`Q${i + 1}${isAns ? ' (Answered)' : ' (Not Answered)'}${isFlag ? ' (Flagged)' : ''}`}
+                      disabled={isSecExpired}
+                      onClick={() => navigateToQuestion(i)}
+                      whileHover={isSecExpired ? undefined : { scale: 1.12 }}
+                      whileTap={isSecExpired ? undefined : { scale: 0.95 }}
+                      style={isSecExpired ? { opacity: 0.4, cursor: 'not-allowed' } : undefined}
+                      title={isSecExpired ? `Q${i + 1} (Locked: Section expired)` : `Q${i + 1}${isAns ? ' (Answered)' : ' (Not Answered)'}${isFlag ? ' (Flagged)' : ''}`}
                     >
-                      {isFlag ? '•' : i + 1}
+                      {isSecExpired ? '🔒' : isFlag ? '•' : i + 1}
                     </motion.button>
                   )
                 })}
@@ -2994,6 +3217,66 @@ export default function QuizPage() {
                 </div>
               </div>
 
+              {/* Essay min-word enforcement audit warning */}
+              {(() => {
+                const underMinEssays = session.questions
+                  .map((q, idx) => {
+                    if (q.type !== 'essay') return null
+                    const txt = (codeAnswers[q.id] || '').trim()
+                    const words = txt ? txt.split(/\s+/).filter(Boolean).length : 0
+                    const minW = q.word_limit_min ?? 150
+                    if (words > 0 && words < minW) {
+                      return { idx, q, words, minW }
+                    }
+                    return null
+                  })
+                  .filter(Boolean) as Array<{ idx: number; q: ExamQuestion; words: number; minW: number }>
+
+                if (underMinEssays.length === 0) return null
+                const first = underMinEssays[0]
+                const firstSec = getSectionLabelForQuestion(first.q)
+                const locked = Boolean(sectionTimersRef.current[firstSec]?.expired)
+                return (
+                  <div style={{
+                    background: 'rgba(239, 68, 68, 0.1)',
+                    border: '1px solid rgba(239, 68, 68, 0.35)',
+                    borderRadius: 12,
+                    padding: '12px 16px',
+                    marginBottom: 14,
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'space-between',
+                    gap: 12,
+                  }}>
+                    <div style={{ fontSize: '0.8rem', color: '#FCA5A5', lineHeight: 1.4 }}>
+                      <strong>Essay Word Minimum Notice:</strong> Q{first.idx + 1} currently has {first.words}/{first.minW} minimum words.
+                    </div>
+                    {!locked && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          navigateToQuestion(first.idx)
+                          setShowSubmitModal(false)
+                        }}
+                        style={{
+                          background: 'rgba(239, 68, 68, 0.2)',
+                          border: '1px solid rgba(239, 68, 68, 0.5)',
+                          color: '#FECACA',
+                          fontSize: '0.72rem',
+                          fontWeight: 800,
+                          padding: '5px 10px',
+                          borderRadius: 7,
+                          cursor: 'pointer',
+                          whiteSpace: 'nowrap',
+                        }}
+                      >
+                        Fix Essay
+                      </button>
+                    )}
+                  </div>
+                )
+              })()}
+
               {/* Jump to first unanswered helper */}
               {session.questions.length - answeredCount > 0 && (
                 <div style={{
@@ -3014,11 +3297,13 @@ export default function QuizPage() {
                   <button
                     type="button"
                     onClick={() => {
-                      const firstUnanswered = session.questions.findIndex((q) =>
-                        q.type === 'code' ? !codeAnswers[q.id] : answers[q.id] === undefined
-                      )
+                      const firstUnanswered = session.questions.findIndex((q) => {
+                        const sl = getSectionLabelForQuestion(q)
+                        if (sectionTimersRef.current[sl]?.expired) return false
+                        return q.type === 'code' || q.type === 'essay' ? !(codeAnswers[q.id] || '').trim() : answers[q.id] === undefined
+                      })
                       if (firstUnanswered !== -1) {
-                        setCurrentQ(firstUnanswered)
+                        navigateToQuestion(firstUnanswered)
                       }
                       setShowSubmitModal(false)
                     }}

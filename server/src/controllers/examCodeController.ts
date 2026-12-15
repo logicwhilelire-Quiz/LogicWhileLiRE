@@ -19,6 +19,13 @@ import {
 } from '../utils/questionNormalize';
 import { buildExamSectionSummary } from '../utils/examSections';
 import { enforceLiveExamConfirmation } from '../utils/liveExamGuard';
+import { parseDocxQuestions } from '../utils/docxQuestionParser';
+import {
+  registerAiEssayEvaluator,
+  runAiEvaluationHook,
+  type AiEssayEvaluationInput,
+  type AiEssayEvaluationOutput,
+} from '../services/essayEvaluationHook';
 import {
   broadcastViolationToMonitor,
   broadcastStudentReleased,
@@ -3688,6 +3695,7 @@ export async function downloadSampleQuestionsTemplate(req: Request, res: Respons
         'Department',
         'Year',
         'Section',
+        'Section Duration',
         'Category',
         'Topic',
         'Question Type',
@@ -3717,9 +3725,10 @@ export async function downloadSampleQuestionsTemplate(req: Request, res: Respons
       ['Department', 'Optional', 'Department / Branch (e.g. CSE, ECE)', 'Aliases: Dept, Branch, Branch Code, Cohort.'],
       ['Year', 'Optional', 'Passout or Study Year (e.g. 2026)', 'Aliases: Passout Year, Batch, Academic Year.'],
       ['Section', 'Optional', 'Section label (e.g. Section 1 · DSA)', 'Groups questions into exam sections; defaults to Topic/General.'],
+      ['Section Duration', 'Optional', 'Positive Minutes (e.g. 25)', 'Section timer in minutes; aliases: Section Time, Duration Minutes.'],
       ['Category', 'Optional', 'Module or Category (e.g. Data Structures)', 'Aliases: Module, Module Name, Domain.'],
       ['Topic', 'Optional', 'Specific syllabus topic (e.g. Hash Tables)', 'Used in analytics & default section grouping.'],
-      ['Question Type', 'YES', 'MCQ | Coding | Aptitude | Diagram', 'Also accepts alias "Type". Legacy 5-col sheets default to MCQ.'],
+      ['Question Type', 'YES', 'MCQ | Coding | Aptitude | Diagram | Pseudocode | Essay', 'Also accepts alias "Type". Legacy 5-col sheets default to MCQ.'],
       ['Question', 'YES', 'Multi-line text allowed', 'Preserves line breaks, symbols (<, >, &, &&), and indentation.'],
       ['Option A - Option D', 'Conditional', 'Required for MCQ & Diagram', 'Aliases: Option 1-4 or pipe-separated "Options". Blank for Coding.'],
       ['Correct Answer', 'YES', 'A/B/C/D for MCQ & Diagram; code/output for Coding', 'Multi-line & indentation preserved for Coding answers.'],
@@ -3753,10 +3762,19 @@ export async function validateAndPreviewQuestions(req: Request, res: Response): 
   try {
     let rows: any[] = [];
     if (req.file) {
-      const workbook = XLSX.read(req.file.buffer, { type: 'buffer' });
-      const sheetName = workbook.SheetNames.includes('Questions') ? 'Questions' : workbook.SheetNames[0];
-      const sheet = workbook.Sheets[sheetName];
-      rows = XLSX.utils.sheet_to_json<Record<string, any>>(sheet, { defval: '', raw: true });
+      const origName = (req.file.originalname || '').toLowerCase();
+      const mime = (req.file.mimetype || '').toLowerCase();
+      const isDocx =
+        origName.endsWith('.docx') ||
+        mime === 'application/vnd.openxmlformats-officedocument.wordprocessingml.document';
+      if (isDocx) {
+        rows = parseDocxQuestions(req.file.buffer);
+      } else {
+        const workbook = XLSX.read(req.file.buffer, { type: 'buffer' });
+        const sheetName = workbook.SheetNames.includes('Questions') ? 'Questions' : workbook.SheetNames[0];
+        const sheet = workbook.Sheets[sheetName];
+        rows = XLSX.utils.sheet_to_json<Record<string, any>>(sheet, { defval: '', raw: true });
+      }
     } else if (Array.isArray(req.body.questions)) {
       rows = req.body.questions;
     } else if (Array.isArray(req.body.rows)) {
@@ -3788,7 +3806,7 @@ export async function validateAndPreviewQuestions(req: Request, res: Response): 
       try {
         const { data: existingRows } = await supabase
           .from('questions_ec')
-          .select('question, question_text')
+          .select('question, question_text, option_a, option_b, option_c, option_d')
           .eq('exam_code', targetExamCode);
         if (Array.isArray(existingRows)) {
           for (const er of existingRows) {
@@ -3796,7 +3814,10 @@ export async function validateAndPreviewQuestions(req: Request, res: Response): 
               .toLowerCase()
               .replace(/\s+/g, ' ')
               .trim();
-            if (normText) existingDbQuestions.add(normText);
+            const optSig = [er.option_a, er.option_b, er.option_c, er.option_d]
+              .map((o) => String(o || '').toLowerCase().trim())
+              .join('|');
+            if (normText) existingDbQuestions.add(`${normText}||${optSig}`);
           }
         }
       } catch { }
@@ -3848,6 +3869,7 @@ export async function validateAndPreviewQuestions(req: Request, res: Response): 
       let department = '';
       let year = '';
       let section = 'General';
+      let sectionDuration = 0;
       let category = '';
       let topic = 'General';
       let difficulty = 'Medium';
@@ -3855,6 +3877,8 @@ export async function validateAndPreviewQuestions(req: Request, res: Response): 
       let testCases = '';
       let explanation = '';
       let tags = '';
+      let wordLimitMin: number | undefined;
+      let wordLimitMax: number | undefined;
 
       if (isPositional5Col) {
         rawType = 'MCQ';
@@ -3924,6 +3948,14 @@ export async function validateAndPreviewQuestions(req: Request, res: Response): 
         category = String(normTrim['category'] || normTrim['module'] || normTrim['modulename'] || normTrim['domain'] || row['Category'] || '').trim();
         topic = String(normTrim['topic'] || normTrim['subject'] || normTrim['subtopic'] || row['Topic'] || category || 'General').trim() || 'General';
         section = String(normTrim['section'] || normTrim['sectionname'] || normTrim['sectionid'] || row['Section'] || topic || 'General').trim() || 'General';
+        const secDurRaw = normTrim['sectionduration'] || normTrim['sectiontime'] || normTrim['durationminutes'] || normTrim['duration'] || row['Section Duration'] || '';
+        if (secDurRaw !== '' && !isNaN(Number(secDurRaw)) && Number(secDurRaw) > 0) {
+          sectionDuration = Math.round(Number(secDurRaw));
+        }
+        const wlMinRaw = normTrim['wordlimitmin'] || normTrim['minwords'] || row['word_limit_min'];
+        const wlMaxRaw = normTrim['wordlimitmax'] || normTrim['maxwords'] || row['word_limit_max'];
+        if (wlMinRaw !== undefined && wlMinRaw !== '' && !isNaN(Number(wlMinRaw))) wordLimitMin = Number(wlMinRaw);
+        if (wlMaxRaw !== undefined && wlMaxRaw !== '' && !isNaN(Number(wlMaxRaw))) wordLimitMax = Number(wlMaxRaw);
         difficulty = String(normTrim['difficulty'] || row['Difficulty'] || 'Medium').trim() || 'Medium';
         diagramUrl = String(normTrim['diagramurl'] || normTrim['diagram'] || normTrim['imageurl'] || row['Diagram URL'] || '').trim();
         testCases = preserveFormattedText(normRaw['testcases'] || normRaw['testcase'] || row['Test Cases'] || '');
@@ -3943,26 +3975,30 @@ export async function validateAndPreviewQuestions(req: Request, res: Response): 
       }
 
       // Canonical Question Type determination
-      let canonicalType: 'MCQ' | 'Coding' | 'Aptitude' | 'Diagram' = 'MCQ';
+      let canonicalType: 'MCQ' | 'Coding' | 'Aptitude' | 'Diagram' | 'Pseudocode' | 'Essay' = 'MCQ';
       if (!rawType) {
         if (optA || optB || optC || optD) {
           rawType = 'MCQ';
           canonicalType = 'MCQ';
         } else {
-          rowErrors.push('Question type is required (MCQ, Coding, Aptitude, or Diagram)');
+          rowErrors.push('Question type is required (MCQ, Coding, Aptitude, Diagram, Pseudocode, or Essay)');
         }
       } else {
         const typeLower = rawType.toLowerCase();
         if (typeLower === 'mcq' || typeLower === 'multiple choice') {
           canonicalType = 'MCQ';
-        } else if (typeLower === 'coding' || typeLower === 'code' || typeLower === 'programming') {
+        } else if (typeLower === 'coding' || typeLower === 'code' || typeLower === 'programming' || typeLower === 'dsa') {
           canonicalType = 'Coding';
-        } else if (typeLower === 'aptitude' || typeLower === 'quant' || typeLower === 'reasoning') {
+        } else if (typeLower === 'pseudocode' || typeLower === 'pseudo_code' || typeLower === 'pseudo') {
+          canonicalType = 'Pseudocode';
+        } else if (typeLower === 'essay' || typeLower === 'writing' || typeLower === 'english_writing' || typeLower === 'subjective' || typeLower === 'descriptive') {
+          canonicalType = 'Essay';
+        } else if (typeLower === 'aptitude' || typeLower === 'quant' || typeLower === 'reasoning' || typeLower === 'logical' || typeLower === 'logical_reasoning') {
           canonicalType = 'Aptitude';
         } else if (typeLower === 'diagram' || typeLower === 'image' || typeLower === 'visual') {
           canonicalType = 'Diagram';
         } else {
-          rowErrors.push(`Invalid question type "${rawType}". Supported: MCQ, Coding, Aptitude, Diagram`);
+          rowErrors.push(`Invalid question type "${rawType}". Supported: MCQ, Coding, Aptitude, Diagram, Pseudocode, Essay`);
         }
       }
 
@@ -3972,7 +4008,9 @@ export async function validateAndPreviewQuestions(req: Request, res: Response): 
       if (!question.trim()) {
         rowErrors.push('Question text is required');
       } else {
-        const normQuestionKey = question.toLowerCase().replace(/\s+/g, ' ').trim();
+        const normQuestionText = question.toLowerCase().replace(/\s+/g, ' ').trim();
+        const optSig = [optA, optB, optC, optD].map((o) => String(o || '').toLowerCase().trim()).join('|');
+        const normQuestionKey = `${normQuestionText}||${optSig}`;
         if (seenQuestions.has(normQuestionKey)) {
           isDuplicate = true;
           duplicateOfRow = seenQuestions.get(normQuestionKey) || null;
@@ -3987,22 +4025,35 @@ export async function validateAndPreviewQuestions(req: Request, res: Response): 
         }
       }
 
-      if (!correct.trim()) {
+      if (canonicalType === 'Essay') {
+        if (!optA.trim()) optA = 'Essay Response';
+        if (!optB.trim()) optB = '-';
+        if (!optC.trim()) optC = '-';
+        if (!optD.trim()) optD = '-';
+        if (!correct.trim()) correct = 'A';
+        if (!wordLimitMin || wordLimitMin <= 0) {
+          const wlMatch = question.match(/(\d+)\s*[–-]\s*(\d+)\s*words/i);
+          wordLimitMin = wlMatch ? Number(wlMatch[1]) : 150;
+          wordLimitMax = wlMatch ? Number(wlMatch[2]) : 200;
+        }
+      } else if (!correct.trim()) {
         rowErrors.push('Correct Answer is required');
       }
 
       // Type-specific field validations
-      if (canonicalType === 'MCQ') {
-        if (!optA.trim()) rowErrors.push('Option A is required for MCQ');
-        if (!optB.trim()) rowErrors.push('Option B is required for MCQ');
-        if (!optC.trim()) rowErrors.push('Option C is required for MCQ');
-        if (!optD.trim()) rowErrors.push('Option D is required for MCQ');
+      if (canonicalType === 'MCQ' || canonicalType === 'Pseudocode') {
+        if (!optA.trim()) rowErrors.push(`Option A is required for ${canonicalType}`);
+        if (!optB.trim()) rowErrors.push(`Option B is required for ${canonicalType}`);
+        if (!optC.trim()) rowErrors.push(`Option C is required for ${canonicalType}`);
+        if (!optD.trim()) rowErrors.push(`Option D is required for ${canonicalType}`);
         const upperCorrect = correct.trim().toUpperCase();
         if (!['A', 'B', 'C', 'D'].includes(upperCorrect)) {
-          rowErrors.push(`Correct Answer for MCQ must be A, B, C, or D (got "${correct.trim()}")`);
+          rowErrors.push(`Correct Answer for ${canonicalType} must be A, B, C, or D (got "${correct.trim()}")`);
         } else {
           correct = upperCorrect;
         }
+      } else if (canonicalType === 'Essay') {
+        correct = 'A';
       } else if (canonicalType === 'Coding') {
         if (!testCases.trim()) {
           rowErrors.push('Test cases are required for Coding questions (JSON array or Input/Output pairs)');
@@ -4095,6 +4146,7 @@ export async function validateAndPreviewQuestions(req: Request, res: Response): 
         department,
         year,
         section: section || 'General',
+        section_duration: sectionDuration > 0 ? sectionDuration : undefined,
         category: category || '',
         topic: topic || 'General',
         question,
@@ -4111,11 +4163,25 @@ export async function validateAndPreviewQuestions(req: Request, res: Response): 
         starter_code: starterCode,
         explanation,
         tags,
+        ...(wordLimitMin ? { word_limit_min: wordLimitMin, word_limit_max: wordLimitMax || 200 } : {}),
         duplicate: isDuplicate,
         duplicate_of_row: duplicateOfRow,
         errors: rowErrors,
       });
     }
+
+    const secDurationSummary = Array.from(
+      preview.reduce((map, row) => {
+        const sName = String(row.section || 'General');
+        const cur = map.get(sName) || { section: sName, duration_minutes: 0, question_count: 0, total_marks: 0 };
+        cur.question_count += 1;
+        cur.total_marks += Number(row.marks || 1);
+        if (row.section_duration && !cur.duration_minutes) cur.duration_minutes = Number(row.section_duration);
+        map.set(sName, cur);
+        return map;
+      }, new Map<string, { section: string; duration_minutes: number; question_count: number; total_marks: number }>())
+        .values()
+    );
 
     res.json({
       success: true,
@@ -4123,6 +4189,7 @@ export async function validateAndPreviewQuestions(req: Request, res: Response): 
       valid_count: validCount,
       invalid_count: invalidCount,
       duplicate_count: duplicateCount,
+      section_durations: secDurationSummary,
       preview: preview,
       errors: allErrors,
       can_import: validCount > 0,
@@ -4337,10 +4404,20 @@ export async function confirmImportQuestions(req: Request, res: Response): Promi
       if (semanticType === 'diagram') {
         tags.push('type:diagram');
         if (q.diagram_url) tags.push(`diagram:${String(q.diagram_url).trim()}`);
+      } else if (semanticType === 'pseudocode') {
+        tags.push('type:pseudocode');
+      } else if (semanticType === 'essay') {
+        tags.push('type:essay');
+        const wMin = Number(q.word_limit_min || 150);
+        const wMax = Number(q.word_limit_max || 200);
+        tags.push(`word_limit:${wMin}:${wMax}`);
       } else if (semanticType === 'aptitude') {
         tags.push('type:aptitude');
       } else if (dbType === 'coding') {
         tags.push('type:coding');
+      }
+      if (q.section_duration && Number(q.section_duration) > 0) {
+        tags.push(`section_duration:${Math.round(Number(q.section_duration))}`);
       }
 
       let starterCode = preserveFormattedText(q.starter_code || '');
@@ -4402,7 +4479,11 @@ export async function confirmImportQuestions(req: Request, res: Response): Promi
         tags: Array.from(new Set(tags)),
         test_cases: parsedTestCases,
         starter_code: starterCode || null,
+        diagram_url: q.diagram_url ? String(q.diagram_url).trim() : null,
+        word_limit_min: dbType === 'essay' || q.word_limit_min ? Number(q.word_limit_min || 150) : null,
+        word_limit_max: dbType === 'essay' || q.word_limit_max ? Number(q.word_limit_max || 200) : null,
         display_order: idx + 1,
+        _section_duration: q.section_duration ? Number(q.section_duration) : 0,
       };
     });
 
@@ -4442,13 +4523,18 @@ export async function confirmImportQuestions(req: Request, res: Response): Promi
       }
     }
 
-    const dbPayloadRows = rowsToInsert.map(({ _row_number, _display_type, ...dbRow }: any) => dbRow);
+    const dbPayloadRows = rowsToInsert.map(({ _row_number, _display_type, _section_duration, ...dbRow }: any) => dbRow);
     const savedRows: any[] = [];
     const dbRejectedRows: Array<{ row_number: number; question: string; type: string; errors: string[] }> = [];
 
+    const stripCompatColumns = (row: Record<string, any>) => {
+      const { module_name: _m, word_limit_min: _wmin, word_limit_max: _wmax, diagram_url: _d, ...rest } = row;
+      return rest;
+    };
+
     let { error: bulkErr } = await supabase.from('questions_ec').insert(dbPayloadRows);
     if (bulkErr && (String(bulkErr.code || '') === '42703' || String(bulkErr.code || '') === 'PGRST204')) {
-      const compatPayload = dbPayloadRows.map(({ module_name: _m, ...rest }: any) => rest);
+      const compatPayload = dbPayloadRows.map(stripCompatColumns);
       const retryBulk = await supabase.from('questions_ec').insert(compatPayload);
       bulkErr = retryBulk.error;
     }
@@ -4459,8 +4545,7 @@ export async function confirmImportQuestions(req: Request, res: Response): Promi
         const dbRow = dbPayloadRows[idx];
         let { error: singleErr } = await supabase.from('questions_ec').insert(dbRow);
         if (singleErr && (String(singleErr.code || '') === '42703' || String(singleErr.code || '') === 'PGRST204')) {
-          const { module_name: _m, ...compatSingle } = dbRow;
-          const retrySingle = await supabase.from('questions_ec').insert(compatSingle);
+          const retrySingle = await supabase.from('questions_ec').insert(stripCompatColumns(dbRow));
           singleErr = retrySingle.error;
         }
         if (singleErr) {
@@ -4534,19 +4619,57 @@ export async function confirmImportQuestions(req: Request, res: Response): Promi
       }
     } catch { }
 
-    // Sync real question count & clear exam caches
+    // Sync real question count, section_meta durations & clear exam caches
     try {
       const { count: realCount } = await supabase
         .from('questions_ec')
         .select('id', { count: 'exact', head: true })
         .eq('exam_code', targetCode);
 
+      const { data: curExam } = await supabase
+        .from('exam_codes')
+        .select('section_meta, duration_minutes')
+        .eq('exam_code', targetCode)
+        .maybeSingle();
+
+      const existingMeta: any[] = Array.isArray(curExam?.section_meta) ? [...curExam.section_meta] : [];
+      const secByLower = new Map<string, any>();
+      existingMeta.forEach((m) => {
+        const k = String(m?.name || m?.title || '').trim().toLowerCase();
+        if (k) secByLower.set(k, { ...m });
+      });
+
+      for (const r of savedRows) {
+        const secName = String(r.section || 'General').trim() || 'General';
+        const secKey = secName.toLowerCase();
+        const prev = secByLower.get(secKey);
+        const rawDur = Number(r._section_duration || 0);
+        if (!prev) {
+          secByLower.set(secKey, {
+            name: secName,
+            type: r.question_type === 'coding' ? 'coding' : r.question_type === 'essay' ? 'essay' : 'mcq',
+            marks: Number(r.marks || 1),
+            ...(rawDur > 0 ? { duration_minutes: rawDur } : {}),
+            instructions: `${secName} section`,
+          });
+        } else {
+          prev.marks = Number(prev.marks || 0) + Number(r.marks || 1);
+          if (rawDur > 0 && !prev.duration_minutes) prev.duration_minutes = rawDur;
+        }
+      }
+
+      const mergedMeta = Array.from(secByLower.values());
+      const summedDur = mergedMeta.reduce((acc, m) => acc + (Number(m.duration_minutes) || 0), 0);
+      const ecUpdate: Record<string, any> = {
+        total_questions: realCount ?? savedRows.length,
+        is_active: true,
+        ...(mergedMeta.length > 0 ? { section_meta: mergedMeta } : {}),
+        ...(summedDur > 0 ? { duration_minutes: summedDur } : {}),
+      };
+
       await supabase
         .from('exam_codes')
-        .update({
-          total_questions: realCount ?? savedRows.length,
-          is_active: true,
-        })
+        .update(ecUpdate)
         .eq('exam_code', targetCode);
     } catch (ecSyncErr) {
       console.warn('[confirmImportQuestions] exam_codes sync note:', ecSyncErr);
@@ -5757,4 +5880,302 @@ export async function updateExamCodeSettings(req: Request, res: Response): Promi
   invalidateExamCaches(existing.exam_code);
   res.json({ success: true, exam: updated, exam_code: existing.exam_code });
 }
+
+/**
+ * GET /api/admin/exam-codes/:code/submissions
+ * Lists candidate subjective (Essay + Coding) responses and evaluation grades/remarks for manual grading.
+ */
+export async function getExamSubmissionsForEvaluation(req: Request, res: Response): Promise<void> {
+  const rawCode = String(req.params.code || '').trim().toUpperCase();
+  if (!rawCode) {
+    res.status(400).json({ success: false, error: 'Exam code is required' });
+    return;
+  }
+
+  const { data: questions, error: qErr } = await supabase
+    .from('questions_ec')
+    .select('id, question, question_text, question_type, section, marks, tags, explanation')
+    .eq('exam_code', rawCode)
+    .order('display_order', { ascending: true });
+
+  if (qErr) {
+    res.status(500).json({ success: false, error: qErr.message });
+    return;
+  }
+
+  const subjectiveQuestions = (questions || [])
+    .filter((q: any) => {
+      const qt = String(q.question_type || '').toLowerCase();
+      const qTags: string[] = Array.isArray(q.tags) ? q.tags.map(String) : [];
+      return qt === 'essay' || qt === 'coding' || qt === 'code' || qTags.includes('type:essay');
+    })
+    .map((q: any) => {
+      const qTags: string[] = Array.isArray(q.tags) ? q.tags.map(String) : [];
+      const isEssay = String(q.question_type || '').toLowerCase() === 'essay' || qTags.includes('type:essay');
+      const wlTag = qTags.find((t) => t.startsWith('word_limit:'));
+      const wlParts = wlTag ? wlTag.split(':') : [];
+      return {
+        id: String(q.id),
+        prompt: String(q.question_text || q.question || ''),
+        section: String(q.section || 'General'),
+        type: isEssay ? 'essay' : 'coding',
+        max_marks: Number(q.marks || 10),
+        word_limit_min: q.word_limit_min || Number(wlParts[1]) || (isEssay ? 150 : undefined),
+        word_limit_max: q.word_limit_max || Number(wlParts[2]) || (isEssay ? 200 : undefined),
+        rubric_hint: q.explanation || '',
+      };
+    });
+
+  const { data: attempts, error: aErr } = await supabase
+    .from('exam_code_attempts')
+    .select('*')
+    .eq('exam_code', rawCode)
+    .order('submitted_at', { ascending: false });
+
+  if (aErr) {
+    res.status(500).json({ success: false, error: aErr.message });
+    return;
+  }
+
+  const submissions = (attempts || []).map((a: any) => {
+    const codeAnswers = (a.code_answers && typeof a.code_answers === 'object' ? a.code_answers : {}) as Record<string, string>;
+    const partialAnswers = (a.partial_answers && typeof a.partial_answers === 'object' ? a.partial_answers : {}) as Record<string, string>;
+    const topicBreakdown = (a.topic_breakdown && typeof a.topic_breakdown === 'object' ? a.topic_breakdown : {}) as Record<string, any>;
+    const fallbackEval = topicBreakdown.__manual_evaluation || {};
+    const subjectiveGrades = a.subjective_grades || fallbackEval.grades || {};
+
+    const responses = subjectiveQuestions.map((sq) => {
+      const rawResp = String(codeAnswers[sq.id] ?? partialAnswers[sq.id] ?? '');
+      const wordCount = rawResp.trim() ? rawResp.trim().split(/\s+/).filter(Boolean).length : 0;
+      const curGrade = subjectiveGrades[sq.id] || null;
+      return {
+        question_id: sq.id,
+        section: sq.section,
+        type: sq.type,
+        prompt: sq.prompt,
+        max_marks: sq.max_marks,
+        word_limit_min: sq.word_limit_min,
+        word_limit_max: sq.word_limit_max,
+        rubric_hint: sq.rubric_hint,
+        response_text: rawResp,
+        word_count: wordCount,
+        awarded_marks: curGrade?.marks !== undefined ? Number(curGrade.marks) : null,
+        remarks: curGrade?.remarks || '',
+      };
+    });
+
+    return {
+      attempt_id: a.id,
+      hall_ticket: a.hall_ticket_no || a.hall_ticket || '',
+      student_name: a.student_name || a.hall_ticket_no || 'Candidate',
+      section: a.section || 'A',
+      status: a.status,
+      auto_score: Number(a.score ?? 0),
+      manual_score: Number(a.manual_score ?? fallbackEval.manual_score ?? 0),
+      score_override: a.score_override !== undefined && a.score_override !== null ? Number(a.score_override) : null,
+      max_score: Number(a.max_score ?? 0),
+      evaluation_remarks: a.evaluation_remarks ?? fallbackEval.remarks ?? '',
+      evaluated_by: a.evaluated_by ?? fallbackEval.evaluated_by ?? null,
+      evaluated_at: a.evaluated_at ?? fallbackEval.evaluated_at ?? null,
+      responses,
+    };
+  });
+
+  res.json({
+    success: true,
+    exam_code: rawCode,
+    subjective_questions: subjectiveQuestions,
+    submissions,
+  });
+}
+
+/**
+ * POST /api/admin/attempts/:id/evaluate
+ * Saves manual marks & remarks for Essay/Coding questions and updates final attempt score.
+ */
+export async function evaluateSubjectiveAttempt(req: Request, res: Response): Promise<void> {
+  const attemptId = String(req.params.id || '').trim();
+  const { grades = {}, remarks = '' } = req.body || {};
+
+  if (!attemptId) {
+    res.status(400).json({ success: false, error: 'Attempt ID is required' });
+    return;
+  }
+
+  const { data: attempt, error: findErr } = await supabase
+    .from('exam_code_attempts')
+    .select('*')
+    .eq('id', attemptId)
+    .maybeSingle();
+
+  if (findErr || !attempt) {
+    res.status(404).json({ success: false, error: 'Attempt not found' });
+    return;
+  }
+
+  const effectiveCode = String(attempt.exam_code || '').toUpperCase();
+  const { data: qRows } = await supabase
+    .from('questions_ec')
+    .select('id, marks, question_type, tags')
+    .eq('exam_code', effectiveCode);
+
+  const maxMarksByQid = new Map<string, number>();
+  for (const q of qRows || []) {
+    maxMarksByQid.set(String(q.id), Number(q.marks || 10));
+  }
+
+  const normalizedGrades: Record<string, { marks: number; remarks: string }> = {};
+  let manualScoreTotal = 0;
+
+  if (grades && typeof grades === 'object') {
+    for (const [qid, entry] of Object.entries(grades as Record<string, any>)) {
+      const cap = maxMarksByQid.get(qid) ?? 100;
+      const numericMarks = Math.max(0, Math.min(cap, Number(entry?.marks ?? 0) || 0));
+      normalizedGrades[qid] = {
+        marks: numericMarks,
+        remarks: String(entry?.remarks || '').trim(),
+      };
+      manualScoreTotal += numericMarks;
+    }
+  }
+
+  const existingTb = (attempt.topic_breakdown && typeof attempt.topic_breakdown === 'object'
+    ? { ...attempt.topic_breakdown }
+    : {}) as Record<string, any>;
+  const prevManual = Number(attempt.manual_score ?? existingTb.__manual_evaluation?.manual_score ?? 0);
+  const baseAutoScore = existingTb.__manual_evaluation?.auto_score !== undefined
+    ? Number(existingTb.__manual_evaluation.auto_score)
+    : Math.max(0, Number(attempt.score ?? 0) - prevManual);
+
+  const combinedTotalScore = baseAutoScore + manualScoreTotal;
+  const evaluatorName = String(req.admin?.name || (req.admin as any)?.email || req.admin?.staff_id || 'Admin');
+  const evaluatedAt = new Date().toISOString();
+
+  existingTb.__manual_evaluation = {
+    auto_score: baseAutoScore,
+    manual_score: manualScoreTotal,
+    grades: normalizedGrades,
+    remarks: String(remarks || '').trim(),
+    evaluated_by: evaluatorName,
+    evaluated_at: evaluatedAt,
+  };
+
+  const fullUpdate: Record<string, any> = {
+    score: combinedTotalScore,
+    score_override: combinedTotalScore,
+    override_reason: `Manual Evaluation: +${manualScoreTotal} (${String(remarks || 'Graded').slice(0, 80)})`,
+    topic_breakdown: existingTb,
+    subjective_grades: normalizedGrades,
+    manual_score: manualScoreTotal,
+    evaluation_remarks: String(remarks || '').trim(),
+    evaluated_by: evaluatorName,
+    evaluated_at: evaluatedAt,
+    updated_at: evaluatedAt,
+  };
+
+  let { error: updErr } = await supabase
+    .from('exam_code_attempts')
+    .update(fullUpdate)
+    .eq('id', attemptId);
+
+  if (updErr && (String(updErr.code || '') === '42703' || String(updErr.code || '') === 'PGRST204')) {
+    const {
+      subjective_grades: _sg,
+      manual_score: _ms,
+      evaluation_remarks: _er,
+      evaluated_by: _eb,
+      evaluated_at: _ea,
+      ...compatUpdate
+    } = fullUpdate;
+    const retry = await supabase
+      .from('exam_code_attempts')
+      .update(compatUpdate)
+      .eq('id', attemptId);
+    updErr = retry.error;
+  }
+
+  if (updErr) {
+    res.status(500).json({ success: false, error: updErr.message });
+    return;
+  }
+
+  if (req.admin) {
+    recordAuditLog(
+      req.admin,
+      'EVALUATE_SUBJECTIVE_ATTEMPT',
+      'exam_code_attempts',
+      attemptId,
+      { manual_score: manualScoreTotal, combined_score: combinedTotalScore, evaluated_by: evaluatorName },
+      req
+    ).catch(() => {});
+  }
+
+  res.json({
+    success: true,
+    attempt_id: attemptId,
+    auto_score: baseAutoScore,
+    manual_score: manualScoreTotal,
+    total_score: combinedTotalScore,
+    grades: normalizedGrades,
+    evaluation_remarks: String(remarks || '').trim(),
+    evaluated_by: evaluatorName,
+    evaluated_at: evaluatedAt,
+  });
+}
+
+/**
+ * POST /api/admin/attempts/:id/ai-evaluate-preview
+ * Executes pluggable AiEssayEvaluatorFn hook for candidate essay responses.
+ */
+export async function aiEvaluateAttemptPreview(req: Request, res: Response): Promise<void> {
+  const attemptId = String(req.params.id || '').trim();
+  const { questionId } = req.body || {};
+
+  const { data: attempt } = await supabase
+    .from('exam_code_attempts')
+    .select('*')
+    .eq('id', attemptId)
+    .maybeSingle();
+
+  if (!attempt) {
+    res.status(404).json({ success: false, error: 'Attempt not found' });
+    return;
+  }
+
+  const effectiveCode = String(attempt.exam_code || '').toUpperCase();
+  const { data: qRows } = await supabase
+    .from('questions_ec')
+    .select('id, question, question_text, marks, explanation, tags')
+    .eq('exam_code', effectiveCode);
+
+  const qRow = (qRows || []).find((q: any) => String(q.id) === String(questionId));
+  if (!qRow) {
+    res.status(404).json({ success: false, error: 'Question not found in exam' });
+    return;
+  }
+
+  const codeAnswers = (attempt.code_answers && typeof attempt.code_answers === 'object' ? attempt.code_answers : {}) as Record<string, string>;
+  const partialAnswers = (attempt.partial_answers && typeof attempt.partial_answers === 'object' ? attempt.partial_answers : {}) as Record<string, string>;
+  const responseText = String(codeAnswers[qRow.id] ?? partialAnswers[qRow.id] ?? '');
+  const wordCount = responseText.trim() ? responseText.trim().split(/\s+/).filter(Boolean).length : 0;
+  const qTags: string[] = Array.isArray(qRow.tags) ? qRow.tags.map(String) : [];
+  const wlTag = qTags.find((t) => t.startsWith('word_limit:'));
+  const wlParts = wlTag ? wlTag.split(':') : [];
+
+  const aiResult: AiEssayEvaluationOutput = await runAiEvaluationHook({
+    attemptId,
+    examCode: effectiveCode,
+    questionId: String(qRow.id),
+    prompt: String(qRow.question_text || qRow.question || ''),
+    responseText,
+    wordCount,
+    maxMarks: Number(qRow.marks || 10),
+    wordLimitMin: wlParts[1] ? Number(wlParts[1]) : 150,
+    wordLimitMax: wlParts[2] ? Number(wlParts[2]) : 200,
+    rubricHint: qRow.explanation || undefined,
+  });
+
+  res.json({ success: true, evaluation: aiResult });
+}
+
 

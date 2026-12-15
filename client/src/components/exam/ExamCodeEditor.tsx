@@ -57,6 +57,8 @@ interface TestResult {
   input?: string
   expected?: string
   actual?: string
+  stderr?: string
+  error_type?: 'compile_error' | 'runtime_error' | 'timeout' | 'memory_limit' | null
   marks?: number
 }
 
@@ -64,6 +66,7 @@ interface RunResult {
   output: string
   stderr?: string
   hasError?: boolean
+  errorType?: 'compile_error' | 'runtime_error' | 'timeout' | 'memory_limit' | null
   verdict?: string
   results?: TestResult[]
   passed?: number
@@ -216,6 +219,7 @@ export default function ExamCodeEditor({
         output: data.output || data.stdout || '',
         stderr: data.stderr || data.error || '',
         hasError: data.hasError || !!data.stderr,
+        errorType: data.error_type || null,
         verdict: data.verdict || 'Accepted',
         results: data.results || [],
         passed: data.passed,
@@ -649,22 +653,35 @@ export default function ExamCodeEditor({
                             <code style={{ color: r.passed ? '#86EFAC' : '#FCA5A5' }}>{r.actual}</code>
                           </div>
                         )}
+                        {r.stderr && (
+                          <div style={{ marginTop: 4, color: '#FCA5A5', fontSize: '0.73rem', whiteSpace: 'pre-wrap' }}>
+                            {r.error_type === 'compile_error' ? '[Compile Error] ' : r.error_type === 'runtime_error' ? '[Runtime Error] ' : ''}
+                            {r.stderr}
+                          </div>
+                        )}
                       </div>
                     ))}
                   </div>
                 </div>
               ) : (
-                <pre
-                  style={{
-                    margin: 0,
-                    whiteSpace: 'pre-wrap',
-                    wordBreak: 'break-all',
-                    color: runResult.hasError ? '#FCA5A5' : '#86EFAC',
-                    lineHeight: 1.6,
-                  }}
-                >
-                  {runResult.stderr || runResult.output || '(no output)'}
-                </pre>
+                <>
+                  {runResult.errorType && (
+                    <div style={{ marginBottom: 6, fontSize: '0.72rem', fontWeight: 800, color: '#F87171', textTransform: 'uppercase', letterSpacing: '0.06em' }}>
+                      {runResult.errorType.replace('_', ' ')}
+                    </div>
+                  )}
+                  <pre
+                    style={{
+                      margin: 0,
+                      whiteSpace: 'pre-wrap',
+                      wordBreak: 'break-all',
+                      color: runResult.hasError ? '#FCA5A5' : '#86EFAC',
+                      lineHeight: 1.6,
+                    }}
+                  >
+                    {runResult.stderr || runResult.output || '(no output)'}
+                  </pre>
+                </>
               )}
             </div>
           </motion.div>

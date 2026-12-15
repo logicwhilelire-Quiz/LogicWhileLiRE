@@ -21,7 +21,7 @@ export function normalizeDifficulty(raw: unknown): CanonicalDifficulty {
  */
 export function normalizeQuestionType(raw: unknown): {
   dbType: DbQuestionType;
-  semanticType: 'mcq' | 'coding' | 'aptitude' | 'diagram' | 'essay';
+  semanticType: 'mcq' | 'coding' | 'aptitude' | 'diagram' | 'pseudocode' | 'essay';
 } {
   const val = String(raw ?? 'mcq').trim().toLowerCase();
   if (val === 'essay' || val === 'writing' || val === 'english_writing' || val === 'subjective' || val === 'descriptive' || val === 'long_answer' || val === 'paragraph') {
@@ -29,6 +29,9 @@ export function normalizeQuestionType(raw: unknown): {
   }
   if (val === 'coding' || val === 'code' || val === 'programming' || val === 'dsa') {
     return { dbType: 'coding', semanticType: 'coding' };
+  }
+  if (val === 'pseudocode' || val === 'pseudo_code' || val === 'pseudo') {
+    return { dbType: 'mcq', semanticType: 'pseudocode' };
   }
   if (val === 'aptitude' || val === 'quant' || val === 'logical' || val === 'logical_reasoning' || val === 'reasoning') {
     return { dbType: 'mcq', semanticType: 'aptitude' };

@@ -902,7 +902,8 @@ function Step5QuestionPaper({
 
   const handleFileUpload = async (file: File) => {
     setUploadError('')
-    if (file.name.endsWith('.xlsx') || file.name.endsWith('.xls') || file.name.endsWith('.csv')) {
+    const lower = file.name.toLowerCase()
+    if (lower.endsWith('.xlsx') || lower.endsWith('.xls') || lower.endsWith('.csv') || lower.endsWith('.docx')) {
       setParsingFile(true)
       try {
         const res = await validateAndPreviewQuestions(file, form.code)
@@ -916,6 +917,8 @@ function Step5QuestionPaper({
                 ? 'coding'
                 : rawType === 'essay' || rawType === 'writing' || rawType === 'english_writing'
                 ? 'essay'
+                : rawType === 'pseudocode'
+                ? 'pseudocode'
                 : rawType === 'aptitude'
                 ? 'aptitude'
                 : rawType === 'diagram'
@@ -933,6 +936,9 @@ function Step5QuestionPaper({
               topic: row.topic || form.subject || 'General',
               section: row.section || row.module_name || row.topic || form.section_meta?.[0]?.name || 'General',
               question_type: canonicalType,
+              word_limit_min: row.word_limit_min,
+              word_limit_max: row.word_limit_max,
+              explanation: row.explanation || undefined,
               starter_code: row.starter_code || undefined,
               diagram_url: row.diagram_url || undefined,
               test_cases: row.test_cases || undefined,
@@ -942,6 +948,30 @@ function Step5QuestionPaper({
               errors: row.errors || [],
             };
           })
+          if (Array.isArray(res.data.section_durations) && res.data.section_durations.length > 0) {
+            setForm((p) => {
+              const existing = [...(p.section_meta || [])]
+              const map = new Map<string, ExamSectionMeta>()
+              existing.forEach((m) => map.set(m.name.toLowerCase(), { ...m }))
+              for (const sd of res.data.section_durations) {
+                const key = String(sd.section || '').toLowerCase()
+                if (!key) continue
+                const prev = map.get(key)
+                if (!prev) {
+                  map.set(key, {
+                    name: sd.section,
+                    type: key.includes('coding') ? 'coding' : key.includes('writing') || key.includes('essay') ? 'essay' : 'mcq',
+                    marks: Number(sd.total_marks || 10),
+                    ...(sd.duration_minutes ? { duration_minutes: Number(sd.duration_minutes) } : {}),
+                    instructions: `${sd.section} (${sd.question_count} questions)`,
+                  })
+                } else if (sd.duration_minutes && !prev.duration_minutes) {
+                  prev.duration_minutes = Number(sd.duration_minutes)
+                }
+              }
+              return { ...p, section_meta: Array.from(map.values()) }
+            })
+          }
           setQuestions(prev => [...prev, ...mapped])
           return
         }
@@ -1475,7 +1505,7 @@ function Step5QuestionPaper({
           <input
             type="file"
             ref={fileRef}
-            accept=".csv, .xlsx, .xls"
+            accept=".csv, .xlsx, .xls, .docx"
             style={{ display: 'none' }}
             onChange={e => {
               if (e.target.files?.[0]) handleFileUpload(e.target.files[0])

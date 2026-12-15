@@ -1,0 +1,294 @@
+import zlib from 'zlib';
+
+export interface ParsedDocxRow {
+  Section: string;
+  'Section Duration'?: number;
+  'Question Type': string;
+  Question: string;
+  'Option A': string;
+  'Option B': string;
+  'Option C': string;
+  'Option D': string;
+  'Correct Answer': string;
+  Marks: number;
+  Difficulty: string;
+  Topic: string;
+  Explanation: string;
+  word_limit_min?: number;
+  word_limit_max?: number;
+  'Starter Code'?: string;
+  'Test Cases'?: string;
+}
+
+/**
+ * Pure-Node ZIP entry extractor (reads word/document.xml from a .docx buffer).
+ */
+export function extractFileFromZipBuffer(buffer: Buffer, targetEntryPath: string): Buffer | null {
+  // Locate End of Central Directory record (0x06054b50) searching backwards from buffer end
+  let eocdOffset = -1;
+  const minSearch = Math.max(0, buffer.length - 65558);
+  for (let i = buffer.length - 22; i >= minSearch; i--) {
+    if (buffer.readUInt32LE(i) === 0x06054b50) {
+      eocdOffset = i;
+      break;
+    }
+  }
+  if (eocdOffset === -1) return null;
+
+  const centralDirSize = buffer.readUInt32LE(eocdOffset + 12);
+  const centralDirOffset = buffer.readUInt32LE(eocdOffset + 16);
+  const endOffset = centralDirOffset + centralDirSize;
+  let ptr = centralDirOffset;
+
+  while (ptr + 46 <= endOffset && ptr + 46 <= buffer.length) {
+    if (buffer.readUInt32LE(ptr) !== 0x02014b50) break;
+    const compressionMethod = buffer.readUInt16LE(ptr + 10);
+    const compressedSize = buffer.readUInt32LE(ptr + 20);
+    const fileNameLength = buffer.readUInt16LE(ptr + 28);
+    const extraLength = buffer.readUInt16LE(ptr + 30);
+    const commentLength = buffer.readUInt16LE(ptr + 32);
+    const localHeaderOffset = buffer.readUInt32LE(ptr + 42);
+
+    const fileName = buffer.toString('utf8', ptr + 46, ptr + 46 + fileNameLength);
+    ptr += 46 + fileNameLength + extraLength + commentLength;
+
+    if (fileName === targetEntryPath) {
+      if (localHeaderOffset + 30 > buffer.length) return null;
+      if (buffer.readUInt32LE(localHeaderOffset) !== 0x04034b50) return null;
+      const localNameLen = buffer.readUInt16LE(localHeaderOffset + 26);
+      const localExtraLen = buffer.readUInt16LE(localHeaderOffset + 28);
+      const dataStart = localHeaderOffset + 30 + localNameLen + localExtraLen;
+      const slice = buffer.subarray(dataStart, dataStart + compressedSize);
+      if (compressionMethod === 0) return Buffer.from(slice);
+      if (compressionMethod === 8) return zlib.inflateRawSync(slice);
+      return null;
+    }
+  }
+  return null;
+}
+
+function decodeXmlEntities(str: string): string {
+  return str
+    .replace(/&amp;/g, '&')
+    .replace(/&lt;/g, '<')
+    .replace(/&gt;/g, '>')
+    .replace(/&quot;/g, '"')
+    .replace(/&apos;/g, "'")
+    .replace(/&#x([0-9a-fA-F]+);/g, (_, hex) => String.fromCodePoint(parseInt(hex, 16)))
+    .replace(/&#(\d+);/g, (_, dec) => String.fromCodePoint(parseInt(dec, 10)));
+}
+
+function extractParagraphText(pXml: string): string {
+  // Preserve line breaks inside paragraphs (<w:br/>) and tabs (<w:tab/>)
+  const withBreaks = pXml
+    .replace(/<w:br\b[^>]*\/>/g, '\n')
+    .replace(/<w:tab\b[^>]*\/>/g, '\t');
+  const texts: string[] = [];
+  const regex = /<w:t\b[^>]*>([\s\S]*?)<\/w:t>/g;
+  let m: RegExpExecArray | null;
+  while ((m = regex.exec(withBreaks)) !== null) {
+    texts.push(decodeXmlEntities(m[1]));
+  }
+  return texts.join('').replace(/\r\n/g, '\n').trim();
+}
+
+function parseDocxTables(docXml: string): Record<string, string>[] {
+  const tableMatches = docXml.match(/<w:tbl\b[\s\S]*?<\/w:tbl>/g) || [];
+  const mappedRows: Record<string, string>[] = [];
+
+  for (const tblXml of tableMatches) {
+    const trMatches = tblXml.match(/<w:tr\b[\s\S]*?<\/w:tr>/g) || [];
+    if (trMatches.length < 2) continue;
+
+    const extractCells = (trXml: string): string[] => {
+      const cells = trXml.match(/<w:tc\b[\s\S]*?<\/w:tc>/g) || [];
+      return cells.map((tcXml) => {
+        const ps = tcXml.match(/<w:p\b[\s\S]*?<\/w:p>/g) || [];
+        return ps.map(extractParagraphText).filter(Boolean).join('\n');
+      });
+    };
+
+    const headers = extractCells(trMatches[0] || '').map((h) => h.trim());
+    const headerJoined = headers.join(' ').toLowerCase();
+    if (!headerJoined.includes('question')) continue;
+
+    for (let i = 1; i < trMatches.length; i++) {
+      const trXml = trMatches[i];
+      if (!trXml) continue;
+      const vals = extractCells(trXml);
+      if (vals.every((v) => !v.trim())) continue;
+      const obj: Record<string, string> = {};
+      headers.forEach((h, idx) => {
+        if (h) obj[h] = vals[idx] ?? '';
+      });
+      mappedRows.push(obj);
+    }
+  }
+
+  return mappedRows;
+}
+
+/**
+ * Parse a Word .docx buffer (either tabular columns OR structured "Section / Q1. ... / Answer: ..." exam papers).
+ */
+export function parseDocxQuestions(buffer: Buffer): Record<string, any>[] {
+  const docBuf = extractFileFromZipBuffer(buffer, 'word/document.xml');
+  if (!docBuf) {
+    throw new Error('Invalid Word (.docx) file: missing word/document.xml');
+  }
+  const docXml = docBuf.toString('utf8');
+
+  // 1. Prefer structured Word tables if a table contains a Question header column
+  const tableRows = parseDocxTables(docXml);
+  if (tableRows.length > 0) {
+    return tableRows;
+  }
+
+  // 2. Fallback to paragraph/section-based question paper parsing (e.g. Infosys_Completed_Test_Paper_1.docx)
+  const pMatches = docXml.match(/<w:p\b[\s\S]*?<\/w:p>/g) || [];
+  const lines = pMatches.map(extractParagraphText).filter((l) => l.length > 0);
+
+  const results: ParsedDocxRow[] = [];
+  let currentSection = 'General';
+  let currentDuration = 20;
+  let activeQ: {
+    textLines: string[];
+    options: Record<'A' | 'B' | 'C' | 'D', string>;
+    answerLetter: string;
+    answerRaw: string;
+    explanationLines: string[];
+    seenAnswer: boolean;
+  } | null = null;
+
+  const flushQuestion = () => {
+    if (!activeQ) return;
+    const qText = activeQ.textLines.join('\n').trim();
+    if (!qText) {
+      activeQ = null;
+      return;
+    }
+
+    const secLower = currentSection.toLowerCase();
+    const qLower = qText.toLowerCase();
+    const isEssay =
+      secLower.includes('writing') ||
+      secLower.includes('essay') ||
+      /\bwrite an essay\b/i.test(qText) ||
+      /\b\d+\s*[–-]\s*\d+\s*words\b/i.test(qText);
+
+    const isCoding =
+      !isEssay &&
+      (secLower.includes('coding') || /\b(stdin|stdout|sample input|expected output)\b/i.test(qText)) &&
+      !activeQ.options.A &&
+      !activeQ.options.B;
+
+    const isPseudocode = !isEssay && !isCoding && (secLower.includes('pseudocode') || /\bpseudocode\b/i.test(qText));
+    const isPuzzleOrAptitude =
+      !isEssay &&
+      !isCoding &&
+      !isPseudocode &&
+      (secLower.includes('reasoning') || secLower.includes('puzzle') || secLower.includes('aptitude'));
+
+    let qType = 'MCQ';
+    if (isEssay) qType = 'Essay';
+    else if (isCoding) qType = 'Coding';
+    else if (isPseudocode) qType = 'Pseudocode';
+    else if (isPuzzleOrAptitude) qType = 'Aptitude';
+
+    let minWords: number | undefined;
+    let maxWords: number | undefined;
+    if (isEssay) {
+      const m = qText.match(/(\d+)\s*[–-]\s*(\d+)\s*words/i);
+      minWords = m ? Number(m[1]) : 150;
+      maxWords = m ? Number(m[2]) : 200;
+    }
+
+    const explanationText = [
+      ...(isEssay && activeQ.answerRaw && !/model essay/i.test(activeQ.answerRaw) ? [activeQ.answerRaw] : []),
+      ...activeQ.explanationLines,
+    ]
+      .join('\n')
+      .trim();
+
+    results.push({
+      Section: currentSection,
+      'Section Duration': currentDuration,
+      'Question Type': qType,
+      Question: qText,
+      'Option A': isEssay ? 'Essay Response' : isCoding ? 'Code Submission' : activeQ.options.A,
+      'Option B': isEssay || isCoding ? '-' : activeQ.options.B,
+      'Option C': isEssay || isCoding ? '-' : activeQ.options.C,
+      'Option D': isEssay || isCoding ? '-' : activeQ.options.D,
+      'Correct Answer': isEssay ? 'A' : isCoding ? (activeQ.answerRaw || 'solve()') : (activeQ.answerLetter || 'A'),
+      Marks: isEssay || isCoding ? 10 : 1,
+      Difficulty: 'Medium',
+      Topic: currentSection.replace(/^\d+\s+/, '') || 'General',
+      Explanation: explanationText,
+      ...(isEssay ? { word_limit_min: minWords, word_limit_max: maxWords } : {}),
+    });
+    activeQ = null;
+  };
+
+  for (const line of lines) {
+    // Section header like "01  Reasoning Ability" or "07  English Writing"
+    const secHeaderMatch = line.match(/^(\d{2})\s{1,4}([A-Za-z][A-Za-z0-9 &\-/]+)$/);
+    if (secHeaderMatch) {
+      flushQuestion();
+      currentSection = `${secHeaderMatch[1]} ${secHeaderMatch[2].trim()}`;
+      continue;
+    }
+
+    // Section metadata line like "15 questions | 25 minutes"
+    const durMatch = line.match(/(\d+)\s+questions?\s*\|\s*(\d+)\s+min/i);
+    if (durMatch && !activeQ) {
+      currentDuration = Number(durMatch[2]) || currentDuration;
+      continue;
+    }
+
+    // Question start: Q1. ...
+    const qMatch = line.match(/^Q\d+\.\s*(.+)$/i);
+    if (qMatch) {
+      flushQuestion();
+      activeQ = {
+        textLines: [qMatch[1].trim()],
+        options: { A: '', B: '', C: '', D: '' },
+        answerLetter: '',
+        answerRaw: '',
+        explanationLines: [],
+        seenAnswer: false,
+      };
+      continue;
+    }
+
+    if (!activeQ) continue;
+
+    // Option lines: "A. text"
+    const optMatch = line.match(/^([ABCD])\.\s*(.+)$/);
+    if (optMatch && !activeQ.seenAnswer) {
+      activeQ.options[optMatch[1] as 'A' | 'B' | 'C' | 'D'] = optMatch[2].trim();
+      continue;
+    }
+
+    // Answer line: "Answer: A. 65 km" or "Answer: Model essay"
+    const ansMatch = line.match(/^Answer:\s*(.+)$/i);
+    if (ansMatch) {
+      activeQ.seenAnswer = true;
+      const body = ansMatch[1].trim();
+      activeQ.answerRaw = body;
+      const letterMatch = body.match(/^([ABCD])(?:\.|\b)/i);
+      if (letterMatch) {
+        activeQ.answerLetter = letterMatch[1].toUpperCase();
+      }
+      continue;
+    }
+
+    if (activeQ.seenAnswer) {
+      activeQ.explanationLines.push(line);
+    } else {
+      activeQ.textLines.push(line);
+    }
+  }
+
+  flushQuestion();
+  return results;
+}

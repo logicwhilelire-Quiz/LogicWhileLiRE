@@ -9,7 +9,7 @@ export interface BufferedAnswer {
   hallTicket: string;
   questionId: string;
   answer: number | string | null;
-  type?: 'mcq' | 'code' | 'aptitude';
+  type?: 'mcq' | 'code' | 'aptitude' | 'essay';
   synced: boolean;
   updatedAt: number;
 }
@@ -74,7 +74,7 @@ export async function bufferAnswer(
   hallTicket: string,
   questionId: string,
   answer: number | string | null,
-  type: 'mcq' | 'code' | 'aptitude' = 'mcq'
+  type: 'mcq' | 'code' | 'aptitude' | 'essay' = 'mcq'
 ): Promise<void> {
   const cleanCode = String(examCode).trim().toUpperCase();
   const cleanHt = String(hallTicket).trim().toUpperCase();

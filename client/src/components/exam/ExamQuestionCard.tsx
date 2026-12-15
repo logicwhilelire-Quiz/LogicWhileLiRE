@@ -576,6 +576,32 @@ export default function ExamQuestionCard({
                 const minW = question.word_limit_min ?? 150;
                 const maxW = question.word_limit_max ?? 200;
                 const inRange = words >= minW && (maxW <= 0 || words <= maxW);
+                const belowMin = words > 0 && words < minW;
+                const atMax = maxW > 0 && words >= maxW;
+
+                const handleEssayInput = (rawText: string) => {
+                  if (maxW > 0) {
+                    const tokens = rawText.match(/\S+/g) || [];
+                    if (tokens.length > maxW) {
+                      // Preserve whitespace up to the maxW-th token
+                      let seen = 0;
+                      let cutIdx = rawText.length;
+                      const re = /\S+/g;
+                      let m: RegExpExecArray | null;
+                      while ((m = re.exec(rawText)) !== null) {
+                        seen++;
+                        if (seen === maxW) {
+                          cutIdx = m.index + m[0].length;
+                          break;
+                        }
+                      }
+                      onEssayChange?.(rawText.slice(0, cutIdx));
+                      return;
+                    }
+                  }
+                  onEssayChange?.(rawText);
+                };
+
                 return (
                   <div style={{ marginTop: 8, display: 'flex', flexDirection: 'column', gap: 10 }}>
                     <div
@@ -587,29 +613,46 @@ export default function ExamQuestionCard({
                         gap: 8,
                         padding: '8px 12px',
                         borderRadius: 8,
-                        background: 'rgba(245, 158, 11, 0.1)',
-                        border: '1px solid rgba(245, 158, 11, 0.32)',
+                        background: belowMin
+                          ? 'rgba(245, 158, 11, 0.12)'
+                          : atMax
+                          ? 'rgba(239, 68, 68, 0.12)'
+                          : inRange
+                          ? 'rgba(16, 185, 129, 0.12)'
+                          : 'rgba(245, 158, 11, 0.1)',
+                        border: `1px solid ${belowMin ? 'rgba(245, 158, 11, 0.4)' : atMax ? 'rgba(239, 68, 68, 0.45)' : inRange ? 'rgba(16, 185, 129, 0.45)' : 'rgba(245, 158, 11, 0.32)'}`,
                         fontSize: '0.78rem',
                       }}
                     >
                       <span style={{ color: '#FDE68A', fontWeight: 700 }}>
-                        English Writing Response {minW > 0 && maxW > 0 ? `(Target: ${minW}–${maxW} words)` : ''}
+                        English Writing Response {minW > 0 && maxW > 0 ? `(Min: ${minW} · Max: ${maxW} words enforced)` : ''}
                       </span>
                       <span
+                        data-testid="essay-word-counter"
                         style={{
                           fontFamily: 'monospace',
                           fontWeight: 800,
-                          color: inRange ? '#34D399' : words > maxW && maxW > 0 ? '#FBBF24' : '#38BDF8',
+                          color: atMax ? '#F87171' : inRange ? '#34D399' : '#38BDF8',
                         }}
                       >
-                        {words} words · {essayValue.length} chars
+                        {words}/{maxW > 0 ? maxW : '∞'} words · {essayValue.length} chars
                       </span>
                     </div>
+                    {belowMin && (
+                      <div style={{ fontSize: '0.73rem', color: '#FBBF24', fontWeight: 600 }}>
+                        Minimum requirement: write at least {minW - words} more word{minW - words === 1 ? '' : 's'} ({words}/{minW}).
+                      </div>
+                    )}
+                    {atMax && (
+                      <div style={{ fontSize: '0.73rem', color: '#FCA5A5', fontWeight: 600 }}>
+                        Maximum limit of {maxW} words reached (additional words are automatically prevented).
+                      </div>
+                    )}
                     <textarea
                       aria-label="Essay writing response editor"
                       rows={10}
                       value={essayValue}
-                      onChange={(e) => onEssayChange?.(e.target.value)}
+                      onChange={(e) => handleEssayInput(e.target.value)}
                       placeholder="Write your essay here in clear paragraphs with formal English, accurate grammar, and punctuation..."
                       style={{
                         width: '100%',

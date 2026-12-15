@@ -95,6 +95,30 @@ export default function ResultControl() {
   const [togglingPublish, setTogglingPublish] = useState(false);
   const [actionMsg, setActionMsg] = useState('');
 
+  // Manual Essay & Coding Evaluation Drawer State
+  const [evalModalOpen, setEvalModalOpen] = useState(false);
+  const [evalLoading, setEvalLoading] = useState(false);
+  const [evalSaving, setEvalSaving] = useState(false);
+  const [evalTargetName, setEvalTargetName] = useState('');
+  const [evalAttemptId, setEvalAttemptId] = useState('');
+  const [evalResponses, setEvalResponses] = useState<Array<{
+    question_id: string;
+    section: string;
+    type: string;
+    prompt: string;
+    max_marks: number;
+    word_limit_min?: number;
+    word_limit_max?: number;
+    rubric_hint?: string;
+    response_text: string;
+    word_count: number;
+    awarded_marks: number | null;
+    remarks: string;
+  }>>([]);
+  const [evalDraftGrades, setEvalDraftGrades] = useState<Record<string, { marks: string; remarks: string }>>({});
+  const [evalOverallRemarks, setEvalOverallRemarks] = useState('');
+  const [aiHookNote, setAiHookNote] = useState<Record<string, string>>({});
+
   const getAuthHeaders = () => {
     const token = localStorage.getItem('admin_token') || localStorage.getItem('inspector_token');
     return token ? { Authorization: `Bearer ${token}` } : {};
@@ -249,6 +273,88 @@ export default function ResultControl() {
       }
     } catch (err: any) {
       setActionMsg(`Failed to override score: ${err?.response?.data?.error || err.message}`);
+    }
+  };
+
+  const openManualEvaluate = async (r: ResultItem) => {
+    const attemptId = r.attempt_id || r.id;
+    setEvalAttemptId(attemptId);
+    setEvalTargetName(`${r.name} (${r.hall_ticket}) — ${r.exam_code}`);
+    setEvalModalOpen(true);
+    setEvalLoading(true);
+    setAiHookNote({});
+    try {
+      const res = await axios.get(`${API_BASE_URL}/api/admin/exam-codes/${encodeURIComponent(r.exam_code)}/submissions`, {
+        headers: getAuthHeaders(),
+      });
+      const match = (res.data?.submissions || []).find((s: any) => String(s.attempt_id) === String(attemptId));
+      const resps = match?.responses || [];
+      setEvalResponses(resps);
+      setEvalOverallRemarks(match?.evaluation_remarks || '');
+      const draft: Record<string, { marks: string; remarks: string }> = {};
+      for (const item of resps) {
+        draft[item.question_id] = {
+          marks: item.awarded_marks !== null && item.awarded_marks !== undefined ? String(item.awarded_marks) : '',
+          remarks: item.remarks || '',
+        };
+      }
+      setEvalDraftGrades(draft);
+    } catch (err: any) {
+      setActionMsg(`Failed to load subjective responses: ${err?.response?.data?.error || err.message}`);
+    } finally {
+      setEvalLoading(false);
+    }
+  };
+
+  const handleSaveManualEvaluation = async () => {
+    if (!evalAttemptId) return;
+    setEvalSaving(true);
+    try {
+      const gradesPayload: Record<string, { marks: number; remarks: string }> = {};
+      for (const item of evalResponses) {
+        const d = evalDraftGrades[item.question_id];
+        gradesPayload[item.question_id] = {
+          marks: Math.max(0, Math.min(item.max_marks, Number(d?.marks || 0) || 0)),
+          remarks: d?.remarks || '',
+        };
+      }
+      const res = await axios.post(
+        `${API_BASE_URL}/api/admin/attempts/${encodeURIComponent(evalAttemptId)}/evaluate`,
+        { grades: gradesPayload, remarks: evalOverallRemarks },
+        { headers: getAuthHeaders() }
+      );
+      setActionMsg(
+        `Saved manual evaluation for ${evalTargetName}: +${res.data.manual_score} manual marks (New Total: ${res.data.total_score}).`
+      );
+      setEvalModalOpen(false);
+      await fetchResults(selectedExam);
+    } catch (err: any) {
+      setActionMsg(`Failed to save manual evaluation: ${err?.response?.data?.error || err.message}`);
+    } finally {
+      setEvalSaving(false);
+    }
+  };
+
+  const handleAiEvaluateHook = async (questionId: string) => {
+    if (!evalAttemptId) return;
+    try {
+      const res = await axios.post(
+        `${API_BASE_URL}/api/admin/attempts/${encodeURIComponent(evalAttemptId)}/ai-evaluate-preview`,
+        { questionId },
+        { headers: getAuthHeaders() }
+      );
+      const ev = res.data?.evaluation;
+      if (ev) {
+        setAiHookNote((prev) => ({
+          ...prev,
+          [questionId]: `[${ev.provider}] Suggested: ${ev.suggestedScore}/${ev.maxMarks} — ${ev.feedback}`,
+        }));
+      }
+    } catch (err: any) {
+      setAiHookNote((prev) => ({
+        ...prev,
+        [questionId]: `AI Hook error: ${err?.response?.data?.error || err.message}`,
+      }));
     }
   };
 
@@ -696,6 +802,14 @@ export default function ResultControl() {
                               Dossier
                             </button>
                             <button
+                              onClick={() => openManualEvaluate(r)}
+                              className="btn btn-sm"
+                              style={{ fontSize: '0.75rem', background: 'rgba(236, 72, 153, 0.16)', border: '1px solid rgba(236, 72, 153, 0.4)', color: '#F9A8D4' }}
+                              title="Manually grade Essay & Coding answers with marks and remarks"
+                            >
+                              Evaluate
+                            </button>
+                            <button
                               onClick={() => handleAddGrace(r, 2)}
                               className="btn btn-ghost btn-sm"
                               style={{ fontSize: '0.75rem', border: '1px solid var(--color-border)' }}
@@ -726,6 +840,127 @@ export default function ResultControl() {
               itemLabel="candidate results"
             />
             </>
+          )}
+
+          {/* Manual Essay & Coding Evaluation Modal */}
+          {evalModalOpen && (
+            <div
+              className="modal-overlay"
+              style={{ position: 'fixed', inset: 0, zIndex: 1000, background: 'rgba(2, 6, 23, 0.8)', display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 20 }}
+              onClick={() => setEvalModalOpen(false)}
+            >
+              <div
+                style={{ width: '100%', maxWidth: 860, maxHeight: '88vh', overflowY: 'auto', background: '#0b1120', border: '1px solid rgba(236, 72, 153, 0.4)', borderRadius: 16, padding: 24, color: '#F8FAFC' }}
+                onClick={(e) => e.stopPropagation()}
+              >
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 16 }}>
+                  <div>
+                    <h3 style={{ margin: 0, fontSize: '1.2rem', fontWeight: 800 }}>Manual Evaluation — Essay &amp; Coding</h3>
+                    <div style={{ fontSize: '0.8rem', color: '#94A3B8', marginTop: 2 }}>{evalTargetName}</div>
+                  </div>
+                  <button type="button" className="btn btn-outline btn-sm" onClick={() => setEvalModalOpen(false)}>
+                    Close
+                  </button>
+                </div>
+
+                {evalLoading ? (
+                  <div style={{ padding: 32, textAlign: 'center', color: '#94A3B8' }}>Loading candidate responses...</div>
+                ) : evalResponses.length === 0 ? (
+                  <div style={{ padding: 24, borderRadius: 10, background: 'rgba(255,255,255,0.04)', color: '#CBD5E1', fontSize: '0.86rem' }}>
+                    No subjective (Essay or Coding) questions found for this exam.
+                  </div>
+                ) : (
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
+                    {evalResponses.map((item, idx) => {
+                      const draft = evalDraftGrades[item.question_id] || { marks: '', remarks: '' };
+                      return (
+                        <div key={item.question_id} style={{ padding: 16, borderRadius: 12, background: 'rgba(15, 23, 42, 0.85)', border: '1px solid rgba(255,255,255,0.1)' }}>
+                          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10, marginBottom: 8, flexWrap: 'wrap' }}>
+                            <div style={{ fontWeight: 700, fontSize: '0.88rem', color: '#FDE68A' }}>
+                              #{idx + 1} • {item.section} ({item.type.toUpperCase()}) • Max {item.max_marks} Marks
+                            </div>
+                            <button
+                              type="button"
+                              className="btn btn-outline btn-sm"
+                              style={{ fontSize: '0.72rem', borderColor: 'rgba(56, 189, 248, 0.4)', color: '#7DD3FC' }}
+                              onClick={() => handleAiEvaluateHook(item.question_id)}
+                            >
+                              AI Hook Pre-Check
+                            </button>
+                          </div>
+                          <div style={{ fontSize: '0.82rem', color: '#CBD5E1', marginBottom: 8, whiteSpace: 'pre-wrap' }}>{item.prompt}</div>
+                          {item.type === 'essay' && (
+                            <div style={{ fontSize: '0.74rem', color: '#94A3B8', marginBottom: 6 }}>
+                              Candidate Word Count: <strong style={{ color: '#38BDF8' }}>{item.word_count}</strong> words
+                              {item.word_limit_min ? ` (Required: ${item.word_limit_min}–${item.word_limit_max} words)` : ''}
+                            </div>
+                          )}
+                          <pre style={{ margin: '0 0 10px', padding: 12, borderRadius: 8, background: '#050814', border: '1px solid rgba(255,255,255,0.08)', color: '#E2E8F0', fontSize: '0.8rem', whiteSpace: 'pre-wrap', maxHeight: 200, overflowY: 'auto' }}>
+                            {item.response_text || '(No response submitted)'}
+                          </pre>
+                          {aiHookNote[item.question_id] && (
+                            <div style={{ fontSize: '0.76rem', color: '#7DD3FC', marginBottom: 8, padding: '6px 10px', borderRadius: 6, background: 'rgba(56, 189, 248, 0.1)' }}>
+                              {aiHookNote[item.question_id]}
+                            </div>
+                          )}
+                          <div style={{ display: 'grid', gridTemplateColumns: '140px 1fr', gap: 10, alignItems: 'center' }}>
+                            <input
+                              type="number"
+                              min={0}
+                              max={item.max_marks}
+                              step="0.5"
+                              className="form-input"
+                              placeholder={`Marks / ${item.max_marks}`}
+                              value={draft.marks}
+                              onChange={(e) => setEvalDraftGrades((prev) => ({
+                                ...prev,
+                                [item.question_id]: { ...draft, marks: e.target.value },
+                              }))}
+                            />
+                            <input
+                              type="text"
+                              className="form-input"
+                              placeholder="Evaluator remarks for this answer..."
+                              value={draft.remarks}
+                              onChange={(e) => setEvalDraftGrades((prev) => ({
+                                ...prev,
+                                [item.question_id]: { ...draft, remarks: e.target.value },
+                              }))}
+                            />
+                          </div>
+                        </div>
+                      );
+                    })}
+
+                    <div>
+                      <label className="form-label" style={{ fontSize: '0.8rem' }}>Overall Evaluation Remarks</label>
+                      <textarea
+                        rows={2}
+                        className="form-input"
+                        value={evalOverallRemarks}
+                        onChange={(e) => setEvalOverallRemarks(e.target.value)}
+                        placeholder="Overall evaluator feedback stored with this candidate attempt..."
+                      />
+                    </div>
+
+                    <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 10 }}>
+                      <button type="button" className="btn btn-ghost" onClick={() => setEvalModalOpen(false)}>
+                        Cancel
+                      </button>
+                      <button
+                        type="button"
+                        className="btn btn-success"
+                        disabled={evalSaving}
+                        onClick={handleSaveManualEvaluation}
+                        style={{ fontWeight: 700 }}
+                      >
+                        {evalSaving ? 'Saving...' : 'Save Evaluation & Update Score'}
+                      </button>
+                    </div>
+                  </div>
+                )}
+              </div>
+            </div>
           )}
         </main>
       </div>

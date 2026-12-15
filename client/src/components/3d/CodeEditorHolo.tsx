@@ -25,6 +25,8 @@ interface TestResult {
   input?: string
   expected?: string
   actual?: string
+  stderr?: string
+  error_type?: 'compile_error' | 'runtime_error' | 'timeout' | 'memory_limit' | null
   marks?: number
 }
 
@@ -32,6 +34,7 @@ interface RunResult {
   output: string
   stderr?: string
   hasError?: boolean
+  errorType?: 'compile_error' | 'runtime_error' | 'timeout' | 'memory_limit' | null
   verdict?: string
   results?: TestResult[]
   passed?: number
@@ -183,6 +186,7 @@ export default function CodeEditorHolo({
         output:  data.output || data.stdout || '',
         stderr:  data.stderr || data.error || '',
         hasError: data.hasError || !!data.stderr,
+        errorType: data.error_type || null,
         verdict:  data.verdict || (mode === 'stdin' ? 'Executed' : 'Accepted'),
         results:  data.results || [],
         passed:   data.passed,

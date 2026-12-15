@@ -22,34 +22,98 @@ import { verifyOptionalAdmin, verifyOptionalStudent, timingSafeStringEqual } fro
 
 const router = Router();
 
-// ─── LOCAL FALLBACK ENGINE ────────────────────────────────────
-async function runLocalCode(language: string, code: string, stdin = ''): Promise<{ stdout: string; stderr: string; code: number }> {
-  const norm = language.toLowerCase();
-  const tmpDir = os.tmpdir();
+type ExecutionErrorType = 'compile_error' | 'runtime_error' | 'timeout' | 'memory_limit' | null;
 
-  let cmd = '';
-  let args: string[] = [];
-  let tmpFile = '';
+interface ExecProgramResult {
+  stdout: string;
+  stderr: string;
+  hasError: boolean;
+  errorType: ExecutionErrorType;
+  timeoutMs: number;
+  memoryLimitMb: number;
+}
 
-  if (norm === 'python' || norm === 'python3' || norm === 'py') {
-    cmd = 'python';
-    tmpFile = path.join(tmpDir, `sol_${Date.now()}_${Math.random().toString(36).substring(2)}.py`);
-    fs.writeFileSync(tmpFile, code, 'utf8');
-    args = ['-I', tmpFile];
-  } else if (norm === 'javascript' || norm === 'js' || norm === 'node') {
-    cmd = 'node';
-    tmpFile = path.join(tmpDir, `sol_${Date.now()}_${Math.random().toString(36).substring(2)}.js`);
-    fs.writeFileSync(tmpFile, code, 'utf8');
-    args = [tmpFile];
-  } else {
-    return {
-      stdout: '',
-      stderr: `Runtime for '${language}' requires remote compiler. Host supports: python, javascript.`,
-      code: 1,
-    };
+const EXEC_TIMEOUT_MS = 8000;
+const EXEC_MEMORY_MB = 128;
+
+function classifyExecutionError(stderr: string, exitCode: number | null, isCompileStage = false): ExecutionErrorType {
+  if (isCompileStage) return 'compile_error';
+  const low = stderr.toLowerCase();
+  if (exitCode === 124 || low.includes('time limit exceeded') || low.includes('timed out')) return 'timeout';
+  if (low.includes('memoryerror') || low.includes('outofmemory') || low.includes('heap limit') || low.includes('memory limit') || exitCode === 137) {
+    return 'memory_limit';
   }
+  if (stderr.trim() || (exitCode !== null && exitCode !== 0)) return 'runtime_error';
+  return null;
+}
 
-  // Build isolated env — NEVER expose server secrets (SUPABASE_SERVICE_ROLE_KEY, JWT_SECRET, etc.) to child code
+function spawnLimitedProcess(
+  cmd: string,
+  args: string[],
+  stdin: string,
+  safeEnv: NodeJS.ProcessEnv,
+  timeoutMs = EXEC_TIMEOUT_MS
+): Promise<{ stdout: string; stderr: string; code: number }> {
+  const MAX_OUTPUT_BYTES = 256 * 1024;
+  return new Promise((resolve) => {
+    let stdout = '';
+    let stderr = '';
+    let settled = false;
+
+    const child = spawn(cmd, args, { stdio: ['pipe', 'pipe', 'pipe'], env: safeEnv });
+
+    const finish = (code: number) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      resolve({ stdout, stderr, code });
+    };
+
+    const timer = setTimeout(() => {
+      try { child.kill('SIGKILL'); } catch {}
+      stderr = stderr ? `${stderr}\nTime Limit Exceeded (8s)` : 'Time Limit Exceeded (8s)';
+      finish(124);
+    }, timeoutMs);
+
+    child.stdout.on('data', (d) => {
+      if (stdout.length < MAX_OUTPUT_BYTES) {
+        stdout += d.toString().slice(0, MAX_OUTPUT_BYTES - stdout.length);
+      } else if (!settled) {
+        try { child.kill('SIGKILL'); } catch {}
+        stderr = 'Output Limit Exceeded (256KB)';
+        finish(1);
+      }
+    });
+    child.stderr.on('data', (d) => {
+      if (stderr.length < MAX_OUTPUT_BYTES) {
+        stderr += d.toString().slice(0, MAX_OUTPUT_BYTES - stderr.length);
+      }
+    });
+
+    child.on('close', (exitCode) => finish(exitCode ?? 0));
+    child.on('error', (err) => {
+      stderr = err.message;
+      finish(1);
+    });
+
+    if (stdin) {
+      try { child.stdin.write(stdin); } catch {}
+    }
+    try { child.stdin.end(); } catch {}
+  });
+}
+
+// ─── LOCAL ENGINE (Python, Node.js + C/C++/Java when host compilers exist) ─────
+async function runLocalCode(language: string, code: string, stdin = ''): Promise<{
+  stdout: string;
+  stderr: string;
+  code: number;
+  errorType: ExecutionErrorType;
+  unavailable?: boolean;
+}> {
+  const norm = language.toLowerCase();
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'lw_exec_'));
+
   const safeEnv: NodeJS.ProcessEnv = {
     PATH: process.env.PATH || '',
     LANG: 'C.UTF-8',
@@ -62,87 +126,140 @@ async function runLocalCode(language: string, code: string, stdin = ''): Promise
     ...(process.env.TEMP ? { TEMP: process.env.TEMP } : {}),
   };
 
-  const MAX_OUTPUT_BYTES = 256 * 1024;
-
-  return new Promise((resolve) => {
-    let stdout = '';
-    let stderr = '';
-    let killed = false;
-
-    const child = spawn(cmd, args, { stdio: ['pipe', 'pipe', 'pipe'], env: safeEnv });
-
-    const timeout = setTimeout(() => {
-      killed = true;
-      try { child.kill('SIGKILL'); } catch {}
-      resolve({ stdout, stderr: 'Time Limit Exceeded (5s)', code: 124 });
-      if (tmpFile && fs.existsSync(tmpFile)) { try { fs.unlinkSync(tmpFile); } catch {} }
-    }, 5000);
-
-    child.stdout.on('data', (d) => {
-      if (stdout.length < MAX_OUTPUT_BYTES) {
-        stdout += d.toString().slice(0, MAX_OUTPUT_BYTES - stdout.length);
-      } else if (!killed) {
-        killed = true;
-        clearTimeout(timeout);
-        try { child.kill('SIGKILL'); } catch {}
-        resolve({ stdout, stderr: 'Output Limit Exceeded (256KB)', code: 1 });
-        if (tmpFile && fs.existsSync(tmpFile)) { try { fs.unlinkSync(tmpFile); } catch {} }
-      }
-    });
-    child.stderr.on('data', (d) => {
-      if (stderr.length < MAX_OUTPUT_BYTES) {
-        stderr += d.toString().slice(0, MAX_OUTPUT_BYTES - stderr.length);
-      }
-    });
-
-    child.on('close', (exitCode) => {
-      if (!killed) {
-        clearTimeout(timeout);
-        if (tmpFile && fs.existsSync(tmpFile)) { try { fs.unlinkSync(tmpFile); } catch {} }
-        resolve({ stdout, stderr, code: exitCode ?? 0 });
-      }
-    });
-
-    child.on('error', (err) => {
-      if (!killed) {
-        clearTimeout(timeout);
-        if (tmpFile && fs.existsSync(tmpFile)) { try { fs.unlinkSync(tmpFile); } catch {} }
-        resolve({ stdout, stderr: err.message, code: 1 });
-      }
-    });
-
-    if (stdin) {
-      try { child.stdin.write(stdin); } catch {}
+  try {
+    if (norm === 'python' || norm === 'python3' || norm === 'py') {
+      const tmpFile = path.join(tmpDir, 'solution.py');
+      // On POSIX hosts (Render Linux), apply soft 128MB address space limit before running user code
+      const runnerCode =
+        process.platform !== 'win32'
+          ? `import resource\ntry:\n    resource.setrlimit(resource.RLIMIT_AS, (${EXEC_MEMORY_MB * 1024 * 1024}, ${EXEC_MEMORY_MB * 1024 * 1024}))\nexcept Exception:\n    pass\n` + code
+          : code;
+      fs.writeFileSync(tmpFile, runnerCode, 'utf8');
+      const runRes = await spawnLimitedProcess('python', ['-I', tmpFile], stdin, safeEnv, EXEC_TIMEOUT_MS);
+      const isSyntax = runRes.stderr.includes('SyntaxError:') || runRes.stderr.includes('IndentationError:');
+      return {
+        ...runRes,
+        errorType: classifyExecutionError(runRes.stderr, runRes.code, isSyntax),
+      };
     }
-    try { child.stdin.end(); } catch {}
-  });
+
+    if (norm === 'javascript' || norm === 'js' || norm === 'node') {
+      const tmpFile = path.join(tmpDir, 'solution.js');
+      fs.writeFileSync(tmpFile, code, 'utf8');
+      const runRes = await spawnLimitedProcess('node', [`--max-old-space-size=${EXEC_MEMORY_MB}`, tmpFile], stdin, safeEnv, EXEC_TIMEOUT_MS);
+      const isSyntax = runRes.stderr.includes('SyntaxError:');
+      return {
+        ...runRes,
+        errorType: classifyExecutionError(runRes.stderr, runRes.code, isSyntax),
+      };
+    }
+
+    if (norm === 'c' || norm === 'c++' || norm === 'cpp') {
+      const compiler = norm === 'c' ? 'gcc' : 'g++';
+      const srcFile = path.join(tmpDir, norm === 'c' ? 'main.c' : 'main.cpp');
+      const outBin = path.join(tmpDir, process.platform === 'win32' ? 'main.exe' : 'main.out');
+      fs.writeFileSync(srcFile, code, 'utf8');
+      const compRes = await spawnLimitedProcess(compiler, [srcFile, '-O2', '-o', outBin], '', safeEnv, EXEC_TIMEOUT_MS);
+      if (compRes.code !== 0 || !fs.existsSync(outBin)) {
+        if (/ENOENT|not recognized/i.test(compRes.stderr)) {
+          return { stdout: '', stderr: compRes.stderr, code: 1, errorType: null, unavailable: true };
+        }
+        return { stdout: '', stderr: compRes.stderr || 'Compilation failed', code: compRes.code || 1, errorType: 'compile_error' };
+      }
+      const runRes = await spawnLimitedProcess(outBin, [], stdin, safeEnv, EXEC_TIMEOUT_MS);
+      return { ...runRes, errorType: classifyExecutionError(runRes.stderr, runRes.code, false) };
+    }
+
+    if (norm === 'java') {
+      const classMatch = code.match(/public\s+class\s+([A-Za-z_][A-Za-z0-9_]*)/);
+      const className = classMatch ? classMatch[1] : 'Main';
+      const srcFile = path.join(tmpDir, `${className}.java`);
+      fs.writeFileSync(srcFile, code, 'utf8');
+      const compRes = await spawnLimitedProcess('javac', [srcFile], '', safeEnv, EXEC_TIMEOUT_MS);
+      if (compRes.code !== 0) {
+        if (/ENOENT|not recognized/i.test(compRes.stderr)) {
+          return { stdout: '', stderr: compRes.stderr, code: 1, errorType: null, unavailable: true };
+        }
+        return { stdout: '', stderr: compRes.stderr || 'Java compilation failed', code: compRes.code || 1, errorType: 'compile_error' };
+      }
+      const runRes = await spawnLimitedProcess('java', [`-Xmx${EXEC_MEMORY_MB}m`, '-cp', tmpDir, className], stdin, safeEnv, EXEC_TIMEOUT_MS);
+      return { ...runRes, errorType: classifyExecutionError(runRes.stderr, runRes.code, false) };
+    }
+
+    return {
+      stdout: '',
+      stderr: `Unsupported language "${language}". Supported: Python, Java, C, C++, JavaScript.`,
+      code: 1,
+      errorType: 'runtime_error',
+    };
+  } finally {
+    try { fs.rmSync(tmpDir, { recursive: true, force: true }); } catch {}
+  }
 }
 
-// ─── WANDBOX REMOTE COMPILER (C++, Java, Rust, Go) ────────────
-async function runWandbox(language: string, code: string, stdin = ''): Promise<{ stdout: string; stderr: string; hasError: boolean } | null> {
-  const compilerMap: Record<string, string> = {
+// ─── WANDBOX REMOTE COMPILER (C, C++, Java, Rust, Go) ────────────
+const wandboxDynamicCache = new Map<string, string>();
+
+async function resolveWandboxCompiler(langKey: string): Promise<string | null> {
+  const staticMap: Record<string, string> = {
     'c++': 'gcc-head',
     'cpp': 'gcc-head',
     'c': 'gcc-head-c',
-    'java': 'openjdk-head',
+    'java': 'openjdk-jdk-22+36',
     'rust': 'rust-head',
     'go': 'go-head',
     'ruby': 'ruby-head',
   };
-  const compiler = compilerMap[language.toLowerCase()];
+  if (wandboxDynamicCache.has(langKey)) return wandboxDynamicCache.get(langKey) || null;
+  if (staticMap[langKey]) return staticMap[langKey];
+  return null;
+}
+
+async function refreshWandboxJavaCompiler(): Promise<string | null> {
+  try {
+    const r = await fetch('https://wandbox.org/api/list.json', { signal: AbortSignal.timeout(5000) });
+    if (!r.ok) return null;
+    const list = (await r.json()) as Array<{ language?: string; name?: string }>;
+    const javaItem = list.find((c) => c.language?.toLowerCase() === 'java' && c.name);
+    if (javaItem?.name) {
+      wandboxDynamicCache.set('java', javaItem.name);
+      return javaItem.name;
+    }
+  } catch {}
+  return null;
+}
+
+async function runWandbox(language: string, code: string, stdin = ''): Promise<ExecProgramResult | null> {
+  const langKey = language.toLowerCase();
+  let compiler = await resolveWandboxCompiler(langKey);
   if (!compiler) return null;
 
-  try {
-    const res = await fetch('https://wandbox.org/api/compile.json', {
+  const invoke = async (compName: string) => {
+    const payloadCode =
+      langKey === 'java'
+        ? code.replace(/\bpublic\s+class\b/g, 'class')
+        : code;
+    return fetch('https://wandbox.org/api/compile.json', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      signal: AbortSignal.timeout(8000),
+      signal: AbortSignal.timeout(14000),
       body: JSON.stringify({
-        compiler,
-        code,
+        compiler: compName,
+        code: payloadCode,
         stdin,
       }),
     });
+  };
+
+  try {
+    let res = await invoke(compiler);
+    if (!res.ok && langKey === 'java') {
+      const refreshed = await refreshWandboxJavaCompiler();
+      if (refreshed && refreshed !== compiler) {
+        compiler = refreshed;
+        res = await invoke(compiler);
+      }
+    }
     if (res.ok) {
       const data = await res.json() as {
         status?: string | number;
@@ -151,28 +268,64 @@ async function runWandbox(language: string, code: string, stdin = ''): Promise<{
         compiler_error?: string;
       };
       const stdout = data.program_output || '';
-      const stderr = data.compiler_error || data.program_error || '';
-      const hasError = (data.status !== undefined && data.status !== 0 && data.status !== '0') || !!data.compiler_error;
-      return { stdout, stderr, hasError };
+      const isCompile = Boolean(data.compiler_error && data.compiler_error.trim());
+      const stderr = isCompile
+        ? `[Compile Error]\n${data.compiler_error}`
+        : (data.program_error ? `[Runtime Error]\n${data.program_error}` : '');
+      const hasError = isCompile || (data.status !== undefined && data.status !== 0 && data.status !== '0') || Boolean(data.program_error);
+      const exitNum = data.status !== undefined ? Number(data.status) : 0;
+      const errorType = hasError ? classifyExecutionError(stderr, isNaN(exitNum) ? 1 : exitNum, isCompile) : null;
+      return { stdout, stderr, hasError, errorType, timeoutMs: EXEC_TIMEOUT_MS, memoryLimitMb: EXEC_MEMORY_MB };
     }
-  } catch {}
+  } catch (err: any) {
+    if (err?.name === 'TimeoutError' || err?.name === 'AbortError') {
+      return {
+        stdout: '',
+        stderr: `Time Limit Exceeded (${EXEC_TIMEOUT_MS / 1000}s)`,
+        hasError: true,
+        errorType: 'timeout',
+        timeoutMs: EXEC_TIMEOUT_MS,
+        memoryLimitMb: EXEC_MEMORY_MB,
+      };
+    }
+  }
   return null;
 }
 
-async function executeProgram(language: string, code: string, stdin = ''): Promise<{ stdout: string; stderr: string; hasError: boolean }> {
+async function executeProgram(language: string, code: string, stdin = ''): Promise<ExecProgramResult> {
   const norm = language.toLowerCase();
 
-  // Tier 1: Local execution for Python & JavaScript (sub-50ms)
+  // Tier 1: Local execution for Python & JavaScript (with 8s timeout + 128MB heap/address limit)
   if (norm === 'python' || norm === 'python3' || norm === 'py' || norm === 'javascript' || norm === 'js' || norm === 'node') {
     const local = await runLocalCode(norm, code, stdin);
+    const hasError = local.code !== 0 || !!local.stderr;
     return {
       stdout: local.stdout,
       stderr: local.stderr,
-      hasError: local.code !== 0 || !!local.stderr,
+      hasError,
+      errorType: hasError ? local.errorType : null,
+      timeoutMs: EXEC_TIMEOUT_MS,
+      memoryLimitMb: EXEC_MEMORY_MB,
     };
   }
 
-  // Tier 2: Piston API (if private or configured PISTON_URL/PISTON_API is set, or public fallback)
+  // Tier 2: Local native toolchain for C / C++ / Java when installed on Render/Linux host
+  if (norm === 'c' || norm === 'c++' || norm === 'cpp' || norm === 'java') {
+    const local = await runLocalCode(norm, code, stdin);
+    if (!local.unavailable) {
+      const hasError = local.code !== 0 || !!local.stderr;
+      return {
+        stdout: local.stdout,
+        stderr: local.stderr,
+        hasError,
+        errorType: hasError ? local.errorType : null,
+        timeoutMs: EXEC_TIMEOUT_MS,
+        memoryLimitMb: EXEC_MEMORY_MB,
+      };
+    }
+  }
+
+  // Tier 3: Piston API (configured PISTON_URL/PISTON_API or public fallback)
   const rawPiston = process.env.PISTON_URL || process.env.PISTON_API || 'https://emkc.org/api/v2/piston';
   if (rawPiston) {
     const pistonUrl = rawPiston.endsWith('/execute') ? rawPiston : `${rawPiston.replace(/\/$/, '')}/execute`;
@@ -180,40 +333,60 @@ async function executeProgram(language: string, code: string, stdin = ''): Promi
       const pistonRes = await fetch(pistonUrl, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        signal: AbortSignal.timeout(8000),
+        signal: AbortSignal.timeout(EXEC_TIMEOUT_MS + 2000),
         body: JSON.stringify({
-          language: norm,
+          language: norm === 'c++' ? 'cpp' : norm,
           version: '*',
           files: [{ content: code }],
           stdin,
-          run_timeout: 5000,
+          run_timeout: EXEC_TIMEOUT_MS,
           compile_timeout: 10000,
+          run_memory_limit: EXEC_MEMORY_MB * 1024 * 1024,
         }),
       });
 
       if (pistonRes.ok) {
         const pistonData = await pistonRes.json() as {
-          run?: { stdout?: string; stderr?: string; code?: number };
+          run?: { stdout?: string; stderr?: string; code?: number; signal?: string };
           compile?: { stderr?: string; code?: number };
         };
+        if (pistonData.compile && ((pistonData.compile.code && pistonData.compile.code !== 0) || pistonData.compile.stderr)) {
+          return {
+            stdout: '',
+            stderr: `[Compile Error]\n${pistonData.compile.stderr || 'Compilation failed'}`,
+            hasError: true,
+            errorType: 'compile_error',
+            timeoutMs: EXEC_TIMEOUT_MS,
+            memoryLimitMb: EXEC_MEMORY_MB,
+          };
+        }
         const stdout = pistonData.run?.stdout || '';
-        const stderr = pistonData.run?.stderr || pistonData.compile?.stderr || '';
-        const hasError = (pistonData.run?.code !== undefined && pistonData.run.code !== 0) || !!stderr;
-        return { stdout, stderr, hasError };
+        const stderr = pistonData.run?.stderr || '';
+        const runCode = pistonData.run?.code ?? 0;
+        const hasError = runCode !== 0 || !!stderr;
+        return {
+          stdout,
+          stderr: stderr ? `[Runtime Error]\n${stderr}` : '',
+          hasError,
+          errorType: hasError ? classifyExecutionError(stderr, runCode, false) : null,
+          timeoutMs: EXEC_TIMEOUT_MS,
+          memoryLimitMb: EXEC_MEMORY_MB,
+        };
       }
     } catch {}
   }
 
-  // Tier 3: Wandbox for C++, Java, Rust, Go
+  // Tier 4: Wandbox for C, C++, Java, Rust, Go
   const wandboxRes = await runWandbox(norm, code, stdin);
   if (wandboxRes) return wandboxRes;
 
-  // Tier 4: Fallback to local
-  const local = await runLocalCode(language, code, stdin);
   return {
-    stdout: local.stdout,
-    stderr: local.stderr,
-    hasError: local.code !== 0 || !!local.stderr,
+    stdout: '',
+    stderr: `Remote compiler unreachable for "${language}" and no local compiler binary (${norm === 'java' ? 'javac/java' : 'gcc/g++'}) found on host.`,
+    hasError: true,
+    errorType: 'compile_error',
+    timeoutMs: EXEC_TIMEOUT_MS,
+    memoryLimitMb: EXEC_MEMORY_MB,
   };
 }
 
@@ -263,7 +436,18 @@ router.post('/execute', answerRateLimit, async (req: Request, res: Response) => 
         stdout: result.stdout,
         stderr: result.stderr,
         hasError: result.hasError,
-        verdict: result.hasError ? 'Error' : 'Accepted',
+        error_type: result.errorType,
+        timeout_ms: result.timeoutMs,
+        memory_limit_mb: result.memoryLimitMb,
+        verdict: result.hasError
+          ? (result.errorType === 'compile_error'
+              ? 'Compile Error'
+              : result.errorType === 'timeout'
+              ? 'Time Limit Exceeded'
+              : result.errorType === 'memory_limit'
+              ? 'Memory Limit Exceeded'
+              : 'Runtime Error')
+          : 'Accepted',
       });
     }
 
@@ -364,6 +548,7 @@ router.post('/execute', answerRateLimit, async (req: Request, res: Response) => 
           expected: tc.is_hidden ? '[hidden]' : expected,
           actual: tc.is_hidden ? (isPassed ? '✓' : '✗') : actual,
           stderr: runRes.stderr,
+          error_type: runRes.errorType,
           marks: isPassed ? (tc.marks || 1) : 0,
           duration_ms: durationMs,
         };
@@ -371,6 +556,8 @@ router.post('/execute', answerRateLimit, async (req: Request, res: Response) => 
     );
 
     const passed = results.filter(r => r.passed).length;
+    const firstErrorType = results.find((r) => r.error_type)?.error_type || null;
+    const firstStderr = results.find((r) => r.stderr)?.stderr || '';
     const fullOutput = results
       .map((r, i) => `Test ${i + 1}: ${r.passed ? '✓ PASS' : '✗ FAIL'}${r.stderr ? ` (${r.stderr.trim()})` : ''} [${r.duration_ms}ms]`)
       .join('\n') + '\n';
@@ -378,17 +565,36 @@ router.post('/execute', answerRateLimit, async (req: Request, res: Response) => 
     const totalMarks = results.reduce((sum, r) => sum + (r.marks || 0), 0);
     const maxMarks = testCases.reduce((sum: number, tc: { marks?: number }) => sum + (tc.marks || 1), 0);
     const totalExecutionTimeMs = Date.now() - startExecTime;
+    const overallVerdict =
+      passed === testCases.length
+        ? 'Accepted'
+        : firstErrorType === 'compile_error'
+        ? 'Compile Error'
+        : firstErrorType === 'timeout'
+        ? 'Time Limit Exceeded'
+        : firstErrorType === 'memory_limit'
+        ? 'Memory Limit Exceeded'
+        : passed > 0
+        ? 'Partial'
+        : firstErrorType === 'runtime_error'
+        ? 'Runtime Error'
+        : 'Wrong Answer';
 
     return res.json({
       success: true,
       output: fullOutput,
+      stderr: firstStderr,
+      hasError: Boolean(firstErrorType),
+      error_type: firstErrorType,
+      timeout_ms: EXEC_TIMEOUT_MS,
+      memory_limit_mb: EXEC_MEMORY_MB,
       results,
       passed,
       total: testCases.length,
       score: totalMarks,
       maxScore: maxMarks,
       execution_time_ms: totalExecutionTimeMs,
-      verdict: passed === testCases.length ? 'Accepted' : passed > 0 ? 'Partial' : 'Wrong Answer',
+      verdict: overallVerdict,
     });
 
   } catch (err) {
@@ -1243,6 +1449,13 @@ router.post(
       if (semanticType !== 'mcq' && !tagsArr.includes(`type:${semanticType}`)) {
         tagsArr.push(`type:${semanticType}`);
       }
+      if (dbType === 'essay') {
+        const wMin = q.word_limit_min ? Number(q.word_limit_min) : 150;
+        const wMax = q.word_limit_max ? Number(q.word_limit_max) : 200;
+        if (!tagsArr.some((t) => t.startsWith('word_limit:'))) {
+          tagsArr.push(`word_limit:${wMin}:${wMax}`);
+        }
+      }
       if (q.diagram_url && !tagsArr.some((t) => String(t).startsWith('diagram:'))) {
         tagsArr.push(`diagram:${String(q.diagram_url).trim()}`);
       }
@@ -1389,7 +1602,12 @@ router.post(
           : { data: null };
 
         await supabase.from('questions_ec').delete().eq('exam_code', examCodeClean);
-        const { error: qEcError } = await supabase.from('questions_ec').insert(qRows);
+        let { error: qEcError } = await supabase.from('questions_ec').insert(qRows);
+        if (qEcError && (String(qEcError.code || '') === '42703' || String(qEcError.code || '') === 'PGRST204')) {
+          const compatRows = qRows.map(({ word_limit_min: _wmin, word_limit_max: _wmax, ...rest }: any) => rest);
+          const retry = await supabase.from('questions_ec').insert(compatRows);
+          qEcError = retry.error;
+        }
         if (qEcError) {
           console.error('[CreateExamWizard] questions_ec insert failed (rolling back exam):', formatDbError(qEcError));
           // Compensating rollback so NO empty exam is created

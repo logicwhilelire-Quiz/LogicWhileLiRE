@@ -57,6 +57,9 @@ import {
   blockStudentEntry,
   resetStudentAttempt,
   getAdminMonitorSnapshot,
+  getExamSubmissionsForEvaluation,
+  evaluateSubjectiveAttempt,
+  aiEvaluateAttemptPreview,
 } from '../controllers/examCodeController';
 import { enrollRateLimit, answerRateLimit, enterExamRateLimit } from '../middleware/rateLimiter';
 import { validateBody, verifyExamEntrySchema, saveExamCodeAnswerSchema, submitExamCodeSchema } from '../middleware/validate';
@@ -526,6 +529,9 @@ router.post('/admin/attempts/:id/force-submit', adminAuth, requireRole('super_ad
 // Also accessible from /api/admin/attempts/:id/allow-reentry (registered in admin.ts)
 router.post('/admin/exam-codes/:id/reevaluate', adminAuth, requireRole('super_admin', 'inspector'), auditLog('REEVALUATE_EXAM_CODE', 'exam_codes'), reevaluateExamCode);
 router.get('/admin/exam-codes/:id/analytics', adminAuth, getExamCodeAnalytics);
+router.get('/admin/exam-codes/:code/submissions', adminAuth, requireRole('super_admin', 'inspector', 'faculty'), getExamSubmissionsForEvaluation);
+router.post('/admin/attempts/:id/evaluate', adminAuth, requireRole('super_admin', 'inspector', 'faculty'), auditLog('EVALUATE_SUBJECTIVE_ATTEMPT', 'exam_code_attempts'), evaluateSubjectiveAttempt);
+router.post('/admin/attempts/:id/ai-evaluate-preview', adminAuth, requireRole('super_admin', 'inspector', 'faculty'), aiEvaluateAttemptPreview);
 
 
 export default router;
