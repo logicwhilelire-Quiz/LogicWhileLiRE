@@ -4,6 +4,7 @@ import { motion } from 'framer-motion';
 import SiteHeader from '../components/SiteHeader';
 import SiteFooter from '../components/SiteFooter';
 import BrandLogo from '../components/BrandLogo';
+import SwarmPresence from '../components/SwarmPresence';
 import { API_BASE_URL } from '../lib/config';
 import {
   IconLaunch,
@@ -460,6 +461,7 @@ export default function LandingPage() {
       </motion.section>
 
       <SiteFooter />
+      <SwarmPresence active maxAgents={4} />
     </div>
   );
 }

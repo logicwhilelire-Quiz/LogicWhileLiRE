@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState, useCallback } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { sound } from '../lib/soundService';
 
 interface SwarmAgent {
@@ -17,35 +17,35 @@ interface SwarmAgent {
 }
 
 const PEER_ROSTER = [
-  { name: 'Kiran S.', badge: 'Rank #1 · CSE', color: '#0D99FF', action: 'Solving Sector 4' },
-  { name: 'Bhavana M.', badge: '98% Acc · IT', color: '#A259FF', action: 'Verified Lobby' },
-  { name: 'Arjun T.', badge: 'Sector 3 Master', color: '#0ACF83', action: 'Compiling Code' },
-  { name: 'Ananya P.', badge: 'Candidate #42', color: '#F24E1E', action: 'Reviewing Q14' },
-  { name: 'Inspector #01', badge: 'Live Telemetry', color: '#FFC700', action: 'Audit Active' },
-  { name: 'Sita R.', badge: 'Sector 1 · Quant', color: '#E8467C', action: 'Fast Speed' },
-  { name: 'Rahul V.', badge: 'Candidate #118', color: '#00B5CE', action: 'Connected' },
+  { name: 'Candidate Hub', badge: 'Live Lobby', color: '#3B82F6', action: 'Verified Entry' },
+  { name: 'Rank Engine', badge: 'LiRE · Real-Time', color: '#FFB400', action: 'Live Standings' },
+  { name: 'Inspector Console', badge: 'Proctor Sync', color: '#8B5CF6', action: 'Monitoring' },
+  { name: 'Code Runner', badge: 'Multi-Lang', color: '#10B981', action: 'Isolated Sandbox' },
+  { name: 'Admin Control', badge: 'Security Audit', color: '#FF7A00', action: 'Governance' },
 ];
 
-export default function SwarmPresence({ active = true, maxAgents = 5 }: { active?: boolean; maxAgents?: number }) {
+export default function SwarmPresence({ active = true, maxAgents = 4 }: { active?: boolean; maxAgents?: number }) {
   const [enabled, setEnabled] = useState(active);
   const [soundMuted, setSoundMuted] = useState(sound.getMuted());
-  const mousePos = useRef({ x: window.innerWidth / 2, y: window.innerHeight / 3 });
+  const [renderedAgents, setRenderedAgents] = useState<SwarmAgent[]>([]);
+  const mousePos = useRef({ x: typeof window !== 'undefined' ? window.innerWidth / 2 : 600, y: typeof window !== 'undefined' ? window.innerHeight / 3 : 300 });
   const agentsRef = useRef<SwarmAgent[]>([]);
   const containerRef = useRef<HTMLDivElement>(null);
   const animFrameRef = useRef<number>(0);
 
-  // Auto-pause during active proctored quiz sessions
-  const isQuizWriting = typeof window !== 'undefined' && window.location.pathname.startsWith('/quiz/');
+  // Homepage-only guard: never render on /quiz/, /admin/, or student portals
+  const isHomepage = typeof window !== 'undefined' && (window.location.pathname === '/' || window.location.pathname === '');
 
   // Initialize swarm agents
   useEffect(() => {
+    if (!isHomepage) return;
     const list: SwarmAgent[] = [];
     const count = Math.min(maxAgents, PEER_ROSTER.length);
 
     for (let i = 0; i < count; i++) {
       const template = PEER_ROSTER[i];
-      const startX = Math.random() * (window.innerWidth - 200) + 100;
-      const startY = Math.random() * (window.innerHeight - 200) + 100;
+      const startX = Math.random() * (window.innerWidth - 220) + 80;
+      const startY = Math.random() * (window.innerHeight - 200) + 90;
 
       list.push({
         id: `agent-${i}`,
@@ -63,20 +63,22 @@ export default function SwarmPresence({ active = true, maxAgents = 5 }: { active
       });
     }
     agentsRef.current = list;
-  }, [maxAgents]);
+    setRenderedAgents(list);
+  }, [maxAgents, isHomepage]);
 
   // Track user mouse
   useEffect(() => {
+    if (!isHomepage) return;
     const onMouseMove = (e: MouseEvent) => {
       mousePos.current = { x: e.clientX, y: e.clientY };
     };
     window.addEventListener('mousemove', onMouseMove, { passive: true });
     return () => window.removeEventListener('mousemove', onMouseMove);
-  }, []);
+  }, [isHomepage]);
 
   // Flocking and animation loop
   useEffect(() => {
-    if (!enabled) return;
+    if (!enabled || !isHomepage) return;
 
     let lastTick = performance.now();
     let actionTimer = 0;
@@ -86,14 +88,12 @@ export default function SwarmPresence({ active = true, maxAgents = 5 }: { active
       lastTick = now;
       actionTimer += dt;
 
-      // Periodically trigger simulated peer action
+      // Periodically trigger subtle cursor press pulse (silent ambient motion)
       if (actionTimer > 3.5) {
         actionTimer = 0;
         const randomAgent = agentsRef.current[Math.floor(Math.random() * agentsRef.current.length)];
         if (randomAgent) {
           randomAgent.isPressing = true;
-          // Play subtle tactile click for realism
-          sound.playClick(1.2);
           setTimeout(() => {
             if (randomAgent) randomAgent.isPressing = false;
           }, 180);
@@ -144,14 +144,14 @@ export default function SwarmPresence({ active = true, maxAgents = 5 }: { active
 
     animFrameRef.current = requestAnimationFrame(tick);
     return () => cancelAnimationFrame(animFrameRef.current);
-  }, [enabled]);
+  }, [enabled, isHomepage]);
 
   const toggleSound = () => {
     const muted = sound.toggleMute();
     setSoundMuted(muted);
   };
 
-  if (isQuizWriting) return null;
+  if (!isHomepage) return null;
 
   return (
     <>
@@ -240,7 +240,7 @@ export default function SwarmPresence({ active = true, maxAgents = 5 }: { active
             overflow: 'hidden',
           }}
         >
-          {agentsRef.current.map((ag) => (
+          {renderedAgents.map((ag) => (
             <div
               key={ag.id}
               id={ag.id}
