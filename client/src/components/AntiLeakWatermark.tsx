@@ -1,71 +1,103 @@
-import React, { useMemo } from 'react'
+import React, { useMemo } from 'react';
 
 interface AntiLeakWatermarkProps {
-  hallTicket: string
-  candidateName?: string
-  examCode?: string
+  hallTicket: string;
+  candidateName?: string;
+  examCode?: string;
+  opacity?: number;
 }
 
+/**
+ * Repeats a diagonal anti-leak watermark behind MCQ, essay, and coding areas.
+ * Primary line shows Candidate Name + Hall Ticket; secondary smaller line shows Exam Code + LogicWhile LiRE.
+ * Strictly pointer-events: none so clicks and readability are never hindered.
+ */
 export const AntiLeakWatermark: React.FC<AntiLeakWatermarkProps> = ({
   hallTicket,
+  candidateName,
   examCode,
+  opacity,
 }) => {
-  const watermarkText = useMemo(() => {
-    const code = String(examCode || 'EXAM').trim().toUpperCase()
-    const ht = String(hallTicket || 'CANDIDATE').trim().toUpperCase()
-    return `LogicWhile LiRE | ${code} | ${ht}`
-  }, [hallTicket, examCode])
+  const safeOpacity = useMemo(() => {
+    const val = Number(opacity);
+    if (!Number.isFinite(val) || val <= 0) return 0.08;
+    return Math.min(0.28, Math.max(0.02, val));
+  }, [opacity]);
 
-  // Repeated diagonal grid tiling behind all MCQ and Coding exam content
-  const gridPositions = useMemo(() => {
-    const items: Array<{ top: string; left: string; id: string }> = []
-    for (let row = 0; row < 6; row++) {
-      for (let col = 0; col < 4; col++) {
-        items.push({
-          top: `${row * 18 + 3}%`,
-          left: `${col * 27 - 4}%`,
-          id: `${row}-${col}`,
-        })
-      }
-    }
-    return items
-  }, [])
+  const primaryLine = useMemo(() => {
+    const namePart = String(candidateName || '').trim();
+    const ht = String(hallTicket || 'CANDIDATE').trim().toUpperCase();
+    return namePart ? `${namePart} • ${ht}` : ht;
+  }, [candidateName, hallTicket]);
+
+  const secondaryLine = useMemo(() => {
+    const code = String(examCode || 'EXAM').trim().toUpperCase();
+    return `${code} · LogicWhile LiRE`;
+  }, [examCode]);
+
+  const cells = useMemo(() => Array.from({ length: 40 }, (_, i) => i), []);
 
   return (
     <div
-      data-testid="exam-diagonal-watermark"
+      aria-hidden="true"
+      data-testid="anti-leak-watermark"
       style={{
         position: 'fixed',
         inset: 0,
-        zIndex: 0,
+        overflow: 'hidden',
         pointerEvents: 'none',
         userSelect: 'none',
-        overflow: 'hidden',
-        opacity: 0.055,
+        zIndex: 12,
+        display: 'grid',
+        gridTemplateColumns: 'repeat(4, minmax(220px, 1fr))',
+        gridTemplateRows: 'repeat(10, 120px)',
+        transform: 'rotate(-24deg) scale(1.28)',
+        transformOrigin: 'center center',
+        opacity: safeOpacity,
       }}
-      aria-hidden="true"
     >
-      {gridPositions.map(pos => (
+      {cells.map((idx) => (
         <div
-          key={pos.id}
+          key={idx}
           style={{
-            position: 'absolute',
-            top: pos.top,
-            left: pos.left,
-            transform: 'rotate(-24deg)',
-            fontFamily: "var(--font-mono, 'JetBrains Mono', monospace)",
-            fontSize: '0.78rem',
-            fontWeight: 700,
-            letterSpacing: '0.08em',
-            color: '#E2E8F0',
-            whiteSpace: 'nowrap',
+            display: 'flex',
+            flexDirection: 'column',
+            alignItems: 'center',
+            justifyContent: 'center',
+            gap: 2,
+            textAlign: 'center',
+            padding: 8,
+            pointerEvents: 'none',
           }}
         >
-          {watermarkText}
+          <span
+            style={{
+              fontFamily: 'ui-monospace, SFMono-Regular, Menlo, Consolas, monospace',
+              fontSize: 13,
+              fontWeight: 800,
+              letterSpacing: '0.07em',
+              color: 'rgba(226, 232, 240, 0.92)',
+              whiteSpace: 'nowrap',
+            }}
+          >
+            {primaryLine}
+          </span>
+          <span
+            style={{
+              fontFamily: 'ui-sans-serif, system-ui, sans-serif',
+              fontSize: 10,
+              fontWeight: 600,
+              letterSpacing: '0.1em',
+              color: 'rgba(148, 163, 184, 0.78)',
+              whiteSpace: 'nowrap',
+            }}
+          >
+            {secondaryLine}
+          </span>
         </div>
       ))}
     </div>
-  )
-}
+  );
+};
 
-export default AntiLeakWatermark
+export default AntiLeakWatermark;

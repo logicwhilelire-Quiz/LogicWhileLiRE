@@ -16,6 +16,7 @@ import { io as connectSocket, Socket } from "socket.io-client";
 import axios from "axios";
 import AdminSidebar from "../../components/layout/AdminSidebar";
 import AnimatedPage from "../../components/AnimatedPage";
+import PortalGuideBanner from "../../components/ui/PortalGuideBanner";
 import {
   startExam,
   getExamLobbyStats,
@@ -667,6 +668,15 @@ export default function InstructorConsolePage() {
         <AdminSidebar activeTab="inspector" />
 
         <main className="admin-content" style={{ flex: 1, padding: "28px 36px", overflowY: "auto" }}>
+          <PortalGuideBanner
+            portal="inspector"
+            steps={[
+              'Verify waiting candidates in the Live Lobby and release/block or admit students.',
+              'Click Start Exam to unlock all connected students onto the server-synchronized clock at once.',
+              'Monitor live Waiting / Writing / Submitted states, section progress, and multi-face/camera alerts.',
+              'Use Restart Exam on any violated candidate to restore saved answers and remaining section time with an audit reason.',
+            ]}
+          />
           {/* ── College Header Banner ── */}
           <div
             style={{

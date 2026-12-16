@@ -3198,6 +3198,9 @@ export async function updateQuestion(req: Request, res: Response): Promise<void>
     }
     if (body.test_cases !== undefined) updates.test_cases = body.test_cases;
     if (body.starter_code !== undefined) updates.starter_code = body.starter_code;
+    if (Array.isArray(body.pinned_options)) updates.pinned_options = body.pinned_options;
+    if (body.department !== undefined) updates.department = body.department;
+    if (body.category !== undefined) updates.category = body.category;
 
     if (body.diagram_url !== undefined || body.tags !== undefined) {
       const tags: string[] = Array.isArray(body.tags) ? [...body.tags] : [];
@@ -3209,27 +3212,64 @@ export async function updateQuestion(req: Request, res: Response): Promise<void>
 
     updates.updated_at = new Date().toISOString();
 
-    const { data, error } = await supabase
+    // Check immutability: if this question is in an exam with past/submitted attempts,
+    // never alter that exam's questions_ec snapshot or historical results.
+    let pastExamPreserved = false;
+    let ecData: any = null;
+    const { data: existingEc } = await supabase
       .from('questions_ec')
-      .update(updates)
+      .select('id, exam_code')
       .eq('id', id)
-      .select()
       .maybeSingle();
 
-    if (error) {
-      res.status(500).json({ success: false, error: error.message });
-      return;
+    if (existingEc?.exam_code) {
+      const { count: pastAttemptsCount } = await supabase
+        .from('exam_code_attempts')
+        .select('id', { count: 'exact', head: true })
+        .eq('exam_code', existingEc.exam_code)
+        .in('status', ['completed', 'submitted', 'auto_submitted_expired', 'auto_submitted_violation']);
+      if ((pastAttemptsCount || 0) > 0) {
+        pastExamPreserved = true;
+      }
     }
 
-    // Sync to standard questions table using its real schema
+    if (!pastExamPreserved && existingEc) {
+      let { data, error } = await supabase
+        .from('questions_ec')
+        .update(updates)
+        .eq('id', id)
+        .select()
+        .maybeSingle();
+
+      if (error && (String(error.code || '') === '42703' || String(error.code || '') === 'PGRST204')) {
+        const { pinned_options: _po, department: _dep, category: _cat, ...compatUpdates } = updates;
+        const retry = await supabase.from('questions_ec').update(compatUpdates).eq('id', id).select().maybeSingle();
+        data = retry.data;
+        error = retry.error;
+      }
+
+      if (error) {
+        res.status(500).json({ success: false, error: error.message });
+        return;
+      }
+      ecData = data;
+    }
+
+    // Sync/Update master question bank (`questions` table — never overwrites saved paper or past exam snapshots)
+    let bankData: any = null;
     try {
       const syncPayload: Record<string, any> = {};
       if (updates.question) {
         syncPayload.question = updates.question;
         syncPayload.question_text = updates.question;
       }
-      if (data && (updates.option_a !== undefined || updates.option_b !== undefined || updates.option_c !== undefined || updates.option_d !== undefined)) {
-        syncPayload.options = [data.option_a, data.option_b, data.option_c, data.option_d].filter(Boolean);
+      const refData = ecData || body;
+      if (refData && (updates.option_a !== undefined || updates.option_b !== undefined || updates.option_c !== undefined || updates.option_d !== undefined)) {
+        syncPayload.options = [refData.option_a, refData.option_b, refData.option_c, refData.option_d].filter(Boolean);
+        syncPayload.option_a = refData.option_a;
+        syncPayload.option_b = refData.option_b;
+        syncPayload.option_c = refData.option_c;
+        syncPayload.option_d = refData.option_d;
       } else if (updates.options) {
         syncPayload.options = updates.options;
       }
@@ -3246,14 +3286,22 @@ export async function updateQuestion(req: Request, res: Response): Promise<void>
       if (updates.section !== undefined) syncPayload.section = updates.section;
       if (updates.difficulty !== undefined) syncPayload.difficulty = updates.difficulty;
       if (updates.question_type !== undefined) syncPayload.type = updates.question_type;
+      if (updates.pinned_options !== undefined) syncPayload.pinned_options = updates.pinned_options;
+      if (updates.department !== undefined) syncPayload.department = updates.department;
+      if (updates.category !== undefined) syncPayload.category = updates.category;
       if (Object.keys(syncPayload).length > 0) {
-        await supabase.from('questions').update(syncPayload).eq('id', id);
+        const { data: qUpd } = await supabase.from('questions').update(syncPayload).eq('id', id).select().maybeSingle();
+        bankData = qUpd;
       }
     } catch { }
 
-    if (data?.exam_code) invalidateExamCaches(String(data.exam_code));
+    if (ecData?.exam_code && !pastExamPreserved) invalidateExamCaches(String(ecData.exam_code));
 
-    res.json({ success: true, question: data });
+    res.json({
+      success: true,
+      question: ecData || bankData || { id, ...updates },
+      past_exam_preserved: pastExamPreserved,
+    });
   } catch (err: any) {
     res.status(500).json({ success: false, error: err.message || 'Failed to update question' });
   }

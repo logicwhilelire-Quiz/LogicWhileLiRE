@@ -2,7 +2,7 @@ import { useState, useEffect } from 'react';
 import { useNavigate, Link, useSearchParams } from 'react-router-dom';
 import { motion, AnimatePresence } from 'framer-motion';
 import { studentLogin } from '../lib/api';
-import { collectClientLoginTelemetry } from '../lib/deviceTelemetry';
+import { collectClientLoginTelemetry, requestOptInLocationConsent } from '../lib/deviceTelemetry';
 import { API_BASE_URL } from '../lib/config';
 import PortalAuthShell from '../components/PortalAuthShell';
 import ServerWakeupModal from '../components/ServerWakeupModal';
@@ -23,6 +23,7 @@ export default function StudentLoginPage() {
   const [focused, setFocused] = useState<string | null>(null);
   const [dots, setDots] = useState('');
   const [isWarmingUp, setIsWarmingUp] = useState(false);
+  const [locationConsent, setLocationConsent] = useState(false);
 
   // Proactive warm-up ping on mount
   useEffect(() => {
@@ -60,10 +61,16 @@ export default function StudentLoginPage() {
     setLoading(true);
     setError('');
     try {
+      const baseTelemetry = collectClientLoginTelemetry();
+      const optInLoc = locationConsent ? await requestOptInLocationConsent() : null;
       const res = await studentLogin({
         login: loginQuery,
         password: form.password,
-        client_telemetry: collectClientLoginTelemetry(),
+        client_telemetry: {
+          ...baseTelemetry,
+          location_consent: Boolean(locationConsent && optInLoc),
+          ...(optInLoc ? { client_location: optInLoc } : {}),
+        },
       } as any);
       if (res.data?.token) localStorage.setItem('student_token', res.data.token);
       if (res.data?.student) {
@@ -296,6 +303,26 @@ export default function StudentLoginPage() {
             </button>
           </div>
         </div>
+
+        <label
+          style={{
+            display: 'flex',
+            alignItems: 'center',
+            gap: 8,
+            fontSize: '0.76rem',
+            color: '#94A3B8',
+            marginBottom: 14,
+            cursor: 'pointer',
+            userSelect: 'none',
+          }}
+        >
+          <input
+            type="checkbox"
+            checked={locationConsent}
+            onChange={(e) => setLocationConsent(e.target.checked)}
+          />
+          <span>Share approximate location for institutional login security (optional)</span>
+        </label>
 
         <button
           id="student-login-btn"

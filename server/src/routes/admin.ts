@@ -1,6 +1,7 @@
 import { Router } from 'express';
 import jwt from 'jsonwebtoken';
 import * as XLSX from 'xlsx';
+import PDFDocument from 'pdfkit';
 import { supabase, verifyDatabaseConnectivity } from '../db/supabase';
 import { resolveMasterLetterForStudentAnswer } from '../controllers/examCodeController';
 import {
@@ -91,6 +92,14 @@ import {
   deleteMailDraftController,
   listRecentMailRecipientsController,
 } from '../controllers/adminController';
+import {
+  listQuestionPapers,
+  getQuestionPaperDetail,
+  createQuestionPaper,
+  duplicateQuestionPaper,
+  archiveQuestionPaper,
+  applyQuestionPaperToExam,
+} from '../controllers/questionPaperController';
 import { getLeaderboard } from '../controllers/adminController';
 import {
   listAcademicYears,
@@ -132,6 +141,7 @@ import {
   runSystemBackup,
   downloadSystemBackup,
   getBackupHistory,
+  testBackupRestoreHandler,
   getGoogleDriveStatusHandler,
   getGoogleDriveAuthUrl,
   googleDriveOAuthCallback,
@@ -239,6 +249,14 @@ router.patch('/questions/:id', requireRole('super_admin', 'inspector', 'paper_se
 router.put('/questions/:id', requireRole('super_admin', 'inspector', 'paper_setter'), auditLog('UPDATE_QUESTION', 'questions'), updateQuestion);
 router.post('/questions/:id/archive', requireRole('super_admin', 'inspector', 'paper_setter'), auditLog('ARCHIVE_QUESTION', 'questions'), archiveQuestion);
 router.delete('/questions/:id', requireRole('super_admin', 'inspector', 'paper_setter'), auditLog('DELETE_QUESTION', 'questions'), deleteQuestion);
+
+// ——— Reusable Saved Question Papers (Immutable Snapshots, Organize by Org/Dept/Topic) ———
+router.get('/question-papers', requireRole('super_admin', 'inspector', 'paper_setter', 'faculty'), listQuestionPapers);
+router.get('/question-papers/:id', requireRole('super_admin', 'inspector', 'paper_setter', 'faculty'), getQuestionPaperDetail);
+router.post('/question-papers', requireRole('super_admin', 'inspector', 'paper_setter', 'faculty'), auditLog('CREATE_QUESTION_PAPER', 'question_papers'), createQuestionPaper);
+router.post('/question-papers/:id/duplicate', requireRole('super_admin', 'inspector', 'paper_setter', 'faculty'), auditLog('DUPLICATE_QUESTION_PAPER', 'question_papers'), duplicateQuestionPaper);
+router.patch('/question-papers/:id/archive', requireRole('super_admin', 'inspector', 'paper_setter'), auditLog('ARCHIVE_QUESTION_PAPER', 'question_papers'), archiveQuestionPaper);
+router.post('/question-papers/:id/apply-to-exam', requireRole('super_admin', 'inspector'), auditLog('APPLY_QUESTION_PAPER', 'exam_codes'), applyQuestionPaperToExam);
 router.post(
   '/exams/:examId/import-questions',
   requireRole('super_admin', 'inspector', 'paper_setter'),
@@ -463,6 +481,7 @@ router.get('/backup', requireRole('super_admin'), auditLog('RUN_SYSTEM_BACKUP', 
 router.post('/backup', requireRole('super_admin'), auditLog('RUN_SYSTEM_BACKUP', 'system'), runSystemBackup);
 router.get('/backup/download', requireRole('super_admin'), auditLog('DOWNLOAD_SYSTEM_BACKUP', 'system'), downloadSystemBackup);
 router.get('/backup/history', requireRole('super_admin'), getBackupHistory);
+router.post('/backup/restore-test', requireRole('super_admin', 'inspector'), auditLog('BACKUP_RESTORE_TEST', 'system'), testBackupRestoreHandler);
 router.get('/backup/drive-status', requireRole('super_admin'), getGoogleDriveStatusHandler);
 router.get('/backup/google/auth-url', requireRole('super_admin'), getGoogleDriveAuthUrl);
 router.post('/backup/google/disconnect', requireRole('super_admin'), auditLog('DISCONNECT_GOOGLE_DRIVE_OAUTH', 'system'), disconnectGoogleDriveHandler);
@@ -960,7 +979,13 @@ router.get('/results/export', requireRole('super_admin', 'admin', 'inspector', '
     const filterBranch = String(req.query.branch || 'ALL').trim().toUpperCase();
     const filterSection = String(req.query.section || 'ALL').trim().toLowerCase().replace(/^section\s*/i, '');
     const filterBatch = String(req.query.batch || 'ALL').trim().toLowerCase();
-    const format = String(req.query.format || 'xlsx').toLowerCase() === 'csv' ? 'csv' : 'xlsx';
+    const filterYear = String(req.query.year || req.query.passout_year || 'ALL').trim();
+    const rawFormat = String(req.query.format || 'xlsx').toLowerCase();
+    const format = rawFormat === 'csv' ? 'csv' : rawFormat === 'pdf' ? 'pdf' : 'xlsx';
+    const callerRole = req.admin?.role;
+    const callerSections: string[] = Array.isArray((req.admin as any)?.section_ids)
+      ? (req.admin as any).section_ids.map((s: any) => String(s).toUpperCase().trim())
+      : [];
 
     let examsQ = supabase.from('exam_codes').select('exam_code, exam_name, college_id, branch, passout_year, total_questions, college:college_id(college_name)');
     if (filterCollegeId !== 'ALL') examsQ = examsQ.eq('college_id', filterCollegeId);
@@ -1032,18 +1057,50 @@ router.get('/results/export', requireRole('super_admin', 'admin', 'inspector', '
           time_seconds: Number(r.time_taken_seconds || 0),
           violations: Number(r.violation_count || 0),
           section_scores: tb,
+          essay_rating: r.essay_rating || r.topic_breakdown?.__essay_ai?.rating || (r.essay_eval_status === 'pending' ? 'Pending evaluation' : 'N/A'),
+          passout_year: String(stu?.year_of_passing || ex?.passout_year || ''),
           status: r.status || 'completed',
         };
       })
       .filter((row) => {
+        if (callerRole === 'faculty' && callerSections.length > 0) {
+          const rSec = row.section.toUpperCase().trim();
+          if (!callerSections.some((cs) => cs === rSec || rSec.endsWith(`-${cs}`) || cs.endsWith(`-${rSec}`))) return false;
+        }
         if (filterCollegeId !== 'ALL' && row.college_id !== filterCollegeId) return false;
         if (filterCourse !== 'ALL' && row.course !== filterCourse) return false;
         if (filterBranch !== 'ALL' && row.branch !== filterBranch) return false;
         if (filterSection !== 'all' && row.section.toLowerCase().replace(/^section\s*/i, '') !== filterSection) return false;
         if (filterBatch !== 'all' && !row.batch.toLowerCase().includes(filterBatch)) return false;
+        if (filterYear !== 'ALL' && row.passout_year !== filterYear && !row.batch.includes(filterYear)) return false;
         return true;
       })
       .sort((a, b) => b.score - a.score || a.time_seconds - b.time_seconds);
+
+    if (format === 'pdf') {
+      res.setHeader('Content-Type', 'application/pdf');
+      res.setHeader('Content-Disposition', `attachment; filename="LogicWhileLiRE_Results_${rawExamCode || 'ALL'}.pdf"`);
+      const doc = new PDFDocument({ margin: 36, size: 'A4', layout: 'landscape' });
+      doc.pipe(res);
+      doc.fontSize(16).fillColor('#0B1120').text(`LogicWhile LiRE — Official Assessment Results (${rawExamCode || 'ALL EXAMS'})`, { align: 'left' });
+      doc.moveDown(0.3);
+      doc.fontSize(9).fillColor('#475569').text(
+        `Filters: College=${filterCollegeId} | Course=${filterCourse} | Year=${filterYear} | Section=${filterSection.toUpperCase()} | Candidates=${enriched.length} | Generated=${new Date().toISOString()}`
+      );
+      doc.moveDown(0.8);
+      doc.fontSize(9).fillColor('#0F172A').text('Rank | Roll No | Name | Course/Branch/Sec | Score / Max | Essay Rating (NA) | Violations | Time(s) | Status');
+      doc.moveTo(36, doc.y + 2).lineTo(800, doc.y + 2).stroke('#CBD5E1');
+      doc.moveDown(0.4);
+      for (let i = 0; i < Math.min(250, enriched.length); i++) {
+        const row = enriched[i];
+        if (doc.y > 530) doc.addPage();
+        doc.fontSize(8.5).fillColor('#1E293B').text(
+          `${i + 1} | ${row.hall_ticket} | ${row.name.slice(0, 22)} | ${row.course}/${row.branch}/${row.section} | ${row.score}/${row.max_score} (${row.pct}%) | ${row.essay_rating} | ${row.violations} | ${row.time_seconds}s | ${row.status}`
+        );
+      }
+      doc.end();
+      return;
+    }
 
     const rowsOut = enriched.map((row, i) => ({
       Rank: i + 1,
@@ -1052,6 +1109,7 @@ router.get('/results/export', requireRole('super_admin', 'admin', 'inspector', '
       College: row.college_name,
       Course: row.course,
       'Branch / Sub-Course': row.branch,
+      Year: row.passout_year,
       Batch: row.batch,
       Section: row.section,
       Email: row.email,
@@ -1063,6 +1121,7 @@ router.get('/results/export', requireRole('super_admin', 'admin', 'inspector', '
       Score: row.score,
       'Max Score': row.max_score,
       'Percentage (%)': row.pct,
+      'Essay Rating (Marks NA)': row.essay_rating,
       'Section-Wise Breakdown': row.section_scores,
       'Time Taken (s)': row.time_seconds,
       Violations: row.violations,

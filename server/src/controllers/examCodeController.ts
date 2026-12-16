@@ -18,11 +18,19 @@ import {
   preserveFormattedText,
 } from '../utils/questionNormalize';
 import { buildExamSectionSummary } from '../utils/examSections';
+import {
+  shuffleQuestionsWithinSections,
+  shuffleOptionsWithPinning,
+  syncServerSectionTimers,
+  resolveQuestionSectionName,
+} from '../utils/sectionShuffleAndTimers';
 import { enforceLiveExamConfirmation } from '../utils/liveExamGuard';
 import { parseDocxQuestions } from '../utils/docxQuestionParser';
 import {
   registerAiEssayEvaluator,
   runAiEvaluationHook,
+  normalizeEssayRating,
+  ESSAY_RATING_LEVELS,
   type AiEssayEvaluationInput,
   type AiEssayEvaluationOutput,
 } from '../services/essayEvaluationHook';
@@ -367,7 +375,8 @@ export function resolveMasterLetterForStudentAnswer(
   q: any,
   rawAnswer: unknown,
   examCode: string,
-  candidateKey: string
+  candidateKey: string,
+  persistedOptionOrder?: Record<string, string>
 ): string {
   if (rawAnswer === undefined || rawAnswer === null) return '';
 
@@ -383,6 +392,10 @@ export function resolveMasterLetterForStudentAnswer(
   const trimmed = String(extracted).trim();
   if (!trimmed || /^[0-3]$/.test(trimmed)) {
     return '';
+  }
+
+  if (persistedOptionOrder && persistedOptionOrder[trimmed]) {
+    return String(persistedOptionOrder[trimmed]).trim().toUpperCase();
   }
 
   const origOpts = [
@@ -2238,7 +2251,8 @@ export async function getExamCodeQuestions(req: Request, res: Response): Promise
     return;
   }
 
-  // ── 1a: verify session token (concurrent-session guard if attemptId provided) ──
+  // ── 1a: verify session token & fetch attempt record for persisted orders/timers ──
+  let activeAttemptRecord: any = null;
   if (attemptId) {
     const tokenCheck = await verifyAttemptToken(String(attemptId ?? ""), String(code), session_token ? String(session_token) : undefined);
     if (!tokenCheck.valid) {
@@ -2251,6 +2265,17 @@ export async function getExamCodeQuestions(req: Request, res: Response): Promise
       }
       return;
     }
+    activeAttemptRecord = tokenCheck.attempt;
+  } else if (studentHt) {
+    const { data: attRec } = await supabase
+      .from('exam_code_attempts')
+      .select('id, section_timers')
+      .eq('exam_code', exam.exam_code || ec)
+      .eq('hall_ticket_no', String(studentHt).toUpperCase().trim())
+      .order('created_at', { ascending: false })
+      .limit(1)
+      .maybeSingle();
+    activeAttemptRecord = attRec || null;
   }
 
   const effectiveCode = exam.exam_code || ec;
@@ -2262,13 +2287,19 @@ export async function getExamCodeQuestions(req: Request, res: Response): Promise
     return;
   }
 
-  // Questions & options are shuffled deterministically per student
+  // Questions shuffled strictly WITHIN each section; persisted order honored across refresh
   const canonicalCandidate = String(studentHt || req.query.candidateId || attemptId || req.query.hallTicket || 'GUEST').toUpperCase().trim();
   const studentIdentifier = `${canonicalCandidate}_${effectiveCode}`;
-  const orderedQuestions = deterministicShuffle(questions || [], `${studentIdentifier}_qorder`);
+  const persistedOrder = activeAttemptRecord?.section_timers?.__meta?.question_order;
+  const orderedQuestions = shuffleQuestionsWithinSections(
+    questions || [],
+    exam?.section_meta,
+    `${studentIdentifier}_qorder`,
+    Array.isArray(persistedOrder) ? persistedOrder : undefined
+  );
 
-  // Question secrecy guard & per-student option shuffling:
-  // Options are shuffled per student; grading strictly uses the server's master key.
+  // Question secrecy guard & per-student option shuffling with admin option pinning:
+  const optionOrdersMap: Record<string, Record<string, string>> = {};
   const sanitizedQuestions = orderedQuestions.map((q: any) => {
     const studentSeed = `${studentIdentifier}_${q.id}`;
     const opts = [
@@ -2278,7 +2309,12 @@ export async function getExamCodeQuestions(req: Request, res: Response): Promise
       { key: 'D', text: q.option_d },
     ].filter((o) => o.text !== undefined && o.text !== null && String(o.text).trim().length > 0);
 
-    const shuffledOpts = deterministicShuffle(opts, studentSeed);
+    const shuffledOpts = shuffleOptionsWithPinning(opts, q.pinned_options, studentSeed);
+    const qOptMap: Record<string, string> = {};
+    for (const o of shuffledOpts) {
+      qOptMap[makeOptionId(effectiveCode, canonicalCandidate, String(q.id), o.key)] = o.key;
+    }
+    optionOrdersMap[String(q.id)] = qOptMap;
     const { correct_answer, correct_option, explanation, ...safeQ } = q;
     const rawTypeLower = String(q.question_type || q.type || '').toLowerCase();
     const isEssayType = rawTypeLower === 'essay' || rawTypeLower === 'writing' || rawTypeLower === 'subjective' || rawTypeLower === 'descriptive';
@@ -2330,12 +2366,35 @@ export async function getExamCodeQuestions(req: Request, res: Response): Promise
   });
 
     const sectionSummary = buildExamSectionSummary(sanitizedQuestions, exam?.section_meta);
+    const totalDurSecs = Number(exam?.duration_minutes || exam?.duration || 60) * 60;
+    const syncedTimers = syncServerSectionTimers(
+      activeAttemptRecord?.section_timers,
+      sanitizedQuestions,
+      sectionSummary,
+      totalDurSecs,
+      Date.now()
+    );
+    syncedTimers.__meta = {
+      question_order: sanitizedQuestions.map((sq: any) => String(sq.id)),
+      option_orders: optionOrdersMap,
+    };
+
+    if (activeAttemptRecord?.id) {
+      try {
+        await supabase
+          .from('exam_code_attempts')
+          .update({ section_timers: syncedTimers })
+          .eq('id', activeAttemptRecord.id);
+      } catch { /* best-effort persist */ }
+    }
 
     res.json({
       success: true,
       server_shuffled: true,
       questions_shuffled: true,
       section_summary: sectionSummary,
+      section_timers: syncedTimers,
+      active_section: syncedTimers.active_section,
       questions: sanitizedQuestions,
       total: sanitizedQuestions.length,
     });
@@ -2513,12 +2572,16 @@ export async function submitExamCodeAttempt(req: Request, res: Response): Promis
 
   const canonicalCandidate = String(attempt.hall_ticket_no || attempt.hall_ticket || candidateId || attempt.id || 'student').toUpperCase().trim();
   const studentIdentifier = `${canonicalCandidate}_${effectiveCode}`;
+  const persistedOptionOrders: Record<string, Record<string, string>> =
+    (attempt?.option_orders && typeof attempt.option_orders === 'object' ? attempt.option_orders : null) ||
+    (attempt?.section_timers?.__meta?.option_orders && typeof attempt.section_timers.__meta.option_orders === 'object' ? attempt.section_timers.__meta.option_orders : {});
 
   for (const q of questions) {
     const qTypeNorm = String(q.question_type || q.type || '').toLowerCase();
     const isEssayQ = qTypeNorm === 'essay' || qTypeNorm === 'writing' || qTypeNorm === 'subjective' || qTypeNorm === 'descriptive';
     const isCodingQ = !isEssayQ && (qTypeNorm === 'code' || qTypeNorm === 'coding' || (!q.option_a && !q.option_b && (String(q.topic || '').toLowerCase().includes('algorithm') || String(q.topic || '').toLowerCase().includes('code'))));
-    const qMarks = Number(q.marks || 1);
+    // Essay marks are strictly NA (excluded from automatic numeric exam total, e.g. 75 marks)
+    const qMarks = isEssayQ ? 0 : Number(q.marks || 1);
     maxScore += qMarks;
     const topic = q.topic || 'General';
     if (!topicBreakdown[topic]) {
@@ -2527,15 +2590,15 @@ export async function submitExamCodeAttempt(req: Request, res: Response): Promis
     topicBreakdown[topic].maxScore += qMarks;
 
     if (isCodingQ || isEssayQ) {
-      const codeAns = codeAnswers ? codeAnswers[q.id] : undefined;
+      const codeAns = codeAnswers ? codeAnswers[q.id] : finalAnswers[q.id];
       const isSubmitted = typeof codeAns === 'string' && codeAns.trim().length > 0;
       codingQuestionsList.push({
         id: q.id,
-        title: q.question || (isEssayQ ? 'Essay Writing' : 'Coding Challenge'),
+        title: q.question || q.question_text || (isEssayQ ? 'Essay Writing' : 'Coding Challenge'),
         marks: qMarks,
         submitted: isSubmitted,
       });
-      // Coding & Essay responses are evaluated manually; not scored by MCQ letter matcher
+      // Coding & Essay responses are evaluated separately (AI/manual); not scored by MCQ letter matcher
       continue;
     }
 
@@ -2547,7 +2610,8 @@ export async function submitExamCodeAttempt(req: Request, res: Response): Promis
         q,
         studentAnswer,
         effectiveCode,
-        canonicalCandidate
+        canonicalCandidate,
+        persistedOptionOrders[String(q.id)]
       );
 
       const expectedLetter = String(q.correct_answer || 'A').trim().toUpperCase();
@@ -2678,6 +2742,62 @@ export async function submitExamCodeAttempt(req: Request, res: Response): Promis
     leaderboardCache.delete(code);
   } catch { }
 
+  // Non-blocking AI essay rubric evaluation when essay question(s) exist
+  let essayEvaluationSummary: any = null;
+  const essayQs = questions.filter((q: any) => {
+    const t = String(q.question_type || q.type || '').toLowerCase();
+    return t === 'essay' || t === 'writing' || t === 'subjective' || t === 'descriptive';
+  });
+  if (essayQs.length > 0) {
+    try {
+      const evaluatedEssays: Record<string, any> = {};
+      for (const eq of essayQs) {
+        const rawEssay = String((codeAnswers && codeAnswers[eq.id]) || finalAnswers[eq.id] || '');
+        const wc = rawEssay.trim() ? rawEssay.trim().split(/\s+/).filter(Boolean).length : 0;
+        const ev = await runAiEvaluationHook({
+          attemptId: String(attempt.id),
+          examCode: effectiveCode,
+          questionId: String(eq.id),
+          prompt: String(eq.question_text || eq.question || ''),
+          responseText: rawEssay,
+          wordCount: wc,
+          maxMarks: 0,
+          wordLimitMin: eq.word_limit_min ?? 150,
+          wordLimitMax: eq.word_limit_max ?? 200,
+          rubricHint: eq.explanation || undefined,
+        });
+        evaluatedEssays[String(eq.id)] = ev;
+      }
+      const primaryEv = Object.values(evaluatedEssays)[0] as AiEssayEvaluationOutput | undefined;
+      if (primaryEv) {
+        essayEvaluationSummary = {
+          status: primaryEv.status,
+          rating: primaryEv.rating,
+          rubric_reasons: primaryEv.rubricReasons,
+          marks_display: 'NA',
+          provider: primaryEv.provider,
+          feedback: primaryEv.feedback,
+          per_question: evaluatedEssays,
+          evaluated_at: new Date().toISOString(),
+        };
+        topicBreakdown.__essay_ai = essayEvaluationSummary;
+        const { error: e2 } = await supabase
+          .from('exam_code_attempts')
+          .update({
+            topic_breakdown: topicBreakdown,
+            essay_eval_status: primaryEv.status,
+            essay_rating: primaryEv.rating === 'Pending evaluation' ? null : primaryEv.rating,
+            essay_rubric_reasons: primaryEv.rubricReasons,
+            ai_evaluation_meta: essayEvaluationSummary,
+          })
+          .eq('id', attempt.id);
+        if (e2 && (String(e2.code || '') === '42703' || String(e2.code || '') === 'PGRST204')) {
+          await supabase.from('exam_code_attempts').update({ topic_breakdown: topicBreakdown }).eq('id', attempt.id);
+        }
+      }
+    } catch { /* never block student exam submission on AI error */ }
+  }
+
   // Trigger throttled room telemetry (<= 1 update per second per room)
   try {
     const { scheduleThrottledRoomUpdate } = await import('../services/socketService');
@@ -2747,6 +2867,8 @@ export async function submitExamCodeAttempt(req: Request, res: Response): Promis
         mcq_percentage: mcqMaxScore > 0 ? Math.round((mcqScore / mcqMaxScore) * 100) : pctValue,
         coding_questions: codingQuestionsList,
         has_coding_questions: codingQuestionsList.length > 0,
+        essay_evaluation: essayEvaluationSummary,
+        essay_marks: essayQs.length > 0 ? 'NA' : undefined,
       },
     },
   };
@@ -2792,12 +2914,13 @@ export async function logExamCodeViolation(req: Request, res: Response): Promise
   // 2. Fetch exam settings for configurable proctoring rules
   const { data: exam } = await supabase
     .from('exam_codes')
-    .select('max_violations, auto_terminate, grace_period_seconds')
+    .select('max_violations, auto_terminate, grace_period_seconds, violation_action, camera_persistence_seconds')
     .eq('exam_code', attempt.exam_code)
     .maybeSingle();
 
   const maxViolations = Number(exam?.max_violations) > 0 ? Number(exam?.max_violations) : 5;
-  const autoTerminate = exam?.auto_terminate !== false;
+  const violationAction = String(exam?.violation_action || (exam?.auto_terminate === false ? 'warn' : 'terminate')).toLowerCase();
+  const autoTerminate = violationAction !== 'warn' && exam?.auto_terminate !== false;
   const gracePeriodSec = Number(exam?.grace_period_seconds) || 0;
 
   // Check if inside grace period since attempt creation
@@ -2810,7 +2933,7 @@ export async function logExamCodeViolation(req: Request, res: Response): Promise
   const newCount = isGrace ? currentCount : currentCount + 1;
 
   const vItem = {
-    id: `viol_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`,
+    id: crypto.randomUUID(),
     type: violationType,
     message: notes || `${violationType} detected`,
     timestamp: new Date().toISOString(),
@@ -2826,8 +2949,14 @@ export async function logExamCodeViolation(req: Request, res: Response): Promise
   };
 
   const isForceBreach = violationType === 'EXAM_FORCE_TERMINATED_BREACH' || req.body.is_terminated === true;
-  const shouldTerminate = (autoTerminate && newCount >= maxViolations) || isForceBreach;
-  const terminationReason = isForceBreach ? (notes || 'Lockdown security violation (minimize/blur/fullscreen exit/unallowed key)') : 'Exceeded maximum permitted proctoring violations';
+  const thresholdReached = newCount >= maxViolations;
+  const shouldTerminate = (autoTerminate && violationAction === 'terminate' && thresholdReached) || isForceBreach;
+  const shouldAutoSubmit = !shouldTerminate && violationAction === 'auto_submit' && thresholdReached;
+  const terminationReason = isForceBreach
+    ? (notes || 'Lockdown security violation (minimize/blur/fullscreen exit/unallowed key)')
+    : shouldAutoSubmit
+    ? `Auto-submitted after reaching ${maxViolations} violations`
+    : 'Exceeded maximum permitted proctoring violations';
 
   const updatedTimeline = [...currentTimeline, vItem];
 
@@ -2838,6 +2967,11 @@ export async function logExamCodeViolation(req: Request, res: Response): Promise
       violation_timeline: updatedTimeline,
       ...(shouldTerminate ? {
         status: 'terminated_cheating',
+        override_reason: terminationReason,
+        end_time: new Date().toISOString(),
+        session_token: null,
+      } : shouldAutoSubmit ? {
+        status: 'auto_submitted_violation',
         override_reason: terminationReason,
         end_time: new Date().toISOString(),
         session_token: null,
@@ -2875,7 +3009,7 @@ export async function logExamCodeViolation(req: Request, res: Response): Promise
   }
 
   try {
-    await supabase.from('proctor_logs').insert({
+    const { error: proctorErr } = await supabase.from('proctor_logs').insert({
       id: vItem.id,
       exam_id: code,
       candidate_id: attempt.hall_ticket_no || attempt.hall_ticket || String(attempt.id),
@@ -2883,7 +3017,12 @@ export async function logExamCodeViolation(req: Request, res: Response): Promise
       metadata: { message: notes || `${violationType} detected`, count: newCount, snapshot_thumb: vItem.snapshot_thumb, terminated: shouldTerminate },
       created_at: vItem.timestamp,
     });
-  } catch { }
+    if (proctorErr) {
+      console.warn('[ProctorLog] Insert warning:', proctorErr.message);
+    }
+  } catch (e: any) {
+    console.warn('[ProctorLog] Insert exception:', e?.message);
+  }
 
   // Broadcast live to Admin and Inspector WebSocket monitors
   try {
@@ -2906,13 +3045,17 @@ export async function logExamCodeViolation(req: Request, res: Response): Promise
     max_violations: maxViolations,
     in_grace_period: isGrace,
     terminated: shouldTerminate,
+    auto_submitted: shouldAutoSubmit,
+    violation_action: violationAction,
     message: isForceBreach
       ? `EXAM TERMINATED: ${terminationReason}`
       : isGrace
         ? `Grace period active: ${notes || violationType} noted without strike.`
-        : shouldTerminate
-          ? `Exam auto-terminated due to reaching ${maxViolations} violations.`
-          : `Warning ${newCount}/${maxViolations}: ${notes || violationType}.`,
+        : shouldAutoSubmit
+          ? `Exam auto-submitted due to reaching ${maxViolations} violations.`
+          : shouldTerminate
+            ? `Exam auto-terminated due to reaching ${maxViolations} violations.`
+            : `Warning ${newCount}/${maxViolations}: ${notes || violationType}.`,
   });
 }
 
@@ -3133,6 +3276,41 @@ export async function saveExamCodeAnswer(req: Request, res: Response): Promise<v
   let codeDirty = false;
   const reqType = String(req.body?.type || '').toLowerCase();
 
+  // Enforce server-side section lock: reject saves for questions in completed/locked sections
+  let syncedTimersForSave = attempt.section_timers || null;
+  let lockedIds = new Set<string>();
+  try {
+    const examQuestions = await getQuestionsForExamCached(code);
+    if (examQuestions && examQuestions.length > 0) {
+      const sectionSummary = buildExamSectionSummary(examQuestions, exam?.section_meta);
+      const totalDurSecs = Number(exam?.duration_minutes || exam?.duration || 60) * 60;
+      syncedTimersForSave = syncServerSectionTimers(
+        attempt.section_timers,
+        examQuestions,
+        sectionSummary,
+        totalDurSecs,
+        Date.now()
+      );
+      for (const qRow of examQuestions) {
+        const qSec = resolveQuestionSectionName(qRow);
+        const secState = syncedTimersForSave?.sections?.[qSec];
+        if (secState && (secState.status === 'locked' || secState.status === 'completed')) {
+          lockedIds.add(String(qRow.id));
+        }
+      }
+    }
+  } catch { /* non-blocking if section lookup fails */ }
+
+  if (question_id && lockedIds.has(String(question_id))) {
+    res.status(403).json({
+      success: false,
+      code: 'SECTION_LOCKED',
+      error: 'This section time has expired and answers can no longer be modified.',
+      section_timers: syncedTimersForSave,
+    });
+    return;
+  }
+
   // Single answer (null deletes cleared selection)
   if (question_id) {
     const qKey = String(question_id);
@@ -3154,6 +3332,7 @@ export async function saveExamCodeAnswer(req: Request, res: Response): Promise<v
   // Batch map
   if (answers && typeof answers === 'object') {
     for (const [qId, ans] of Object.entries(answers)) {
+      if (lockedIds.has(String(qId))) continue;
       if (ans === null) {
         delete existing[String(qId)];
       } else if (ans !== undefined) {
@@ -3168,6 +3347,7 @@ export async function saveExamCodeAnswer(req: Request, res: Response): Promise<v
       const qId = item.question_id || item.questionId;
       const ans = item.answer;
       const itemType = String(item.type || '').toLowerCase();
+      if (qId && lockedIds.has(String(qId))) continue;
       if (qId && ans === null) {
         delete existing[String(qId)];
         if (itemType === 'code' || itemType === 'essay') {
@@ -3185,6 +3365,9 @@ export async function saveExamCodeAnswer(req: Request, res: Response): Promise<v
   }
 
   const upd: Record<string, unknown> = { partial_answers: existing };
+  if (syncedTimersForSave) {
+    upd.section_timers = syncedTimersForSave;
+  }
   if (codeDirty) {
     upd.code_answers = existingCode;
   }
@@ -3290,15 +3473,128 @@ export async function getExamCodeResumeState(req: Request, res: Response): Promi
     return;
   }
 
+  let syncedTimersForResume = attempt.section_timers || null;
+  try {
+    const examQuestions = await getQuestionsForExamCached(code);
+    if (examQuestions && examQuestions.length > 0) {
+      const sectionSummary = buildExamSectionSummary(examQuestions, exam?.section_meta);
+      const totalDurSecs = Number(exam?.duration_minutes || exam?.duration || 60) * 60;
+      syncedTimersForResume = syncServerSectionTimers(
+        attempt.section_timers,
+        examQuestions,
+        sectionSummary,
+        totalDurSecs,
+        Date.now()
+      );
+      if (attempt.id) {
+        await supabase
+          .from('exam_code_attempts')
+          .update({ section_timers: syncedTimersForResume })
+          .eq('id', attempt.id);
+      }
+    }
+  } catch { /* fallback to saved timers */ }
+
   res.json({
     success: true,
     attempt,
     answers: attempt.partial_answers || {},
     partial_answers: attempt.partial_answers || {},
     code_answers: attempt.code_answers || {},
+    section_timers: syncedTimersForResume,
+    active_section: syncedTimersForResume?.active_section || null,
     last_question_index: attempt.last_question_index ?? 0,
     violation_count: Number(attempt.violation_count || attempt.violations_count || 0),
     fullscreen_exits: Number(attempt.fullscreen_exit_count || 0),
+  });
+}
+
+/**
+ * POST /api/exam-code/:code/section-advance
+ * Server-authoritative section completion/lock + immediate transition to next section (no time carry-forward).
+ */
+export async function advanceExamSection(req: Request, res: Response): Promise<void> {
+  const code = String(req.params.code || '').toUpperCase().trim();
+  const attemptId = req.body.attemptId || req.body.attempt_id;
+  const sessionToken = req.body.session_token;
+  const candidateId = req.body.candidateId || req.body.hallTicket || req.body.hall_ticket;
+  const fromSection = req.body.fromSection || req.body.from_section;
+
+  const exam = await getExamByCodeCached(code);
+  if (!exam) {
+    res.status(404).json({ success: false, error: 'Exam not found', code: 'EXAM_NOT_FOUND' });
+    return;
+  }
+
+  let attempt: any = null;
+  if (attemptId && sessionToken) {
+    const tc = await verifyAttemptToken(String(attemptId), code, String(sessionToken));
+    if (!tc.valid) {
+      res.status(tc.evicted ? 409 : 403).json({ success: false, code: tc.evicted ? 'SESSION_EVICTED' : 'INVALID_ATTEMPT' });
+      return;
+    }
+    attempt = tc.attempt;
+  } else if (attemptId) {
+    const { data } = await supabase.from('exam_code_attempts').select('*').eq('id', attemptId).maybeSingle();
+    attempt = data;
+  } else if (candidateId) {
+    const { data } = await supabase
+      .from('exam_code_attempts')
+      .select('*')
+      .eq('exam_code', code)
+      .or(`hall_ticket.eq.${sanitizePostgrestValue(candidateId)},hall_ticket_no.eq.${sanitizePostgrestValue(candidateId)}`)
+      .order('created_at', { ascending: false })
+      .limit(1)
+      .maybeSingle();
+    attempt = data;
+  }
+
+  if (!attempt) {
+    res.status(404).json({ success: false, error: 'Attempt not found', code: 'INVALID_ATTEMPT' });
+    return;
+  }
+
+  const questions = await getQuestionsForExamCached(code);
+  const canonicalCandidate = String(attempt.hall_ticket_no || candidateId || 'GUEST').toUpperCase().trim();
+  const orderedQuestions = shuffleQuestionsWithinSections(
+    questions || [],
+    exam?.section_meta,
+    `${canonicalCandidate}_${code}_qorder`,
+    attempt?.section_timers?.__meta?.question_order
+  );
+  const sectionSummary = buildExamSectionSummary(orderedQuestions, exam?.section_meta);
+  const totalDurSecs = Number(exam?.duration_minutes || exam?.duration || 60) * 60;
+
+  const updatedTimers = syncServerSectionTimers(
+    attempt.section_timers,
+    orderedQuestions,
+    sectionSummary,
+    totalDurSecs,
+    Date.now(),
+    { type: 'advance', fromSection: fromSection ? String(fromSection) : undefined }
+  );
+
+  // Also persist any buffered answers supplied in body before locking section
+  const existingPartial = { ...((attempt.partial_answers as Record<string, string>) || {}) };
+  if (req.body.answers && typeof req.body.answers === 'object') {
+    for (const [qId, val] of Object.entries(req.body.answers)) {
+      if (val !== null && val !== undefined) existingPartial[String(qId)] = String(val);
+    }
+  }
+
+  await supabase
+    .from('exam_code_attempts')
+    .update({
+      section_timers: updatedTimers,
+      partial_answers: existingPartial,
+    })
+    .eq('id', attempt.id);
+
+  res.json({
+    success: true,
+    section_timers: updatedTimers,
+    active_section: updatedTimers.active_section,
+    all_expired: updatedTimers.all_expired,
   });
 }
 
@@ -5546,7 +5842,83 @@ export async function blockStudentEntry(req: Request, res: Response): Promise<vo
  */
 export async function resetStudentAttempt(req: Request, res: Response): Promise<void> {
   const code = String(req.params.code || req.params.id || '').toUpperCase();
-  const { hallTicket, attemptId } = req.body;
+  const { hallTicket, attemptId, preserveAnswers, reason } = req.body;
+  const adminUser = (req as any).admin?.username || (req as any).admin?.email || 'administrator';
+
+  const lookupCol = attemptId ? 'id' : 'hall_ticket_no';
+  const lookupVal = attemptId ? attemptId : String(hallTicket || '').toUpperCase().trim();
+  if (!lookupVal) {
+    res.status(400).json({ success: false, error: 'Provide hallTicket or attemptId' });
+    return;
+  }
+
+  if (preserveAnswers === true) {
+    // Admin/Inspector Restart Exam for terminated/blocked student: restores answers + remaining section time & logs reason
+    const { data: existing } = await supabase
+      .from('exam_code_attempts')
+      .select('*')
+      .eq('exam_code', code)
+      .eq(lookupCol, lookupVal)
+      .order('created_at', { ascending: false })
+      .limit(1)
+      .maybeSingle();
+
+    if (!existing) {
+      res.status(404).json({ success: false, error: 'Attempt not found for restart' });
+      return;
+    }
+
+    const nowMs = Date.now();
+    // Re-anchor active section started_at_ms so remaining_seconds are preserved across downtime
+    let restoredTimers = existing.section_timers || null;
+    if (restoredTimers && typeof restoredTimers === 'object' && restoredTimers.sections) {
+      const cloned = JSON.parse(JSON.stringify(restoredTimers));
+      for (const sec of Object.values(cloned.sections) as any[]) {
+        if (sec.status === 'active') {
+          const rem = Math.max(30, Number(sec.remaining_seconds || sec.duration_seconds || 300));
+          sec.started_at_ms = nowMs - (Math.max(0, Number(sec.duration_seconds || rem) - rem) * 1000);
+        }
+      }
+      restoredTimers = cloned;
+    }
+
+    const restartReason = String(reason || 'Restarted by administrator after review').trim();
+    const { data: restarted, error: restartErr } = await supabase
+      .from('exam_code_attempts')
+      .update({
+        status: 'released',
+        override_reason: `status:released | Restart: ${restartReason}`,
+        end_time: null,
+        violation_count: 0,
+        ...(restoredTimers ? { section_timers: restoredTimers } : {}),
+      })
+      .eq('id', existing.id)
+      .select('id, hall_ticket_no, partial_answers, code_answers, section_timers')
+      .maybeSingle();
+
+    if (restartErr || !restarted) {
+      res.status(500).json({ success: false, error: restartErr?.message || 'Failed to restart attempt' });
+      return;
+    }
+
+    recordAuditLog(
+      (req as any).admin,
+      'RESTART_VIOLATED_ATTEMPT',
+      'exam_code_attempts',
+      String(existing.id),
+      { exam_code: code, hall_ticket: existing.hall_ticket_no, reason: restartReason },
+      req
+    );
+
+    broadcastAttemptReset({ examCode: code, hallTicket: restarted.hall_ticket_no });
+    res.json({
+      success: true,
+      mode: 'restored_restart',
+      message: `Student ${restarted.hall_ticket_no} restarted with preserved answers and remaining section time.`,
+      attempt: restarted,
+    });
+    return;
+  }
 
   let query = supabase
     .from('exam_code_attempts')
@@ -5561,18 +5933,10 @@ export async function resetStudentAttempt(req: Request, res: Response): Promise<
       violation_count: 0,
       start_time: null,
       end_time: null,
-      override_reason: 'Attempt reset by administrator',
+      override_reason: String(reason || 'Attempt reset by administrator'),
     })
-    .eq('exam_code', code);
-
-  if (attemptId) {
-    query = query.eq('id', attemptId);
-  } else if (hallTicket) {
-    query = query.eq('hall_ticket_no', String(hallTicket).toUpperCase().trim());
-  } else {
-    res.status(400).json({ success: false, error: 'Provide hallTicket or attemptId' });
-    return;
-  }
+    .eq('exam_code', code)
+    .eq(lookupCol, lookupVal);
 
   const { data: updated, error } = await query.select('id, hall_ticket_no').maybeSingle();
   if (error || !updated) {
@@ -5626,7 +5990,7 @@ export async function getAdminMonitorSnapshot(req: Request, res: Response): Prom
     const [{ data: attemptsData }, { data: violationsData }, { data: studentsData }] = await Promise.all([
       supabase
         .from('exam_code_attempts')
-        .select('id, exam_code, hall_ticket_no, student_name, status, score, max_score, correct_count, wrong_count, violation_count, time_taken_seconds, start_time, end_time, override_reason, created_at, updated_at')
+        .select('id, exam_code, hall_ticket_no, student_name, status, score, max_score, correct_count, wrong_count, violation_count, violation_timeline, time_taken_seconds, start_time, end_time, override_reason, created_at, updated_at')
         .eq('exam_code', code)
         .order('created_at', { ascending: false }),
       supabase
@@ -5797,6 +6161,29 @@ export async function getAdminMonitorSnapshot(req: Request, res: Response): Prom
         };
       });
 
+    const proctorRows = Array.isArray(violationsData) ? violationsData : [];
+    const proctorIds = new Set(proctorRows.map((v: any) => String(v.id || '')));
+    const timelineRows: any[] = [];
+    for (const att of attemptsData || []) {
+      const tl = Array.isArray((att as any).violation_timeline) ? (att as any).violation_timeline : [];
+      for (const item of tl) {
+        const vid = String(item?.id || `${att.id}_${item?.timestamp || ''}`);
+        if (!proctorIds.has(vid)) {
+          timelineRows.push({
+            id: vid,
+            exam_id: code,
+            candidate_id: att.hall_ticket_no || String(att.id),
+            event_type: item?.type || 'violation',
+            metadata: { message: item?.message, count: item?.count, snapshot_thumb: item?.snapshot_thumb || null },
+            created_at: item?.timestamp || att.updated_at || att.created_at,
+          });
+        }
+      }
+    }
+    const mergedViolations = [...proctorRows, ...timelineRows]
+      .sort((a, b) => new Date(b.created_at || 0).getTime() - new Date(a.created_at || 0).getTime())
+      .slice(0, 100);
+
     res.json({
       success: true,
       exam_code: code,
@@ -5828,7 +6215,7 @@ export async function getAdminMonitorSnapshot(req: Request, res: Response): Prom
       waiting_students: Array.from(waitingMap.values()),
       attempts,
       eligible_roster: eligibleRoster,
-      violations: violationsData || [],
+      violations: mergedViolations,
     });
   } catch (err: any) {
     res.status(500).json({ success: false, error: err?.message || 'Failed to load monitor snapshot' });
@@ -5858,6 +6245,9 @@ export async function updateExamCodeSettings(req: Request, res: Response): Promi
     'proctoring_enabled',
     'negative_marking',
     'auto_terminate',
+    'watermark_opacity',
+    'violation_action',
+    'camera_persistence_seconds',
     'results_published',
     'is_active',
     'is_launched',
@@ -5944,6 +6334,11 @@ export async function getExamSubmissionsForEvaluation(req: Request, res: Respons
     return;
   }
 
+  const callerRole = req.admin?.role;
+  const callerSections: string[] = Array.isArray((req.admin as any)?.section_ids)
+    ? (req.admin as any).section_ids.map((s: any) => String(s).toUpperCase().trim())
+    : [];
+
   const { data: questions, error: qErr } = await supabase
     .from('questions_ec')
     .select('id, question, question_text, question_type, section, marks, tags, explanation')
@@ -5959,11 +6354,12 @@ export async function getExamSubmissionsForEvaluation(req: Request, res: Respons
     .filter((q: any) => {
       const qt = String(q.question_type || '').toLowerCase();
       const qTags: string[] = Array.isArray(q.tags) ? q.tags.map(String) : [];
-      return qt === 'essay' || qt === 'coding' || qt === 'code' || qTags.includes('type:essay');
+      return qt === 'essay' || qt === 'writing' || qt === 'subjective' || qt === 'coding' || qt === 'code' || qTags.includes('type:essay');
     })
     .map((q: any) => {
       const qTags: string[] = Array.isArray(q.tags) ? q.tags.map(String) : [];
-      const isEssay = String(q.question_type || '').toLowerCase() === 'essay' || qTags.includes('type:essay');
+      const qt = String(q.question_type || '').toLowerCase();
+      const isEssay = qt === 'essay' || qt === 'writing' || qt === 'subjective' || qTags.includes('type:essay');
       const wlTag = qTags.find((t) => t.startsWith('word_limit:'));
       const wlParts = wlTag ? wlTag.split(':') : [];
       return {
@@ -5971,7 +6367,8 @@ export async function getExamSubmissionsForEvaluation(req: Request, res: Respons
         prompt: String(q.question_text || q.question || ''),
         section: String(q.section || 'General'),
         type: isEssay ? 'essay' : 'coding',
-        max_marks: Number(q.marks || 10),
+        max_marks: isEssay ? 0 : Number(q.marks || 10),
+        marks_display: isEssay ? 'NA' : String(Number(q.marks || 10)),
         word_limit_min: q.word_limit_min || Number(wlParts[1]) || (isEssay ? 150 : undefined),
         word_limit_max: q.word_limit_max || Number(wlParts[2]) || (isEssay ? 200 : undefined),
         rubric_hint: q.explanation || '',
@@ -5989,29 +6386,42 @@ export async function getExamSubmissionsForEvaluation(req: Request, res: Respons
     return;
   }
 
-  const submissions = (attempts || []).map((a: any) => {
+  const scopedAttempts = callerRole === 'faculty' && callerSections.length > 0
+    ? (attempts || []).filter((a: any) => {
+        const aSec = String(a.section || '').toUpperCase().trim();
+        return callerSections.some((cs) => cs === aSec || aSec.endsWith(`-${cs}`) || cs.endsWith(`-${aSec}`));
+      })
+    : (attempts || []);
+
+  const submissions = scopedAttempts.map((a: any) => {
     const codeAnswers = (a.code_answers && typeof a.code_answers === 'object' ? a.code_answers : {}) as Record<string, string>;
     const partialAnswers = (a.partial_answers && typeof a.partial_answers === 'object' ? a.partial_answers : {}) as Record<string, string>;
     const topicBreakdown = (a.topic_breakdown && typeof a.topic_breakdown === 'object' ? a.topic_breakdown : {}) as Record<string, any>;
     const fallbackEval = topicBreakdown.__manual_evaluation || {};
+    const essayAiMeta = a.ai_evaluation_meta || topicBreakdown.__essay_ai || null;
     const subjectiveGrades = a.subjective_grades || fallbackEval.grades || {};
 
     const responses = subjectiveQuestions.map((sq) => {
       const rawResp = String(codeAnswers[sq.id] ?? partialAnswers[sq.id] ?? '');
       const wordCount = rawResp.trim() ? rawResp.trim().split(/\s+/).filter(Boolean).length : 0;
       const curGrade = subjectiveGrades[sq.id] || null;
+      const aiForQ = essayAiMeta?.per_question?.[sq.id] || (sq.type === 'essay' ? essayAiMeta : null);
       return {
         question_id: sq.id,
         section: sq.section,
         type: sq.type,
         prompt: sq.prompt,
         max_marks: sq.max_marks,
+        marks_display: sq.marks_display,
         word_limit_min: sq.word_limit_min,
         word_limit_max: sq.word_limit_max,
         rubric_hint: sq.rubric_hint,
         response_text: rawResp,
         word_count: wordCount,
         awarded_marks: curGrade?.marks !== undefined ? Number(curGrade.marks) : null,
+        rating: curGrade?.rating || a.essay_rating || aiForQ?.rating || null,
+        rubric_reasons: curGrade?.rubric_reasons || a.essay_rubric_reasons || aiForQ?.rubricReasons || aiForQ?.rubric_reasons || null,
+        eval_status: a.essay_eval_status || essayAiMeta?.status || (sq.type === 'essay' ? 'pending' : null),
         remarks: curGrade?.remarks || '',
       };
     });
@@ -6026,6 +6436,9 @@ export async function getExamSubmissionsForEvaluation(req: Request, res: Respons
       manual_score: Number(a.manual_score ?? fallbackEval.manual_score ?? 0),
       score_override: a.score_override !== undefined && a.score_override !== null ? Number(a.score_override) : null,
       max_score: Number(a.max_score ?? 0),
+      essay_rating: a.essay_rating || essayAiMeta?.rating || null,
+      essay_eval_status: a.essay_eval_status || essayAiMeta?.status || null,
+      essay_rubric_reasons: a.essay_rubric_reasons || essayAiMeta?.rubric_reasons || null,
       evaluation_remarks: a.evaluation_remarks ?? fallbackEval.remarks ?? '',
       evaluated_by: a.evaluated_by ?? fallbackEval.evaluated_by ?? null,
       evaluated_at: a.evaluated_at ?? fallbackEval.evaluated_at ?? null,
@@ -6043,11 +6456,11 @@ export async function getExamSubmissionsForEvaluation(req: Request, res: Respons
 
 /**
  * POST /api/admin/attempts/:id/evaluate
- * Saves manual marks & remarks for Essay/Coding questions and updates final attempt score.
+ * Saves manual marks (Coding) & 5-level Essay rating overrides (Poor..Excellent, Marks NA) with full audit log.
  */
 export async function evaluateSubjectiveAttempt(req: Request, res: Response): Promise<void> {
   const attemptId = String(req.params.id || '').trim();
-  const { grades = {}, remarks = '' } = req.body || {};
+  const { grades = {}, remarks = '', essay_rating, essay_rubric_reasons } = req.body || {};
 
   if (!attemptId) {
     res.status(400).json({ success: false, error: 'Attempt ID is required' });
@@ -6071,21 +6484,30 @@ export async function evaluateSubjectiveAttempt(req: Request, res: Response): Pr
     .select('id, marks, question_type, tags')
     .eq('exam_code', effectiveCode);
 
-  const maxMarksByQid = new Map<string, number>();
+  const maxMarksByQid = new Map<string, { marks: number; isEssay: boolean }>();
   for (const q of qRows || []) {
-    maxMarksByQid.set(String(q.id), Number(q.marks || 10));
+    const t = String(q.question_type || '').toLowerCase();
+    const isEssay = t === 'essay' || t === 'writing' || t === 'subjective';
+    maxMarksByQid.set(String(q.id), { marks: isEssay ? 0 : Number(q.marks || 10), isEssay });
   }
 
-  const normalizedGrades: Record<string, { marks: number; remarks: string }> = {};
+  const normalizedGrades: Record<string, { marks: number; remarks: string; rating?: string; rubric_reasons?: any }> = {};
   let manualScoreTotal = 0;
+  let resolvedEssayRating: string | null = essay_rating ? normalizeEssayRating(essay_rating) : null;
 
   if (grades && typeof grades === 'object') {
     for (const [qid, entry] of Object.entries(grades as Record<string, any>)) {
-      const cap = maxMarksByQid.get(qid) ?? 100;
-      const numericMarks = Math.max(0, Math.min(cap, Number(entry?.marks ?? 0) || 0));
+      const meta = maxMarksByQid.get(qid);
+      const isEssayQ = meta?.isEssay ?? false;
+      const cap = meta?.marks ?? 100;
+      const numericMarks = isEssayQ ? 0 : Math.max(0, Math.min(cap, Number(entry?.marks ?? 0) || 0));
+      const itemRating = entry?.rating ? normalizeEssayRating(entry.rating) : (isEssayQ && resolvedEssayRating ? resolvedEssayRating : undefined);
+      if (isEssayQ && itemRating) resolvedEssayRating = itemRating;
       normalizedGrades[qid] = {
         marks: numericMarks,
         remarks: String(entry?.remarks || '').trim(),
+        ...(itemRating ? { rating: itemRating } : {}),
+        ...(entry?.rubric_reasons ? { rubric_reasons: entry.rubric_reasons } : {}),
       };
       manualScoreTotal += numericMarks;
     }
@@ -6103,6 +6525,16 @@ export async function evaluateSubjectiveAttempt(req: Request, res: Response): Pr
   const evaluatorName = String(req.admin?.name || (req.admin as any)?.email || req.admin?.staff_id || 'Admin');
   const evaluatedAt = new Date().toISOString();
 
+  const overrideLogEntry = resolvedEssayRating ? {
+    previous_rating: attempt.essay_rating || existingTb.__essay_ai?.rating || null,
+    new_rating: resolvedEssayRating,
+    overridden_by: evaluatorName,
+    role: req.admin?.role || 'admin',
+    remarks: String(remarks || '').trim(),
+    timestamp: evaluatedAt,
+  } : null;
+  const existingOverrideLog = Array.isArray(attempt.essay_override_log) ? attempt.essay_override_log : [];
+
   existingTb.__manual_evaluation = {
     auto_score: baseAutoScore,
     manual_score: manualScoreTotal,
@@ -6110,12 +6542,25 @@ export async function evaluateSubjectiveAttempt(req: Request, res: Response): Pr
     remarks: String(remarks || '').trim(),
     evaluated_by: evaluatorName,
     evaluated_at: evaluatedAt,
+    ...(resolvedEssayRating ? { essay_rating: resolvedEssayRating } : {}),
   };
+  if (resolvedEssayRating) {
+    existingTb.__essay_ai = {
+      ...(existingTb.__essay_ai || {}),
+      status: 'overridden',
+      rating: resolvedEssayRating,
+      ...(essay_rubric_reasons ? { rubric_reasons: essay_rubric_reasons } : {}),
+      overridden_by: evaluatorName,
+      overridden_at: evaluatedAt,
+    };
+  }
 
   const fullUpdate: Record<string, any> = {
     score: combinedTotalScore,
     score_override: combinedTotalScore,
-    override_reason: `Manual Evaluation: +${manualScoreTotal} (${String(remarks || 'Graded').slice(0, 80)})`,
+    override_reason: resolvedEssayRating
+      ? `Essay Rating Override: ${resolvedEssayRating} (${String(remarks || 'Reviewed').slice(0, 60)})`
+      : `Manual Evaluation: +${manualScoreTotal} (${String(remarks || 'Graded').slice(0, 80)})`,
     topic_breakdown: existingTb,
     subjective_grades: normalizedGrades,
     manual_score: manualScoreTotal,
@@ -6123,6 +6568,12 @@ export async function evaluateSubjectiveAttempt(req: Request, res: Response): Pr
     evaluated_by: evaluatorName,
     evaluated_at: evaluatedAt,
     updated_at: evaluatedAt,
+    ...(resolvedEssayRating ? {
+      essay_eval_status: 'overridden',
+      essay_rating: resolvedEssayRating,
+      ...(essay_rubric_reasons ? { essay_rubric_reasons } : {}),
+      ...(overrideLogEntry ? { essay_override_log: [...existingOverrideLog, overrideLogEntry] } : {}),
+    } : {}),
   };
 
   let { error: updErr } = await supabase
@@ -6137,6 +6588,10 @@ export async function evaluateSubjectiveAttempt(req: Request, res: Response): Pr
       evaluation_remarks: _er,
       evaluated_by: _eb,
       evaluated_at: _ea,
+      essay_eval_status: _es,
+      essay_rating: _erating,
+      essay_rubric_reasons: _err,
+      essay_override_log: _eol,
       ...compatUpdate
     } = fullUpdate;
     const retry = await supabase
@@ -6154,10 +6609,15 @@ export async function evaluateSubjectiveAttempt(req: Request, res: Response): Pr
   if (req.admin) {
     recordAuditLog(
       req.admin,
-      'EVALUATE_SUBJECTIVE_ATTEMPT',
+      resolvedEssayRating ? 'ESSAY_RATING_OVERRIDE' : 'EVALUATE_SUBJECTIVE_ATTEMPT',
       'exam_code_attempts',
       attemptId,
-      { manual_score: manualScoreTotal, combined_score: combinedTotalScore, evaluated_by: evaluatorName },
+      {
+        manual_score: manualScoreTotal,
+        combined_score: combinedTotalScore,
+        essay_rating: resolvedEssayRating,
+        evaluated_by: evaluatorName,
+      },
       req
     ).catch(() => {});
   }
@@ -6168,11 +6628,101 @@ export async function evaluateSubjectiveAttempt(req: Request, res: Response): Pr
     auto_score: baseAutoScore,
     manual_score: manualScoreTotal,
     total_score: combinedTotalScore,
+    essay_rating: resolvedEssayRating,
+    essay_marks: 'NA',
+    valid_ratings: ESSAY_RATING_LEVELS,
     grades: normalizedGrades,
     evaluation_remarks: String(remarks || '').trim(),
     evaluated_by: evaluatorName,
     evaluated_at: evaluatedAt,
   });
+}
+
+/**
+ * POST /api/admin/attempts/:id/ai-retry-essay
+ * Re-runs server-side AI evaluation for Pending / Failed essay attempts.
+ */
+export async function retryAttemptEssayAiEvaluation(req: Request, res: Response): Promise<void> {
+  const attemptId = String(req.params.id || '').trim();
+  const { data: attempt } = await supabase
+    .from('exam_code_attempts')
+    .select('*')
+    .eq('id', attemptId)
+    .maybeSingle();
+
+  if (!attempt) {
+    res.status(404).json({ success: false, error: 'Attempt not found' });
+    return;
+  }
+
+  const effectiveCode = String(attempt.exam_code || '').toUpperCase();
+  const { data: qRows } = await supabase
+    .from('questions_ec')
+    .select('id, question, question_text, question_type, explanation, word_limit_min, word_limit_max')
+    .eq('exam_code', effectiveCode);
+
+  const essayQs = (qRows || []).filter((q: any) => {
+    const t = String(q.question_type || '').toLowerCase();
+    return t === 'essay' || t === 'writing' || t === 'subjective';
+  });
+
+  if (essayQs.length === 0) {
+    res.status(400).json({ success: false, error: 'No essay question in this exam' });
+    return;
+  }
+
+  const codeAnswers = (attempt.code_answers && typeof attempt.code_answers === 'object' ? attempt.code_answers : {}) as Record<string, string>;
+  const partialAnswers = (attempt.partial_answers && typeof attempt.partial_answers === 'object' ? attempt.partial_answers : {}) as Record<string, string>;
+  const perQuestion: Record<string, any> = {};
+
+  for (const eq of essayQs) {
+    const rawResp = String(codeAnswers[eq.id] ?? partialAnswers[eq.id] ?? '');
+    const wc = rawResp.trim() ? rawResp.trim().split(/\s+/).filter(Boolean).length : 0;
+    perQuestion[String(eq.id)] = await runAiEvaluationHook({
+      attemptId,
+      examCode: effectiveCode,
+      questionId: String(eq.id),
+      prompt: String(eq.question_text || eq.question || ''),
+      responseText: rawResp,
+      wordCount: wc,
+      maxMarks: 0,
+      wordLimitMin: eq.word_limit_min ?? 150,
+      wordLimitMax: eq.word_limit_max ?? 200,
+      rubricHint: eq.explanation || undefined,
+    });
+  }
+
+  const primary = Object.values(perQuestion)[0] as AiEssayEvaluationOutput;
+  const existingTb = (attempt.topic_breakdown && typeof attempt.topic_breakdown === 'object' ? { ...attempt.topic_breakdown } : {}) as Record<string, any>;
+  const summary = {
+    status: primary.status,
+    rating: primary.rating,
+    rubric_reasons: primary.rubricReasons,
+    marks_display: 'NA',
+    provider: primary.provider,
+    feedback: primary.feedback,
+    per_question: perQuestion,
+    evaluated_at: new Date().toISOString(),
+  };
+  existingTb.__essay_ai = summary;
+
+  const { error: uErr } = await supabase
+    .from('exam_code_attempts')
+    .update({
+      topic_breakdown: existingTb,
+      essay_eval_status: primary.status,
+      essay_rating: primary.rating === 'Pending evaluation' ? null : primary.rating,
+      essay_rubric_reasons: primary.rubricReasons,
+      ai_evaluation_meta: summary,
+      essay_retry_count: Number(attempt.essay_retry_count || 0) + 1,
+    })
+    .eq('id', attemptId);
+
+  if (uErr && (String(uErr.code || '') === '42703' || String(uErr.code || '') === 'PGRST204')) {
+    await supabase.from('exam_code_attempts').update({ topic_breakdown: existingTb }).eq('id', attemptId);
+  }
+
+  res.json({ success: true, evaluation: primary, summary });
 }
 
 /**

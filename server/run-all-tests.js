@@ -33,6 +33,10 @@ const testFiles = [
   'test-section-targeting-and-portal.js',
   'test-admin-is-only-controller.js',
   'test-concurrency-and-mail.js',
+  'test-master-build-phase2.js',
+  'test-master-build-phase4.js',
+  'test-master-build-phase5.js',
+  'test-master-build-phase6.js',
 ];
 
 console.log('================================================================');

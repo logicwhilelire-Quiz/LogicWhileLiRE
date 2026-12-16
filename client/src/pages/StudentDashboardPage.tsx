@@ -7,6 +7,7 @@ import BrandLogo from '../components/BrandLogo';
 import AnimatedPage from '../components/AnimatedPage';
 import SectorRadar3D, { type SectorScore } from '../components/3d/SectorRadar3D';
 import ThemeToggle from '../components/ui/ThemeToggle';
+import PortalGuideBanner from '../components/ui/PortalGuideBanner';
 import { sound } from '../lib/soundService';
 import {
   IconLaunch,
@@ -510,6 +511,15 @@ export default function StudentDashboardPage() {
 
         {/* Main Content Container */}
         <main style={{ maxWidth: 1240, margin: '0 auto', padding: '28px 20px' }}>
+          <PortalGuideBanner
+            portal="student"
+            steps={[
+              'Enter your Exam Code from the Launcher below and complete the Pre-Lobby Webcam Full-Frame Check.',
+              'Wait in the Lobby until your Inspector starts the exam simultaneously for all candidates.',
+              'Watch your per-section timer — at 00:00, answers auto-save, the section locks, and the next opens.',
+              'Use Raise Hand / Proctor Desk anytime to report an exam issue live to your Invigilator.',
+            ]}
+          />
           {/* Candidate Profile Hero Banner */}
           <section
             style={{

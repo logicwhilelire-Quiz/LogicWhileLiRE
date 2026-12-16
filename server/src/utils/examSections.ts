@@ -46,7 +46,8 @@ export function buildExamSectionSummary(
     const isEssay = rawType === 'essay' || rawType === 'writing' || rawType === 'subjective';
     const isCode = !isEssay && (rawType === 'code' || rawType === 'coding' || (Array.isArray(q.test_cases) && q.test_cases.length > 0 && !q.option_a));
     const isApt = rawType === 'aptitude';
-    const marks = Number(q.marks || 1) > 0 ? Number(q.marks || 1) : 1;
+    // Essay marks are NA outside numeric exam total; numeric questions honor fractional marks (e.g. 2.5)
+    const marks = isEssay ? 0 : (Number(q.marks) > 0 ? Number(q.marks) : 1);
 
     if (!grouped.has(rawSec)) {
       const configured = metaMap.get(rawSec.toLowerCase());

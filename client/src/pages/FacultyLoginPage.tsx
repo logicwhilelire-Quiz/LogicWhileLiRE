@@ -78,7 +78,7 @@ export default function FacultyLoginPage() {
       }
 
       setIsWarmingUp(false);
-      navigate('/admin/exams');
+      navigate('/admin/questions');
     } catch (err: any) {
       const isColdStart =
         err?.code === 'ECONNABORTED' ||

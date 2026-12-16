@@ -143,6 +143,12 @@ const clientTelemetrySchema = z.object({
   timezone: z.string().max(80).optional(),
   screen_resolution: z.string().max(40).optional(),
   language: z.string().max(24).optional(),
+  location_consent: z.boolean().optional(),
+  client_location: z.object({
+    latitude: z.number(),
+    longitude: z.number(),
+    accuracy_m: z.number().optional(),
+  }).optional(),
 }).optional();
 
 export const adminLoginSchema = z.object({

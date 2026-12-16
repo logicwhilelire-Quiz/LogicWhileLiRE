@@ -64,11 +64,19 @@ export function extractLoginTelemetry(req: Request): ParsedLoginTelemetry {
   const country = String(req.headers['cf-ipcountry'] || req.headers['x-vercel-ip-country'] || req.headers['x-country-code'] || '').trim();
   const tz = String(client.timezone || '').trim();
 
-  const geoParts = [city, region, country].filter(Boolean);
-  let location = geoParts.join(', ');
+  const consentGeo =
+    client.location_consent === true &&
+    client.client_location &&
+    typeof client.client_location.latitude === 'number' &&
+    typeof client.client_location.longitude === 'number'
+      ? `Consented (${client.client_location.latitude.toFixed(3)}, ${client.client_location.longitude.toFixed(3)})`
+      : '';
+
+  const geoParts = [consentGeo, city, region, country].filter(Boolean);
+  let location = geoParts.join(' · ');
   if (!location) {
     if (ip === '127.0.0.1' || ip === '::1' || ip.startsWith('192.168.') || ip.startsWith('10.')) {
-      location = tz ? `Campus LAN (${tz})` : 'Campus LAN / Localhost';
+      location = tz ? `Campus LAN (${tz}) — GPS Not Shared` : 'Campus LAN — GPS Not Shared';
     } else {
       location = tz ? `${tz} (IP ${ip})` : `IP ${ip}`;
     }

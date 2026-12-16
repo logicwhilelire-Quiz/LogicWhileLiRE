@@ -130,6 +130,9 @@ export default function ExamCodesPage() {
     proctoring_enabled: boolean;
     negative_marking: number;
     max_violations: number;
+    watermark_opacity: number;
+    violation_action: 'terminate' | 'auto_submit' | 'warn';
+    camera_persistence_seconds: number;
   } | null>(null);
   const [editSaving, setEditSaving] = useState(false);
   const [liveConfirm, setLiveConfirm] = useState<{
@@ -266,6 +269,9 @@ export default function ExamCodesPage() {
           proctoring_enabled: editingCode.proctoring_enabled,
           negative_marking: Number(editingCode.negative_marking || 0),
           max_violations: Number(editingCode.max_violations || 5),
+          watermark_opacity: Number(editingCode.watermark_opacity || 0.08),
+          violation_action: editingCode.violation_action || 'terminate',
+          camera_persistence_seconds: Number(editingCode.camera_persistence_seconds || 4),
           ...(confirmLiveExam ? { confirm_live_exam: true } : {}),
         },
       });
@@ -629,6 +635,9 @@ export default function ExamCodesPage() {
                             proctoring_enabled: ec.proctoring_enabled !== false,
                             negative_marking: Number(ec.negative_marking || 0),
                             max_violations: Number(ec.max_violations || 5),
+                            watermark_opacity: Number((ec as any).watermark_opacity || 0.08),
+                            violation_action: ((ec as any).violation_action || 'terminate') as 'terminate' | 'auto_submit' | 'warn',
+                            camera_persistence_seconds: Number((ec as any).camera_persistence_seconds || 4),
                           })} title="Edit Exam Details" style={{ display: 'inline-flex', alignItems: 'center', gap: 4, borderColor: 'rgba(234,179,8,0.35)', color: '#FBBF24' }}>
                             <IconEdit size={13} />
                             <span>Edit</span>
@@ -1058,6 +1067,43 @@ export default function ExamCodesPage() {
                 <div className="form-group" style={{ margin: 0 }}>
                   <label className="form-label">Max Strikes</label>
                   <input className="form-input" type="number" min={1} value={editingCode.max_violations} onChange={e => setEditingCode({ ...editingCode, max_violations: Number(e.target.value) })} />
+                </div>
+              </div>
+              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: 10 }}>
+                <div className="form-group" style={{ margin: 0 }}>
+                  <label className="form-label">Violation Action</label>
+                  <select
+                    className="form-input"
+                    value={editingCode.violation_action}
+                    onChange={e => setEditingCode({ ...editingCode, violation_action: e.target.value as any })}
+                  >
+                    <option value="terminate">Terminate</option>
+                    <option value="auto_submit">Auto Submit</option>
+                    <option value="warn">Warn Only</option>
+                  </select>
+                </div>
+                <div className="form-group" style={{ margin: 0 }}>
+                  <label className="form-label">Cam Persistence (s)</label>
+                  <input
+                    className="form-input"
+                    type="number"
+                    min={2}
+                    max={15}
+                    value={editingCode.camera_persistence_seconds}
+                    onChange={e => setEditingCode({ ...editingCode, camera_persistence_seconds: Math.max(2, Number(e.target.value) || 4) })}
+                  />
+                </div>
+                <div className="form-group" style={{ margin: 0 }}>
+                  <label className="form-label">Watermark Opacity ({Math.round(editingCode.watermark_opacity * 100)}%)</label>
+                  <input
+                    type="range"
+                    min={0.03}
+                    max={0.25}
+                    step={0.01}
+                    value={editingCode.watermark_opacity}
+                    onChange={e => setEditingCode({ ...editingCode, watermark_opacity: Number(e.target.value) })}
+                    style={{ width: '100%', accentColor: '#EAA812', marginTop: 8 }}
+                  />
                 </div>
               </div>
               <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 10, marginTop: 8 }}>

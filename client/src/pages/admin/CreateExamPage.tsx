@@ -19,6 +19,7 @@ import {
 } from '../../constants/academicCatalog'
 import {
   INFOSYS_SECTIONS,
+  INFOSYS_CODING_SECTION,
   INFOSYS_PDF_60_QUESTIONS,
   INFOSYS_ALL_QUESTIONS,
 } from '../../constants/infosysPaperPreset'
@@ -774,7 +775,61 @@ function Step5QuestionPaper({
   const [dragging, setDragging] = useState(false)
   const [parsingFile, setParsingFile] = useState(false)
   const [uploadError, setUploadError] = useState('')
+  const [savedPapers, setSavedPapers] = useState<Array<{ id: string; title: string; total_questions: number; total_marks: number; department?: string }>>([])
+  const [selectedPaperId, setSelectedPaperId] = useState('')
   const [showManualBuilder, setShowManualBuilder] = useState(false)
+
+  useEffect(() => {
+    const token = localStorage.getItem('admin_token') || localStorage.getItem('faculty_token') || ''
+    axios.get(`${API_BASE_URL}/api/admin/question-papers?archived=active`, {
+      withCredentials: true,
+      headers: token ? { Authorization: `Bearer ${token}` } : {},
+    }).then((res) => {
+      if (Array.isArray(res.data?.papers)) setSavedPapers(res.data.papers)
+    }).catch(() => {})
+  }, [])
+
+  const handleLoadSavedPaper = async (paperId: string) => {
+    setSelectedPaperId(paperId)
+    if (!paperId) return
+    const token = localStorage.getItem('admin_token') || localStorage.getItem('faculty_token') || ''
+    try {
+      const res = await axios.get(`${API_BASE_URL}/api/admin/question-papers/${paperId}`, {
+        withCredentials: true,
+        headers: token ? { Authorization: `Bearer ${token}` } : {},
+      })
+      const items = res.data?.items || []
+      const paper = res.data?.paper
+      if (items.length > 0) {
+        setQuestions(items.map((it: any) => ({
+          question_text: it.question_text,
+          option_a: it.option_a || '',
+          option_b: it.option_b || '',
+          option_c: it.option_c || '',
+          option_d: it.option_d || '',
+          correct_answer: it.correct_answer || 'A',
+          marks: Number(it.marks || 1),
+          difficulty: it.difficulty || 'Medium',
+          topic: it.topic || 'General',
+          section: it.section || 'General',
+          question_type: it.question_type || 'mcq',
+          diagram_url: it.diagram_url || '',
+          starter_code: it.starter_code || '',
+          test_cases: it.test_cases || [],
+          valid: true,
+          errors: [],
+        })))
+        if (paper) {
+          setForm(p => ({
+            ...p,
+            duration_minutes: Number(paper.duration_minutes || p.duration_minutes),
+            total_marks: Number(paper.total_marks || p.total_marks),
+            section_meta: Array.isArray(paper.section_meta) && paper.section_meta.length > 0 ? paper.section_meta : p.section_meta,
+          }))
+        }
+      }
+    } catch { }
+  }
   const [newSecName, setNewSecName] = useState('')
   const [newSecType, setNewSecType] = useState<'mcq' | 'coding' | 'hybrid' | 'aptitude' | 'essay'>('mcq')
   const [newSecMarks, setNewSecMarks] = useState(20)
@@ -841,20 +896,20 @@ function Step5QuestionPaper({
 
   const loadInfosysPreset = (includeCoding: boolean) => {
     const chosenSections = includeCoding
-      ? INFOSYS_SECTIONS
-      : INFOSYS_SECTIONS.filter((s) => s.type !== 'coding')
+      ? [...INFOSYS_SECTIONS, INFOSYS_CODING_SECTION]
+      : INFOSYS_SECTIONS
     const chosenQuestions = includeCoding ? INFOSYS_ALL_QUESTIONS : INFOSYS_PDF_60_QUESTIONS
-    const totalMarksCalc = chosenQuestions.reduce((acc, q) => acc + (Number(q.marks) || 1), 0)
+    const totalMarksCalc = chosenQuestions.reduce((acc, q) => acc + (q.question_type === 'essay' ? 0 : (Number(q.marks) || 0)), 0)
     setForm((p) => ({
       ...p,
-      exam_name: p.exam_name || (includeCoding ? 'Infosys Full Mock Paper 1 + Coding' : 'Infosys Completed Test Paper 1'),
-      subject: 'Aptitude, Verbal, Pseudocode, Essay & Coding',
-      duration_minutes: includeCoding ? 150 : 120,
+      exam_name: p.exam_name || (includeCoding ? 'Infosys Paper 1 + Live Coding' : 'Infosys Completed Test Paper 1'),
+      subject: includeCoding ? 'Aptitude, Verbal, Pseudocode, Essay & Coding' : 'Aptitude, Verbal, Pseudocode & Essay',
+      duration_minutes: chosenSections.reduce((acc, s) => acc + (Number(s.duration_minutes) || 0), 0) || (includeCoding ? 150 : 120),
       total_marks: totalMarksCalc,
       passing_marks: Math.round(totalMarksCalc * 0.4),
       instructions:
-        'Section-wise assessment matching Infosys Test Paper 1 (Reasoning, Technical, Verbal, Pseudocode, Numerical Puzzles, Grammar, Essay Writing 150-200 words' +
-        (includeCoding ? ', and Live Coding Compiler).' : ').'),
+        'Section-wise assessment matching Infosys 7-section template (60 questions, 75 marks + Essay NA rating, 120 mins).' +
+        (includeCoding ? ' Includes optional 30-min Coding Assessment.' : ''),
       section_meta: chosenSections.map((s) => ({
         name: s.name,
         type: s.type,
@@ -1164,7 +1219,7 @@ function Step5QuestionPaper({
           <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
             <button
               type="button"
-              onClick={() => loadInfosysPreset(true)}
+              onClick={() => loadInfosysPreset(false)}
               style={{
                 background: 'linear-gradient(135deg, rgba(234, 168, 18, 0.22), rgba(56, 189, 248, 0.18))',
                 border: '1px solid rgba(234, 168, 18, 0.5)',
@@ -1176,11 +1231,11 @@ function Step5QuestionPaper({
                 cursor: 'pointer',
               }}
             >
-              ⚡ Load Infosys Paper (60 Qs + Essay + 3 Coding)
+              ⚡ Default 7-Section Template (60 Qs · 75M + Essay NA · 120m)
             </button>
             <button
               type="button"
-              onClick={() => loadInfosysPreset(false)}
+              onClick={() => loadInfosysPreset(true)}
               style={{
                 background: 'rgba(255,255,255,0.05)',
                 border: '1px solid rgba(255,255,255,0.18)',
@@ -1192,7 +1247,7 @@ function Step5QuestionPaper({
                 cursor: 'pointer',
               }}
             >
-              60 PDF Qs Only
+              + Add Optional Coding Section (63 Qs · 150m)
             </button>
             <span style={{ fontSize: '0.72rem', fontWeight: 700, color: '#38BDF8', background: 'rgba(56,189,248,0.12)', border: '1px solid rgba(56,189,248,0.3)', padding: '3px 9px', borderRadius: 999 }}>
               {(form.section_meta || []).length} Configured
@@ -1201,30 +1256,98 @@ function Step5QuestionPaper({
         </div>
 
         {(form.section_meta || []).length > 0 && (
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(240px, 1fr))', gap: 10, marginBottom: 12 }}>
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(260px, 1fr))', gap: 10, marginBottom: 12 }}>
             {(form.section_meta || []).map((sec, idx) => (
-              <div key={`${sec.name}-${idx}`} style={{ padding: '10px 12px', borderRadius: 8, background: 'rgba(255,255,255,0.03)', border: '1px solid rgba(255,255,255,0.1)', display: 'flex', flexDirection: 'column', gap: 4 }}>
+              <div key={`${sec.name}-${idx}`} style={{ padding: '10px 12px', borderRadius: 8, background: 'rgba(255,255,255,0.03)', border: '1px solid rgba(255,255,255,0.1)', display: 'flex', flexDirection: 'column', gap: 6 }}>
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 6 }}>
-                  <span style={{ fontSize: '0.82rem', fontWeight: 800, color: '#f8fafc', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                    {sec.name}
-                  </span>
-                  <button
-                    type="button"
-                    onClick={() => setForm(p => ({ ...p, section_meta: (p.section_meta || []).filter((_, i) => i !== idx) }))}
-                    style={{ background: 'none', border: 'none', color: '#f87171', fontSize: '0.7rem', fontWeight: 700, cursor: 'pointer' }}
-                  >
-                    Remove
-                  </button>
+                  <input
+                    type="text"
+                    className="form-input"
+                    value={sec.name}
+                    onChange={(e) => {
+                      const val = e.target.value
+                      setForm(p => ({
+                        ...p,
+                        section_meta: (p.section_meta || []).map((item, i) => i === idx ? { ...item, name: val } : item),
+                      }))
+                    }}
+                    style={{ fontSize: '0.78rem', fontWeight: 800, padding: '3px 7px', flex: 1 }}
+                  />
+                  <div style={{ display: 'flex', gap: 4 }}>
+                    <button
+                      type="button"
+                      disabled={idx === 0}
+                      title="Move section up"
+                      onClick={() => setForm(p => {
+                        const arr = [...(p.section_meta || [])]
+                        if (idx <= 0) return p
+                        ;[arr[idx - 1], arr[idx]] = [arr[idx], arr[idx - 1]]
+                        return { ...p, section_meta: arr }
+                      })}
+                      style={{ background: 'rgba(255,255,255,0.06)', border: 'none', color: '#CBD5E1', fontSize: '0.68rem', padding: '2px 5px', borderRadius: 4, cursor: idx === 0 ? 'default' : 'pointer', opacity: idx === 0 ? 0.4 : 1 }}
+                    >↑</button>
+                    <button
+                      type="button"
+                      disabled={idx === (form.section_meta || []).length - 1}
+                      title="Move section down"
+                      onClick={() => setForm(p => {
+                        const arr = [...(p.section_meta || [])]
+                        if (idx >= arr.length - 1) return p
+                        ;[arr[idx + 1], arr[idx]] = [arr[idx], arr[idx + 1]]
+                        return { ...p, section_meta: arr }
+                      })}
+                      style={{ background: 'rgba(255,255,255,0.06)', border: 'none', color: '#CBD5E1', fontSize: '0.68rem', padding: '2px 5px', borderRadius: 4, cursor: idx === (form.section_meta || []).length - 1 ? 'default' : 'pointer', opacity: idx === (form.section_meta || []).length - 1 ? 0.4 : 1 }}
+                    >↓</button>
+                    <button
+                      type="button"
+                      onClick={() => setForm(p => ({ ...p, section_meta: (p.section_meta || []).filter((_, i) => i !== idx) }))}
+                      style={{ background: 'none', border: 'none', color: '#f87171', fontSize: '0.7rem', fontWeight: 700, cursor: 'pointer' }}
+                    >✕</button>
+                  </div>
                 </div>
-                <div style={{ display: 'flex', gap: 8, fontSize: '0.7rem', fontWeight: 700 }}>
-                  <span style={{ color: sec.type === 'coding' ? '#38BDF8' : sec.type === 'hybrid' ? '#FBBF24' : '#34D399' }}>
-                    Type: {sec.type.toUpperCase()}
+                <div style={{ display: 'grid', gridTemplateColumns: '1fr 70px 70px', gap: 6, alignItems: 'center', fontSize: '0.7rem' }}>
+                  <span style={{ color: sec.type === 'coding' ? '#38BDF8' : sec.type === 'essay' ? '#FBBF24' : '#34D399', fontWeight: 700 }}>
+                    {sec.type.toUpperCase()}
                   </span>
-                  <span style={{ color: '#94A3B8' }}>•</span>
-                  <span style={{ color: '#E2E8F0' }}>{sec.marks} Marks</span>
+                  <label style={{ display: 'flex', alignItems: 'center', gap: 3, color: '#CBD5E1' }}>
+                    M:
+                    <input
+                      type="number"
+                      min={0}
+                      className="form-input"
+                      value={sec.type === 'essay' ? 0 : sec.marks}
+                      disabled={sec.type === 'essay'}
+                      title={sec.type === 'essay' ? 'Essay marks are NA (5-level AI/rubric evaluation)' : 'Section marks'}
+                      onChange={(e) => {
+                        const mVal = Math.max(0, Number(e.target.value) || 0)
+                        setForm(p => ({
+                          ...p,
+                          section_meta: (p.section_meta || []).map((item, i) => i === idx ? { ...item, marks: mVal } : item),
+                        }))
+                      }}
+                      style={{ width: 46, padding: '2px 4px', fontSize: '0.72rem' }}
+                    />
+                  </label>
+                  <label style={{ display: 'flex', alignItems: 'center', gap: 3, color: '#CBD5E1' }}>
+                    Min:
+                    <input
+                      type="number"
+                      min={1}
+                      className="form-input"
+                      value={sec.duration_minutes ?? 10}
+                      onChange={(e) => {
+                        const dVal = Math.max(1, Number(e.target.value) || 10)
+                        setForm(p => ({
+                          ...p,
+                          section_meta: (p.section_meta || []).map((item, i) => i === idx ? { ...item, duration_minutes: dVal } : item),
+                        }))
+                      }}
+                      style={{ width: 46, padding: '2px 4px', fontSize: '0.72rem' }}
+                    />
+                  </label>
                 </div>
                 {sec.instructions && (
-                  <div style={{ fontSize: '0.72rem', color: '#94A3B8', lineHeight: 1.35 }}>
+                  <div style={{ fontSize: '0.7rem', color: '#94A3B8', lineHeight: 1.35 }}>
                     {sec.instructions}
                   </div>
                 )}
@@ -1312,7 +1435,22 @@ function Step5QuestionPaper({
           <label className="form-label" style={{ margin: 0 }}>
             Question Paper Questions ({questions.length} prepared)
           </label>
-          <div style={{ display: 'flex', gap: 12, alignItems: 'center' }}>
+          <div style={{ display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap' }}>
+            {savedPapers.length > 0 && (
+              <select
+                className="form-input"
+                value={selectedPaperId}
+                onChange={e => handleLoadSavedPaper(e.target.value)}
+                style={{ width: 'auto', minWidth: 210, fontSize: '0.76rem', padding: '4px 10px' }}
+              >
+                <option value="">Reuse Saved Paper...</option>
+                {savedPapers.map(sp => (
+                  <option key={sp.id} value={sp.id}>
+                    {sp.title} ({sp.total_questions} Qs · {sp.total_marks}M)
+                  </option>
+                ))}
+              </select>
+            )}
             <button
               type="button"
               onClick={() => setShowManualBuilder(v => !v)}

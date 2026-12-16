@@ -1,0 +1,362 @@
+import crypto from 'crypto';
+import type { ExamSectionSummaryItem } from './examSections';
+
+export interface ShuffledOptionSlot {
+  key: string; // master key ('A' | 'B' | 'C' | 'D')
+  text: string;
+}
+
+export interface ServerSectionTimerEntry {
+  name: string;
+  order: number;
+  duration_seconds: number;
+  remaining_seconds: number;
+  started_at_ms: number | null;
+  locked_at_ms: number | null;
+  status: 'pending' | 'active' | 'locked' | 'completed';
+}
+
+export interface ServerSectionTimersPayload {
+  active_section: string;
+  all_expired: boolean;
+  sections: Record<string, ServerSectionTimerEntry>;
+  __meta?: {
+    question_order?: string[];
+    option_orders?: Record<string, Record<string, string>>;
+  };
+}
+
+const DEFAULT_PIN_TEXT_PATTERNS = [
+  'all of the above',
+  'all the above',
+  'none of the above',
+  'none of these',
+  'both a and b',
+  'both (a) and (b)',
+  'both a & b',
+  'both (a) & (b)',
+];
+
+/**
+ * Deterministic Fisher-Yates shuffle seeded by arbitrary string.
+ */
+export function deterministicSeededShuffle<T>(arr: T[], seedStr: string): T[] {
+  const copy = [...arr];
+  let seed = 0;
+  for (let i = 0; i < seedStr.length; i++) {
+    seed = ((seed << 5) - seed + seedStr.charCodeAt(i)) | 0;
+  }
+  for (let i = copy.length - 1; i > 0; i--) {
+    seed = (seed * 9301 + 49297) % 233280;
+    const j = Math.floor((Math.abs(seed) / 233280) * (i + 1));
+    [copy[i], copy[j]] = [copy[j], copy[i]];
+  }
+  return copy;
+}
+
+/**
+ * Resolves the canonical section name for a question row.
+ */
+export function resolveQuestionSectionName(q: Record<string, any>): string {
+  return String(q?.section || q?.module_name || q?.topic || 'General').trim() || 'General';
+}
+
+/**
+ * Shuffles questions strictly WITHIN each section while preserving the configured section order.
+ * Questions never cross section boundaries.
+ */
+export function shuffleQuestionsWithinSections<T extends Record<string, any>>(
+  questions: T[],
+  sectionMeta: Array<{ name?: string; title?: string }> | null | undefined,
+  seedPrefix: string,
+  persistedOrder?: string[] | null,
+): T[] {
+  const list = Array.isArray(questions) ? [...questions] : [];
+  if (list.length <= 1) return list;
+
+  // 1. Determine ordered section keys (configured section_meta first, then any extra sections)
+  const orderedSecKeys: string[] = [];
+  const seenLower = new Map<string, string>();
+  const registerSec = (raw: string) => {
+    const clean = String(raw || 'General').trim() || 'General';
+    const low = clean.toLowerCase();
+    if (!seenLower.has(low)) {
+      seenLower.set(low, clean);
+      orderedSecKeys.push(clean);
+    }
+    return seenLower.get(low)!;
+  };
+
+  if (Array.isArray(sectionMeta)) {
+    for (const m of sectionMeta) {
+      const lbl = String(m?.name || m?.title || '').trim();
+      if (lbl) registerSec(lbl);
+    }
+  }
+
+  const buckets = new Map<string, T[]>();
+  for (const q of list) {
+    const canonicalSec = registerSec(resolveQuestionSectionName(q));
+    if (!buckets.has(canonicalSec)) buckets.set(canonicalSec, []);
+    buckets.get(canonicalSec)!.push(q);
+  }
+
+  // If a persisted per-student question order already exists for this attempt, preserve it cleanly within sections
+  if (Array.isArray(persistedOrder) && persistedOrder.length > 0) {
+    const posMap = new Map<string, number>();
+    persistedOrder.forEach((id, idx) => posMap.set(String(id), idx));
+    const reordered: T[] = [];
+    for (const sec of orderedSecKeys) {
+      const items = buckets.get(sec) || [];
+      if (items.length === 0) continue;
+      const sorted = [...items].sort((a, b) => {
+        const pa = posMap.has(String(a.id)) ? posMap.get(String(a.id))! : Number.MAX_SAFE_INTEGER;
+        const pb = posMap.has(String(b.id)) ? posMap.get(String(b.id))! : Number.MAX_SAFE_INTEGER;
+        return pa - pb;
+      });
+      // For any newly added questions not in persistedOrder, shuffle those deterministically at the tail of their section
+      const known = sorted.filter((q) => posMap.has(String(q.id)));
+      const unknown = deterministicSeededShuffle(
+        sorted.filter((q) => !posMap.has(String(q.id))),
+        `${seedPrefix}::sec::${sec}`,
+      );
+      reordered.push(...known, ...unknown);
+    }
+    if (reordered.length > 0) return reordered;
+  }
+
+  const result: T[] = [];
+  for (const sec of orderedSecKeys) {
+    const items = buckets.get(sec) || [];
+    if (items.length === 0) continue;
+    const shuffledBucket = deterministicSeededShuffle(items, `${seedPrefix}::sec::${sec}`);
+    result.push(...shuffledBucket);
+  }
+  return result;
+}
+
+/**
+ * Checks whether an MCQ option should stay anchored in its original slot when shuffling options.
+ */
+export function isOptionPinned(
+  opt: ShuffledOptionSlot,
+  explicitPins: unknown,
+): boolean {
+  const normalizedKey = String(opt.key || '').trim().toUpperCase();
+  const normalizedText = String(opt.text || '').trim().toLowerCase();
+
+  const pins = Array.isArray(explicitPins) ? explicitPins.map((p) => String(p).trim().toLowerCase()) : [];
+  if (pins.includes('none') || pins.includes('disable_auto_pin')) {
+    return pins.includes(normalizedKey.toLowerCase()) || pins.includes(normalizedText);
+  }
+  if (pins.includes(normalizedKey.toLowerCase())) return true;
+  if (pins.some((p) => p && normalizedText.includes(p))) return true;
+
+  return DEFAULT_PIN_TEXT_PATTERNS.some((pat) => normalizedText === pat || normalizedText.startsWith(`${pat}.`));
+}
+
+/**
+ * Shuffles non-pinned options deterministically while keeping pinned options
+ * (e.g. "All of the above", "None of the above", or admin-flagged letters) in their original positions.
+ */
+export function shuffleOptionsWithPinning(
+  origOpts: ShuffledOptionSlot[],
+  explicitPins: unknown,
+  seedStr: string,
+): ShuffledOptionSlot[] {
+  if (!Array.isArray(origOpts) || origOpts.length <= 1) return [...(origOpts || [])];
+
+  const pinnedSlots = new Map<number, ShuffledOptionSlot>();
+  const movable: ShuffledOptionSlot[] = [];
+
+  origOpts.forEach((opt, idx) => {
+    if (isOptionPinned(opt, explicitPins)) {
+      pinnedSlots.set(idx, opt);
+    } else {
+      movable.push(opt);
+    }
+  });
+
+  if (movable.length <= 1) return [...origOpts];
+
+  const shuffledMovable = deterministicSeededShuffle(movable, seedStr);
+  let moveIdx = 0;
+  return origOpts.map((_, idx) => {
+    if (pinnedSlots.has(idx)) {
+      return pinnedSlots.get(idx)!;
+    }
+    return shuffledMovable[moveIdx++];
+  });
+}
+
+/**
+ * Builds deterministic opaque Option ID tied to (exam, candidate, question, master key).
+ */
+export function buildStableOptionId(
+  examCode: string,
+  candidateKey: string,
+  questionId: string,
+  masterKey: string,
+): string {
+  const secret = process.env.JWT_SECRET || 'logicwhilelire-option-salt';
+  const normExam = String(examCode || '').trim().toUpperCase();
+  const normCand = String(candidateKey || 'GUEST').trim().toUpperCase();
+  const normKey = String(masterKey || 'A').trim().toUpperCase();
+  const digest = crypto
+    .createHmac('sha256', secret)
+    .update(`${normExam}:${normCand}:${questionId}:${normKey}`)
+    .digest('hex')
+    .slice(0, 12);
+  return `opt_${digest}`;
+}
+
+/**
+ * Synchronizes server-authoritative sequential section timers on every start, resume, save, or section-advance.
+ * Unused time NEVER carries forward; locked/completed sections cannot reopen.
+ */
+export function syncServerSectionTimers(
+  existingRaw: any,
+  orderedQuestions: Array<Record<string, any>>,
+  sectionSummary: ExamSectionSummaryItem[],
+  totalExamDurationSeconds: number,
+  nowMs: number,
+  action?: { type: 'advance'; fromSection?: string } | { type: 'switch'; targetSection: string },
+): ServerSectionTimersPayload {
+  // Derive ordered unique section list matching orderedQuestions / sectionSummary
+  const secOrder: Array<{ name: string; duration_seconds: number }> = [];
+  const qCounts = new Map<string, number>();
+  for (const q of orderedQuestions) {
+    const s = resolveQuestionSectionName(q);
+    qCounts.set(s, (qCounts.get(s) || 0) + 1);
+  }
+  const summaryMap = new Map<string, ExamSectionSummaryItem>();
+  for (const sm of sectionSummary || []) {
+    const lbl = String(sm?.name || sm?.title || '').trim();
+    if (lbl) summaryMap.set(lbl.toLowerCase(), sm);
+  }
+
+  const totalQs = Math.max(1, orderedQuestions.length);
+  for (const [secName, cnt] of qCounts.entries()) {
+    const sm = summaryMap.get(secName.toLowerCase());
+    const explicitMin = sm?.duration_minutes ? Number(sm.duration_minutes) : 0;
+    const durSecs = explicitMin > 0
+      ? Math.max(30, Math.round(explicitMin * 60))
+      : qCounts.size === 1
+      ? Math.max(60, totalExamDurationSeconds)
+      : Math.max(60, Math.round((cnt / totalQs) * totalExamDurationSeconds));
+    secOrder.push({ name: secName, duration_seconds: durSecs });
+  }
+
+  const prevSections: Record<string, ServerSectionTimerEntry> =
+    existingRaw && typeof existingRaw === 'object' && existingRaw.sections && typeof existingRaw.sections === 'object'
+      ? existingRaw.sections
+      : {};
+
+  const prevMeta =
+    existingRaw && typeof existingRaw === 'object' && existingRaw.__meta
+      ? existingRaw.__meta
+      : undefined;
+
+  const sections: Record<string, ServerSectionTimerEntry> = {};
+  secOrder.forEach((sec, idx) => {
+    const prev = prevSections[sec.name];
+    if (prev && typeof prev.duration_seconds === 'number' && prev.status) {
+      sections[sec.name] = {
+        name: sec.name,
+        order: idx,
+        duration_seconds: prev.duration_seconds > 0 ? prev.duration_seconds : sec.duration_seconds,
+        remaining_seconds: Math.max(0, Number(prev.remaining_seconds ?? sec.duration_seconds)),
+        started_at_ms: typeof prev.started_at_ms === 'number' ? prev.started_at_ms : null,
+        locked_at_ms: typeof prev.locked_at_ms === 'number' ? prev.locked_at_ms : null,
+        status: prev.status,
+      };
+    } else {
+      sections[sec.name] = {
+        name: sec.name,
+        order: idx,
+        duration_seconds: sec.duration_seconds,
+        remaining_seconds: sec.duration_seconds,
+        started_at_ms: idx === 0 ? nowMs : null,
+        locked_at_ms: null,
+        status: idx === 0 ? 'active' : 'pending',
+      };
+    }
+  });
+
+  const orderedNames = secOrder.map((s) => s.name);
+
+  // Ensure one active section if none active and some still pending
+  let activeName =
+    orderedNames.find((n) => sections[n].status === 'active') ||
+    String(existingRaw?.active_section || '');
+  if (!activeName || !sections[activeName] || sections[activeName].status === 'locked' || sections[activeName].status === 'completed') {
+    const firstPending = orderedNames.find((n) => sections[n].status === 'pending');
+    if (firstPending) {
+      sections[firstPending].status = 'active';
+      sections[firstPending].started_at_ms = sections[firstPending].started_at_ms ?? nowMs;
+      activeName = firstPending;
+    }
+  }
+
+  // Handle explicit "advance" (complete & lock current section -> open next pending with NO time carry-forward)
+  if (action?.type === 'advance') {
+    const targetToLock = action.fromSection && sections[action.fromSection] ? action.fromSection : activeName;
+    if (targetToLock && sections[targetToLock]) {
+      sections[targetToLock].status = 'completed';
+      sections[targetToLock].remaining_seconds = 0;
+      sections[targetToLock].locked_at_ms = sections[targetToLock].locked_at_ms ?? nowMs;
+    }
+    const nextPending = orderedNames.find((n) => sections[n].status === 'pending');
+    if (nextPending) {
+      sections[nextPending].status = 'active';
+      sections[nextPending].started_at_ms = nowMs;
+      sections[nextPending].remaining_seconds = sections[nextPending].duration_seconds;
+      activeName = nextPending;
+    } else {
+      activeName = orderedNames[orderedNames.length - 1] || '';
+    }
+  }
+
+  // Server wall-clock tick & automatic cascade when active section elapsed >= duration (no carry-forward)
+  let safetyCounter = 0;
+  while (safetyCounter < orderedNames.length + 1) {
+    safetyCounter += 1;
+    const current = activeName ? sections[activeName] : undefined;
+    if (!current || current.status !== 'active') break;
+
+    if (!current.started_at_ms) {
+      current.started_at_ms = nowMs;
+    }
+    const elapsedSec = Math.max(0, Math.floor((nowMs - current.started_at_ms) / 1000));
+    const remSec = Math.max(0, current.duration_seconds - elapsedSec);
+    current.remaining_seconds = remSec;
+
+    if (remSec > 0) {
+      break;
+    }
+
+    // Section hit zero: lock permanently (zero carry-forward) and advance to next pending section at its start timestamp
+    const sectionEndMs = current.started_at_ms + current.duration_seconds * 1000;
+    current.status = 'locked';
+    current.remaining_seconds = 0;
+    current.locked_at_ms = sectionEndMs;
+
+    const nextPending = orderedNames.find((n) => sections[n].status === 'pending');
+    if (nextPending) {
+      sections[nextPending].status = 'active';
+      sections[nextPending].started_at_ms = Math.min(nowMs, sectionEndMs);
+      activeName = nextPending;
+    } else {
+      break;
+    }
+  }
+
+  const allExpired = orderedNames.length > 0 && orderedNames.every((n) => sections[n].status === 'locked' || sections[n].status === 'completed');
+
+  return {
+    active_section: activeName || orderedNames[0] || 'General',
+    all_expired: allExpired,
+    sections,
+    ...(prevMeta ? { __meta: prevMeta } : {}),
+  };
+}

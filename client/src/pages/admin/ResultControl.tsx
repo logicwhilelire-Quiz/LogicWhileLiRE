@@ -73,6 +73,7 @@ export default function ResultControl() {
   const [courseFilter, setCourseFilter] = useState<string>('ALL');
   const [branchFilter, setBranchFilter] = useState<string>('ALL');
   const [sectionFilter, setSectionFilter] = useState<string>('ALL');
+  const [yearFilter, setYearFilter] = useState<string>('ALL');
   const [statusFilter, setStatusFilter] = useState<string>('ALL');
   const [searchQuery, setSearchQuery] = useState<string>('');
   const [page, setPage] = useState<number>(1);
@@ -113,9 +114,13 @@ export default function ResultControl() {
     response_text: string;
     word_count: number;
     awarded_marks: number | null;
+    rating?: string | null;
+    rubric_reasons?: Record<string, string> | null;
+    eval_status?: string | null;
+    marks_display?: string;
     remarks: string;
   }>>([]);
-  const [evalDraftGrades, setEvalDraftGrades] = useState<Record<string, { marks: string; remarks: string }>>({});
+  const [evalDraftGrades, setEvalDraftGrades] = useState<Record<string, { marks: string; remarks: string; rating?: string }>>({});
   const [evalOverallRemarks, setEvalOverallRemarks] = useState('');
   const [aiHookNote, setAiHookNote] = useState<Record<string, string>>({});
   const [exportingResults, setExportingResults] = useState(false);
@@ -139,10 +144,10 @@ export default function ResultControl() {
     }>;
   } | null>(null);
 
-  const handleExportResults = async (format: 'xlsx' | 'csv') => {
+  const handleExportResults = async (format: 'xlsx' | 'csv' | 'pdf') => {
     setExportingResults(true);
     try {
-      const token = localStorage.getItem('admin_token') || sessionStorage.getItem('admin_token') || localStorage.getItem('inspector_token') || '';
+      const token = localStorage.getItem('admin_token') || sessionStorage.getItem('admin_token') || localStorage.getItem('inspector_token') || localStorage.getItem('faculty_token') || '';
       const res = await axios.get(`${API_BASE_URL}/api/admin/results/export`, {
         headers: { Authorization: `Bearer ${token}` },
         params: {
@@ -150,12 +155,17 @@ export default function ResultControl() {
           course: courseFilter,
           branch: branchFilter,
           section: sectionFilter,
+          year: yearFilter,
           format,
         },
         responseType: 'blob',
       });
       const blob = new Blob([res.data], {
-        type: format === 'csv' ? 'text/csv;charset=utf-8;' : 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+        type: format === 'csv'
+          ? 'text/csv;charset=utf-8;'
+          : format === 'pdf'
+          ? 'application/pdf'
+          : 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
       });
       const url = URL.createObjectURL(blob);
       const a = document.createElement('a');
@@ -365,11 +375,12 @@ export default function ResultControl() {
       const resps = match?.responses || [];
       setEvalResponses(resps);
       setEvalOverallRemarks(match?.evaluation_remarks || '');
-      const draft: Record<string, { marks: string; remarks: string }> = {};
+      const draft: Record<string, { marks: string; remarks: string; rating?: string }> = {};
       for (const item of resps) {
         draft[item.question_id] = {
           marks: item.awarded_marks !== null && item.awarded_marks !== undefined ? String(item.awarded_marks) : '',
           remarks: item.remarks || '',
+          rating: item.rating || '',
         };
       }
       setEvalDraftGrades(draft);
@@ -384,21 +395,30 @@ export default function ResultControl() {
     if (!evalAttemptId) return;
     setEvalSaving(true);
     try {
-      const gradesPayload: Record<string, { marks: number; remarks: string }> = {};
+      const gradesPayload: Record<string, { marks: number; remarks: string; rating?: string }> = {};
+      let selectedEssayRating: string | undefined;
       for (const item of evalResponses) {
         const d = evalDraftGrades[item.question_id];
+        if (item.type === 'essay' && d?.rating) {
+          selectedEssayRating = d.rating;
+        }
         gradesPayload[item.question_id] = {
-          marks: Math.max(0, Math.min(item.max_marks, Number(d?.marks || 0) || 0)),
+          marks: item.type === 'essay' ? 0 : Math.max(0, Math.min(item.max_marks, Number(d?.marks || 0) || 0)),
           remarks: d?.remarks || '',
+          ...(item.type === 'essay' && d?.rating ? { rating: d.rating } : {}),
         };
       }
       const res = await axios.post(
         `${API_BASE_URL}/api/admin/attempts/${encodeURIComponent(evalAttemptId)}/evaluate`,
-        { grades: gradesPayload, remarks: evalOverallRemarks },
+        {
+          grades: gradesPayload,
+          remarks: evalOverallRemarks,
+          ...(selectedEssayRating ? { essay_rating: selectedEssayRating } : {}),
+        },
         { headers: getAuthHeaders() }
       );
       setActionMsg(
-        `Saved manual evaluation for ${evalTargetName}: +${res.data.manual_score} manual marks (New Total: ${res.data.total_score}).`
+        `Saved evaluation for ${evalTargetName}${res.data.essay_rating ? ` (Essay Rating: ${res.data.essay_rating} · Marks NA)` : `: +${res.data.manual_score} manual marks (New Total: ${res.data.total_score})`}.`
       );
       setEvalModalOpen(false);
       await fetchResults(selectedExam);
@@ -421,8 +441,23 @@ export default function ResultControl() {
       if (ev) {
         setAiHookNote((prev) => ({
           ...prev,
-          [questionId]: `[${ev.provider}] Suggested: ${ev.suggestedScore}/${ev.maxMarks} — ${ev.feedback}`,
+          [questionId]: `[${ev.provider}] Rating: ${ev.rating} (Marks: ${ev.marksDisplay || 'NA'}) — ${ev.feedback}`,
         }));
+        if (ev.rating && ev.rating !== 'Pending evaluation') {
+          setEvalDraftGrades((prev) => ({
+            ...prev,
+            [questionId]: {
+              ...(prev[questionId] || { marks: '0', remarks: '' }),
+              rating: ev.rating,
+              remarks: prev[questionId]?.remarks || ev.feedback || '',
+            },
+          }));
+        }
+        if (ev.rubricReasons) {
+          setEvalResponses((prev) =>
+            prev.map((it) => it.question_id === questionId ? { ...it, rubric_reasons: ev.rubricReasons, rating: ev.rating, eval_status: ev.status } : it)
+          );
+        }
       }
     } catch (err: any) {
       setAiHookNote((prev) => ({
@@ -441,6 +476,7 @@ export default function ResultControl() {
         const secB = sectionFilter.toUpperCase().replace(/^SECTION\s*/i, '').trim();
         if (secA !== secB && !secA.endsWith(`-${secB}`) && !secB.endsWith(`-${secA}`)) return false;
       }
+      if (yearFilter !== 'ALL' && String(r.passout_year || '') !== yearFilter) return false;
       if (statusFilter !== 'ALL' && String(r.status || '').toLowerCase() !== statusFilter.toLowerCase()) return false;
       if (searchQuery.trim()) {
         const q = searchQuery.toLowerCase().trim();
@@ -449,7 +485,7 @@ export default function ResultControl() {
       }
       return true;
     });
-  }, [results, courseFilter, branchFilter, sectionFilter, statusFilter, searchQuery]);
+  }, [results, courseFilter, branchFilter, sectionFilter, yearFilter, statusFilter, searchQuery]);
 
   const resultsTotalPages = Math.max(1, Math.ceil(filteredResults.length / RESULTS_PAGE_SIZE));
   const safeResultsPage = Math.min(page, resultsTotalPages);
@@ -617,6 +653,18 @@ export default function ResultControl() {
               ))}
             </select>
 
+            <select
+              aria-label="Filter results by year"
+              value={yearFilter}
+              onChange={(e) => setYearFilter(e.target.value)}
+              style={{ background: 'rgba(30, 41, 59, 0.95)', border: '1px solid rgba(56, 189, 248, 0.35)', color: '#BAE6FD', borderRadius: 8, padding: '8px 10px', fontSize: '0.84rem', fontWeight: 700 }}
+            >
+              <option value="ALL">All Years</option>
+              {[2026, 2027, 2028, 2029, 2030, 2031, 2032].map((y) => (
+                <option key={y} value={String(y)}>{y}</option>
+              ))}
+            </select>
+
             <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginLeft: 'auto', flexWrap: 'wrap' }}>
               <button
                 type="button"
@@ -626,6 +674,15 @@ export default function ResultControl() {
                 style={{ padding: '6px 12px', fontSize: '0.8rem', background: 'rgba(16, 185, 129, 0.16)', border: '1px solid rgba(16, 185, 129, 0.45)', color: '#34D399', fontWeight: 700 }}
               >
                 Export Excel (.XLSX)
+              </button>
+              <button
+                type="button"
+                disabled={exportingResults}
+                onClick={() => handleExportResults('pdf')}
+                className="btn btn-sm"
+                style={{ padding: '6px 12px', fontSize: '0.8rem', background: 'rgba(236, 72, 153, 0.16)', border: '1px solid rgba(236, 72, 153, 0.45)', color: '#F9A8D4', fontWeight: 700 }}
+              >
+                Export PDF
               </button>
               <button
                 type="button"
@@ -977,7 +1034,12 @@ export default function ResultControl() {
                         <div key={item.question_id} style={{ padding: 16, borderRadius: 12, background: 'rgba(15, 23, 42, 0.85)', border: '1px solid rgba(255,255,255,0.1)' }}>
                           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10, marginBottom: 8, flexWrap: 'wrap' }}>
                             <div style={{ fontWeight: 700, fontSize: '0.88rem', color: '#FDE68A' }}>
-                              #{idx + 1} • {item.section} ({item.type.toUpperCase()}) • Max {item.max_marks} Marks
+                              #{idx + 1} • {item.section} ({item.type.toUpperCase()}) • {item.type === 'essay' ? 'Marks: NA (5-Level Rating)' : `Max ${item.max_marks} Marks`}
+                              {item.type === 'essay' && (
+                                <span style={{ marginLeft: 8, padding: '2px 8px', borderRadius: 999, fontSize: '0.72rem', background: 'rgba(236, 72, 153, 0.16)', border: '1px solid rgba(236, 72, 153, 0.45)', color: '#F9A8D4' }}>
+                                  {item.rating || (item.eval_status === 'pending' ? 'Pending evaluation' : 'Not rated')}
+                                </span>
+                              )}
                             </div>
                             <button
                               type="button"
@@ -985,7 +1047,7 @@ export default function ResultControl() {
                               style={{ fontSize: '0.72rem', borderColor: 'rgba(56, 189, 248, 0.4)', color: '#7DD3FC' }}
                               onClick={() => handleAiEvaluateHook(item.question_id)}
                             >
-                              AI Hook Pre-Check
+                              {item.type === 'essay' ? 'Run / Retry AI Rubric' : 'AI Hook Pre-Check'}
                             </button>
                           </div>
                           <div style={{ fontSize: '0.82rem', color: '#CBD5E1', marginBottom: 8, whiteSpace: 'pre-wrap' }}>{item.prompt}</div>
@@ -993,6 +1055,16 @@ export default function ResultControl() {
                             <div style={{ fontSize: '0.74rem', color: '#94A3B8', marginBottom: 6 }}>
                               Candidate Word Count: <strong style={{ color: '#38BDF8' }}>{item.word_count}</strong> words
                               {item.word_limit_min ? ` (Required: ${item.word_limit_min}–${item.word_limit_max} words)` : ''}
+                            </div>
+                          )}
+                          {item.type === 'essay' && item.rubric_reasons && (
+                            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))', gap: 6, marginBottom: 8, padding: '8px 10px', borderRadius: 8, background: 'rgba(30, 41, 59, 0.65)', border: '1px solid rgba(148, 163, 184, 0.2)', fontSize: '0.72rem' }}>
+                              {Object.entries(item.rubric_reasons).map(([k, v]) => (
+                                <div key={k}>
+                                  <strong style={{ color: '#38BDF8', textTransform: 'uppercase' }}>{k.replace('_', ' ')}: </strong>
+                                  <span style={{ color: '#CBD5E1' }}>{String(v)}</span>
+                                </div>
+                              ))}
                             </div>
                           )}
                           <pre style={{ margin: '0 0 10px', padding: 12, borderRadius: 8, background: '#050814', border: '1px solid rgba(255,255,255,0.08)', color: '#E2E8F0', fontSize: '0.8rem', whiteSpace: 'pre-wrap', maxHeight: 200, overflowY: 'auto' }}>
@@ -1003,20 +1075,38 @@ export default function ResultControl() {
                               {aiHookNote[item.question_id]}
                             </div>
                           )}
-                          <div style={{ display: 'grid', gridTemplateColumns: '140px 1fr', gap: 10, alignItems: 'center' }}>
-                            <input
-                              type="number"
-                              min={0}
-                              max={item.max_marks}
-                              step="0.5"
-                              className="form-input"
-                              placeholder={`Marks / ${item.max_marks}`}
-                              value={draft.marks}
-                              onChange={(e) => setEvalDraftGrades((prev) => ({
-                                ...prev,
-                                [item.question_id]: { ...draft, marks: e.target.value },
-                              }))}
-                            />
+                          <div style={{ display: 'grid', gridTemplateColumns: item.type === 'essay' ? '180px 1fr' : '140px 1fr', gap: 10, alignItems: 'center' }}>
+                            {item.type === 'essay' ? (
+                              <select
+                                className="form-input"
+                                value={draft.rating || ''}
+                                onChange={(e) => setEvalDraftGrades((prev) => ({
+                                  ...prev,
+                                  [item.question_id]: { ...draft, marks: '0', rating: e.target.value },
+                                }))}
+                              >
+                                <option value="">Select Essay Rating...</option>
+                                <option value="Poor">Poor</option>
+                                <option value="Average">Average</option>
+                                <option value="Good">Good</option>
+                                <option value="Very Good">Very Good</option>
+                                <option value="Excellent">Excellent</option>
+                              </select>
+                            ) : (
+                              <input
+                                type="number"
+                                min={0}
+                                max={item.max_marks}
+                                step="0.5"
+                                className="form-input"
+                                placeholder={`Marks / ${item.max_marks}`}
+                                value={draft.marks}
+                                onChange={(e) => setEvalDraftGrades((prev) => ({
+                                  ...prev,
+                                  [item.question_id]: { ...draft, marks: e.target.value },
+                                }))}
+                              />
+                            )}
                             <input
                               type="text"
                               className="form-input"

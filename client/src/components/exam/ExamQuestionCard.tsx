@@ -348,6 +348,7 @@ export default function ExamQuestionCard({
   sector,
   fontSizeScale = 'normal',
 }: ExamQuestionCardProps) {
+  const [essayBlockNotice, setEssayBlockNotice] = useState('')
   const [prev, setPrev] = useState(questionIndex)
   const [direction, setDirection] = useState<'next' | 'prev'>('next')
 
@@ -648,11 +649,53 @@ export default function ExamQuestionCard({
                         Maximum limit of {maxW} words reached (additional words are automatically prevented).
                       </div>
                     )}
+                    {essayBlockNotice && (
+                      <div
+                        data-testid="essay-paste-blocked-warning"
+                        style={{
+                          fontSize: '0.73rem',
+                          color: '#FCA5A5',
+                          fontWeight: 700,
+                          padding: '5px 10px',
+                          borderRadius: 6,
+                          background: 'rgba(239, 68, 68, 0.14)',
+                          border: '1px solid rgba(239, 68, 68, 0.4)',
+                        }}
+                      >
+                        {essayBlockNotice}
+                      </div>
+                    )}
                     <textarea
                       aria-label="Essay writing response editor"
                       rows={10}
                       value={essayValue}
                       onChange={(e) => handleEssayInput(e.target.value)}
+                      onPaste={(e) => {
+                        e.preventDefault();
+                        setEssayBlockNotice('Paste is blocked in Essay Writing. Please type your answer manually.');
+                        setTimeout(() => setEssayBlockNotice(''), 3500);
+                      }}
+                      onCopy={(e) => {
+                        e.preventDefault();
+                      }}
+                      onCut={(e) => {
+                        e.preventDefault();
+                      }}
+                      onDragOver={(e) => {
+                        e.preventDefault();
+                      }}
+                      onDrop={(e) => {
+                        e.preventDefault();
+                        setEssayBlockNotice('Drag-and-drop is blocked in the Essay Editor.');
+                        setTimeout(() => setEssayBlockNotice(''), 3500);
+                      }}
+                      onKeyDown={(e) => {
+                        if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'v') {
+                          e.preventDefault();
+                          setEssayBlockNotice('Clipboard paste shortcuts are disabled during Essay Writing.');
+                          setTimeout(() => setEssayBlockNotice(''), 3500);
+                        }
+                      }}
                       placeholder="Write your essay here in clear paragraphs with formal English, accurate grammar, and punctuation..."
                       style={{
                         width: '100%',

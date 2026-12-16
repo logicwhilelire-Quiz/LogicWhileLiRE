@@ -135,15 +135,30 @@ const DIAGRAM_PUZZLE_4 = svgUri(`
 `);
 
 export const INFOSYS_SECTIONS: InfosysPresetSection[] = [
-  { name: '01 Reasoning Ability', type: 'aptitude', marks: 15, duration_minutes: 25, instructions: '15 questions | 25 minutes. Analytical reasoning, data sufficiency, and visual charts.' },
-  { name: '02 Technical Ability', type: 'mcq', marks: 10, duration_minutes: 35, instructions: '10 questions | 35 minutes. Quantitative and mathematical problem solving.' },
-  { name: '03 Verbal Ability', type: 'mcq', marks: 20, duration_minutes: 20, instructions: '20 questions | 20 minutes. Reading comprehension, error spotting, parajumbles, and vocabulary.' },
-  { name: '04 Pseudocode', type: 'mcq', marks: 5, duration_minutes: 10, instructions: '5 questions | 10 minutes. Assume left-to-right operand evaluation, truncating integer division, and short-circuit logic.' },
-  { name: '05 Numerical Puzzle', type: 'aptitude', marks: 4, duration_minutes: 10, instructions: '4 questions | 10 minutes. Identify patterns inside grids, triangles, and diamonds.' },
-  { name: '06 English Grammar', type: 'mcq', marks: 5, duration_minutes: 10, instructions: '5 questions | 10 minutes. Tenses, subject-verb agreement, articles, and modifiers.' },
-  { name: '07 English Writing', type: 'essay', marks: 10, duration_minutes: 10, instructions: '1 question | 10 minutes. Write a structured formal essay within 150-200 words.' },
-  { name: '08 Coding Assessment', type: 'coding', marks: 30, duration_minutes: 30, instructions: '3 programming problems | 30 minutes. Write clean code reading stdin and test with public/custom inputs.' },
+  { name: '01 Reasoning Ability', type: 'aptitude', marks: 15, duration_minutes: 25, instructions: '15 questions | 15 marks | 25 minutes. Analytical reasoning, data sufficiency, and visual charts.' },
+  { name: '02 Technical Ability', type: 'mcq', marks: 10, duration_minutes: 35, instructions: '10 questions | 10 marks | 35 minutes. Quantitative and mathematical problem solving.' },
+  { name: '03 Verbal Ability', type: 'mcq', marks: 20, duration_minutes: 20, instructions: '20 questions | 20 marks | 20 minutes. Reading comprehension, error spotting, parajumbles, and vocabulary.' },
+  { name: '04 Pseudocode', type: 'mcq', marks: 10, duration_minutes: 10, instructions: '5 questions | 10 marks | 10 minutes. Assume left-to-right operand evaluation, truncating integer division, and short-circuit logic.' },
+  { name: '05 Numerical Puzzle', type: 'aptitude', marks: 10, duration_minutes: 10, instructions: '4 questions | 10 marks | 10 minutes. Identify patterns inside grids, triangles, and diamonds.' },
+  { name: '06 English Grammar', type: 'mcq', marks: 10, duration_minutes: 10, instructions: '5 questions | 10 marks | 10 minutes. Tenses, subject-verb agreement, articles, and modifiers.' },
+  { name: '07 English Writing', type: 'essay', marks: 0, duration_minutes: 10, instructions: '1 essay | Marks: NA (5-level rubric) | 10 minutes. Write a structured formal essay within 150-200 words.' },
 ];
+
+export const INFOSYS_CODING_SECTION: InfosysPresetSection = {
+  name: '08 Coding Assessment',
+  type: 'coding',
+  marks: 30,
+  duration_minutes: 30,
+  instructions: '3 programming problems | 30 marks | 30 minutes. Write clean code reading stdin and test with public/custom inputs.',
+};
+
+const defaultMarksForSection = (section: string): number => {
+  if (section.startsWith('04')) return 2;
+  if (section.startsWith('05')) return 2.5;
+  if (section.startsWith('06')) return 2;
+  if (section.startsWith('07')) return 0;
+  return 1;
+};
 
 const q = (
   section: string,
@@ -156,7 +171,8 @@ const q = (
   d: string,
   ans: 'A' | 'B' | 'C' | 'D',
   explanation?: string,
-  diagram_url?: string
+  diagram_url?: string,
+  marksOverride?: number
 ): InfosysPresetQuestion => ({
   section,
   topic,
@@ -167,7 +183,7 @@ const q = (
   option_c: c,
   option_d: d,
   correct_answer: ans,
-  marks: 1,
+  marks: marksOverride !== undefined ? marksOverride : defaultMarksForSection(section),
   difficulty: 'Medium',
   ...(explanation ? { explanation } : {}),
   ...(diagram_url ? { diagram_url } : {}),
@@ -258,7 +274,7 @@ export const INFOSYS_PDF_60_QUESTIONS: InfosysPresetQuestion[] = [
     option_c: '-',
     option_d: '-',
     correct_answer: 'A',
-    marks: 10,
+    marks: 0,
     difficulty: 'Medium',
     word_limit_min: 150,
     word_limit_max: 200,

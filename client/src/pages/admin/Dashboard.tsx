@@ -5,6 +5,7 @@ import AnimatedPage from '../../components/AnimatedPage';
 import AdminSidebar from '../../components/layout/AdminSidebar';
 import AnimatedCounter from '../../components/AnimatedCounter';
 import LogicWhileLiRELoader from '../../components/LogicWhileLiRELoader';
+import PortalGuideBanner from '../../components/ui/PortalGuideBanner';
 import {
   IconPlus,
   IconRadio,
@@ -158,6 +159,15 @@ export default function Dashboard() {
           </div>
 
           {/* ── PHASE 2 WIDGETS: Live Exams, Students Online, Violations, System Health ── */}
+          <PortalGuideBanner
+            portal="admin"
+            steps={[
+              'Manage Colleges, Branches, Batches & Students (Archive safely instead of deleting).',
+              'Create or Reuse Saved Question Papers with the 7-section 60Q/75M Infosys default template.',
+              'Control Exam Schedules, Violation Limits, Watermark Opacity & Official Mail Dispatch.',
+              'Review Essay 5-Level AI Ratings, Export Filtered Excel/PDF Results & Run Drive Restore Tests.',
+            ]}
+          />
           {/* ── 6 CORE METRIC CARDS: Colleges, Students, Active Exams, Live Attendance, Results, Alerts ── */}
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(210px, 1fr))', gap: 16, marginBottom: 24 }}>
             {/* Card 1: Colleges */}

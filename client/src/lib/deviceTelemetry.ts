@@ -8,6 +8,36 @@ export interface ClientLoginTelemetry {
   timezone: string;
   screen_resolution: string;
   language: string;
+  location_consent?: boolean;
+  client_location?: {
+    latitude: number;
+    longitude: number;
+    accuracy_m?: number;
+  };
+}
+
+/**
+ * Only invoked when a student explicitly opts in to sharing approximate browser geolocation.
+ * Never prompts silently.
+ */
+export function requestOptInLocationConsent(): Promise<{ latitude: number; longitude: number; accuracy_m?: number } | null> {
+  return new Promise((resolve) => {
+    if (typeof navigator === 'undefined' || !navigator.geolocation) {
+      resolve(null);
+      return;
+    }
+    navigator.geolocation.getCurrentPosition(
+      (pos) => {
+        resolve({
+          latitude: Number(pos.coords.latitude.toFixed(4)),
+          longitude: Number(pos.coords.longitude.toFixed(4)),
+          accuracy_m: Math.round(pos.coords.accuracy || 0),
+        });
+      },
+      () => resolve(null),
+      { timeout: 4000, maximumAge: 60000, enableHighAccuracy: false }
+    );
+  });
 }
 
 /**

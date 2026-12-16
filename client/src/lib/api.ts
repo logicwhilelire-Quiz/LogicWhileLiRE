@@ -602,6 +602,9 @@ export const triggerBackupNow = () =>
 export const getBackupHistory = () =>
   api.get('/api/admin/backup/history');
 
+export const testBackupRestore = () =>
+  api.post('/api/admin/backup/restore-test');
+
 export const getGoogleDriveStatus = () =>
   api.get('/api/admin/backup/drive-status');
 

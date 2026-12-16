@@ -68,64 +68,6 @@ interface ExamStartedPayload {
   elapsed_seconds?: number;
 }
 
-const LOBBY_EXAM_SECTORS = [
-  {
-    id: 'sec-1',
-    code: 'SECTOR-01',
-    name: 'Quantitative Velocity',
-    subtitle: 'Arithmetic acceleration, algebraic transformations, geometric logic, probabilistic models',
-    color: '#F59E0B',
-    questions: '4 Questions',
-    marks: '4 Marks',
-    time: '~10 Mins',
-    format: 'MCQ Single Choice',
-  },
-  {
-    id: 'sec-2',
-    code: 'SECTOR-02',
-    name: 'Deductive Logic',
-    subtitle: 'Constraint satisfaction, inductive sequences, syllogistic deduction, Boolean matrices',
-    color: '#8B5CF6',
-    questions: '4 Questions',
-    marks: '4 Marks',
-    time: '~10 Mins',
-    format: 'MCQ Single Choice',
-  },
-  {
-    id: 'sec-3',
-    code: 'SECTOR-03',
-    name: 'Core CS & Systems',
-    subtitle: 'Operating Systems kernel scheduling, DBMS indexes, TCP/IP networks, Computer Architecture',
-    color: '#10B981',
-    questions: '4 Questions',
-    marks: '4 Marks',
-    time: '~10 Mins',
-    format: 'MCQ Single Choice',
-  },
-  {
-    id: 'sec-4',
-    code: 'SECTOR-04',
-    name: 'Advanced Algorithmic Coding',
-    subtitle: 'Dynamic programming, data structures, graph traversals, LIRE isolated code runtime execution',
-    color: '#38BDF8',
-    questions: '2 Challenges',
-    marks: '6 Marks',
-    time: '~20 Mins',
-    format: 'Python / C / Java / JS Sandbox',
-  },
-  {
-    id: 'sec-5',
-    code: 'SECTOR-05',
-    name: 'Spatial & Verbal Reasoning',
-    subtitle: 'Pattern symmetry, technical reading comprehension, critical analysis, deductive diagrams',
-    color: '#EC4899',
-    questions: '3 Questions',
-    marks: '3 Marks',
-    time: '~5 Mins',
-    format: 'MCQ Single Choice',
-  },
-];
-
 export default function WaitingLobbyPage() {
   const { contestId = "exam-session" } = useParams<{ contestId: string }>();
   const navigate = useNavigate();
@@ -199,6 +141,56 @@ export default function WaitingLobbyPage() {
   // Real exam duration fetched from server (used for accurate timer when exam starts via LocalStorage/BC)
   const [examDurationSeconds, setExamDurationSeconds] = useState(3600);
   const [showProctorDesk, setShowProctorDesk] = useState(false);
+  const [camCheckStatus, setCamCheckStatus] = useState<'pending' | 'checking' | 'verified' | 'denied'>('pending');
+  const [camCheckError, setCamCheckError] = useState('');
+  const lobbyCamVideoRef = useRef<HTMLVideoElement | null>(null);
+  const lobbyCamStreamRef = useRef<MediaStream | null>(null);
+
+  const stopLobbyCameraPreview = () => {
+    if (lobbyCamStreamRef.current) {
+      lobbyCamStreamRef.current.getTracks().forEach((t) => {
+        try { t.stop(); } catch { }
+      });
+      lobbyCamStreamRef.current = null;
+    }
+    if (lobbyCamVideoRef.current) {
+      lobbyCamVideoRef.current.srcObject = null;
+    }
+  };
+
+  const runLobbyCameraCheck = async () => {
+    if (!navigator?.mediaDevices?.getUserMedia) {
+      setCamCheckStatus('denied');
+      setCamCheckError('Camera API unavailable in this browser.');
+      return;
+    }
+    setCamCheckStatus('checking');
+    setCamCheckError('');
+    try {
+      stopLobbyCameraPreview();
+      const stream = await navigator.mediaDevices.getUserMedia({ video: true, audio: false });
+      lobbyCamStreamRef.current = stream;
+      if (lobbyCamVideoRef.current) {
+        lobbyCamVideoRef.current.srcObject = stream;
+        await lobbyCamVideoRef.current.play().catch(() => { });
+      }
+      setCamCheckStatus('verified');
+      try {
+        sessionStorage.setItem(`lw_camera_consented_${contestId.toUpperCase()}`, 'true');
+        sessionStorage.setItem('lw_camera_consented', 'true');
+      } catch { }
+    } catch (err: any) {
+      setCamCheckStatus('denied');
+      setCamCheckError(err?.message || 'Camera permission denied. Allow webcam access to continue.');
+    }
+  };
+
+  useEffect(() => {
+    runLobbyCameraCheck();
+    return () => {
+      stopLobbyCameraPreview();
+    };
+  }, [contestId]);
 
   const displayName = candidate?.name || `${candidate?.first_name || "Student"} ${candidate?.last_name || "Candidate"}`.trim();
 
@@ -210,6 +202,7 @@ export default function WaitingLobbyPage() {
   const navigateToInstructions = (extra?: { attemptId?: string; serverStartTime?: number; durationSeconds?: number }) => {
     if (hasNavigatedRef.current) return;
     hasNavigatedRef.current = true;
+    stopLobbyCameraPreview();
     const myHt = String(
       candidate?.roll_number ||
       candidate?.hall_ticket ||
@@ -606,30 +599,22 @@ export default function WaitingLobbyPage() {
   const timeFormatted = `${String(minutes).padStart(2, "0")}:${String(seconds).padStart(2, "0")}`;
 
   const examFormatSections = useMemo(() => {
-    if (Array.isArray(examMeta.exam_sections) && examMeta.exam_sections.length > 0) {
-      const palette = ['#F59E0B', '#8B5CF6', '#10B981', '#38BDF8', '#EC4899'];
-      return examMeta.exam_sections.map((s, idx) => ({
-        id: `live-sec-${idx}`,
-        code: `SECTION 0${idx + 1}`,
-        name: s.section,
-        subtitle: s.codeCount > 0 && s.mcqCount > 0
-          ? `${s.mcqCount} Objective MCQ + ${s.codeCount} Coding Sandbox`
-          : s.codeCount > 0
-            ? 'Live Coding Challenge (Isolated Sandbox)'
-            : 'Objective Multiple Choice (Server-Shuffled)',
-        color: palette[idx % palette.length],
-        questions: `${s.questions} Qs`,
-        marks: `${s.marks} Marks`,
-      }));
+    if (!Array.isArray(examMeta.exam_sections) || examMeta.exam_sections.length === 0) {
+      return [];
     }
-    return LOBBY_EXAM_SECTORS.map((s) => ({
-      id: s.id,
-      code: s.code,
-      name: s.name,
-      subtitle: s.subtitle,
-      color: s.color,
-      questions: s.questions,
-      marks: s.marks,
+    const palette = ['#F59E0B', '#8B5CF6', '#10B981', '#38BDF8', '#EC4899', '#A855F7', '#F97316'];
+    return examMeta.exam_sections.map((s, idx) => ({
+      id: `live-sec-${idx}`,
+      code: `SECTION 0${idx + 1}`,
+      name: s.section,
+      subtitle: s.codeCount > 0 && s.mcqCount > 0
+        ? `${s.mcqCount} Objective MCQ + ${s.codeCount} Coding Sandbox`
+        : s.codeCount > 0
+          ? 'Live Coding Challenge (Isolated Sandbox)'
+          : 'Objective / Section-Timed Assessment',
+      color: palette[idx % palette.length],
+      questions: `${s.questions} Qs`,
+      marks: s.marks > 0 ? `${s.marks} Marks` : 'NA',
     }));
   }, [examMeta.exam_sections]);
 
@@ -1146,6 +1131,7 @@ export default function WaitingLobbyPage() {
                 {[
                   { ok: true, label: "100% Identity Uniqueness confirmed" },
                   { ok: connected, label: `WebSocket Gateway ${connected ? `connected (${latency ?? "-"}ms)` : "reconnecting..."}` },
+                  { ok: camCheckStatus === 'verified', label: camCheckStatus === 'verified' ? "Webcam Full-Frame Device Check passed" : camCheckStatus === 'checking' ? "Requesting webcam permission..." : "Webcam check required before exam launch" },
                   { ok: true, label: "Single-session browser mutex active" },
                   { ok: true, label: "Dynamic question & option SWAP randomized" },
                 ].map((item, i) => (
@@ -1156,6 +1142,48 @@ export default function WaitingLobbyPage() {
                     <span style={{ color: "#E2E8F0" }}>{item.label}</span>
                   </div>
                 ))}
+              </div>
+              <div style={{ marginTop: 12, paddingTop: 12, borderTop: "1px solid rgba(255,255,255,0.08)" }}>
+                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 8 }}>
+                  <span style={{ fontSize: "0.72rem", fontWeight: 800, color: camCheckStatus === 'verified' ? '#34D399' : '#F87171', textTransform: 'uppercase' }}>
+                    {camCheckStatus === 'verified' ? 'Camera Ready (Full Frame)' : 'Pre-Lobby Camera Verification'}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={runLobbyCameraCheck}
+                    style={{
+                      background: "rgba(56, 189, 248, 0.14)",
+                      border: "1px solid rgba(56, 189, 248, 0.4)",
+                      color: "#7DD3FC",
+                      borderRadius: 6,
+                      padding: "4px 10px",
+                      fontSize: "0.72rem",
+                      fontWeight: 700,
+                      cursor: "pointer",
+                    }}
+                  >
+                    {camCheckStatus === 'verified' ? 'Re-test Camera' : 'Enable & Verify Camera'}
+                  </button>
+                </div>
+                <video
+                  ref={lobbyCamVideoRef}
+                  muted
+                  playsInline
+                  style={{
+                    width: "100%",
+                    height: camCheckStatus === 'verified' ? 124 : 0,
+                    display: camCheckStatus === 'verified' ? "block" : "none",
+                    objectFit: "contain",
+                    background: "#050814",
+                    borderRadius: 8,
+                    border: "1px solid rgba(16, 185, 129, 0.45)",
+                  }}
+                />
+                {camCheckStatus === 'denied' && (
+                  <div style={{ fontSize: "0.74rem", color: "#FCA5A5", background: "rgba(239,68,68,0.12)", border: "1px solid rgba(239,68,68,0.35)", borderRadius: 6, padding: "7px 10px" }}>
+                    {camCheckError || "Camera permission is required before entering the exam room."}
+                  </div>
+                )}
               </div>
             </div>
           </div>
@@ -1252,7 +1280,11 @@ export default function WaitingLobbyPage() {
                 </div>
 
                 <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
-                  {examFormatSections.map((sec) => (
+                  {examFormatSections.length === 0 ? (
+                    <div style={{ padding: "14px 16px", borderRadius: 8, background: "rgba(15,23,42,0.5)", border: "1px dashed rgba(148,163,184,0.3)", color: "#94A3B8", fontSize: "0.82rem" }}>
+                      Synchronizing official section blueprint from server...
+                    </div>
+                  ) : examFormatSections.map((sec) => (
                     <div
                       key={sec.id}
                       style={{

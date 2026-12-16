@@ -3,6 +3,7 @@ import { useNavigate } from 'react-router-dom';
 import axios from 'axios';
 import AnimatedPage from '../../components/AnimatedPage';
 import AdminSidebar from '../../components/layout/AdminSidebar';
+import PortalGuideBanner from '../../components/ui/PortalGuideBanner';
 import PaginationBar from '../../components/ui/PaginationBar';
 import { API_BASE_URL } from '../../lib/config';
 import {
@@ -66,9 +67,28 @@ interface QuestionItem {
   exam_code?: string;
   diagram_url?: string;
   tags?: string[];
+  pinned_options?: string[];
+  department?: string;
+  category?: string;
   test_cases?: any;
   is_archived?: boolean;
   archived_at?: string | null;
+}
+
+interface SavedPaperItem {
+  id: string;
+  title: string;
+  description?: string;
+  college_id?: string | null;
+  department?: string | null;
+  category?: string | null;
+  section?: string | null;
+  topic?: string | null;
+  total_questions: number;
+  total_marks: number;
+  duration_minutes: number;
+  is_archived: boolean;
+  created_at: string;
 }
 
 const SECTOR_OPTIONS = [
@@ -108,6 +128,14 @@ export default function QuestionControl() {
   const [editingQuestion, setEditingQuestion] = useState<QuestionItem | null>(null);
   const [viewingQuestion, setViewingQuestion] = useState<QuestionItem | null>(null);
   const [archiveFilter, setArchiveFilter] = useState<'active' | 'archived' | 'all'>('active');
+  const [savedPapers, setSavedPapers] = useState<SavedPaperItem[]>([]);
+  const [showSavedPapersPanel, setShowSavedPapersPanel] = useState(false);
+  const [newPaperTitle, setNewPaperTitle] = useState('');
+  const [newPaperDept, setNewPaperDept] = useState('CSE');
+  const [newPaperCategory, setNewPaperCategory] = useState('Placement Assessment');
+  const [paperSaving, setPaperSaving] = useState(false);
+  const [paperPreviewData, setPaperPreviewData] = useState<{ paper: SavedPaperItem; items: any[] } | null>(null);
+  const [applyPaperTargetCode, setApplyPaperTargetCode] = useState<Record<string, string>>({});
   const [liveConfirm, setLiveConfirm] = useState<{
     actionTitle: string;
     actionDescription: string;
@@ -132,6 +160,7 @@ export default function QuestionControl() {
     sector: SECTOR_OPTIONS[0],
     diagram_url: '',
     tags: '',
+    pinned_options: [] as string[],
     exam_code: 'CS2026',
     test_cases: [
       { id: 'tc-1', input_text: '', expected_output: '', marks: 5, is_hidden: false },
@@ -139,8 +168,21 @@ export default function QuestionControl() {
     ],
   });
 
-  // Fetch colleges and live exam codes once
+  const loadSavedPapers = () => {
+    const token = localStorage.getItem('admin_token') || localStorage.getItem('faculty_token') || '';
+    axios.get(`${API_BASE_URL}/api/admin/question-papers?archived=all`, {
+      withCredentials: true,
+      headers: token ? { Authorization: `Bearer ${token}` } : {},
+    })
+      .then((res) => {
+        if (Array.isArray(res.data?.papers)) setSavedPapers(res.data.papers);
+      })
+      .catch(() => {});
+  };
+
+  // Fetch colleges, saved papers, and live exam codes once
   useEffect(() => {
+    loadSavedPapers();
     listColleges()
       .then((res) => {
         if (res.data?.colleges && Array.isArray(res.data.colleges)) {
@@ -219,6 +261,7 @@ export default function QuestionControl() {
       sector: SECTOR_OPTIONS[0],
       diagram_url: '',
       tags: '',
+      pinned_options: [],
       exam_code: examCodesList[0]?.exam_code || '',
       test_cases: [
         { id: 'tc-1', input_text: '', expected_output: '', marks: 5, is_hidden: false },
@@ -259,6 +302,7 @@ export default function QuestionControl() {
       sector: q.sector || SECTOR_OPTIONS[0],
       diagram_url: q.diagram_url || '',
       tags: q.tags?.filter((t) => !t.startsWith('diagram:')).join(', ') || '',
+      pinned_options: Array.isArray(q.pinned_options) ? q.pinned_options : [],
       exam_code: q.exam_code || 'CS2026',
       test_cases: tcs,
     });
@@ -279,6 +323,7 @@ export default function QuestionControl() {
       sector: form.sector,
       exam_code: form.exam_code || 'CS2026',
       tags: form.tags.split(',').map((t) => t.trim()).filter(Boolean),
+      pinned_options: Array.isArray(form.pinned_options) ? form.pinned_options : [],
       ...(confirmLiveExam ? { confirm_live_exam: true } : {}),
     };
 
@@ -397,7 +442,16 @@ export default function QuestionControl() {
               </p>
             </div>
 
-            <div style={{ display: 'flex', gap: 12 }}>
+            <div style={{ display: 'flex', gap: 12, flexWrap: 'wrap' }}>
+              <button
+                type="button"
+                onClick={() => { setShowSavedPapersPanel((v) => !v); loadSavedPapers(); }}
+                className="btn btn-outline"
+                style={{ padding: '10px 16px', fontWeight: 700, borderRadius: 8, borderColor: 'rgba(56, 189, 248, 0.45)', color: '#38BDF8', display: 'flex', alignItems: 'center', gap: 6 }}
+              >
+                <IconBook size={14} color="#38BDF8" />
+                <span>Saved Papers ({savedPapers.filter((p) => !p.is_archived).length})</span>
+              </button>
               <button
                 onClick={() => navigate('/admin/questions/import')}
                 className="btn btn-secondary"
@@ -425,6 +479,15 @@ export default function QuestionControl() {
           </div>
 
           {/* Action Notification Banner */}
+          <PortalGuideBanner
+            portal="faculty"
+            steps={[
+              'Prepare and tag questions by College, Sector/Section, Topic, Difficulty, and Pinned Options.',
+              'Group filtered questions into Reusable Saved Papers — past exams stay immutable even if you edit bank items.',
+              'Preview any Saved Paper strictly as a student sees it before applying it to a scheduled exam.',
+              'Review Essays & Scoped Results for your assigned sections inside Results & Reports.',
+            ]}
+          />
           {actionMsg && (
             <div
               className="animate-slide-up"
@@ -619,6 +682,207 @@ export default function QuestionControl() {
               </select>
             </div>
           </div>
+
+          {/* Reusable Saved Question Papers Library Panel */}
+          {showSavedPapersPanel && (
+            <div className="card" style={{ padding: '20px 24px', borderRadius: 14, background: 'rgba(11, 18, 38, 0.88)', border: '1px solid rgba(56, 189, 248, 0.35)', marginBottom: 24 }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 14, flexWrap: 'wrap', gap: 10 }}>
+                <div>
+                  <h3 style={{ margin: 0, fontSize: '1.1rem', fontWeight: 800, color: '#F8FAFC' }}>
+                    Reusable Saved Question Papers (Immutable Snapshots)
+                  </h3>
+                  <div style={{ fontSize: '0.78rem', color: '#94A3B8', marginTop: 2 }}>
+                    Editing a bank question later never alters saved papers or historical exam results.
+                  </div>
+                </div>
+                <button type="button" className="btn btn-ghost btn-sm" onClick={() => setShowSavedPapersPanel(false)}>
+                  Close
+                </button>
+              </div>
+
+              {/* Save current visible questions into a reusable paper */}
+              <div style={{ display: 'grid', gridTemplateColumns: '1.6fr 1fr 1fr auto', gap: 8, alignItems: 'center', marginBottom: 16 }}>
+                <input
+                  className="form-input"
+                  placeholder="Paper Title (e.g. Infosys Campus Paper A)"
+                  value={newPaperTitle}
+                  onChange={(e) => setNewPaperTitle(e.target.value)}
+                />
+                <input
+                  className="form-input"
+                  placeholder="Department (e.g. CSE)"
+                  value={newPaperDept}
+                  onChange={(e) => setNewPaperDept(e.target.value)}
+                />
+                <input
+                  className="form-input"
+                  placeholder="Category (e.g. Placement)"
+                  value={newPaperCategory}
+                  onChange={(e) => setNewPaperCategory(e.target.value)}
+                />
+                <button
+                  type="button"
+                  className="btn btn-primary btn-sm"
+                  disabled={paperSaving || !newPaperTitle.trim() || questions.length === 0}
+                  onClick={async () => {
+                    const token = localStorage.getItem('admin_token') || localStorage.getItem('faculty_token') || '';
+                    setPaperSaving(true);
+                    try {
+                      const activeBank = questions.filter((q) => !q.is_archived);
+                      await axios.post(`${API_BASE_URL}/api/admin/question-papers`, {
+                        title: newPaperTitle.trim(),
+                        college_id: filterCollege !== 'all' ? filterCollege : null,
+                        department: newPaperDept.trim(),
+                        category: newPaperCategory.trim(),
+                        section: filterSector !== 'all' ? filterSector : 'General',
+                        topic: topicFilter !== 'all' ? topicFilter : 'Mixed',
+                        questions: activeBank.slice(0, 120),
+                      }, { headers: token ? { Authorization: `Bearer ${token}` } : {} });
+                      setNewPaperTitle('');
+                      setActionMsg(`Saved reusable paper "${newPaperTitle.trim()}" (${Math.min(120, activeBank.length)} snapshot questions).`);
+                      loadSavedPapers();
+                    } catch (err: any) {
+                      setActionMsg(`[ERROR] ${err?.response?.data?.error || err.message}`);
+                    } finally {
+                      setPaperSaving(false);
+                    }
+                  }}
+                >
+                  {paperSaving ? 'Saving...' : `Save Filtered (${questions.filter((q) => !q.is_archived).length} Qs)`}
+                </button>
+              </div>
+
+              {savedPapers.length === 0 ? (
+                <div style={{ padding: 20, textAlign: 'center', color: '#94A3B8', fontSize: '0.84rem', border: '1px dashed rgba(255,255,255,0.12)', borderRadius: 10 }}>
+                  No saved reusable papers yet. Filter questions above and click "Save Filtered" to snapshot your first paper.
+                </div>
+              ) : (
+                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(300px, 1fr))', gap: 12 }}>
+                  {savedPapers.map((sp) => (
+                    <div key={sp.id} style={{ padding: 14, borderRadius: 10, background: 'rgba(15,23,42,0.75)', border: `1px solid ${sp.is_archived ? 'rgba(148,163,184,0.2)' : 'rgba(56,189,248,0.28)'}`, opacity: sp.is_archived ? 0.65 : 1 }}>
+                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 6, marginBottom: 6 }}>
+                        <strong style={{ color: '#F8FAFC', fontSize: '0.92rem' }}>{sp.title}</strong>
+                        <span style={{ fontSize: '0.68rem', padding: '2px 7px', borderRadius: 4, background: 'rgba(56,189,248,0.15)', color: '#7DD3FC', fontWeight: 700 }}>
+                          {sp.total_questions} Qs · {sp.total_marks}M
+                        </span>
+                      </div>
+                      <div style={{ fontSize: '0.72rem', color: '#94A3B8', marginBottom: 10 }}>
+                        {sp.department || 'All Depts'} • {sp.category || 'General'} {sp.is_archived ? '• ARCHIVED' : ''}
+                      </div>
+                      <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, marginBottom: 8 }}>
+                        <button
+                          type="button"
+                          className="btn btn-outline btn-sm"
+                          style={{ fontSize: '0.7rem', padding: '3px 8px' }}
+                          onClick={async () => {
+                            const token = localStorage.getItem('admin_token') || localStorage.getItem('faculty_token') || '';
+                            const res = await axios.get(`${API_BASE_URL}/api/admin/question-papers/${sp.id}?preview=student`, {
+                              headers: token ? { Authorization: `Bearer ${token}` } : {},
+                            });
+                            setPaperPreviewData({ paper: res.data.paper, items: res.data.items || [] });
+                          }}
+                        >
+                          Preview as Student
+                        </button>
+                        <button
+                          type="button"
+                          className="btn btn-outline btn-sm"
+                          style={{ fontSize: '0.7rem', padding: '3px 8px', color: '#FBBF24', borderColor: 'rgba(251,191,36,0.35)' }}
+                          onClick={async () => {
+                            const token = localStorage.getItem('admin_token') || localStorage.getItem('faculty_token') || '';
+                            await axios.post(`${API_BASE_URL}/api/admin/question-papers/${sp.id}/duplicate`, {}, {
+                              headers: token ? { Authorization: `Bearer ${token}` } : {},
+                            });
+                            setActionMsg(`Duplicated paper "${sp.title}".`);
+                            loadSavedPapers();
+                          }}
+                        >
+                          Duplicate
+                        </button>
+                        <button
+                          type="button"
+                          className="btn btn-ghost btn-sm"
+                          style={{ fontSize: '0.7rem', padding: '3px 8px', color: sp.is_archived ? '#34D399' : '#F87171' }}
+                          onClick={async () => {
+                            const token = localStorage.getItem('admin_token') || localStorage.getItem('faculty_token') || '';
+                            await axios.patch(`${API_BASE_URL}/api/admin/question-papers/${sp.id}/archive`, { archived: !sp.is_archived }, {
+                              headers: token ? { Authorization: `Bearer ${token}` } : {},
+                            });
+                            loadSavedPapers();
+                          }}
+                        >
+                          {sp.is_archived ? 'Restore' : 'Archive'}
+                        </button>
+                      </div>
+                      <div style={{ display: 'flex', gap: 6 }}>
+                        <input
+                          className="form-input"
+                          placeholder="Target Exam Code"
+                          value={applyPaperTargetCode[sp.id] || ''}
+                          onChange={(e) => setApplyPaperTargetCode((prev) => ({ ...prev, [sp.id]: e.target.value.toUpperCase() }))}
+                          style={{ fontSize: '0.72rem', padding: '4px 8px', flex: 1 }}
+                        />
+                        <button
+                          type="button"
+                          className="btn btn-primary btn-sm"
+                          style={{ fontSize: '0.7rem', padding: '4px 9px' }}
+                          disabled={!(applyPaperTargetCode[sp.id] || '').trim()}
+                          onClick={async () => {
+                            const token = localStorage.getItem('admin_token') || localStorage.getItem('faculty_token') || '';
+                            const targetCode = (applyPaperTargetCode[sp.id] || '').trim();
+                            try {
+                              const r = await axios.post(`${API_BASE_URL}/api/admin/question-papers/${sp.id}/apply-to-exam`, { exam_code: targetCode }, {
+                                headers: token ? { Authorization: `Bearer ${token}` } : {},
+                              });
+                              setActionMsg(`Applied "${sp.title}" (${r.data.applied_questions} Qs) to Exam ${targetCode}.`);
+                            } catch (err: any) {
+                              setActionMsg(`[ERROR] ${err?.response?.data?.error || err.message}`);
+                            }
+                          }}
+                        >
+                          Apply
+                        </button>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* Student Paper Preview Modal (Answer Keys Strictly Stripped) */}
+          {paperPreviewData && (
+            <div style={{ position: 'fixed', inset: 0, zIndex: 1050, background: 'rgba(2,6,23,0.85)', display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 20 }} onClick={() => setPaperPreviewData(null)}>
+              <div className="card" style={{ maxWidth: 820, width: '100%', maxHeight: '85vh', overflowY: 'auto', padding: 26, background: '#0B1226', border: '1px solid rgba(56,189,248,0.4)' }} onClick={(e) => e.stopPropagation()}>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 14 }}>
+                  <div>
+                    <div style={{ fontSize: '0.72rem', fontWeight: 800, color: '#38BDF8', textTransform: 'uppercase' }}>Exact Student View Preview (Answer Keys Hidden)</div>
+                    <h3 style={{ margin: 0, color: '#F8FAFC' }}>{paperPreviewData.paper.title} ({paperPreviewData.items.length} Questions)</h3>
+                  </div>
+                  <button type="button" className="btn btn-ghost btn-sm" onClick={() => setPaperPreviewData(null)}>Close ×</button>
+                </div>
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+                  {paperPreviewData.items.map((it: any, idx: number) => (
+                    <div key={it.id || idx} style={{ padding: 14, borderRadius: 10, background: 'rgba(15,23,42,0.8)', border: '1px solid rgba(255,255,255,0.08)' }}>
+                      <div style={{ fontSize: '0.72rem', color: '#FDE047', fontWeight: 700, marginBottom: 4 }}>
+                        Q{idx + 1} • {it.section} • {String(it.question_type || 'mcq').toUpperCase()} • {it.question_type === 'essay' ? 'Marks: NA' : `${it.marks} Marks`}
+                      </div>
+                      <div style={{ color: '#F8FAFC', fontSize: '0.9rem', whiteSpace: 'pre-wrap', marginBottom: 8 }}>{it.question_text}</div>
+                      {it.question_type !== 'essay' && it.question_type !== 'coding' && (
+                        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 6, fontSize: '0.82rem', color: '#CBD5E1' }}>
+                          {['option_a', 'option_b', 'option_c', 'option_d'].map((ok, oi) => it[ok] ? (
+                            <div key={ok} style={{ padding: '6px 10px', borderRadius: 6, background: 'rgba(255,255,255,0.04)', border: '1px solid rgba(255,255,255,0.08)' }}>
+                              <strong>{String.fromCharCode(65 + oi)}.</strong> {it[ok]}
+                            </div>
+                          ) : null)}
+                        </div>
+                      )}
+                    </div>
+                  ))}
+                </div>
+              </div>
+            </div>
+          )}
 
           {/* Question Cards List */}
           <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
@@ -1208,6 +1472,30 @@ export default function QuestionControl() {
                           <option value="c">Option C</option>
                           <option value="d">Option D</option>
                         </select>
+                      </div>
+
+                      <div>
+                        <label className="form-label">Pin Fixed Options During Shuffle (e.g. "All of the above")</label>
+                        <div style={{ display: 'flex', gap: 14, flexWrap: 'wrap', padding: '6px 0' }}>
+                          {(['A', 'B', 'C', 'D'] as const).map((ltr) => {
+                            const checked = (form.pinned_options || []).includes(ltr);
+                            return (
+                              <label key={ltr} style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: '0.8rem', color: '#CBD5E1', cursor: 'pointer' }}>
+                                <input
+                                  type="checkbox"
+                                  checked={checked}
+                                  onChange={(e) => {
+                                    const next = e.target.checked
+                                      ? Array.from(new Set([...(form.pinned_options || []), ltr]))
+                                      : (form.pinned_options || []).filter((x) => x !== ltr);
+                                    setForm({ ...form, pinned_options: next });
+                                  }}
+                                />
+                                Pin Option {ltr}
+                              </label>
+                            );
+                          })}
+                        </div>
                       </div>
                     </>
                   ) : (

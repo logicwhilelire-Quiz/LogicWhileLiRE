@@ -9,6 +9,7 @@ import {
   getBackupHistory,
   getGoogleDriveAuthUrl,
   disconnectGoogleDrive,
+  testBackupRestore,
 } from '../../lib/api';
 import {
   IconCheck,
@@ -43,6 +44,8 @@ interface SectorSetting {
 export default function SettingsControl() {
   const [savedMsg, setSavedMsg] = useState('');
   const [backupLoading, setBackupLoading] = useState(false);
+  const [restoreTesting, setRestoreTesting] = useState(false);
+  const [restoreReport, setRestoreReport] = useState<any>(null);
   const [backupMsg, setBackupMsg] = useState<{ text: string; type: 'success' | 'error' } | null>(null);
   const [backupHistory, setBackupHistory] = useState<any[]>([]);
   const [driveConnecting, setDriveConnecting] = useState(false);
@@ -802,8 +805,56 @@ export default function SettingsControl() {
                 >
                   <IconDownload size={15} /> Download Zip
                 </button>
+
+                <button
+                  id="btn-test-restore-backup"
+                  type="button"
+                  disabled={restoreTesting || backupLoading}
+                  onClick={async () => {
+                    setRestoreTesting(true);
+                    setBackupMsg(null);
+                    try {
+                      const res = await testBackupRestore();
+                      setRestoreReport(res.data?.restore_test || null);
+                      setBackupMsg({
+                        type: 'success',
+                        text: `Backup restore verified (${res.data?.restore_test?.total_restorable_rows || 0} rows across ${Object.keys(res.data?.restore_test?.verified_tables || {}).length} tables).`,
+                      });
+                    } catch (err: any) {
+                      setBackupMsg({
+                        type: 'error',
+                        text: err?.response?.data?.error || 'Restore verification failed.',
+                      });
+                    } finally {
+                      setRestoreTesting(false);
+                    }
+                  }}
+                  className="btn btn-outline"
+                  style={{
+                    padding: '10px 18px',
+                    fontWeight: 700,
+                    borderRadius: 8,
+                    borderColor: 'rgba(16, 185, 129, 0.45)',
+                    color: '#34D399',
+                    cursor: restoreTesting ? 'not-allowed' : 'pointer',
+                  }}
+                >
+                  {restoreTesting ? 'Testing Restore...' : 'Test Restore'}
+                </button>
               </div>
             </div>
+
+            {restoreReport && (
+              <div style={{ marginBottom: 16, padding: '12px 16px', borderRadius: 8, background: 'rgba(16, 185, 129, 0.1)', border: '1px solid rgba(16, 185, 129, 0.35)', fontSize: '0.8rem', color: '#E2E8F0' }}>
+                <div style={{ fontWeight: 800, color: '#34D399', marginBottom: 4 }}>
+                  Non-Destructive Restore Verification: {restoreReport.integrity_status} ({restoreReport.archive_file})
+                </div>
+                <div>
+                  Total Restorable Rows: <strong>{restoreReport.total_restorable_rows}</strong> • Tables Verified:{' '}
+                  {Object.entries(restoreReport.verified_tables || {}).map(([t, v]: [string, any]) => `${t}(${v.restorable_rows})`).join(', ')}
+                </div>
+              </div>
+            )}
 
             {/* Cloud Drive Status Banner */}
             <div

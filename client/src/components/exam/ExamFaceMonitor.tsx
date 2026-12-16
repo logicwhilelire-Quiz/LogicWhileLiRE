@@ -239,11 +239,14 @@ export default function ExamFaceMonitor({
             if (ctx) {
               const vw = videoRef.current.videoWidth || renderW
               const vh = videoRef.current.videoHeight || renderH
-              const scale = Math.max(renderW / vw, renderH / vh)
+              // Letterbox full camera frame without cropping face edges
+              const scale = Math.min(renderW / vw, renderH / vh)
               const drawW = vw * scale
               const drawH = vh * scale
               const offsetX = (renderW - drawW) / 2
               const offsetY = (renderH - drawH) / 2
+              ctx.fillStyle = '#050814'
+              ctx.fillRect(0, 0, renderW, renderH)
               ctx.save()
               ctx.translate(renderW, 0)
               ctx.scale(-1, 1)
@@ -305,7 +308,7 @@ export default function ExamFaceMonitor({
             ref={canvasRef}
             width={renderW}
             height={renderH}
-            style={{ width: '100%', height: '100%', objectFit: 'cover', display: 'block' }}
+            style={{ width: '100%', height: '100%', objectFit: 'contain', display: 'block', background: '#050814' }}
           />
           {!isTinyCard && (
             <div

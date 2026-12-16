@@ -42,6 +42,11 @@ import {
 import { extractQuestionOptions, normalizeQuestionType } from '../utils/questionNormalize';
 import { buildExamSectionSummary } from '../utils/examSections';
 import {
+  shuffleQuestionsWithinSections,
+  shuffleOptionsWithPinning,
+  syncServerSectionTimers,
+} from '../utils/sectionShuffleAndTimers';
+import {
   verifyExamEntry,
   getExamCodeQuestions,
   submitExamCodeAttempt,
@@ -49,6 +54,7 @@ import {
   getExamCodeLeaderboard,
   saveExamCodeAnswer,
   getExamCodeResumeState,
+  advanceExamSection,
   saveScreenThumbnail,
   getAttemptStatus,
   startStudentAttempt,
@@ -60,6 +66,7 @@ import {
   getExamSubmissionsForEvaluation,
   evaluateSubjectiveAttempt,
   aiEvaluateAttemptPreview,
+  retryAttemptEssayAiEvaluation,
 } from '../controllers/examCodeController';
 import { enrollRateLimit, answerRateLimit, enterExamRateLimit } from '../middleware/rateLimiter';
 import { validateBody, verifyExamEntrySchema, saveExamCodeAnswerSchema, submitExamCodeSchema } from '../middleware/validate';
@@ -165,10 +172,11 @@ const handleExamCodeStart = async (req: any, res: any) => {
     let existingAttemptId: string | null = null;
     let existingAttemptToken: string | null = null;
     let existingAttemptOverride: string | null = null;
+    let existingSectionTimers: any = null;
     if (!isDemoExam) {
       const { data: attemptRecord } = await supabase
         .from('exam_code_attempts')
-        .select('id, status, start_time, override_reason, session_token')
+        .select('id, status, start_time, override_reason, session_token, section_timers')
         .eq('exam_code', effectiveCode)
         .eq('hall_ticket_no', hallTicket)
         .order('created_at', { ascending: false })
@@ -179,6 +187,7 @@ const handleExamCodeStart = async (req: any, res: any) => {
         existingAttemptId = String(attemptRecord.id);
         existingAttemptToken = attemptRecord.session_token ? String(attemptRecord.session_token) : null;
         existingAttemptOverride = attemptRecord.override_reason ? String(attemptRecord.override_reason) : null;
+        existingSectionTimers = attemptRecord.section_timers || null;
         if (['completed', 'submitted', 'auto_submitted_expired'].includes(attemptRecord.status)) {
           return res.status(409).json({
             success: false,
@@ -243,8 +252,15 @@ const handleExamCodeStart = async (req: any, res: any) => {
     }
 
     const studentIdentifier = `${hallTicket}_${effectiveCode}`;
-    const orderedQuestions = deterministicShuffle(questions, `${studentIdentifier}_qorder`);
+    const persistedOrder = existingSectionTimers?.__meta?.question_order;
+    const orderedQuestions = shuffleQuestionsWithinSections(
+      questions,
+      exam?.section_meta,
+      `${studentIdentifier}_qorder`,
+      Array.isArray(persistedOrder) ? persistedOrder : undefined
+    );
 
+    const optionOrdersMap: Record<string, Record<string, string>> = {};
     const formattedQuestions = orderedQuestions.map((q: any) => {
       const studentSeed = `${studentIdentifier}_${q.id}`;
       const { dbType, semanticType } = normalizeQuestionType(q.question_type || q.type || 'mcq');
@@ -255,12 +271,20 @@ const handleExamCodeStart = async (req: any, res: any) => {
         { key: 'C', text: extracted.option_c },
         { key: 'D', text: extracted.option_d },
       ].filter((o) => o.text !== undefined && o.text !== null && String(o.text).trim().length > 0);
-      const shuffledOpts = deterministicShuffle(origOpts, studentSeed);
+      const shuffledOpts = shuffleOptionsWithPinning(origOpts, q.pinned_options, studentSeed);
+      const qOptMap: Record<string, string> = {};
+      for (const o of shuffledOpts) {
+        qOptMap[makeOptionId(effectiveCode, hallTicket, String(q.id), o.key)] = o.key;
+      }
+      optionOrdersMap[String(q.id)] = qOptMap;
 
       const tagsArr = Array.isArray(q.tags) ? q.tags.map(String) : [];
-      const isCodingByType = dbType === 'coding' || tagsArr.includes('type:coding');
+      const isEssayByType = dbType === 'essay' || String(q.question_type || q.type || '').toLowerCase() === 'essay' || tagsArr.includes('type:essay');
+      const isCodingByType = !isEssayByType && (dbType === 'coding' || tagsArr.includes('type:coding'));
       const hasRealMcqOpts = origOpts.length >= 2 && !(origOpts[0]?.text === 'Code Submission' && origOpts[1]?.text === '-');
-      const rawType = (isCodingByType || (Array.isArray(q.test_cases) && q.test_cases.length > 0 && !hasRealMcqOpts))
+      const rawType = isEssayByType
+        ? 'essay'
+        : (isCodingByType || (Array.isArray(q.test_cases) && q.test_cases.length > 0 && !hasRealMcqOpts))
         ? 'code'
         : (semanticType === 'aptitude' || tagsArr.includes('type:aptitude'))
           ? 'aptitude'
@@ -286,19 +310,21 @@ const handleExamCodeStart = async (req: any, res: any) => {
         question: q.question || q.question_text || 'Question',
         question_text: q.question || q.question_text || 'Question',
         text: q.question || q.question_text || 'Question',
-        options: rawType === 'code' ? [] : shuffledOpts.map((o) => o.text),
-        option_ids: rawType === 'code' ? [] : shuffledOpts.map((o) => makeOptionId(effectiveCode, hallTicket, String(q.id), o.key)),
-        option_items: rawType === 'code' ? [] : shuffledOpts.map((o) => ({
+        options: (rawType === 'code' || rawType === 'essay') ? [] : shuffledOpts.map((o) => o.text),
+        option_ids: (rawType === 'code' || rawType === 'essay') ? [] : shuffledOpts.map((o) => makeOptionId(effectiveCode, hallTicket, String(q.id), o.key)),
+        option_items: (rawType === 'code' || rawType === 'essay') ? [] : shuffledOpts.map((o) => ({
           id: makeOptionId(effectiveCode, hallTicket, String(q.id), o.key),
           text: o.text,
         })),
-        option_a: rawType === 'code' ? null : (shuffledOpts[0]?.text ?? null),
-        option_b: rawType === 'code' ? null : (shuffledOpts[1]?.text ?? null),
-        option_c: rawType === 'code' ? null : (shuffledOpts[2]?.text ?? null),
-        option_d: rawType === 'code' ? null : (shuffledOpts[3]?.text ?? null),
+        option_a: (rawType === 'code' || rawType === 'essay') ? null : (shuffledOpts[0]?.text ?? null),
+        option_b: (rawType === 'code' || rawType === 'essay') ? null : (shuffledOpts[1]?.text ?? null),
+        option_c: (rawType === 'code' || rawType === 'essay') ? null : (shuffledOpts[2]?.text ?? null),
+        option_d: (rawType === 'code' || rawType === 'essay') ? null : (shuffledOpts[3]?.text ?? null),
         question_type: rawType,
         type: rawType,
-        marks: q.marks || 1,
+        marks: rawType === 'essay' ? 0 : (q.marks || 1),
+        word_limit_min: q.word_limit_min ?? (rawType === 'essay' ? 150 : undefined),
+        word_limit_max: q.word_limit_max ?? (rawType === 'essay' ? 200 : undefined),
         penalty: Number(q.penalty ?? q.negative_marks ?? 0),
         difficulty: q.difficulty || 'Medium',
         topic: q.topic || 'General',
@@ -313,12 +339,25 @@ const handleExamCodeStart = async (req: any, res: any) => {
     });
 
     const sectionSummary = buildExamSectionSummary(formattedQuestions, exam?.section_meta);
-    const computedTotalMarks = formattedQuestions.reduce((sum: number, q: any) => sum + (Number(q.marks) || 1), 0);
+    const computedTotalMarks = formattedQuestions.reduce((sum: number, q: any) => sum + (q.type === 'essay' ? 0 : (Number(q.marks) || 1)), 0);
 
     const nowMs = Date.now();
     const durationMinutes = exam?.duration_minutes || exam?.duration || 60;
     const durationSec = startedState?.duration_seconds || (durationMinutes * 60);
     const durationMs = durationSec * 1000;
+
+    // Synchronize server-controlled per-section timers (zero time carry-forward; persisted across refresh)
+    const syncedSectionTimers = syncServerSectionTimers(
+      existingSectionTimers,
+      formattedQuestions,
+      sectionSummary,
+      durationSec,
+      nowMs
+    );
+    syncedSectionTimers.__meta = {
+      question_order: formattedQuestions.map((fq: any) => String(fq.id)),
+      option_orders: optionOrdersMap,
+    };
 
     // Never use scheduled window opening `exam.start_time` as the candidate's live attempt timer start.
     // Prefer live inspector dispatch time, recent exam.started_at, or active attempt start_time.
@@ -354,6 +393,7 @@ const handleExamCodeStart = async (req: any, res: any) => {
             status: 'in_progress',
             override_reason: 'status:quiz_entered',
             start_time: new Date(officialStartTime).toISOString(),
+            section_timers: syncedSectionTimers,
             ...(freshSessionToken ? { session_token: freshSessionToken, last_resumed_at: new Date().toISOString() } : {}),
           })
           .eq('id', existingAttemptId);
@@ -367,6 +407,7 @@ const handleExamCodeStart = async (req: any, res: any) => {
             status: 'in_progress',
             override_reason: 'status:quiz_entered',
             start_time: new Date(officialStartTime).toISOString(),
+            section_timers: syncedSectionTimers,
             ...(freshSessionToken ? { session_token: freshSessionToken } : {}),
           }, { onConflict: 'hall_ticket_no,exam_code' })
           .select('id')
@@ -387,6 +428,8 @@ const handleExamCodeStart = async (req: any, res: any) => {
       questions_shuffled: true,
       server_time: nowMs,
       time_left_seconds: timeLeftSeconds,
+      section_timers: syncedSectionTimers,
+      active_section: syncedSectionTimers.active_section,
       attempt_id: activeAttemptId,
       session_token: freshSessionToken,
       sessionId: `sess_${effectiveCode}_${hallTicket}_${nowMs}`,
@@ -409,6 +452,9 @@ const handleExamCodeStart = async (req: any, res: any) => {
         started_at: new Date(officialStartTime).toISOString(),
         end_time: endTimeIso,
         max_violations: Number(exam?.max_violations) > 0 ? Number(exam.max_violations) : 5,
+        watermark_opacity: Number(exam?.watermark_opacity) > 0 ? Number(exam.watermark_opacity) : 0.08,
+        violation_action: exam?.violation_action || 'terminate',
+        camera_persistence_seconds: Number(exam?.camera_persistence_seconds) > 0 ? Number(exam.camera_persistence_seconds) : 4,
         instructions: exam?.instructions || '',
         section_meta: Array.isArray(exam?.section_meta) ? exam.section_meta : [],
         section_summary: sectionSummary,
@@ -432,6 +478,9 @@ router.post('/exam-code/:code/answer', answerRateLimit, saveExamCodeAnswer);
 // Resume state after refresh/crash (1b)
 router.get('/exam-code/:code/resume-state', getExamCodeResumeState);
 router.get('/exam-code/:code/resume', getExamCodeResumeState);
+
+// Server-authoritative section advance/lock (Phase 2)
+router.post('/exam-code/:code/section-advance', answerRateLimit, advanceExamSection);
 
 // Submit answers
 router.post('/exam-code/:code/submit', submitExamCodeAttempt);
@@ -458,6 +507,8 @@ router.post('/admin/exam-codes/:code/block-student', adminAuth, requireRole('sup
 router.post('/exam-code/:code/block-student', adminAuth, requireRole('super_admin', 'inspector'), auditLog('BLOCK_STUDENT_ATTEMPT', 'exam_code_attempts'), blockStudentEntry);
 router.post('/admin/exam-codes/:code/reset-attempt', adminAuth, requireRole('super_admin', 'inspector'), auditLog('RESET_STUDENT_ATTEMPT', 'exam_code_attempts'), resetStudentAttempt);
 router.post('/exam-code/:code/reset-attempt', adminAuth, requireRole('super_admin', 'inspector'), auditLog('RESET_STUDENT_ATTEMPT', 'exam_code_attempts'), resetStudentAttempt);
+router.post('/admin/exam-codes/:code/restart-student', adminAuth, requireRole('super_admin', 'inspector'), auditLog('RESTART_VIOLATED_ATTEMPT', 'exam_code_attempts'), (req, res) => { req.body = { ...(req.body || {}), preserveAnswers: true }; return resetStudentAttempt(req, res); });
+router.post('/exam-code/:code/restart-student', adminAuth, requireRole('super_admin', 'inspector'), auditLog('RESTART_VIOLATED_ATTEMPT', 'exam_code_attempts'), (req, res) => { req.body = { ...(req.body || {}), preserveAnswers: true }; return resetStudentAttempt(req, res); });
 
 // ─── ADMIN ROUTES (require adminAuth) ─────────────────────────
 
@@ -532,6 +583,7 @@ router.get('/admin/exam-codes/:id/analytics', adminAuth, getExamCodeAnalytics);
 router.get('/admin/exam-codes/:code/submissions', adminAuth, requireRole('super_admin', 'inspector', 'faculty'), getExamSubmissionsForEvaluation);
 router.post('/admin/attempts/:id/evaluate', adminAuth, requireRole('super_admin', 'inspector', 'faculty'), auditLog('EVALUATE_SUBJECTIVE_ATTEMPT', 'exam_code_attempts'), evaluateSubjectiveAttempt);
 router.post('/admin/attempts/:id/ai-evaluate-preview', adminAuth, requireRole('super_admin', 'inspector', 'faculty'), aiEvaluateAttemptPreview);
+router.post('/admin/attempts/:id/ai-retry-essay', adminAuth, requireRole('super_admin', 'inspector', 'faculty'), retryAttemptEssayAiEvaluation);
 
 
 export default router;
