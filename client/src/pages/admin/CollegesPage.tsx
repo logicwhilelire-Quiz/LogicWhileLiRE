@@ -1983,6 +1983,26 @@ export default function CollegesPage() {
                   </label>
                 </div>
 
+                {editCollege && (
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10, padding: '10px 12px', background: 'rgba(234, 168, 18, 0.08)', borderRadius: 8, border: '1px solid rgba(234, 168, 18, 0.25)' }}>
+                    <div style={{ fontSize: '0.8rem', color: '#FDE68A' }}>
+                      Need to add or edit branches, years, or sections for this college?
+                    </div>
+                    <button
+                      type="button"
+                      className="btn btn-secondary btn-sm"
+                      onClick={() => {
+                        const targetId = editCollege.id;
+                        setShowForm(false);
+                        navigate(`/admin/hierarchy?college=${targetId}`);
+                      }}
+                      style={{ whiteSpace: 'nowrap', borderColor: 'rgba(234, 168, 18, 0.4)', color: '#FDE68A' }}
+                    >
+                      <IconLayers size={13} /> Edit Sections
+                    </button>
+                  </div>
+                )}
+
                 <div style={{ display: 'flex', gap: 12, marginTop: 8 }}>
                   <button id="college-form-cancel" type="button" className="btn btn-ghost btn-full" onClick={() => setShowForm(false)}>Cancel</button>
                   <button id="college-form-save" type="submit" className="btn btn-primary btn-full" disabled={saving}>
@@ -2063,7 +2083,19 @@ export default function CollegesPage() {
               </div>
             </div>
 
-            <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8 }}>
+            <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8, flexWrap: 'wrap' }}>
+              <button
+                type="button"
+                className="btn btn-secondary btn-sm"
+                onClick={() => {
+                  const targetId = viewingCollege.id;
+                  setViewingCollege(null);
+                  navigate(`/admin/hierarchy?college=${targetId}`);
+                }}
+                style={{ borderColor: 'rgba(234, 168, 18, 0.4)', color: '#FDE68A' }}
+              >
+                <IconLayers size={13} /> Add / Edit Sections
+              </button>
               <button type="button" className="btn btn-secondary btn-sm" onClick={() => { const target = viewingCollege; setViewingCollege(null); openEdit(target); }}>
                 <IconEdit size={13} /> Edit College
               </button>

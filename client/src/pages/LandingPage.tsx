@@ -4,7 +4,6 @@ import { motion } from 'framer-motion';
 import SiteHeader from '../components/SiteHeader';
 import SiteFooter from '../components/SiteFooter';
 import BrandLogo from '../components/BrandLogo';
-import SwarmPresence from '../components/SwarmPresence';
 import { API_BASE_URL } from '../lib/config';
 import {
   IconLaunch,
@@ -82,7 +81,6 @@ function PortalCard({
       transition={{ delay, duration: 0.3, ease: [0.22, 1, 0.36, 1] }}
       onMouseEnter={() => setHovered(true)}
       onMouseLeave={() => setHovered(false)}
-      data-swarm-box={`${badge} Portal`}
       style={{
         background: hovered ? '#0D1942' : '#081232',
         border: `1px solid ${hovered ? `${glowColor}66` : 'rgba(255,255,255,0.09)'}`,
@@ -209,7 +207,6 @@ export default function LandingPage() {
         <div style={{ maxWidth: 820, margin: '0 auto' }}>
           <div style={{ marginBottom: 18, display: 'flex', justifyContent: 'center', gap: 10, flexWrap: 'wrap' }}>
             <div
-              data-swarm-box="Brand Emblem"
               style={{
                 display: 'inline-flex',
                 alignItems: 'center',
@@ -236,7 +233,6 @@ export default function LandingPage() {
 
           <div style={{ marginBottom: 18 }}>
             <div
-              data-swarm-box="Brand Emblem"
               style={{
                 display: 'inline-flex',
                 alignItems: 'center',
@@ -327,7 +323,6 @@ export default function LandingPage() {
 
           {/* Quick Exam Entry Form */}
           <div
-            data-swarm-box="Quick Exam Entry"
             style={{
               maxWidth: 720,
               margin: '0 auto',
@@ -405,7 +400,7 @@ export default function LandingPage() {
         </div>
       </section>
 
-      {/* ── ENGINE CAPABILITIES BAND (Scroll-Reveal + Swarm Blueprint Markers) ── */}
+      {/* ── ENGINE CAPABILITIES BAND (Scroll-Reveal) ── */}
       <motion.section
         initial={{ opacity: 0, y: 18 }}
         whileInView={{ opacity: 1, y: 0 }}
@@ -446,7 +441,6 @@ export default function LandingPage() {
           ].map((feat) => (
             <div
               key={feat.tag}
-              data-swarm-box={feat.tag}
               style={{
                 background: 'rgba(8, 18, 50, 0.85)',
                 border: `1px solid ${feat.color}33`,
@@ -529,10 +523,9 @@ export default function LandingPage() {
         </div>
       </motion.section>
 
-      <div data-swarm-box="Institutional Footer" style={{ borderTop: '1px solid rgba(255, 180, 0, 0.16)' }}>
+      <div style={{ borderTop: '1px solid rgba(255, 180, 0, 0.16)' }}>
         <SiteFooter />
       </div>
-      <SwarmPresence active maxAgents={6} />
     </div>
   );
 }

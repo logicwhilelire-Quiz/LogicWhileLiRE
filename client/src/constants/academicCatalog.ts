@@ -106,7 +106,7 @@ export const BRANCH_OPTIONS: BranchOption[] = [
   { code: 'DEEE', label: 'Diploma EEE', courses: ['Diploma'] },
 ];
 
-export const DEFAULT_SECTION_PRESETS = ['A', 'B', 'C', 'D', 'E', 'F'];
+export const DEFAULT_SECTION_PRESETS = ['A', 'B', 'C', 'D', 'E', 'F', 'G', 'H', 'I', 'J'];
 
 export function getCourseOption(courseCode?: string | null): CourseOption | undefined {
   if (!courseCode) return undefined;
@@ -161,7 +161,7 @@ export function buildSectionChoices(
 
   const branchPrefix = branch && branch !== 'ALL' ? branch.trim().toUpperCase() : '';
   if (branchPrefix) {
-    ['A', 'B', 'C', 'D'].forEach((letter) => pushUnique(`${branchPrefix}-${letter}`));
+    ['A', 'B', 'C', 'D', 'E', 'F'].forEach((letter) => pushUnique(`${branchPrefix}-${letter}`));
   }
   DEFAULT_SECTION_PRESETS.forEach((letter) => pushUnique(letter));
 

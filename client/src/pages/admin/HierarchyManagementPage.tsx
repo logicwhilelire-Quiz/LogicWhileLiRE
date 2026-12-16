@@ -365,20 +365,46 @@ export default function HierarchyManagementPage() {
     }
   }
 
-  // Add Section
+  // Add Section (supports single name or comma-separated multiple sections e.g. "E, F, G")
   async function handleCreateSection() {
     if (!sectionName.trim() || !selectedCohortId) return;
+    const rawTokens = sectionName
+      .split(',')
+      .map((s) => s.trim())
+      .filter(Boolean);
+    const uniqueNames: string[] = [];
+    const seen = new Set(
+      sections.map((s) => String(s.section_name || s.name || '').trim().toUpperCase())
+    );
+    for (const token of rawTokens) {
+      const upper = token.toUpperCase();
+      if (!seen.has(upper)) {
+        seen.add(upper);
+        uniqueNames.push(token);
+      }
+    }
+    if (uniqueNames.length === 0) {
+      setMessage({ text: 'All entered section(s) already exist in this cohort.', type: 'error' });
+      return;
+    }
     try {
-      await createSection({
-        college_id: selectedCollegeId,
-        academic_year_id: selectedYearId || undefined,
-        cohort_id: selectedCohortId,
-        section_name: sectionName.trim(),
-        name: sectionName.trim(),
-      } as any);
+      for (const name of uniqueNames) {
+        await createSection({
+          college_id: selectedCollegeId,
+          academic_year_id: selectedYearId || undefined,
+          cohort_id: selectedCohortId,
+          section_name: name,
+          name,
+        } as any);
+      }
       setShowAddSectionModal(false);
       setSectionName('');
-      setMessage({ text: 'Section created successfully', type: 'success' });
+      setMessage({
+        text: uniqueNames.length === 1
+          ? `Section "${uniqueNames[0]}" created successfully`
+          : `Created ${uniqueNames.length} sections (${uniqueNames.join(', ')}) successfully`,
+        type: 'success',
+      });
       await loadSectionsForCohort(selectedCohortId);
     } catch (err: any) {
       setMessage({ text: err.response?.data?.error || 'Failed to create section', type: 'error' });
@@ -1635,11 +1661,27 @@ export default function HierarchyManagementPage() {
           {/* Modal: Add Section */}
           {showAddSectionModal && (
             <div className="modal-backdrop" style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.7)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 1000 }}>
-              <div className="card" style={{ width: 460, padding: 24, borderRadius: 12, background: '#0F172A', border: '1px solid var(--color-border)' }}>
-                <h3 style={{ margin: '0 0 10px 0', fontSize: '1.2rem', color: '#FFF' }}>Add College Section</h3>
+              <div className="card" style={{ width: 520, maxWidth: '94vw', padding: 24, borderRadius: 12, background: '#0F172A', border: '1px solid var(--color-border)' }}>
+                <h3 style={{ margin: '0 0 10px 0', fontSize: '1.2rem', color: '#FFF' }}>Add College Section(s)</h3>
                 {(() => {
                   const activeCohort = cohorts.find((c) => c.id === selectedCohortId);
                   const presets = buildSectionChoices([], activeCohort?.branch);
+                  const existingUpper = new Set(
+                    sections.map((s) => String(s.section_name || s.name || '').trim().toUpperCase())
+                  );
+                  const currentTokens = sectionName
+                    .split(',')
+                    .map((t) => t.trim())
+                    .filter(Boolean);
+                  const selectedUpper = new Set(currentTokens.map((t) => t.toUpperCase()));
+                  const togglePreset = (preset: string) => {
+                    if (existingUpper.has(preset.toUpperCase())) return;
+                    const existsInInput = selectedUpper.has(preset.toUpperCase());
+                    const nextTokens = existsInInput
+                      ? currentTokens.filter((t) => t.toUpperCase() !== preset.toUpperCase())
+                      : [...currentTokens, preset];
+                    setSectionName(nextTokens.join(', '));
+                  };
                   return (
                     <>
                       {activeCohort && (
@@ -1649,29 +1691,40 @@ export default function HierarchyManagementPage() {
                       )}
                       <div style={{ marginBottom: 14 }}>
                         <label style={{ display: 'block', fontSize: '0.78rem', color: '#EAA812', fontWeight: 700, marginBottom: 6 }}>
-                          Quick Section Presets:
+                          Quick Section Presets (click multiple to add in batch):
                         </label>
                         <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
-                          {presets.map((s) => (
-                            <button
-                              key={s}
-                              type="button"
-                              onClick={() => setSectionName(s)}
-                              style={{
-                                padding: '5px 12px',
-                                fontSize: '0.8rem',
-                                borderRadius: 6,
-                                background: sectionName === s ? '#002147' : '#1E293B',
-                                color: sectionName === s ? '#FFFFFF' : '#CBD5E1',
-                                border: sectionName === s ? '1.5px solid #EAA812' : '1px solid rgba(255,255,255,0.1)',
-                                cursor: 'pointer',
-                                fontWeight: sectionName === s ? 800 : 500,
-                                transition: 'all 0.15s ease',
-                              }}
-                            >
-                              {s}
-                            </button>
-                          ))}
+                          {presets.map((s) => {
+                            const alreadyExists = existingUpper.has(s.toUpperCase());
+                            const isPicked = selectedUpper.has(s.toUpperCase());
+                            return (
+                              <button
+                                key={s}
+                                type="button"
+                                disabled={alreadyExists}
+                                onClick={() => togglePreset(s)}
+                                title={alreadyExists ? `${s} already added` : `Click to toggle ${s}`}
+                                style={{
+                                  padding: '5px 12px',
+                                  fontSize: '0.8rem',
+                                  borderRadius: 6,
+                                  background: alreadyExists ? 'rgba(16,185,129,0.12)' : isPicked ? '#002147' : '#1E293B',
+                                  color: alreadyExists ? '#6EE7B7' : isPicked ? '#FFFFFF' : '#CBD5E1',
+                                  border: alreadyExists
+                                    ? '1px solid rgba(16,185,129,0.35)'
+                                    : isPicked
+                                      ? '1.5px solid #EAA812'
+                                      : '1px solid rgba(255,255,255,0.1)',
+                                  cursor: alreadyExists ? 'not-allowed' : 'pointer',
+                                  fontWeight: isPicked || alreadyExists ? 700 : 500,
+                                  opacity: alreadyExists ? 0.72 : 1,
+                                  transition: 'all 0.15s ease',
+                                }}
+                              >
+                                {alreadyExists ? `${s} ✓` : s}
+                              </button>
+                            );
+                          })}
                         </div>
                       </div>
                     </>
@@ -1679,12 +1732,14 @@ export default function HierarchyManagementPage() {
                 })()}
 
                 <div style={{ marginBottom: 16 }}>
-                  <label style={{ display: 'block', fontSize: '0.8rem', color: 'var(--color-text-muted)', marginBottom: 6 }}>Section Name</label>
+                  <label style={{ display: 'block', fontSize: '0.8rem', color: 'var(--color-text-muted)', marginBottom: 6 }}>
+                    Section Name(s) — comma-separated for multiple
+                  </label>
                   <input
                     type="text"
                     value={sectionName}
                     onChange={(e) => setSectionName(e.target.value)}
-                    placeholder="A or CSE-A"
+                    placeholder="e.g. E, F, G, H or CSE-E"
                     style={{ width: '100%', padding: '10px', borderRadius: 8, background: '#1E293B', color: '#FFF', border: '1px solid var(--color-border)' }}
                   />
                 </div>

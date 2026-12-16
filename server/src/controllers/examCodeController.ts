@@ -1173,11 +1173,10 @@ export async function listExamCodes(req: Request, res: Response): Promise<void> 
     res.json({ success: true, exam_codes: scoped });
     return;
   } else if (role === 'inspector') {
-    // Inspector only sees assigned exam or assigned college
-    if (staffId && callerCollegeId) {
+    // Inspector has full monitoring oversight unless scoped to a specific college
+    const isUuidStaff = Boolean(staffId) && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(String(staffId));
+    if (isUuidStaff && callerCollegeId) {
       query = (query as any).or(`assigned_inspector_id.eq.${staffId},college_id.eq.${callerCollegeId}`);
-    } else if (staffId) {
-      query = (query as any).eq('assigned_inspector_id', staffId);
     } else if (callerCollegeId) {
       query = (query as any).eq('college_id', callerCollegeId);
     }
