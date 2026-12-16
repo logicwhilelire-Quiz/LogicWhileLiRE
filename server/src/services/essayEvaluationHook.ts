@@ -391,3 +391,76 @@ export async function runAiEvaluationHook(
     retryNeeded: true,
   };
 }
+
+// ---------------------------------------------------------------------------
+// Throttled Background Essay AI Queue (Protects 1,000-student submit bursts
+// from hitting Gemini/OpenAI RPM rate limits while retrying transient 429s)
+// ---------------------------------------------------------------------------
+interface QueuedEssayTask {
+  run: () => Promise<boolean>; // returns true if evaluated or permanently done; false to retry
+  attempt: number;
+  maxAttempts: number;
+}
+
+const essayQueue: QueuedEssayTask[] = [];
+let activeEssayWorkers = 0;
+let lastEssayDispatchAt = 0;
+
+function scheduleQueuePump(delayMs = 0): void {
+  setTimeout(() => {
+    void pumpEssayQueue();
+  }, delayMs);
+}
+
+async function pumpEssayQueue(): Promise<void> {
+  const maxConcurrency = Math.max(1, Number(process.env.ESSAY_AI_CONCURRENCY) || 4);
+  const minIntervalMs = Math.max(50, Number(process.env.ESSAY_AI_MIN_INTERVAL_MS) || 300);
+
+  while (activeEssayWorkers < maxConcurrency && essayQueue.length > 0) {
+    const now = Date.now();
+    const waitNeeded = minIntervalMs - (now - lastEssayDispatchAt);
+    if (waitNeeded > 0) {
+      scheduleQueuePump(waitNeeded);
+      return;
+    }
+
+    const job = essayQueue.shift();
+    if (!job) return;
+    lastEssayDispatchAt = Date.now();
+    activeEssayWorkers++;
+
+    (async () => {
+      try {
+        const done = await job.run();
+        if (!done && job.attempt < job.maxAttempts) {
+          const backoffMs = Math.min(30000, 2000 * Math.pow(2, job.attempt));
+          setTimeout(() => {
+            essayQueue.push({ ...job, attempt: job.attempt + 1 });
+            scheduleQueuePump(0);
+          }, backoffMs);
+        }
+      } catch {
+        if (job.attempt < job.maxAttempts) {
+          const backoffMs = Math.min(30000, 2000 * Math.pow(2, job.attempt));
+          setTimeout(() => {
+            essayQueue.push({ ...job, attempt: job.attempt + 1 });
+            scheduleQueuePump(0);
+          }, backoffMs);
+        }
+      } finally {
+        activeEssayWorkers--;
+        scheduleQueuePump(minIntervalMs);
+      }
+    })();
+  }
+}
+
+export function enqueueEssayEvaluationJob(run: () => Promise<boolean>, maxAttempts = 3): number {
+  essayQueue.push({ run, attempt: 0, maxAttempts });
+  scheduleQueuePump(0);
+  return essayQueue.length;
+}
+
+export function getEssayEvaluationQueueStats(): { queued: number; activeWorkers: number } {
+  return { queued: essayQueue.length, activeWorkers: activeEssayWorkers };
+}

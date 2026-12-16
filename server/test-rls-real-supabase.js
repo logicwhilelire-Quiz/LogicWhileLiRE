@@ -25,19 +25,19 @@ if (!SUPABASE_URL || !SERVICE_KEY || SUPABASE_URL.includes('mock.supabase.co')) 
 }
 
 const TABLES_TO_CHECK = [
-  { name: 'questions', dummyInsert: { question_text: 'RLS_PROBE', correct_answer: 'A' } },
-  { name: 'questions_ec', dummyInsert: { exam_code: 'RLS-PROBE', question_text: 'RLS_PROBE', correct_answer: 'A' } },
-  { name: 'exam_code_attempts', dummyInsert: { exam_code: 'RLS-PROBE', hall_ticket_no: 'RLS001' } },
-  { name: 'session_answers', dummyInsert: { session_id: '00000000-0000-0000-0000-000000000000', answer: 'A' } },
-  { name: 'results', dummyInsert: { exam_code: 'RLS-PROBE', hall_ticket: 'RLS001', score: 0 } },
+  { name: 'questions', dummyInsert: { question_text: 'RLS_PROBE', correct_answer: 'A', marks: 1, difficulty: 'Medium' } },
+  { name: 'questions_ec', dummyInsert: { exam_code: 'RLS-PROBE', question_text: 'RLS_PROBE', correct_answer: 'A', marks: 1, difficulty: 'Medium' } },
+  { name: 'exam_code_attempts', dummyInsert: { exam_code: 'RLS-PROBE', hall_ticket_no: 'RLS001', status: 'in_progress' } },
+  { name: 'session_answers', dummyInsert: { session_id: '00000000-0000-0000-0000-000000000000', question_id: '00000000-0000-0000-0000-000000000000', chosen_option: 'A' } },
+  { name: 'results', dummyInsert: { exam_code: 'RLS-PROBE', hall_ticket: 'RLS001', total_score: 0 } },
   { name: 'question_papers', dummyInsert: { title: 'RLS_PROBE_PAPER' } },
   { name: 'question_paper_items', dummyInsert: { paper_id: '00000000-0000-0000-0000-000000000000', question_text: 'RLS_PROBE' } },
-  { name: 'exam_codes', dummyInsert: { exam_code: 'RLS-PROBE', exam_name: 'RLS Probe' } },
-  { name: 'students', dummyInsert: { hall_ticket: 'RLS001', roll_number: 'RLS001', name: 'RLS Probe' } },
-  { name: 'staff', dummyInsert: { email: 'rls_probe@test.local', name: 'RLS Probe', role: 'faculty' } },
+  { name: 'exam_codes', dummyInsert: { exam_code: 'RLS-PROBE', exam_name: 'RLS Probe', start_time: new Date().toISOString(), end_time: new Date().toISOString() } },
+  { name: 'students', dummyInsert: { name: 'RLS Probe', email: 'rls_probe@test.local', college_id: '1', roll_number: 'RLS001', hall_ticket: 'RLS001' } },
+  { name: 'staff', dummyInsert: { name: 'RLS Probe', email: 'rls_probe@test.local', password_hash: '$2b$10$dummyhash', role: 'faculty' } },
   { name: 'proctor_logs', dummyInsert: { exam_id: 'RLS-PROBE', event_type: 'rls_probe' } },
   { name: 'audit_log', dummyInsert: { action: 'RLS_PROBE', admin_id: 'rls' } },
-  { name: 'google_drive_connections', dummyInsert: { email: 'rls@test.local' } },
+  { name: 'google_drive_connections', dummyInsert: { id: 'rls_probe', provider: 'oauth2', encrypted_refresh_token: 'dummy_tok' } },
 ];
 
 (async () => {
@@ -81,16 +81,17 @@ const TABLES_TO_CHECK = [
     let anyExposed = false;
 
     for (const tbl of TABLES_TO_CHECK) {
-      const anonRead = await anonClient.from(tbl.name).select('*').limit(1);
+      const anonRead = await anonClient.from(tbl.name).select('id').limit(1);
       const anonWrite = await anonClient.from(tbl.name).insert(tbl.dummyInsert);
-      const authRead = await authClient.from(tbl.name).select('*').limit(1);
+      const authRead = await authClient.from(tbl.name).select('id').limit(1);
       const authWrite = await authClient.from(tbl.name).insert(tbl.dummyInsert);
-      const svcRead = await adminClient.from(tbl.name).select('*', { count: 'exact', head: true });
+      const svcRead = await adminClient.from(tbl.name).select('id', { count: 'exact', head: true });
 
-      const anonReadBlocked = Boolean(anonRead.error) && (!anonRead.data || anonRead.data.length === 0);
-      const anonWriteBlocked = Boolean(anonWrite.error);
-      const authReadBlocked = Boolean(authRead.error) && (!authRead.data || authRead.data.length === 0);
-      const authWriteBlocked = Boolean(authWrite.error);
+      const isSchemaMismatch = (err) => String(err?.code || '').startsWith('PGRST');
+      const anonReadBlocked = Boolean(anonRead.error) && !isSchemaMismatch(anonRead.error) && (!anonRead.data || anonRead.data.length === 0);
+      const anonWriteBlocked = Boolean(anonWrite.error) && !isSchemaMismatch(anonWrite.error);
+      const authReadBlocked = Boolean(authRead.error) && !isSchemaMismatch(authRead.error) && (!authRead.data || authRead.data.length === 0);
+      const authWriteBlocked = Boolean(authWrite.error) && !isSchemaMismatch(authWrite.error);
 
       if (!anonReadBlocked || !anonWriteBlocked || !authReadBlocked || !authWriteBlocked) {
         anyExposed = true;

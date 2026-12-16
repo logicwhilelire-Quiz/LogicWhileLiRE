@@ -29,6 +29,7 @@ import { parseDocxQuestions } from '../utils/docxQuestionParser';
 import {
   registerAiEssayEvaluator,
   runAiEvaluationHook,
+  enqueueEssayEvaluationJob,
   normalizeEssayRating,
   ESSAY_RATING_LEVELS,
   type AiEssayEvaluationInput,
@@ -2750,11 +2751,11 @@ export async function submitExamCodeAttempt(req: Request, res: Response): Promis
   });
   if (essayQs.length > 0) {
     try {
-      const evaluatedEssays: Record<string, any> = {};
-      for (const eq of essayQs) {
+      const hasLiveAiKey = Boolean(String(process.env.OPENAI_API_KEY || '').trim() || String(process.env.GEMINI_API_KEY || '').trim());
+      const essayInputs = essayQs.map((eq: any) => {
         const rawEssay = String((codeAnswers && codeAnswers[eq.id]) || finalAnswers[eq.id] || '');
         const wc = rawEssay.trim() ? rawEssay.trim().split(/\s+/).filter(Boolean).length : 0;
-        const ev = await runAiEvaluationHook({
+        return {
           attemptId: String(attempt.id),
           examCode: effectiveCode,
           questionId: String(eq.id),
@@ -2765,35 +2766,115 @@ export async function submitExamCodeAttempt(req: Request, res: Response): Promis
           wordLimitMin: eq.word_limit_min ?? 150,
           wordLimitMax: eq.word_limit_max ?? 200,
           rubricHint: eq.explanation || undefined,
-        });
-        evaluatedEssays[String(eq.id)] = ev;
-      }
-      const primaryEv = Object.values(evaluatedEssays)[0] as AiEssayEvaluationOutput | undefined;
-      if (primaryEv) {
+        };
+      });
+
+      if (!hasLiveAiKey) {
+        // Offline / unconfigured key: compute synchronous rubric placeholder (<1ms, non-blocking)
+        const evaluatedEssays: Record<string, any> = {};
+        for (const inp of essayInputs) {
+          evaluatedEssays[inp.questionId] = await runAiEvaluationHook(inp);
+        }
+        const primaryEv = Object.values(evaluatedEssays)[0] as AiEssayEvaluationOutput | undefined;
+        if (primaryEv) {
+          essayEvaluationSummary = {
+            status: primaryEv.status,
+            rating: primaryEv.rating,
+            rubric_reasons: primaryEv.rubricReasons,
+            marks_display: 'NA',
+            provider: primaryEv.provider,
+            feedback: primaryEv.feedback,
+            per_question: evaluatedEssays,
+            evaluated_at: new Date().toISOString(),
+          };
+          topicBreakdown.__essay_ai = essayEvaluationSummary;
+          const { error: e2 } = await supabase
+            .from('exam_code_attempts')
+            .update({
+              topic_breakdown: topicBreakdown,
+              essay_eval_status: primaryEv.status,
+              essay_rating: primaryEv.rating === 'Pending evaluation' ? null : primaryEv.rating,
+              essay_rubric_reasons: primaryEv.rubricReasons,
+              ai_evaluation_meta: essayEvaluationSummary,
+            })
+            .eq('id', attempt.id);
+          if (e2 && (String(e2.code || '') === '42703' || String(e2.code || '') === 'PGRST204')) {
+            await supabase.from('exam_code_attempts').update({ topic_breakdown: topicBreakdown }).eq('id', attempt.id);
+          }
+        }
+      } else {
+        // Live AI key configured: save immediate 'pending' state on /submit and drain through throttled queue (prevents 1,000-student submit RPM spikes)
         essayEvaluationSummary = {
-          status: primaryEv.status,
-          rating: primaryEv.rating,
-          rubric_reasons: primaryEv.rubricReasons,
+          status: 'pending',
+          rating: 'Pending evaluation',
+          rubric_reasons: {
+            relevance: 'Queued for AI rubric evaluation.',
+            structure: 'Queued for AI rubric evaluation.',
+            grammar: 'Queued for AI rubric evaluation.',
+            vocabulary: 'Queued for AI rubric evaluation.',
+            word_limit: 'Checking against required word range.',
+          },
           marks_display: 'NA',
-          provider: primaryEv.provider,
-          feedback: primaryEv.feedback,
-          per_question: evaluatedEssays,
-          evaluated_at: new Date().toISOString(),
+          provider: 'queued-ai-evaluator',
+          feedback: 'Submission received cleanly. AI rubric evaluation is queued.',
+          queued_at: new Date().toISOString(),
         };
         topicBreakdown.__essay_ai = essayEvaluationSummary;
-        const { error: e2 } = await supabase
+        const { error: eInit } = await supabase
           .from('exam_code_attempts')
           .update({
             topic_breakdown: topicBreakdown,
-            essay_eval_status: primaryEv.status,
-            essay_rating: primaryEv.rating === 'Pending evaluation' ? null : primaryEv.rating,
-            essay_rubric_reasons: primaryEv.rubricReasons,
+            essay_eval_status: 'pending',
             ai_evaluation_meta: essayEvaluationSummary,
           })
           .eq('id', attempt.id);
-        if (e2 && (String(e2.code || '') === '42703' || String(e2.code || '') === 'PGRST204')) {
+        if (eInit && (String(eInit.code || '') === '42703' || String(eInit.code || '') === 'PGRST204')) {
           await supabase.from('exam_code_attempts').update({ topic_breakdown: topicBreakdown }).eq('id', attempt.id);
         }
+
+        const attemptIdStr = String(attempt.id);
+        enqueueEssayEvaluationJob(async () => {
+          const evaluatedEssays: Record<string, any> = {};
+          let anyRetry = false;
+          for (const inp of essayInputs) {
+            const ev = await runAiEvaluationHook(inp);
+            evaluatedEssays[inp.questionId] = ev;
+            if (ev.retryNeeded) anyRetry = true;
+          }
+          const primaryEv = Object.values(evaluatedEssays)[0] as AiEssayEvaluationOutput | undefined;
+          if (!primaryEv) return true;
+          const nextSummary = {
+            status: primaryEv.status,
+            rating: primaryEv.rating,
+            rubric_reasons: primaryEv.rubricReasons,
+            marks_display: 'NA',
+            provider: primaryEv.provider,
+            feedback: primaryEv.feedback,
+            per_question: evaluatedEssays,
+            evaluated_at: new Date().toISOString(),
+          };
+          const { data: latestRow } = await supabase
+            .from('exam_code_attempts')
+            .select('topic_breakdown')
+            .eq('id', attemptIdStr)
+            .maybeSingle();
+          const latestTb = (latestRow?.topic_breakdown && typeof latestRow.topic_breakdown === 'object' ? { ...latestRow.topic_breakdown } : { ...topicBreakdown }) as Record<string, any>;
+          latestTb.__essay_ai = nextSummary;
+          const { error: qUpdErr } = await supabase
+            .from('exam_code_attempts')
+            .update({
+              topic_breakdown: latestTb,
+              essay_eval_status: primaryEv.status,
+              essay_rating: primaryEv.rating === 'Pending evaluation' ? null : primaryEv.rating,
+              essay_rubric_reasons: primaryEv.rubricReasons,
+              ai_evaluation_meta: nextSummary,
+            })
+            .eq('id', attemptIdStr);
+          if (qUpdErr && (String(qUpdErr.code || '') === '42703' || String(qUpdErr.code || '') === 'PGRST204')) {
+            await supabase.from('exam_code_attempts').update({ topic_breakdown: latestTb }).eq('id', attemptIdStr);
+          }
+          return !anyRetry;
+        }, 3);
       }
     } catch { /* never block student exam submission on AI error */ }
   }
@@ -6204,6 +6285,20 @@ export async function getAdminMonitorSnapshot(req: Request, res: Response): Prom
       .sort((a, b) => new Date(b.created_at || 0).getTime() - new Date(a.created_at || 0).getTime())
       .slice(0, 100);
 
+    const reqLimitRaw = String(req.query.limit || '250').toLowerCase();
+    const rowLimit = reqLimitRaw === 'all' ? 5000 : Math.min(2000, Math.max(25, Number(reqLimitRaw) || 250));
+    const pageNum = Math.max(1, Number(req.query.page) || 1);
+    const sliceStart = (pageNum - 1) * rowLimit;
+    const waitingAll = Array.from(waitingMap.values());
+
+    const statusCounts = {
+      total_eligible: eligibleRoster.length,
+      waiting: waitingAll.length,
+      active: attempts.filter((a: any) => a.status === 'in_progress' || a.status === 'active').length,
+      submitted: attempts.filter((a: any) => a.status === 'submitted' || a.status === 'completed').length,
+      terminated: attempts.filter((a: any) => a.status === 'terminated').length,
+    };
+
     res.json({
       success: true,
       exam_code: code,
@@ -6228,13 +6323,15 @@ export async function getAdminMonitorSnapshot(req: Request, res: Response): Prom
           }
         : null,
       lobby_stats: {
-        connected: Math.max(lobbyStats.connected, waitingMap.size),
-        waiting_count: waitingMap.size,
-        enrolled_count: Math.max(eligibleRoster.length, attempts.length, waitingMap.size),
+        connected: Math.max(lobbyStats.connected, waitingAll.length),
+        waiting_count: waitingAll.length,
+        enrolled_count: Math.max(eligibleRoster.length, attempts.length, waitingAll.length),
       },
-      waiting_students: Array.from(waitingMap.values()),
-      attempts,
-      eligible_roster: eligibleRoster,
+      summary_counts: statusCounts,
+      pagination: { page: pageNum, limit: rowLimit, total_attempts: attempts.length, total_eligible: eligibleRoster.length },
+      waiting_students: waitingAll.slice(sliceStart, sliceStart + rowLimit),
+      attempts: attempts.slice(sliceStart, sliceStart + rowLimit),
+      eligible_roster: eligibleRoster.slice(sliceStart, sliceStart + rowLimit),
       violations: mergedViolations,
     });
   } catch (err: any) {

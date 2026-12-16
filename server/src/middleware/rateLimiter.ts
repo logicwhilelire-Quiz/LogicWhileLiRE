@@ -136,18 +136,32 @@ export function otpEmailRateLimit(req: any, res: any, next: any): void {
 }
 
 /**
- * Rate limiter for answer submission — 120 requests per minute per candidate token
- * (keyed by auth token or IP so 300 campus students on a single NAT IP don't conflict)
+ * Shared candidate/session key extractor so 1,000+ students on a single
+ * college NAT Wi-Fi IP never contend for the same rate-limit bucket.
+ */
+function buildCandidateKey(req: any, prefix: string): string {
+  const authHeader = req.headers?.authorization as string | undefined;
+  if (authHeader && authHeader.length > 10) return `${prefix}:auth:${authHeader.slice(-36)}`;
+  const sessionToken = req.body?.session_token || req.query?.session_token || req.headers?.['x-session-token'];
+  if (sessionToken) return `${prefix}:sess:${String(sessionToken).slice(-32)}`;
+  const attemptId = req.body?.attemptId || req.body?.attempt_id || req.query?.attemptId;
+  if (attemptId) return `${prefix}:att:${String(attemptId).slice(0, 48)}`;
+  const ht = req.query?.hallTicket || req.query?.hall_ticket || req.body?.hallTicket || req.body?.candidateId || req.body?.hall_ticket;
+  if (ht) return `${prefix}:ht:${(req.ip as string) || 'ip'}:${String(ht).toUpperCase().slice(0, 40)}`;
+  return `${prefix}:ip:${(req.ip as string) || 'unknown'}`;
+}
+
+/**
+ * Rate limiter for answer submission — 240 requests per minute per candidate session
+ * (keyed by auth/session/attempt/hallTicket so 1,000+ campus students on one NAT IP never collide)
  */
 export const answerRateLimit = rateLimit({
   windowMs: 60 * 1000,
-  max: 120,
+  max: 240,
   standardHeaders: true,
   legacyHeaders: false,
   validate: { keyGeneratorIpFallback: false },
-  keyGenerator: (req: any) => {
-    return (req.headers.authorization as string) || (req.ip as string) || 'unknown';
-  },
+  keyGenerator: (req: any) => buildCandidateKey(req, 'ans'),
   skip: isLoadTestBypass,
   message: {
     success: false,
@@ -250,13 +264,7 @@ export const generalRateLimit = rateLimit({
   standardHeaders: true,
   legacyHeaders: false,
   validate: { keyGeneratorIpFallback: false },
-  keyGenerator: (req: any) => {
-    const authHeader = req.headers?.authorization as string | undefined;
-    if (authHeader) return `auth:${authHeader.slice(-32)}`;
-    const ht = req.query?.hallTicket || req.body?.hallTicket || req.body?.candidateId;
-    if (ht) return `ht:${req.ip}:${String(ht).toUpperCase()}`;
-    return `ip:${(req.ip as string) || 'unknown'}`;
-  },
+  keyGenerator: (req: any) => buildCandidateKey(req, 'gen'),
   skip: (req: any) => {
     if (isLoadTestBypass(req)) return true;
     const p = String(req?.path || '');
