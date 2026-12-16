@@ -1,10 +1,12 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useState, useCallback, useRef } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { motion } from 'framer-motion';
+import { io as connectSocket, type Socket } from 'socket.io-client';
 import SiteHeader from '../components/SiteHeader';
 import SiteFooter from '../components/SiteFooter';
 import BrandLogo from '../components/BrandLogo';
-import { API_BASE_URL } from '../lib/config';
+import { API_BASE_URL, SOCKET_URL } from '../lib/config';
+import { getStaffSessionUser, hasStaffToken } from '../lib/staffSession';
 import {
   IconLaunch,
   IconGraduation,
@@ -15,6 +17,9 @@ import {
   IconShield,
   IconCode,
   IconAnalytics,
+  IconTrophy,
+  IconChat,
+  IconRefresh,
 } from '../components/icons/HumanIcons';
 
 function InstitutionalGridBackdrop() {
@@ -143,6 +148,90 @@ export default function LandingPage() {
   const [quickExamCode, setQuickExamCode] = useState('');
   const [quickHallTicket, setQuickHallTicket] = useState('');
   const [engineHealth, setEngineHealth] = useState<'checking' | 'online' | 'standby'>('checking');
+
+  // Real-data Homepage Live Leaderboard + Inspector Staff View
+  const [lbExams, setLbExams] = useState<Array<{ exam_code: string; exam_name: string; branch?: string; passout_year?: number | null; total_marks?: number; is_launched?: boolean }>>([]);
+  const [selectedLbCode, setSelectedLbCode] = useState<string>('');
+  const [lbEntries, setLbEntries] = useState<Array<{ rank: number; hall_ticket: string; name: string; score: number; max_score: number; percentage: number; time_taken_seconds: number; status: string }>>([]);
+  const [openIssues, setOpenIssues] = useState<Array<{ id: string; exam_code?: string; hall_ticket?: string; details?: string; status?: string; created_at?: string }>>([]);
+  const [lbLoading, setLbLoading] = useState(true);
+  const socketRef = useRef<Socket | null>(null);
+  const staffUser = getStaffSessionUser();
+  const isStaffLoggedIn = hasStaffToken() && staffUser.role !== 'unauthenticated';
+
+  const fetchLiveLeaderboard = useCallback(async (examCodeOverride?: string) => {
+    try {
+      const codeParam = examCodeOverride !== undefined ? examCodeOverride : selectedLbCode;
+      const url = `${API_BASE_URL}/api/live-leaderboard${codeParam ? `?examCode=${encodeURIComponent(codeParam)}` : ''}`;
+      const staffTok =
+        localStorage.getItem('inspector_token') ||
+        localStorage.getItem('admin_token') ||
+        localStorage.getItem('faculty_token') ||
+        '';
+      const res = await fetch(url, {
+        credentials: 'include',
+        headers: staffTok ? { Authorization: `Bearer ${staffTok}` } : undefined,
+      });
+      if (!res.ok) return;
+      const json = await res.json();
+      if (json?.success) {
+        if (Array.isArray(json.exams)) setLbExams(json.exams);
+        if (json.selected_exam?.exam_code && !codeParam) {
+          setSelectedLbCode(json.selected_exam.exam_code);
+        }
+        setLbEntries(Array.isArray(json.leaderboard) ? json.leaderboard : []);
+        if (Array.isArray(json.open_issues)) {
+          setOpenIssues(json.open_issues);
+        }
+      }
+    } catch {
+      // Non-fatal homepage fetch failure
+    } finally {
+      setLbLoading(false);
+    }
+  }, [selectedLbCode]);
+
+  useEffect(() => {
+    fetchLiveLeaderboard('');
+    const interval = setInterval(() => fetchLiveLeaderboard(), 15000);
+    return () => clearInterval(interval);
+  }, []);
+
+  useEffect(() => {
+    if (!selectedLbCode) return;
+    fetchLiveLeaderboard(selectedLbCode);
+    if (socketRef.current) {
+      socketRef.current.disconnect();
+      socketRef.current = null;
+    }
+    const sock = connectSocket(SOCKET_URL, {
+      transports: ['websocket', 'polling'],
+      reconnection: true,
+    });
+    socketRef.current = sock;
+    sock.on('connect', () => {
+      sock.emit('leaderboard:join', { examCode: selectedLbCode });
+    });
+    sock.on('LEADERBOARD_SNAPSHOT', (snap: any) => {
+      if (String(snap?.exam_code || '').toUpperCase() === selectedLbCode && Array.isArray(snap?.top_ranks)) {
+        setLbEntries(
+          snap.top_ranks.map((r: any, idx: number) => ({
+            rank: Number(r.rank || idx + 1),
+            hall_ticket: String(r.hall_ticket || r.student_id || ''),
+            name: String(r.student_name || r.name || r.hall_ticket || 'Candidate'),
+            score: Number(r.score || 0),
+            max_score: Number(r.max_score || 0),
+            percentage: Number(r.percentage || 0),
+            time_taken_seconds: Number(r.time_taken_seconds || 0),
+            status: String(r.status || 'completed'),
+          }))
+        );
+      }
+    });
+    return () => {
+      sock.disconnect();
+    };
+  }, [selectedLbCode]);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -458,6 +547,208 @@ export default function LandingPage() {
               <p style={{ margin: 0, fontSize: '0.8rem', lineHeight: 1.5, color: '#A1A9BC' }}>{feat.desc}</p>
             </div>
           ))}
+        </div>
+      </motion.section>
+
+      {/* ── LIVE ASSESSMENT LEADERBOARD & INSPECTOR OVERVIEW (Real Supabase Data) ── */}
+      <motion.section
+        id="live-leaderboard"
+        initial={{ opacity: 0, y: 18 }}
+        whileInView={{ opacity: 1, y: 0 }}
+        viewport={{ once: true, amount: 0.1 }}
+        transition={{ duration: 0.4, ease: [0.22, 1, 0.36, 1] }}
+        style={{ position: 'relative', zIndex: 1, padding: '24px 20px 18px' }}
+      >
+        <div style={{ maxWidth: 980, margin: '0 auto' }}>
+          {/* Authenticated Inspector / Admin Homepage Bar + Student Messages Summary */}
+          {isStaffLoggedIn && (
+            <div
+              style={{
+                marginBottom: 16,
+                padding: '14px 18px',
+                borderRadius: 12,
+                background: 'linear-gradient(135deg, rgba(139, 92, 246, 0.16) 0%, rgba(15, 23, 42, 0.92) 100%)',
+                border: '1px solid rgba(167, 139, 250, 0.38)',
+                display: 'flex',
+                flexWrap: 'wrap',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                gap: 12,
+              }}
+            >
+              <div>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                  <span style={{ fontSize: '0.7rem', fontWeight: 800, padding: '2px 8px', borderRadius: 999, background: 'rgba(139,92,246,0.28)', color: '#DDD6FE', textTransform: 'uppercase' }}>
+                    {staffUser.role === 'inspector' ? 'Chief Inspector Signed In' : `${staffUser.role} Signed In`}
+                  </span>
+                  <strong style={{ fontSize: '0.94rem', color: '#FFFFFF' }}>{staffUser.name || staffUser.email || 'Staff Console'}</strong>
+                  <span style={{ fontSize: '0.76rem', padding: '2px 8px', borderRadius: 999, background: openIssues.filter(i => i.status !== 'resolved').length > 0 ? 'rgba(245,158,11,0.22)' : 'rgba(16,185,129,0.16)', color: openIssues.filter(i => i.status !== 'resolved').length > 0 ? '#FBBF24' : '#34D399', fontWeight: 700, display: 'inline-flex', alignItems: 'center', gap: 5 }}>
+                    <IconChat size={12} />
+                    {openIssues.filter(i => i.status !== 'resolved').length} Open Student Messages
+                  </span>
+                </div>
+                {openIssues.length > 0 && (
+                  <div style={{ fontSize: '0.76rem', color: '#CBD5E1', marginTop: 6 }}>
+                    Latest ticket: <strong style={{ color: '#38BDF8', fontFamily: 'monospace' }}>{openIssues[0].hall_ticket}</strong> — {openIssues[0].details}
+                  </div>
+                )}
+              </div>
+              <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                <Link
+                  to="/admin/inspector"
+                  style={{ padding: '7px 14px', borderRadius: 8, background: '#7C3AED', color: '#FFFFFF', fontWeight: 700, fontSize: '0.8rem', textDecoration: 'none' }}
+                >
+                  Open Inspector Console →
+                </Link>
+                <Link
+                  to="/inspector/monitor"
+                  style={{ padding: '7px 14px', borderRadius: 8, background: 'rgba(56, 189, 248, 0.16)', border: '1px solid rgba(56, 189, 248, 0.35)', color: '#38BDF8', fontWeight: 700, fontSize: '0.8rem', textDecoration: 'none' }}
+                >
+                  Live Monitor &amp; Messages
+                </Link>
+              </div>
+            </div>
+          )}
+
+          {/* Live Leaderboard Card */}
+          <div
+            style={{
+              background: 'rgba(8, 18, 50, 0.92)',
+              border: '1px solid rgba(255, 180, 0, 0.28)',
+              borderRadius: 14,
+              padding: '18px 20px',
+            }}
+          >
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 12, marginBottom: 14 }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+                <div style={{ padding: 8, borderRadius: 10, background: 'rgba(255, 180, 0, 0.14)', border: '1px solid rgba(255, 180, 0, 0.32)' }}>
+                  <IconTrophy size={20} color="#FFB400" />
+                </div>
+                <div>
+                  <h2 style={{ margin: 0, fontSize: '1.15rem', fontWeight: 700, color: '#FFFFFF', fontFamily: "'Rajdhani',sans-serif" }}>
+                    Live Assessment Leaderboard
+                  </h2>
+                  <div style={{ fontSize: '0.76rem', color: '#94A3B8' }}>
+                    Real-time verified candidate standings · Auto-updates live
+                  </div>
+                </div>
+              </div>
+
+              <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                {lbExams.length > 0 && (
+                  <select
+                    aria-label="Select exam for live leaderboard"
+                    value={selectedLbCode}
+                    onChange={(e) => setSelectedLbCode(e.target.value)}
+                    style={{
+                      padding: '7px 12px',
+                      borderRadius: 8,
+                      background: '#050B22',
+                      border: '1px solid rgba(255, 180, 0, 0.35)',
+                      color: '#F8FAFC',
+                      fontSize: '0.8rem',
+                      fontWeight: 600,
+                      maxWidth: 280,
+                    }}
+                  >
+                    {lbExams.map((ex) => (
+                      <option key={ex.exam_code} value={ex.exam_code} style={{ background: '#050B22', color: '#F8FAFC' }}>
+                        {ex.exam_code} — {ex.exam_name}
+                      </option>
+                    ))}
+                  </select>
+                )}
+                <button
+                  type="button"
+                  onClick={() => fetchLiveLeaderboard()}
+                  style={{
+                    padding: '7px 12px',
+                    borderRadius: 8,
+                    background: 'rgba(255,255,255,0.06)',
+                    border: '1px solid rgba(255,255,255,0.14)',
+                    color: '#E2E8F0',
+                    fontSize: '0.78rem',
+                    fontWeight: 700,
+                    cursor: 'pointer',
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    gap: 5,
+                  }}
+                >
+                  <IconRefresh size={13} /> Refresh
+                </button>
+                {selectedLbCode && (
+                  <Link
+                    to={`/leaderboard-ec/${encodeURIComponent(selectedLbCode)}`}
+                    style={{
+                      padding: '7px 13px',
+                      borderRadius: 8,
+                      background: 'linear-gradient(135deg, #FFB400 0%, #D97706 100%)',
+                      color: '#050B22',
+                      fontSize: '0.78rem',
+                      fontWeight: 800,
+                      textDecoration: 'none',
+                    }}
+                  >
+                    Full Rank Board →
+                  </Link>
+                )}
+              </div>
+            </div>
+
+            {lbLoading ? (
+              <div style={{ padding: '20px 0', textAlign: 'center', color: '#94A3B8', fontSize: '0.84rem' }}>
+                Loading live leaderboard standings...
+              </div>
+            ) : lbEntries.length === 0 ? (
+              <div style={{ padding: '18px 14px', textAlign: 'center', borderRadius: 10, background: 'rgba(5,11,34,0.65)', border: '1px dashed rgba(255,255,255,0.12)', color: '#94A3B8', fontSize: '0.82rem' }}>
+                {lbExams.length === 0
+                  ? 'No active public exam leaderboards right now. Sign in as Inspector or Admin to view private assessments and student messages.'
+                  : `No candidate scores recorded yet for ${selectedLbCode}. Standings appear automatically as soon as candidates submit.`}
+              </div>
+            ) : (
+              <div style={{ overflowX: 'auto' }}>
+                <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '0.82rem' }}>
+                  <thead>
+                    <tr style={{ borderBottom: '1px solid rgba(255,255,255,0.1)', color: '#94A3B8', fontSize: '0.72rem', textTransform: 'uppercase', letterSpacing: '0.05em' }}>
+                      <th style={{ padding: '8px 10px', textAlign: 'left' }}>Rank</th>
+                      <th style={{ padding: '8px 10px', textAlign: 'left' }}>Candidate</th>
+                      <th style={{ padding: '8px 10px', textAlign: 'left' }}>Hall Ticket</th>
+                      <th style={{ padding: '8px 10px', textAlign: 'right' }}>Score</th>
+                      <th style={{ padding: '8px 10px', textAlign: 'right' }}>Accuracy</th>
+                      <th style={{ padding: '8px 10px', textAlign: 'right' }}>Time</th>
+                      <th style={{ padding: '8px 10px', textAlign: 'right' }}>Status</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {lbEntries.slice(0, 10).map((row) => (
+                      <tr key={`${row.hall_ticket}-${row.rank}`} style={{ borderBottom: '1px solid rgba(255,255,255,0.05)' }}>
+                        <td style={{ padding: '9px 10px', fontWeight: 800, color: row.rank <= 3 ? '#FFB400' : '#E2E8F0' }}>
+                          #{row.rank}
+                        </td>
+                        <td style={{ padding: '9px 10px', fontWeight: 600, color: '#F8FAFC' }}>{row.name}</td>
+                        <td style={{ padding: '9px 10px', fontFamily: 'monospace', color: '#38BDF8' }}>{row.hall_ticket}</td>
+                        <td style={{ padding: '9px 10px', textAlign: 'right', fontWeight: 700, color: '#FFFFFF' }}>
+                          {row.score}{row.max_score > 0 ? ` / ${row.max_score}` : ''}
+                        </td>
+                        <td style={{ padding: '9px 10px', textAlign: 'right', color: '#34D399', fontWeight: 700 }}>
+                          {row.percentage}%
+                        </td>
+                        <td style={{ padding: '9px 10px', textAlign: 'right', fontFamily: 'monospace', color: '#CBD5E1' }}>
+                          {Math.floor(row.time_taken_seconds / 60)}m {row.time_taken_seconds % 60}s
+                        </td>
+                        <td style={{ padding: '9px 10px', textAlign: 'right' }}>
+                          <span style={{ fontSize: '0.7rem', padding: '2px 7px', borderRadius: 999, background: row.status === 'in_progress' ? 'rgba(56,189,248,0.16)' : 'rgba(16,185,129,0.16)', color: row.status === 'in_progress' ? '#38BDF8' : '#34D399', fontWeight: 700, textTransform: 'uppercase' }}>
+                            {row.status === 'in_progress' ? 'Writing' : 'Submitted'}
+                          </span>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </div>
         </div>
       </motion.section>
 

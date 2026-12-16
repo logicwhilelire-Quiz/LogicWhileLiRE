@@ -758,42 +758,69 @@ export default function InstructorConsolePage() {
                   userRole = JSON.parse(localStorage.getItem('admin_user') || '{}')?.role || 'inspector';
                 } catch {}
                 const isSuper = userRole === 'super_admin' || userRole === 'admin';
-                return isSuper ? (
-                  <button
-                    onClick={() => navigate('/admin/dashboard')}
-                    style={{
-                      background: 'rgba(255,255,255,0.06)',
-                      border: '1px solid rgba(255,255,255,0.12)',
-                      color: '#94A3B8',
-                      padding: '8px 16px',
-                      borderRadius: 8,
-                      fontSize: '0.82rem',
-                      fontWeight: 600,
-                      cursor: 'pointer',
-                    }}
-                  >
-                    Admin Hub →
-                  </button>
-                ) : (
-                  <button
-                    onClick={() => navigate(`/leaderboard-ec/${selectedExamCode}`)}
-                    style={{
-                      background: 'rgba(56,189,248,0.15)',
-                      border: '1px solid rgba(56,189,248,0.3)',
-                      color: '#38BDF8',
-                      padding: '8px 16px',
-                      borderRadius: 8,
-                      fontSize: '0.82rem',
-                      fontWeight: 600,
-                      cursor: 'pointer',
-                      display: 'inline-flex',
-                      alignItems: 'center',
-                      gap: 6,
-                    }}
-                  >
-                    <IconTrophy size={14} color="#38BDF8" />
-                    <span>Live Leaderboard →</span>
-                  </button>
+                return (
+                  <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
+                    <button
+                      type="button"
+                      onClick={() => navigate('/#live-leaderboard')}
+                      style={{
+                        background: 'rgba(255,180,0,0.14)',
+                        border: '1px solid rgba(255,180,0,0.35)',
+                        color: '#FFB400',
+                        padding: '8px 14px',
+                        borderRadius: 8,
+                        fontSize: '0.82rem',
+                        fontWeight: 700,
+                        cursor: 'pointer',
+                        display: 'inline-flex',
+                        alignItems: 'center',
+                        gap: 6,
+                      }}
+                    >
+                      <IconTrophy size={14} color="#FFB400" />
+                      <span>Homepage Leaderboard</span>
+                    </button>
+                    {selectedExamCode && (
+                      <button
+                        type="button"
+                        onClick={() => navigate(`/leaderboard-ec/${selectedExamCode}`)}
+                        style={{
+                          background: 'rgba(56,189,248,0.15)',
+                          border: '1px solid rgba(56,189,248,0.3)',
+                          color: '#38BDF8',
+                          padding: '8px 14px',
+                          borderRadius: 8,
+                          fontSize: '0.82rem',
+                          fontWeight: 700,
+                          cursor: 'pointer',
+                          display: 'inline-flex',
+                          alignItems: 'center',
+                          gap: 6,
+                        }}
+                      >
+                        <IconTrophy size={14} color="#38BDF8" />
+                        <span>Full Leaderboard →</span>
+                      </button>
+                    )}
+                    {isSuper && (
+                      <button
+                        type="button"
+                        onClick={() => navigate('/admin/dashboard')}
+                        style={{
+                          background: 'rgba(255,255,255,0.06)',
+                          border: '1px solid rgba(255,255,255,0.12)',
+                          color: '#CBD5E1',
+                          padding: '8px 14px',
+                          borderRadius: 8,
+                          fontSize: '0.82rem',
+                          fontWeight: 600,
+                          cursor: 'pointer',
+                        }}
+                      >
+                        Admin Hub →
+                      </button>
+                    )}
+                  </div>
                 );
               })()}
             </div>

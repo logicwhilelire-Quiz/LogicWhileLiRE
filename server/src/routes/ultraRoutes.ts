@@ -956,6 +956,149 @@ router.get('/leaderboard/:examCode', async (req: Request, res: Response) => {
   }
 });
 
+// ─── HOMEPAGE & INSPECTOR UNIFIED LIVE LEADERBOARD + STUDENT MESSAGES SUMMARY ───
+router.get('/live-leaderboard', async (req: Request, res: Response) => {
+  try {
+    const staffUser = verifyOptionalAdmin(req);
+    const isStaff = Boolean(staffUser);
+    const requestedCode = String(req.query.examCode || '').toUpperCase().trim();
+
+    let examQuery = supabase
+      .from('exam_codes')
+      .select('id, exam_code, exam_name, branch, passout_year, total_marks, duration_minutes, is_active, is_launched, is_leaderboard_public, is_archived, college_id, started_at, created_at')
+      .order('is_launched', { ascending: false })
+      .order('created_at', { ascending: false })
+      .limit(20);
+
+    if (!isStaff) {
+      examQuery = examQuery.or('is_active.eq.true,is_launched.eq.true');
+    }
+
+    const { data: rawExams, error: exErr } = await examQuery;
+    if (exErr) {
+      return res.status(500).json({ success: false, error: exErr.message });
+    }
+
+    const filteredExams = (rawExams || []).filter((e: any) => {
+      if (e.is_archived === true) return false;
+      if (!isStaff && e.is_leaderboard_public === false) return false;
+      if (
+        isStaff &&
+        staffUser?.college_id &&
+        staffUser.role !== 'super_admin' &&
+        staffUser.role !== 'admin' &&
+        e.college_id &&
+        String(e.college_id) !== String(staffUser.college_id)
+      ) {
+        return false;
+      }
+      return true;
+    });
+
+    const examOptions = filteredExams.slice(0, 12).map((e: any) => ({
+      exam_code: String(e.exam_code),
+      exam_name: String(e.exam_name || e.exam_code),
+      branch: e.branch || '',
+      passout_year: e.passout_year || null,
+      total_marks: Number(e.total_marks || 0),
+      duration_minutes: Number(e.duration_minutes || 60),
+      is_launched: Boolean(e.is_launched),
+      is_leaderboard_public: e.is_leaderboard_public !== false,
+    }));
+
+    const selectedExam =
+      (requestedCode ? examOptions.find((e) => e.exam_code === requestedCode) : null) ||
+      examOptions[0] ||
+      null;
+
+    let entries: any[] = [];
+    if (selectedExam) {
+      const { data: attempts, error: attErr } = await supabase
+        .from('exam_code_attempts')
+        .select('id, hall_ticket_no, student_name, score, max_score, time_taken_seconds, answers, status, updated_at')
+        .eq('exam_code', selectedExam.exam_code)
+        .in('status', ['completed', 'submitted', 'in_progress'])
+        .order('score', { ascending: false })
+        .order('time_taken_seconds', { ascending: true })
+        .limit(25);
+
+      if (attErr) {
+        console.warn('[live-leaderboard] attempts query warning:', attErr.message);
+      }
+
+      const totalMaxFallback = Number(selectedExam.total_marks || 0);
+      entries = (attempts || []).map((a: any, idx: number) => {
+        const sc = Number(a.score || 0);
+        const maxSc = Number(a.max_score || totalMaxFallback || 0);
+        const computedPct = maxSc > 0 ? Math.min(100, Math.round((sc / maxSc) * 100)) : 0;
+        const ansCount =
+          a.answers && typeof a.answers === 'object'
+            ? Object.keys(a.answers).length
+            : 0;
+        return {
+          rank: idx + 1,
+          attempt_id: a.id,
+          hall_ticket: String(a.hall_ticket_no || ''),
+          name: String(a.student_name || a.hall_ticket_no || 'Candidate'),
+          score: sc,
+          max_score: maxSc,
+          percentage: computedPct,
+          time_taken_seconds: Number(a.time_taken_seconds || 0),
+          answered_count: ansCount,
+          status: String(a.status || 'completed'),
+        };
+      });
+    }
+
+    let openIssues: any[] = [];
+    if (isStaff) {
+      try {
+        let issQuery = supabase
+          .from('proctor_logs')
+          .select('id, exam_id, candidate_id, event_type, metadata, created_at')
+          .ilike('event_type', 'STUDENT_ISSUE_%')
+          .order('created_at', { ascending: false })
+          .limit(12);
+        if (selectedExam) {
+          issQuery = issQuery.eq('exam_id', selectedExam.exam_code);
+        }
+        const { data: issRows } = await issQuery;
+        if (Array.isArray(issRows)) {
+          openIssues = issRows.map((r: any) => {
+            const meta = (r.metadata && typeof r.metadata === 'object' ? r.metadata : {}) as Record<string, any>;
+            return {
+              id: String(r.id),
+              exam_code: r.exam_id,
+              hall_ticket: r.candidate_id,
+              student_name: meta.student_name || r.candidate_id,
+              issue_type: meta.issue_type || r.event_type,
+              severity: meta.severity || 'warning',
+              status: meta.status === 'resolved' ? 'resolved' : 'open',
+              details: meta.message || 'Student reported an issue',
+              created_at: r.created_at,
+            };
+          });
+        }
+      } catch {
+        openIssues = [];
+      }
+    }
+
+    res.json({
+      success: true,
+      is_staff: isStaff,
+      staff_role: staffUser?.role || null,
+      exams: examOptions,
+      selected_exam: selectedExam,
+      leaderboard: entries,
+      open_issues: openIssues,
+      timestamp: new Date().toISOString(),
+    });
+  } catch (err: any) {
+    res.status(500).json({ success: false, error: err?.message || 'Failed to fetch live leaderboard' });
+  }
+});
+
 // ─── EXAM VERIFY (GET) for EnterExamPage ──────────────────────
 router.get('/exam-code/:code/verify', (req: Request, res: Response) => {
   req.body = {

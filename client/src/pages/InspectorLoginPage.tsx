@@ -104,7 +104,7 @@ export default function InspectorLoginPage() {
       badgeText="Live Invigilation Bridge"
       title="Inspector Sign In"
       subtitle="Synchronous lobby release, strike controls & proctor telemetry"
-      capabilities={['Waiting Hall Queue', 'Sync Clock Dispatch', '1-10 Strike Control']}
+      capabilities={['Live Leaderboard', 'Student Issue Inbox', 'Sync Clock Dispatch']}
       accentColor="#A78BFA"
       accentGlow="rgba(139, 92, 246, 0.25)"
     >
@@ -324,9 +324,15 @@ export default function InspectorLoginPage() {
         </button>
       </form>
 
-      <div style={{ marginTop: 18, paddingTop: 14, borderTop: '1px solid rgba(255,255,255,0.08)', display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: '0.79rem', color: '#94A3B8' }}>
-        <span>Super Administrator?</span>
-        <Link to="/admin" style={{ color: '#FFD000', fontWeight: 800, textDecoration: 'none' }}>Admin Hub →</Link>
+      <div style={{ marginTop: 18, paddingTop: 14, borderTop: '1px solid rgba(255,255,255,0.08)', display: 'flex', flexDirection: 'column', gap: 10, fontSize: '0.79rem', color: '#94A3B8' }}>
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+          <span>Public Standings?</span>
+          <Link to="/#live-leaderboard" style={{ color: '#38BDF8', fontWeight: 800, textDecoration: 'none' }}>Homepage Leaderboard →</Link>
+        </div>
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+          <span>Super Administrator?</span>
+          <Link to="/admin" style={{ color: '#FFD000', fontWeight: 800, textDecoration: 'none' }}>Admin Hub →</Link>
+        </div>
       </div>
     </PortalAuthShell>
   );

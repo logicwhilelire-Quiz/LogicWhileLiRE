@@ -170,16 +170,14 @@ export default function ExamFaceMonitor({
 
         let detector: { estimateFaces: (video: HTMLVideoElement) => Promise<Array<unknown>> } | null = null
         try {
-          const tfPkg = '@tensorflow-models/' + 'face-detection'
-          const tfBackend = '@tensorflow/' + 'tfjs-backend-webgl'
-          // @ts-ignore
-          const tfModule = await import(/* @vite-ignore */ tfPkg)
-          // @ts-ignore
-          await import(/* @vite-ignore */ tfBackend)
-          detector = await tfModule.createDetector(tfModule.SupportedModels.MediaPipeFaceDetector, {
-            runtime: 'mediapipe',
-            solutionPath: 'https://cdn.jsdelivr.net/npm/@mediapipe/face_detection',
-          })
+          // Use browser native FaceDetector API when supported (avoids invalid runtime bare-module import preloads)
+          const NativeFaceDetector = typeof window !== 'undefined' ? (window as any).FaceDetector : undefined
+          if (typeof NativeFaceDetector === 'function') {
+            const nativeFd = new NativeFaceDetector({ fastMode: true, maxDetectedFaces: 5 })
+            detector = {
+              estimateFaces: async (video: HTMLVideoElement) => nativeFd.detect(video),
+            }
+          }
         } catch {
           detector = null
         }

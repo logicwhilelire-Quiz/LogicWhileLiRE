@@ -45,6 +45,7 @@ import {
   IconEye,
   IconProhibit,
   IconClock,
+  IconTrophy,
 } from '../../components/icons/HumanIcons'
 
 const BASE_URL = API_BASE_URL
@@ -137,6 +138,7 @@ export default function AdminMonitorPage() {
   const [examStarted, setExamStarted] = useState(false)
   const [events, setEvents] = useState<ProctoringEvent[]>([])
   const [studentIssues, setStudentIssues] = useState<Array<{ id: string; hall_ticket: string; student_name?: string; issue_type?: string; severity?: string; status?: 'open' | 'resolved'; details: string; created_at: string }>>([])
+  const [liveLeaderboard, setLiveLeaderboard] = useState<Array<{ rank: number; hall_ticket: string; name: string; score: number; max_score: number; percentage: number; time_taken_seconds: number; status: string }>>([])
   const [restartingAttemptId, setRestartingAttemptId] = useState<string | null>(null)
   const [selectedStudent, setSelectedStudent] = useState<StudentTile | null>(null)
   const [monitorTab, setMonitorTab] = useState<'wall' | 'lobby' | 'roster'>('wall')
@@ -351,14 +353,23 @@ export default function AdminMonitorPage() {
         }
       }
 
-      // Fetch persisted student issue messages for this exam
+      // Fetch persisted student issue messages and live leaderboard for this exam
       try {
-        const issRes = await axios.get(`${BASE_URL}/api/v1/inspector/issues`, {
-          params: { examCode: cleanCode },
-          headers: adminHeaders(),
-        })
-        if (Array.isArray(issRes.data?.issues)) {
-          setStudentIssues(issRes.data.issues)
+        const [issRes, lbRes] = await Promise.allSettled([
+          axios.get(`${BASE_URL}/api/v1/inspector/issues`, {
+            params: { examCode: cleanCode },
+            headers: adminHeaders(),
+          }),
+          axios.get(`${BASE_URL}/api/live-leaderboard`, {
+            params: { examCode: cleanCode },
+            headers: adminHeaders(),
+          }),
+        ])
+        if (issRes.status === 'fulfilled' && Array.isArray(issRes.value.data?.issues)) {
+          setStudentIssues(issRes.value.data.issues)
+        }
+        if (lbRes.status === 'fulfilled' && Array.isArray(lbRes.value.data?.leaderboard)) {
+          setLiveLeaderboard(lbRes.value.data.leaderboard)
         }
       } catch { }
       setConnected(true)
@@ -413,6 +424,7 @@ export default function AdminMonitorPage() {
     sock.on('connect', () => {
       setSocketConnected(true)
       sock.emit('monitor:join', { examCode: cleanCode })
+      sock.emit('leaderboard:join', { examCode: cleanCode })
       sock.emit('lobby:join', { examCode: cleanCode })
     })
     sock.on('disconnect', () => setSocketConnected(false))
@@ -508,6 +520,23 @@ export default function AdminMonitorPage() {
     sock.on('student:issue:updated', (upd: any) => {
       if (!upd?.id) return
       setStudentIssues(prev => prev.map(item => (item.id === String(upd.id) ? { ...item, status: upd.status === 'resolved' ? 'resolved' : 'open' } : item)))
+    })
+
+    sock.on('LEADERBOARD_SNAPSHOT', (snap: any) => {
+      if (String(snap?.exam_code || '').toUpperCase() === cleanCode && Array.isArray(snap?.top_ranks)) {
+        setLiveLeaderboard(
+          snap.top_ranks.map((r: any, idx: number) => ({
+            rank: Number(r.rank || idx + 1),
+            hall_ticket: String(r.hall_ticket || r.student_id || ''),
+            name: String(r.student_name || r.name || r.hall_ticket || 'Candidate'),
+            score: Number(r.score || 0),
+            max_score: Number(r.max_score || 0),
+            percentage: Number(r.percentage || 0),
+            time_taken_seconds: Number(r.time_taken_seconds || 0),
+            status: String(r.status || 'completed'),
+          }))
+        )
+      }
     })
 
     // Channel 1: Database Postgres changes (exam_code_attempts & proctor_logs)
@@ -2032,6 +2061,69 @@ export default function AdminMonitorPage() {
                 </motion.div>
               )}
             </AnimatePresence>
+
+            {/* Live Exam Leaderboard (Admin & Inspector) */}
+            <GlowCard style={{ padding: 16 }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 10, gap: 8 }}>
+                <h4 style={{
+                  fontFamily: 'var(--font-display)', fontSize: '0.8rem', fontWeight: 800,
+                  color: '#FFB400', textTransform: 'uppercase', letterSpacing: '0.08em', margin: 0,
+                  display: 'inline-flex', alignItems: 'center', gap: 6,
+                }}>
+                  <IconTrophy size={14} color="#FFB400" />
+                  <span>Live Leaderboard ({liveLeaderboard.length})</span>
+                </h4>
+                <button
+                  type="button"
+                  onClick={() => navigate('/#live-leaderboard')}
+                  style={{
+                    background: 'rgba(255,180,0,0.14)',
+                    border: '1px solid rgba(255,180,0,0.3)',
+                    color: '#FFB400',
+                    borderRadius: 6,
+                    padding: '3px 8px',
+                    fontSize: '0.66rem',
+                    fontWeight: 700,
+                    cursor: 'pointer',
+                  }}
+                >
+                  Homepage View →
+                </button>
+              </div>
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 6, maxHeight: 200, overflowY: 'auto' }}>
+                {liveLeaderboard.length === 0 ? (
+                  <div style={{ fontSize: '0.75rem', color: 'var(--color-text-faint)', textAlign: 'center', padding: '12px 0' }}>
+                    No live scores yet for {examCode || 'selected exam'}
+                  </div>
+                ) : (
+                  liveLeaderboard.slice(0, 8).map(lb => (
+                    <div
+                      key={`${lb.hall_ticket}-${lb.rank}`}
+                      style={{
+                        display: 'flex',
+                        justifyContent: 'space-between',
+                        alignItems: 'center',
+                        padding: '6px 9px',
+                        borderRadius: 7,
+                        background: 'rgba(255,255,255,0.03)',
+                        border: '1px solid rgba(255,255,255,0.06)',
+                        fontSize: '0.74rem',
+                      }}
+                    >
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 7, minWidth: 0 }}>
+                        <strong style={{ color: lb.rank <= 3 ? '#FFB400' : '#94A3B8', minWidth: 22 }}>#{lb.rank}</strong>
+                        <span style={{ color: '#F8FAFC', fontWeight: 600, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                          {lb.name}
+                        </span>
+                      </div>
+                      <span style={{ fontWeight: 800, color: '#34D399', fontFamily: 'monospace', whiteSpace: 'nowrap', marginLeft: 8 }}>
+                        {lb.score} ({lb.percentage}%)
+                      </span>
+                    </div>
+                  ))
+                )}
+              </div>
+            </GlowCard>
 
             {/* Live Student Issue Reports Inbox (Admin & Inspector) */}
             <GlowCard style={{ padding: 16 }}>

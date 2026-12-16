@@ -106,6 +106,7 @@ function AppRoutes() {
         <Route path="/inspector/console" element={<InstructorConsolePage />} />
         <Route path="/inspector/console/:examCode" element={<InstructorConsolePage />} />
         <Route path="/inspector/monitor" element={<MonitorControl />} />
+        <Route path="/inspector/monitor/:examId" element={<MonitorControl />} />
         <Route path="/inspector/results" element={<ResultControl />} />
 
         {/* ── EXAM CODE SYSTEM (No OTP — Hall Ticket + Code) ── */}
