@@ -111,6 +111,10 @@ export interface ExamMeta {
   instructions: string
   is_proctored: boolean
   is_randomized: boolean
+  shuffle_options: boolean
+  allow_reentry: boolean
+  watermark_show_exam_code: boolean
+  watermark_opacity: number
   is_leaderboard_public: boolean
   max_violations: number
   section_meta?: ExamSectionMeta[]
@@ -133,6 +137,7 @@ export interface ParsedQuestion {
   word_limit_max?: number
   starter_code?: string
   diagram_url?: string
+  pinned_options?: string[]
   row_number?: number
   valid?: boolean
   duplicate?: boolean
@@ -814,6 +819,10 @@ function Step5QuestionPaper({
           section: it.section || 'General',
           question_type: it.question_type || 'mcq',
           diagram_url: it.diagram_url || '',
+          pinned_options: Array.isArray(it.pinned_options) ? it.pinned_options : [],
+          explanation: it.explanation || '',
+          word_limit_min: it.word_limit_min,
+          word_limit_max: it.word_limit_max,
           starter_code: it.starter_code || '',
           test_cases: it.test_cases || [],
           valid: true,
@@ -849,6 +858,9 @@ function Step5QuestionPaper({
     starter_code: '',
     sample_input: '',
     sample_output: '',
+    pinned_options: [] as string[],
+    word_limit_min: 150,
+    word_limit_max: 200,
   })
   const fileRef = useRef<HTMLInputElement>(null)
 
@@ -1563,21 +1575,52 @@ function Step5QuestionPaper({
                 </div>
               </div>
             ) : manualQ.question_type === 'essay' ? (
-              <div style={{ marginBottom: 10, padding: '8px 12px', borderRadius: 8, background: 'rgba(236, 72, 153, 0.08)', border: '1px solid rgba(236, 72, 153, 0.25)', fontSize: '0.76rem', color: '#F9A8D4' }}>
-                Essay Writing subjective response (150-200 word target shown to candidate with live word counter).
+              <div style={{ marginBottom: 10, padding: '10px 12px', borderRadius: 8, background: 'rgba(236, 72, 153, 0.08)', border: '1px solid rgba(236, 72, 153, 0.25)', display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 10 }}>
+                <span style={{ fontSize: '0.76rem', color: '#F9A8D4' }}>
+                  Essay Writing subjective response (marks excluded from objective total; AI rubric + admin review).
+                </span>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                  <label style={{ fontSize: '0.72rem', color: '#CBD5E1' }}>Min Words:</label>
+                  <input type="number" min={20} max={2000} className="form-input" value={manualQ.word_limit_min} onChange={e => setManualQ(p => ({ ...p, word_limit_min: Math.max(20, Number(e.target.value) || 150) }))} style={{ width: 70, fontSize: '0.76rem', padding: '4px 6px' }} />
+                  <label style={{ fontSize: '0.72rem', color: '#CBD5E1' }}>Max Words:</label>
+                  <input type="number" min={50} max={5000} className="form-input" value={manualQ.word_limit_max} onChange={e => setManualQ(p => ({ ...p, word_limit_max: Math.max(50, Number(e.target.value) || 200) }))} style={{ width: 70, fontSize: '0.76rem', padding: '4px 6px' }} />
+                </div>
               </div>
             ) : (
-              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr 1fr 90px', gap: 8, marginBottom: 10 }}>
-                <input type="text" className="form-input" placeholder="Option A *" value={manualQ.option_a} onChange={e => setManualQ(p => ({ ...p, option_a: e.target.value }))} style={{ fontSize: '0.78rem' }} />
-                <input type="text" className="form-input" placeholder="Option B *" value={manualQ.option_b} onChange={e => setManualQ(p => ({ ...p, option_b: e.target.value }))} style={{ fontSize: '0.78rem' }} />
-                <input type="text" className="form-input" placeholder="Option C" value={manualQ.option_c} onChange={e => setManualQ(p => ({ ...p, option_c: e.target.value }))} style={{ fontSize: '0.78rem' }} />
-                <input type="text" className="form-input" placeholder="Option D" value={manualQ.option_d} onChange={e => setManualQ(p => ({ ...p, option_d: e.target.value }))} style={{ fontSize: '0.78rem' }} />
-                <select className="form-input" value={manualQ.correct_answer} onChange={e => setManualQ(p => ({ ...p, correct_answer: e.target.value }))} style={{ fontSize: '0.78rem' }}>
-                  <option value="A">Ans: A</option>
-                  <option value="B">Ans: B</option>
-                  <option value="C">Ans: C</option>
-                  <option value="D">Ans: D</option>
-                </select>
+              <div style={{ marginBottom: 10 }}>
+                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr 1fr 90px', gap: 8, marginBottom: 8 }}>
+                  <input type="text" className="form-input" placeholder="Option A *" value={manualQ.option_a} onChange={e => setManualQ(p => ({ ...p, option_a: e.target.value }))} style={{ fontSize: '0.78rem' }} />
+                  <input type="text" className="form-input" placeholder="Option B *" value={manualQ.option_b} onChange={e => setManualQ(p => ({ ...p, option_b: e.target.value }))} style={{ fontSize: '0.78rem' }} />
+                  <input type="text" className="form-input" placeholder="Option C" value={manualQ.option_c} onChange={e => setManualQ(p => ({ ...p, option_c: e.target.value }))} style={{ fontSize: '0.78rem' }} />
+                  <input type="text" className="form-input" placeholder="Option D" value={manualQ.option_d} onChange={e => setManualQ(p => ({ ...p, option_d: e.target.value }))} style={{ fontSize: '0.78rem' }} />
+                  <select className="form-input" value={manualQ.correct_answer} onChange={e => setManualQ(p => ({ ...p, correct_answer: e.target.value }))} style={{ fontSize: '0.78rem' }}>
+                    <option value="A">Ans: A</option>
+                    <option value="B">Ans: B</option>
+                    <option value="C">Ans: C</option>
+                    <option value="D">Ans: D</option>
+                  </select>
+                </div>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap', fontSize: '0.74rem', color: '#CBD5E1' }}>
+                  <span style={{ color: '#94A3B8', fontWeight: 700 }}>Pin Option Position During Swap (e.g. &quot;All of the above&quot;):</span>
+                  {(['A', 'B', 'C', 'D'] as const).map(optKey => {
+                    const checked = manualQ.pinned_options.includes(optKey);
+                    return (
+                      <label key={optKey} style={{ display: 'inline-flex', alignItems: 'center', gap: 4, cursor: 'pointer', padding: '2px 8px', borderRadius: 6, background: checked ? 'rgba(234, 168, 18, 0.16)' : 'rgba(255,255,255,0.04)', border: checked ? '1px solid #EAA812' : '1px solid rgba(255,255,255,0.08)' }}>
+                        <input
+                          type="checkbox"
+                          checked={checked}
+                          onChange={e => setManualQ(p => ({
+                            ...p,
+                            pinned_options: e.target.checked
+                              ? Array.from(new Set([...p.pinned_options, optKey]))
+                              : p.pinned_options.filter(k => k !== optKey),
+                          }))}
+                        />
+                        <span>Pin {optKey}</span>
+                      </label>
+                    );
+                  })}
+                </div>
               </div>
             )}
             <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
@@ -1596,13 +1639,14 @@ function Step5QuestionPaper({
                     option_c: isC || isE ? '-' : manualQ.option_c.trim(),
                     option_d: isC || isE ? '-' : manualQ.option_d.trim(),
                     correct_answer: isC ? (manualQ.starter_code || 'solve()') : isE ? 'A' : manualQ.correct_answer,
-                    marks: manualQ.marks,
+                    marks: isE ? 0 : manualQ.marks,
                     difficulty: manualQ.difficulty,
                     topic: manualQ.topic.trim() || 'General',
                     section: manualQ.section || 'General',
                     question_type: manualQ.question_type,
-                    word_limit_min: isE ? 150 : undefined,
-                    word_limit_max: isE ? 200 : undefined,
+                    word_limit_min: isE ? manualQ.word_limit_min : undefined,
+                    word_limit_max: isE ? manualQ.word_limit_max : undefined,
+                    pinned_options: isC || isE ? undefined : (manualQ.pinned_options.length > 0 ? manualQ.pinned_options : undefined),
                     starter_code: isC ? manualQ.starter_code : undefined,
                     test_cases: isC && (manualQ.sample_input || manualQ.sample_output)
                       ? [{ id: `tc-${Date.now()}`, input_text: manualQ.sample_input, expected_output: manualQ.sample_output, is_hidden: false, marks: manualQ.marks }]
@@ -1611,7 +1655,7 @@ function Step5QuestionPaper({
                     errors: [],
                   }
                   setQuestions(prev => [...prev, newItem])
-                  setManualQ(p => ({ ...p, question_text: '', option_a: '', option_b: '', option_c: '', option_d: '', starter_code: '', sample_input: '', sample_output: '' }))
+                  setManualQ(p => ({ ...p, question_text: '', option_a: '', option_b: '', option_c: '', option_d: '', starter_code: '', sample_input: '', sample_output: '', pinned_options: [] }))
                 }}
                 style={{ fontWeight: 700, fontSize: '0.76rem' }}
               >
@@ -1710,20 +1754,23 @@ function Step5QuestionPaper({
         )}
       </div>
 
-      {/* Toggles */}
-      <div style={{ display: 'flex', gap: 16, flexWrap: 'wrap' }}>
+      {/* Exam Security, Swapping & Watermark Toggles */}
+      <div style={{ display: 'flex', gap: 12, flexWrap: 'wrap' }}>
         {[
           { key: 'is_proctored', label: 'AI Face & Camera Proctoring' },
-          { key: 'is_randomized', label: 'Randomize Questions Per Student' },
+          { key: 'is_randomized', label: 'Swap / Shuffle Questions Per Student' },
+          { key: 'shuffle_options', label: 'Swap / Shuffle Options Per Student' },
+          { key: 'allow_reentry', label: 'Allow Terminated Student Re-Entry' },
           { key: 'is_leaderboard_public', label: 'Live Real-Time Leaderboard' },
+          { key: 'watermark_show_exam_code', label: 'Show Exam Code in Watermark' },
         ].map(t => (
           <label
             key={t.key}
             style={{
               display: 'flex', alignItems: 'center', gap: 8, fontSize: '0.84rem',
               fontWeight: 600, color: '#f8fafc', cursor: 'pointer',
-              padding: '8px 14px', borderRadius: 8, background: 'rgba(255,255,255,0.04)',
-              border: '1px solid var(--color-border, #334155)'
+              padding: '8px 14px', borderRadius: 8, background: Boolean(form[t.key as keyof ExamMeta]) ? 'rgba(16, 185, 129, 0.08)' : 'rgba(255,255,255,0.04)',
+              border: Boolean(form[t.key as keyof ExamMeta]) ? '1px solid rgba(16, 185, 129, 0.35)' : '1px solid var(--color-border, #334155)'
             }}
           >
             <input
@@ -1736,33 +1783,55 @@ function Step5QuestionPaper({
         ))}
       </div>
 
-      {/* Configurable Tab Violation Limit */}
-      <div style={{ marginTop: 20, padding: '16px 18px', background: 'rgba(15, 23, 42, 0.6)', border: '1px solid rgba(255,255,255,0.08)', borderRadius: 10 }}>
-        <label style={{ display: 'block', fontSize: '0.78rem', fontWeight: 800, color: '#38BDF8', marginBottom: 6, textTransform: 'uppercase', letterSpacing: '0.04em' }}>
-          Maximum Tab Violations Allowed Before Auto-Lockout
-        </label>
-        <div style={{ display: 'flex', alignItems: 'center', gap: 14 }}>
-          <input
-            type="number"
-            min={1}
-            max={20}
-            value={form.max_violations || 5}
-            onChange={e => setForm(p => ({ ...p, max_violations: Math.max(1, parseInt(e.target.value) || 5) }))}
-            style={{
-              width: 90,
-              padding: '8px 12px',
-              borderRadius: 8,
-              background: '#081326',
-              border: '1px solid rgba(56, 189, 248, 0.4)',
-              color: '#FFFFFF',
-              fontSize: '0.95rem',
-              fontWeight: 800,
-              textAlign: 'center',
-            }}
-          />
-          <span style={{ fontSize: '0.82rem', color: '#94a3b8' }}>
-            Permitted tab switches & fullscreen exits before the exam is terminated. Candidates will see this threshold on instructions.
-          </span>
+      {/* Configurable Tab Violation Limit + Watermark Opacity */}
+      <div style={{ marginTop: 16, display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(290px, 1fr))', gap: 14 }}>
+        <div style={{ padding: '14px 16px', background: 'rgba(15, 23, 42, 0.6)', border: '1px solid rgba(255,255,255,0.08)', borderRadius: 10 }}>
+          <label style={{ display: 'block', fontSize: '0.76rem', fontWeight: 800, color: '#38BDF8', marginBottom: 6, textTransform: 'uppercase', letterSpacing: '0.04em' }}>
+            Maximum Tab Violations Allowed Before Auto-Lockout
+          </label>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
+            <input
+              type="number"
+              min={1}
+              max={20}
+              value={form.max_violations || 5}
+              onChange={e => setForm(p => ({ ...p, max_violations: Math.max(1, parseInt(e.target.value) || 5) }))}
+              style={{
+                width: 82,
+                padding: '7px 10px',
+                borderRadius: 8,
+                background: '#081326',
+                border: '1px solid rgba(56, 189, 248, 0.4)',
+                color: '#FFFFFF',
+                fontSize: '0.92rem',
+                fontWeight: 800,
+                textAlign: 'center',
+              }}
+            />
+            <span style={{ fontSize: '0.78rem', color: '#94a3b8' }}>
+              Tab switches &amp; camera/fullscreen violations before auto-lockout (shown on instructions).
+            </span>
+          </div>
+        </div>
+
+        <div style={{ padding: '14px 16px', background: 'rgba(15, 23, 42, 0.6)', border: '1px solid rgba(255,255,255,0.08)', borderRadius: 10 }}>
+          <label style={{ display: 'block', fontSize: '0.76rem', fontWeight: 800, color: '#EAA812', marginBottom: 6, textTransform: 'uppercase', letterSpacing: '0.04em' }}>
+            Diagonal Watermark Visibility ({Math.round((form.watermark_opacity || 0.1) * 100)}%)
+          </label>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+            <input
+              type="range"
+              min={5}
+              max={25}
+              step={1}
+              value={Math.round((form.watermark_opacity || 0.1) * 100)}
+              onChange={e => setForm(p => ({ ...p, watermark_opacity: Math.max(0.05, Math.min(0.25, Number(e.target.value) / 100)) }))}
+              style={{ flex: 1, accentColor: '#EAA812' }}
+            />
+            <span style={{ fontSize: '0.76rem', color: '#94a3b8', whiteSpace: 'nowrap' }}>
+              Name + Hall Ticket {form.watermark_show_exam_code ? '+ Exam Code' : '(Code hidden)'}
+            </span>
+          </div>
         </div>
       </div>
     </div>
@@ -1793,6 +1862,9 @@ function Step6Review({
     { ok: form.section_ids.length > 0, label: `Targeted Sections: ${form.section_ids.join(', ')}` },
     { ok: !!form.exam_name, label: `Exam Name: ${form.exam_name}` },
     { ok: !!form.code, label: `Exam Code: ${form.code}` },
+    { ok: form.is_randomized, label: `Question Swap: ${form.is_randomized ? 'ON (per student)' : 'Fixed order'}` },
+    { ok: form.shuffle_options, label: `Option Swap: ${form.shuffle_options ? 'ON (Option ID graded)' : 'Fixed A–D'}` },
+    { ok: form.allow_reentry, label: `Terminated Re-Entry: ${form.allow_reentry ? 'Allowed (Admin/Inspector)' : 'Disabled'}` },
   ]
 
   return (
@@ -1885,13 +1957,15 @@ function Step6Review({
 
       {/* Sections Breakdown Overview */}
       {(() => {
-        const grouped = new Map<string, { count: number; marks: number; coding: number; mcq: number }>()
+        const grouped = new Map<string, { count: number; marks: number; coding: number; essay: number; mcq: number }>()
         questions.filter(q => q.valid !== false).forEach(q => {
           const secName = (q.section || q.topic || 'General').trim() || 'General'
-          const cur = grouped.get(secName) || { count: 0, marks: 0, coding: 0, mcq: 0 }
+          const cur = grouped.get(secName) || { count: 0, marks: 0, coding: 0, essay: 0, mcq: 0 }
+          const qt = String(q.question_type || 'mcq').toLowerCase()
           cur.count += 1
-          cur.marks += Number(q.marks || 1)
-          if (q.question_type === 'coding' || q.question_type === 'code') cur.coding += 1
+          cur.marks += qt === 'essay' ? 0 : Number(q.marks || 1)
+          if (qt === 'coding' || qt === 'code') cur.coding += 1
+          else if (qt === 'essay' || qt === 'writing') cur.essay += 1
           else cur.mcq += 1
           grouped.set(secName, cur)
         })
@@ -1906,7 +1980,7 @@ function Step6Review({
               {secEntries.length > 0
                 ? secEntries.map(([name, info]) => (
                     <div key={name} style={{ padding: '6px 10px', borderRadius: 8, background: 'rgba(255,255,255,0.04)', border: '1px solid rgba(255,255,255,0.1)', fontSize: '0.76rem', color: '#E2E8F0' }}>
-                      <strong style={{ color: '#FBBF24' }}>{name}</strong>: {info.count} Qs ({info.mcq} MCQ / {info.coding} Code) • {info.marks} Marks
+                      <strong style={{ color: '#FBBF24' }}>{name}</strong>: {info.count} Qs ({info.mcq} MCQ / {info.coding} Code / {info.essay} Essay) • {info.marks > 0 ? `${info.marks} Marks` : 'NA (AI Rubric)'}
                     </div>
                   ))
                 : (form.section_meta || []).map((s, i) => (
@@ -1979,7 +2053,11 @@ export default function CreateExamPage() {
     end_time: '',
     instructions: 'Read all questions carefully. Do not switch tabs. Coding sandbox supports Python & Node.js.',
     is_proctored: true,
-    is_randomized: false,
+    is_randomized: true,
+    shuffle_options: true,
+    allow_reentry: true,
+    watermark_show_exam_code: true,
+    watermark_opacity: 0.1,
     is_leaderboard_public: true,
     max_violations: 5,
     section_meta: [
@@ -2065,6 +2143,11 @@ export default function CreateExamPage() {
         batch_id: form.batch_id || null,
         assigned_faculty_id: form.assigned_faculty_id || null,
         assigned_inspector_id: form.assigned_inspector_id || null,
+        shuffle_questions: Boolean(form.is_randomized),
+        shuffle_options: Boolean(form.shuffle_options),
+        allow_reentry: Boolean(form.allow_reentry),
+        watermark_show_exam_code: Boolean(form.watermark_show_exam_code),
+        watermark_opacity: Number(form.watermark_opacity || 0.1),
         section_meta: form.section_meta || [],
         questions: questions.filter(q => q.valid !== false),
       }

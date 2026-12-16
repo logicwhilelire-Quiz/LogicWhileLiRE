@@ -1391,7 +1391,12 @@ router.post(
       end_time,
       instructions = '',
       is_proctored = true,
-      is_randomized = false,
+      is_randomized = true,
+      shuffle_questions,
+      shuffle_options = true,
+      allow_reentry = true,
+      watermark_opacity = 0.1,
+      watermark_show_exam_code = true,
       is_leaderboard_public = true,
       max_violations = 5,
       section_meta = [],
@@ -1413,6 +1418,12 @@ router.post(
     const passingPct = total_marks > 0
       ? Math.round((Number(passing_marks || 40) / Number(total_marks)) * 100)
       : 40;
+
+    const resolvedShuffleQuestions = shuffle_questions !== undefined ? Boolean(shuffle_questions) : Boolean(is_randomized);
+    const resolvedShuffleOptions = shuffle_options !== undefined ? Boolean(shuffle_options) : true;
+    const resolvedAllowReentry = allow_reentry !== undefined ? Boolean(allow_reentry) : true;
+    const resolvedWatermarkCode = watermark_show_exam_code !== undefined ? Boolean(watermark_show_exam_code) : true;
+    const resolvedWatermarkOpacity = Number(watermark_opacity) > 0 && Number(watermark_opacity) <= 0.4 ? Number(watermark_opacity) : 0.1;
 
     const examRecord: Record<string, any> = {
       exam_code: examCodeClean,
@@ -1437,6 +1448,12 @@ router.post(
       max_violations: Number(max_violations) || 5,
       is_active: true,
       total_questions: Array.isArray(questions) ? questions.length : 0,
+      shuffle_questions: resolvedShuffleQuestions,
+      shuffle_options: resolvedShuffleOptions,
+      allow_reentry: resolvedAllowReentry,
+      watermark_opacity: resolvedWatermarkOpacity,
+      watermark_show_exam_code: resolvedWatermarkCode,
+      is_leaderboard_public: Boolean(is_leaderboard_public),
       ...(instructions ? { instructions: String(instructions) } : {}),
       ...(Array.isArray(section_meta) && section_meta.length > 0 ? { section_meta } : {}),
     };
@@ -1497,7 +1514,7 @@ router.post(
         option_c,
         option_d,
         correct_answer: correctAnswer,
-        marks: Number(q.marks || 1) > 0 ? Number(q.marks || 1) : 1,
+        marks: dbType === 'essay' ? (Number(q.marks) > 0 ? Number(q.marks) : 0) : (Number(q.marks || 1) > 0 ? Number(q.marks || 1) : 1),
         penalty: Number(q.penalty || 0),
         negative_marks: Number(q.penalty || 0),
         difficulty: normalizeDifficulty(q.difficulty),
@@ -1506,6 +1523,7 @@ router.post(
         question_type: dbType,
         tags: tagsArr,
         diagram_url: q.diagram_url ? String(q.diagram_url).trim() : null,
+        pinned_options: Array.isArray(q.pinned_options) ? q.pinned_options : [],
         explanation: q.explanation ? String(q.explanation) : null,
         starter_code: q.starter_code ? String(q.starter_code) : null,
         test_cases: parsedTestCases,
@@ -1569,6 +1587,41 @@ router.post(
         usedAtomicRpc = true;
         savedExamId = (rpcData as any).exam_id ?? savedExamId;
         insertedCount = Number((rpcData as any).questions_count ?? qRows.length);
+
+        // Safely patch extended metadata columns in case remote DB still has older create_exam_with_questions RPC
+        const extPatch: Record<string, any> = {
+          shuffle_questions: resolvedShuffleQuestions,
+          shuffle_options: resolvedShuffleOptions,
+          allow_reentry: resolvedAllowReentry,
+          watermark_opacity: resolvedWatermarkOpacity,
+          watermark_show_exam_code: resolvedWatermarkCode,
+          is_leaderboard_public: Boolean(is_leaderboard_public),
+          ...(instructions ? { instructions: String(instructions) } : {}),
+          ...(Array.isArray(section_meta) && section_meta.length > 0 ? { section_meta } : {}),
+        };
+        let { error: extErr } = await supabase.from('exam_codes').update(extPatch).eq('exam_code', examCodeClean);
+        if (extErr && (String(extErr.code || '') === '42703' || String(extErr.code || '') === 'PGRST204')) {
+          const minimalPatch: Record<string, any> = {};
+          if (instructions) minimalPatch.instructions = String(instructions);
+          if (Array.isArray(section_meta) && section_meta.length > 0) minimalPatch.section_meta = section_meta;
+          minimalPatch.watermark_opacity = resolvedWatermarkOpacity;
+          if (Object.keys(minimalPatch).length > 0) {
+            await supabase.from('exam_codes').update(minimalPatch).eq('exam_code', examCodeClean);
+          }
+        }
+        // Patch extended per-question fields (diagram_url, pinned_options, word limits) when older RPC ran
+        for (const qr of qRows) {
+          if (qr.diagram_url || (qr.pinned_options && qr.pinned_options.length > 0) || qr.question_type === 'essay') {
+            const qPatch: Record<string, any> = {};
+            if (qr.diagram_url) qPatch.diagram_url = qr.diagram_url;
+            if (qr.pinned_options?.length) qPatch.pinned_options = qr.pinned_options;
+            if (qr.word_limit_min !== undefined) qPatch.word_limit_min = qr.word_limit_min;
+            if (qr.word_limit_max !== undefined) qPatch.word_limit_max = qr.word_limit_max;
+            if (Object.keys(qPatch).length > 0) {
+              await supabase.from('questions_ec').update(qPatch).eq('id', qr.id);
+            }
+          }
+        }
       } else if (rpcError && !['PGRST202', '42883', '42804'].includes(String(rpcError.code || ''))) {
         console.error('[CreateExamWizard] atomic RPC failed:', formatDbError(rpcError));
         return res.status(500).json({
@@ -1590,9 +1643,19 @@ router.post(
         .select()
         .maybeSingle();
 
-      // Safe fallback if pre-migration remote schema lacks instructions/section_meta columns
+      // Safe fallback if pre-migration remote schema lacks extended metadata columns
       if (examError && (String(examError.code || '') === '42703' || String(examError.code || '') === 'PGRST204' || /column .* does not exist/i.test(String(examError.message || '')))) {
-        const { instructions: _inst, section_meta: _sm, ...compatExamRecord } = examRecord;
+        const {
+          instructions: _inst,
+          section_meta: _sm,
+          shuffle_questions: _sq,
+          shuffle_options: _so,
+          allow_reentry: _ar,
+          watermark_opacity: _wo,
+          watermark_show_exam_code: _wsec,
+          is_leaderboard_public: _ilp,
+          ...compatExamRecord
+        } = examRecord;
         const retryRes = await supabase
           .from('exam_codes')
           .upsert(compatExamRecord, { onConflict: 'exam_code' })
@@ -1620,7 +1683,7 @@ router.post(
         await supabase.from('questions_ec').delete().eq('exam_code', examCodeClean);
         let { error: qEcError } = await supabase.from('questions_ec').insert(qRows);
         if (qEcError && (String(qEcError.code || '') === '42703' || String(qEcError.code || '') === 'PGRST204')) {
-          const compatRows = qRows.map(({ word_limit_min: _wmin, word_limit_max: _wmax, ...rest }: any) => rest);
+          const compatRows = qRows.map(({ word_limit_min: _wmin, word_limit_max: _wmax, pinned_options: _po, diagram_url: _du, ...rest }: any) => rest);
           const retry = await supabase.from('questions_ec').insert(compatRows);
           qEcError = retry.error;
         }

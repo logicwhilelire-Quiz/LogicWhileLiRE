@@ -2291,11 +2291,13 @@ export async function getExamCodeQuestions(req: Request, res: Response): Promise
   const canonicalCandidate = String(studentHt || req.query.candidateId || attemptId || req.query.hallTicket || 'GUEST').toUpperCase().trim();
   const studentIdentifier = `${canonicalCandidate}_${effectiveCode}`;
   const persistedOrder = activeAttemptRecord?.section_timers?.__meta?.question_order;
+  const shouldShuffleQuestions = (exam as any)?.shuffle_questions !== false && (exam as any)?.is_randomized !== false;
   const orderedQuestions = shuffleQuestionsWithinSections(
     questions || [],
     exam?.section_meta,
     `${studentIdentifier}_qorder`,
-    Array.isArray(persistedOrder) ? persistedOrder : undefined
+    Array.isArray(persistedOrder) ? persistedOrder : undefined,
+    shouldShuffleQuestions,
   );
 
   // Question secrecy guard & per-student option shuffling with admin option pinning:
@@ -4691,7 +4693,7 @@ export async function getAdminStudentPreview(req: Request, res: Response): Promi
         text: String(q.question_text || q.question || q.text || ''),
         options: (normType === 'code' || normType === 'essay') ? [] : opts,
         type: normType,
-        marks: Number(q.marks || 1),
+        marks: normType === 'essay' ? 0 : Number(q.marks ?? 1),
         difficulty: String(q.difficulty || 'Medium'),
         topic: String(q.topic || 'General'),
         section: String(q.section || 'General'),

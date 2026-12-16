@@ -70,6 +70,7 @@ export function shuffleQuestionsWithinSections<T extends Record<string, any>>(
   sectionMeta: Array<{ name?: string; title?: string }> | null | undefined,
   seedPrefix: string,
   persistedOrder?: string[] | null,
+  shouldShuffle = true,
 ): T[] {
   const list = Array.isArray(questions) ? [...questions] : [];
   if (list.length <= 1) return list;
@@ -129,8 +130,13 @@ export function shuffleQuestionsWithinSections<T extends Record<string, any>>(
   for (const sec of orderedSecKeys) {
     const items = buckets.get(sec) || [];
     if (items.length === 0) continue;
-    const shuffledBucket = deterministicSeededShuffle(items, `${seedPrefix}::sec::${sec}`);
-    result.push(...shuffledBucket);
+    if (!shouldShuffle) {
+      const sorted = [...items].sort((a, b) => Number(a.display_order || 0) - Number(b.display_order || 0));
+      result.push(...sorted);
+    } else {
+      const shuffledBucket = deterministicSeededShuffle(items, `${seedPrefix}::sec::${sec}`);
+      result.push(...shuffledBucket);
+    }
   }
   return result;
 }
