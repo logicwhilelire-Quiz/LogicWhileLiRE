@@ -218,6 +218,7 @@ export default function QuizPage() {
   const sectionTimersRef = useRef<Record<string, { remaining: number; total: number; expired: boolean; status?: 'pending' | 'active' | 'locked' | 'completed' }>>({})
   const [sectionLockNotice, setSectionLockNotice] = useState('')
   const [sectionGuideModal, setSectionGuideModal] = useState<{ sectionName: string; instructions?: string; questionsCount?: number; marks?: number; durationMinutes?: number } | null>(null)
+  const [pendingAdvanceSection, setPendingAdvanceSection] = useState<string | null>(null)
   const sectionAdvancingRef = useRef(false)
   const [lastAutoSavedAt, setLastAutoSavedAt] = useState<string>('')
   const [batteryLevel, setBatteryLevel] = useState<number | null>(null)
@@ -291,7 +292,7 @@ export default function QuizPage() {
       if (!existingToken) {
         try {
           existingToken = sessionStorage.getItem(`lw_tab_token_${examCode.toUpperCase()}`) || undefined
-        } catch {}
+        } catch { }
       }
       const { data } = await axios.get(`${BASE}/api/exam-code/${examCode}/start`, {
         params: { hallTicket, ...(existingToken ? { session_token: existingToken } : {}) },
@@ -308,24 +309,34 @@ export default function QuizPage() {
             attemptId: data.attempt_id || prev.attemptId,
             session_token: data.session_token,
           }))
-        } catch {}
+        } catch { }
       }
       const exam = data.exam || data.data
       const questions: ExamQuestion[] = (data.questions || []).map((q: Record<string, unknown>) => {
         const rawT = String(q.question_type || q.type || 'mcq').toLowerCase()
         const normalizedType: ExamQuestion['type'] =
-          rawT === 'coding' || rawT === 'code' ? 'code' : rawT === 'aptitude' ? 'aptitude' : 'mcq'
+          rawT === 'coding' || rawT === 'code'
+            ? 'code'
+            : rawT === 'essay' || rawT === 'writing'
+            ? 'essay'
+            : rawT === 'diagram'
+            ? 'diagram'
+            : rawT === 'aptitude'
+            ? 'aptitude'
+            : 'mcq'
         const tags = Array.isArray(q.tags) ? q.tags.map(String) : []
         const tagDiagram = tags.find(t => t.startsWith('diagram:'))?.slice(8)
         const diagramUrl = (q.diagram_url || q.image_url || tagDiagram) as string | undefined
         return {
           id: String(q.id),
           text: (q.question_text || q.text || q.question) as string,
-          options: (q.options as string[]) || [q.option_a, q.option_b, q.option_c, q.option_d].filter(Boolean) as string[],
+          options: normalizedType === 'essay' ? [] : ((q.options as string[]) || [q.option_a, q.option_b, q.option_c, q.option_d].filter(Boolean) as string[]),
           option_ids: Array.isArray(q.option_ids) ? (q.option_ids as string[]) : undefined,
           option_items: Array.isArray(q.option_items) ? (q.option_items as Array<{ id: string; text: string }>) : undefined,
           type: normalizedType,
-          marks: (q.marks as number) || 1,
+          marks: normalizedType === 'essay' ? 0 : ((q.marks as number) || 1),
+          word_limit_min: typeof q.word_limit_min === 'number' ? q.word_limit_min : undefined,
+          word_limit_max: typeof q.word_limit_max === 'number' ? q.word_limit_max : undefined,
           difficulty: (q.difficulty as string) || 'Medium',
           topic: (q.topic as string) || 'General',
           section: (q.section as string) || (q.module_name as string) || (q.topic as string) || 'General',
@@ -427,8 +438,8 @@ export default function QuizPage() {
         targetSections: Array.isArray(exam?.section_ids) && exam.section_ids.length > 0
           ? exam.section_ids.map(String)
           : exam?.section_id
-          ? [String(exam.section_id)]
-          : [],
+            ? [String(exam.section_id)]
+            : [],
         collegeCode: exam?.college_code || '',
         collegeName: exam?.college_name || '',
         instructions: exam?.instructions || '',
@@ -1283,7 +1294,7 @@ export default function QuizPage() {
     currentQ: currentQ + 1,
     answeredCount: Object.keys(answers).length + Object.keys(codeAnswers).length,
   }
-  const latestHandleSubmitRef = useRef<() => void>(() => {})
+  const latestHandleSubmitRef = useRef<() => void>(() => { })
   latestHandleSubmitRef.current = handleSubmit
 
   /* ── Supabase Realtime Telemetry Broadcast & Inspector Remote Controls ── */
@@ -1519,67 +1530,67 @@ export default function QuizPage() {
             setSectionLockNotice(`Time for section "${curSec}" ended. Answers saved and section locked.`)
             setTimeout(() => setSectionLockNotice(''), 6000)
 
-            ;(async () => {
-              try {
-                await syncPendingAnswers().catch(() => { })
-                const { data: advData } = await axios.post(`${BASE}/api/exam-code/${examCode}/section-advance`, {
-                  attemptId: attemptIdRef.current,
-                  candidateId: hallTicket,
-                  session_token: sessionTokenRef.current,
-                  fromSection: curSec,
-                  answers,
-                })
-                if (advData?.section_timers?.sections) {
-                  const syncedMap: Record<string, { remaining: number; total: number; expired: boolean; status?: 'pending' | 'active' | 'locked' | 'completed' }> = {}
-                  for (const [sn, srv] of Object.entries(advData.section_timers.sections) as Array<[string, any]>) {
-                    const st = srv.status as 'pending' | 'active' | 'locked' | 'completed'
-                    syncedMap[sn] = {
-                      remaining: Math.max(0, Number(srv.remaining_seconds ?? srv.duration_seconds)),
-                      total: Number(srv.duration_seconds || 600),
-                      expired: st === 'locked' || st === 'completed' || Number(srv.remaining_seconds) <= 0,
-                      status: st,
+              ; (async () => {
+                try {
+                  await syncPendingAnswers().catch(() => { })
+                  const { data: advData } = await axios.post(`${BASE}/api/exam-code/${examCode}/section-advance`, {
+                    attemptId: attemptIdRef.current,
+                    candidateId: hallTicket,
+                    session_token: sessionTokenRef.current,
+                    fromSection: curSec,
+                    answers,
+                  })
+                  if (advData?.section_timers?.sections) {
+                    const syncedMap: Record<string, { remaining: number; total: number; expired: boolean; status?: 'pending' | 'active' | 'locked' | 'completed' }> = {}
+                    for (const [sn, srv] of Object.entries(advData.section_timers.sections) as Array<[string, any]>) {
+                      const st = srv.status as 'pending' | 'active' | 'locked' | 'completed'
+                      syncedMap[sn] = {
+                        remaining: Math.max(0, Number(srv.remaining_seconds ?? srv.duration_seconds)),
+                        total: Number(srv.duration_seconds || 600),
+                        expired: st === 'locked' || st === 'completed' || Number(srv.remaining_seconds) <= 0,
+                        status: st,
+                      }
                     }
-                  }
-                  sectionTimersRef.current = syncedMap
-                  setSectionTimers(syncedMap)
-                  if (advData.all_expired) {
-                    handleSubmit()
+                    sectionTimersRef.current = syncedMap
+                    setSectionTimers(syncedMap)
+                    if (advData.all_expired) {
+                      handleSubmit()
+                      return
+                    }
+                    const targetActive = advData.active_section
+                    const nextIdx = session.questions.findIndex((q) => {
+                      const sl = (q.section || q.module_name || q.topic || 'General').trim() || 'General'
+                      return sl === targetActive
+                    })
+                    if (nextIdx >= 0) {
+                      currentQRef.current = nextIdx
+                      setCurrentQ(nextIdx)
+                      const nextSm = (session.sectionSummary || []).find((m) => String(m?.name || m?.title || '').trim().toLowerCase() === String(targetActive).toLowerCase())
+                      setSectionGuideModal({
+                        sectionName: targetActive,
+                        instructions: nextSm?.instructions,
+                        questionsCount: nextSm?.total_questions,
+                        marks: nextSm?.total_marks ?? 0,
+                        durationMinutes: nextSm?.duration_minutes,
+                      })
+                    }
                     return
                   }
-                  const targetActive = advData.active_section
-                  const nextIdx = session.questions.findIndex((q) => {
-                    const sl = (q.section || q.module_name || q.topic || 'General').trim() || 'General'
-                    return sl === targetActive
-                  })
-                  if (nextIdx >= 0) {
-                    currentQRef.current = nextIdx
-                    setCurrentQ(nextIdx)
-                    const nextSm = (session.sectionSummary || []).find((m) => String(m?.name || m?.title || '').trim().toLowerCase() === String(targetActive).toLowerCase())
-                    setSectionGuideModal({
-                      sectionName: targetActive,
-                      instructions: nextSm?.instructions,
-                      questionsCount: nextSm?.total_questions,
-                      marks: nextSm?.total_marks ?? 0,
-                      durationMinutes: nextSm?.duration_minutes,
-                    })
-                  }
-                  return
-                }
-              } catch { /* fallback to local advance */ }
+                } catch { /* fallback to local advance */ }
 
-              const nextIdx = session.questions.findIndex((q) => {
-                const sl = (q.section || q.module_name || q.topic || 'General').trim() || 'General'
-                return sl !== curSec && !updatedMap[sl]?.expired
+                const nextIdx = session.questions.findIndex((q) => {
+                  const sl = (q.section || q.module_name || q.topic || 'General').trim() || 'General'
+                  return sl !== curSec && !updatedMap[sl]?.expired
+                })
+                if (nextIdx >= 0) {
+                  currentQRef.current = nextIdx
+                  setCurrentQ(nextIdx)
+                } else {
+                  handleSubmit()
+                }
+              })().finally(() => {
+                sectionAdvancingRef.current = false
               })
-              if (nextIdx >= 0) {
-                currentQRef.current = nextIdx
-                setCurrentQ(nextIdx)
-              } else {
-                handleSubmit()
-              }
-            })().finally(() => {
-              sectionAdvancingRef.current = false
-            })
           }
         }
       }
@@ -1853,13 +1864,16 @@ export default function QuizPage() {
     syncPendingAnswers().catch(() => { })
   }
 
-  const handleCompleteAndNextSection = async () => {
+  const handleCompleteAndNextSection = () => {
     if (!session || !currentQuestion || sectionAdvancingRef.current) return
     const curSec = getSectionLabelForQuestion(currentQuestion)
-    const confirmed = window.confirm(
-      `Complete section "${curSec}" and advance to the next section?\n\nLocked sections cannot be reopened and unused time will not carry forward.`
-    )
-    if (!confirmed) return
+    setPendingAdvanceSection(curSec)
+  }
+
+  const confirmCompleteAndNextSection = async () => {
+    if (!session || !pendingAdvanceSection || sectionAdvancingRef.current) return
+    const curSec = pendingAdvanceSection
+    setPendingAdvanceSection(null)
     sectionAdvancingRef.current = true
     try {
       await syncPendingAnswers().catch(() => { })
@@ -2452,10 +2466,10 @@ export default function QuizPage() {
                 isSecCompleted
                   ? `Completed & Locked: ${label}`
                   : isSecLocked
-                  ? `Locked: ${label} time is over`
-                  : isSecPending
-                  ? `Upcoming section: complete active section first`
-                  : (meta?.instructions || `Active: ${label} (${bucket.essay > 0 && bucket.marks === 0 ? 'NA' : `${bucket.marks} marks`})`)
+                    ? `Locked: ${label} time is over`
+                    : isSecPending
+                      ? `Upcoming section: complete active section first`
+                      : (meta?.instructions || `Active: ${label} (${bucket.essay > 0 && bucket.marks === 0 ? 'NA' : `${bucket.marks} marks`})`)
               }
               style={{
                 display: 'inline-flex',
@@ -2466,17 +2480,17 @@ export default function QuizPage() {
                 background: isSecCompleted
                   ? 'rgba(16, 185, 129, 0.12)'
                   : isSecLocked
-                  ? 'rgba(239, 68, 68, 0.12)'
-                  : isCurrSec
-                  ? 'rgba(234, 168, 18, 0.16)'
-                  : 'rgba(15, 23, 42, 0.78)',
+                    ? 'rgba(239, 68, 68, 0.12)'
+                    : isCurrSec
+                      ? 'rgba(234, 168, 18, 0.16)'
+                      : 'rgba(15, 23, 42, 0.78)',
                 border: isSecCompleted
                   ? '1px solid rgba(16, 185, 129, 0.4)'
                   : isSecLocked
-                  ? '1px solid rgba(239, 68, 68, 0.35)'
-                  : isCurrSec
-                  ? '1.5px solid #EAA812'
-                  : '1px solid rgba(255, 255, 255, 0.12)',
+                    ? '1px solid rgba(239, 68, 68, 0.35)'
+                    : isCurrSec
+                      ? '1.5px solid #EAA812'
+                      : '1px solid rgba(255, 255, 255, 0.12)',
                 color: isSecCompleted ? '#6EE7B7' : isSecLocked ? '#94A3B8' : isCurrSec ? '#FDE047' : '#94A3B8',
                 opacity: isSecLocked || isSecPending ? 0.7 : 1,
                 fontSize: '0.73rem',
@@ -2608,7 +2622,10 @@ export default function QuizPage() {
             <button
               type="button"
               className="btn btn-primary"
-              onClick={() => setSectionGuideModal(null)}
+              onClick={() => {
+                handleReturnToFullscreen();
+                setSectionGuideModal(null);
+              }}
               style={{ width: '100%', fontWeight: 800, padding: '10px 18px' }}
             >
               Begin Section &rarr;
@@ -3140,452 +3157,452 @@ export default function QuizPage() {
 
       {/* ─── MAIN CONTENT (HIDDEN WHENEVER FULLSCREEN IS INACTIVE) ─── */}
       {isFullscreen ? (
-      <>
-      {renderSectionTabsBar()}
-      {sectionLockNotice && (
-        <div
-          style={{
-            position: 'relative',
-            zIndex: 5,
-            maxWidth: 1480,
-            width: 'calc(100% - 36px)',
-            margin: '4px auto 0',
-            padding: '7px 14px',
-            borderRadius: 8,
-            background: 'rgba(239, 68, 68, 0.16)',
-            border: '1px solid rgba(239, 68, 68, 0.45)',
-            color: '#FCA5A5',
-            fontSize: '0.78rem',
-            fontWeight: 700,
-          }}
-        >
-          {sectionLockNotice}
-        </div>
-      )}
-      <div className={`exam-main-grid ${isCode ? 'exam-main-grid--code' : ''}`}>
+        <>
+          {renderSectionTabsBar()}
+          {sectionLockNotice && (
+            <div
+              style={{
+                position: 'relative',
+                zIndex: 5,
+                maxWidth: 1480,
+                width: 'calc(100% - 36px)',
+                margin: '4px auto 0',
+                padding: '7px 14px',
+                borderRadius: 8,
+                background: 'rgba(239, 68, 68, 0.16)',
+                border: '1px solid rgba(239, 68, 68, 0.45)',
+                color: '#FCA5A5',
+                fontSize: '0.78rem',
+                fontWeight: 700,
+              }}
+            >
+              {sectionLockNotice}
+            </div>
+          )}
+          <div className={`exam-main-grid ${isCode ? 'exam-main-grid--code' : ''}`}>
 
-        {/* ── Left Column: Question & Answer Viewport (Occupies maximum space) ── */}
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 10, minHeight: 0, height: '100%', overflowY: 'auto', paddingRight: 4, paddingBottom: 10 }}>
-          <ExamQuestionCard
-            key={currentQuestion.id}
-            question={currentQuestion}
-            questionIndex={currentQ}
-            selectedOption={(() => {
-              const saved = answers[currentQuestion.id]
-              if (saved === undefined || saved === null) return null
-              if (typeof saved === 'number') return saved
-              if (currentQuestion.option_ids) {
-                const idx = currentQuestion.option_ids.indexOf(String(saved))
-                if (idx >= 0) return idx
-              }
-              if (currentQuestion.options) {
-                const idx = currentQuestion.options.indexOf(String(saved))
-                if (idx >= 0) return idx
-              }
-              return null
-            })()}
-            onOptionSelect={handleAnswer}
-            onClearSelection={handleClearAnswer}
-            essayValue={isEssay ? (codeAnswers[currentQuestion.id] || '') : undefined}
-            onEssayChange={isEssay ? handleCodeAnswer : undefined}
-            sector={(() => {
-              const secTitle = (currentQuestion.section || currentQuestion.module_name || currentQuestion.topic || '').trim()
-              if (secTitle && secTitle !== 'General') {
-                return {
-                  name: secTitle,
-                  color: currentQuestion.type === 'code' ? '#38BDF8' : currentQuestion.type === 'essay' ? '#EC4899' : currentQuestion.type === 'aptitude' ? '#A78BFA' : '#10B981',
-                }
-              }
-              return getSectorForQuestion(currentQuestion, currentQ)
-            })()}
-            fontSizeScale={fontSizeScale}
-          />
+            {/* ── Left Column: Question & Answer Viewport (Occupies maximum space) ── */}
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 10, minHeight: 0, height: '100%', overflowY: 'auto', paddingRight: 4, paddingBottom: 10 }}>
+              <ExamQuestionCard
+                key={currentQuestion.id}
+                question={currentQuestion}
+                questionIndex={currentQ}
+                selectedOption={(() => {
+                  const saved = answers[currentQuestion.id]
+                  if (saved === undefined || saved === null) return null
+                  if (typeof saved === 'number') return saved
+                  if (currentQuestion.option_ids) {
+                    const idx = currentQuestion.option_ids.indexOf(String(saved))
+                    if (idx >= 0) return idx
+                  }
+                  if (currentQuestion.options) {
+                    const idx = currentQuestion.options.indexOf(String(saved))
+                    if (idx >= 0) return idx
+                  }
+                  return null
+                })()}
+                onOptionSelect={handleAnswer}
+                onClearSelection={handleClearAnswer}
+                essayValue={isEssay ? (codeAnswers[currentQuestion.id] || '') : undefined}
+                onEssayChange={isEssay ? handleCodeAnswer : undefined}
+                sector={(() => {
+                  const secTitle = (currentQuestion.section || currentQuestion.module_name || currentQuestion.topic || '').trim()
+                  if (secTitle && secTitle !== 'General') {
+                    return {
+                      name: secTitle,
+                      color: currentQuestion.type === 'code' ? '#38BDF8' : currentQuestion.type === 'essay' ? '#EC4899' : currentQuestion.type === 'aptitude' ? '#A78BFA' : '#10B981',
+                    }
+                  }
+                  return getSectorForQuestion(currentQuestion, currentQ)
+                })()}
+                fontSizeScale={fontSizeScale}
+              />
 
-          {/* When in MCQ mode, compact navigation sits immediately below options */}
-          {!isCode && (
-            <div style={{
-              display: 'flex',
-              justifyContent: 'space-between',
-              alignItems: 'center',
-              gap: 10,
-              marginTop: 2,
-              padding: '10px 14px',
-              background: 'rgba(15, 23, 42, 0.85)',
-              border: '1px solid rgba(234, 168, 18, 0.25)',
-              borderRadius: 12,
-              backdropFilter: 'blur(16px)',
-              boxShadow: '0 6px 18px rgba(0, 0, 0, 0.3)',
-            }}>
-              <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                <button
-                  className="btn btn-secondary"
-                  disabled={currentQ === 0 || Boolean(currentQ > 0 && sectionTimers[getSectionLabelForQuestion(session.questions[currentQ - 1])]?.expired)}
-                  onClick={() => navigateToQuestion(currentQ - 1)}
-                  style={{ display: 'flex', alignItems: 'center', gap: 6, fontWeight: 700 }}
-                  title="Go to previous question (blocked if previous section expired)"
-                >
-                  ← Previous
-                </button>
-                {answered && (
+              {/* When in MCQ mode, compact navigation sits immediately below options */}
+              {!isCode && (
+                <div style={{
+                  display: 'flex',
+                  justifyContent: 'space-between',
+                  alignItems: 'center',
+                  gap: 10,
+                  marginTop: 2,
+                  padding: '10px 14px',
+                  background: 'rgba(15, 23, 42, 0.85)',
+                  border: '1px solid rgba(234, 168, 18, 0.25)',
+                  borderRadius: 12,
+                  backdropFilter: 'blur(16px)',
+                  boxShadow: '0 6px 18px rgba(0, 0, 0, 0.3)',
+                }}>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                    <button
+                      className="btn btn-secondary"
+                      disabled={currentQ === 0 || Boolean(currentQ > 0 && sectionTimers[getSectionLabelForQuestion(session.questions[currentQ - 1])]?.expired)}
+                      onClick={() => navigateToQuestion(currentQ - 1)}
+                      style={{ display: 'flex', alignItems: 'center', gap: 6, fontWeight: 700 }}
+                      title="Go to previous question (blocked if previous section expired)"
+                    >
+                      ← Previous
+                    </button>
+                    {answered && (
+                      <button
+                        type="button"
+                        onClick={handleClearAnswer}
+                        style={{
+                          background: 'rgba(239, 68, 68, 0.14)',
+                          border: '1px solid rgba(239, 68, 68, 0.4)',
+                          color: '#FCA5A5',
+                          padding: '8px 14px',
+                          borderRadius: 8,
+                          fontSize: '0.82rem',
+                          fontWeight: 700,
+                          cursor: 'pointer',
+                          display: 'flex',
+                          alignItems: 'center',
+                          gap: 6,
+                          transition: 'all 0.15s ease',
+                        }}
+                        title="Clear selected option for this question"
+                      >
+                        <IconCross size={11} color="#F87171" />
+                        <span>Clear Response</span>
+                      </button>
+                    )}
+                  </div>
+
+                  <div style={{ display: 'flex', gap: 10, alignItems: 'center' }}>
+                    <button
+                      className={`btn ${isFlagged ? 'btn-warning' : 'btn-ghost'}`}
+                      style={{ color: isFlagged ? '#F59E0B' : undefined, fontWeight: 700 }}
+                      onClick={toggleFlag}
+                      title="Mark this question for review (Shortcut: F)"
+                    >
+                      {isFlagged ? 'Marked for Review' : 'Mark for Review'}
+                    </button>
+
+                    {currentQ < session.questions.length - 1 && (
+                      <button
+                        type="button"
+                        onClick={handleMarkAndNext}
+                        style={{
+                          background: 'rgba(245, 158, 11, 0.14)',
+                          border: '1px solid rgba(245, 158, 11, 0.4)',
+                          color: '#FBBF24',
+                          padding: '8px 14px',
+                          borderRadius: 8,
+                          fontSize: '0.82rem',
+                          fontWeight: 700,
+                          cursor: 'pointer',
+                          display: 'flex',
+                          alignItems: 'center',
+                          gap: 6,
+                        }}
+                        title="Mark for review and advance to next question"
+                      >
+                        <span>Review &amp; Next</span>
+                      </button>
+                    )}
+
+                    {(() => {
+                      const curSecName = getSectionLabelForQuestion(currentQuestion)
+                      const nextQObj = session.questions[currentQ + 1]
+                      const nextBelongsSameSec = Boolean(nextQObj && getSectionLabelForQuestion(nextQObj) === curSecName)
+                      const hasNextSection = Boolean(sectionGroups.entries.some(([lbl]) => sectionTimers[lbl]?.status === 'pending'))
+                      if (nextBelongsSameSec) {
+                        return (
+                          <button
+                            className="btn btn-primary"
+                            onClick={() => navigateToQuestion(currentQ + 1)}
+                            style={{ display: 'flex', alignItems: 'center', gap: 6, fontWeight: 700, padding: '8px 20px' }}
+                            title="Save & advance to next question in this section"
+                          >
+                            Save &amp; Next →
+                          </button>
+                        )
+                      }
+                      if (hasNextSection) {
+                        return (
+                          <button
+                            type="button"
+                            className="btn btn-primary"
+                            onClick={handleCompleteAndNextSection}
+                            style={{ display: 'flex', alignItems: 'center', gap: 6, fontWeight: 800, padding: '8px 18px' }}
+                            title="Complete current section (locks section) and open next section"
+                          >
+                            Complete Section &amp; Next →
+                          </button>
+                        )
+                      }
+                      return (
+                        <button
+                          className="btn btn-success"
+                          onClick={() => setShowSubmitModal(true)}
+                          style={{ fontWeight: 800, padding: '8px 22px' }}
+                        >
+                          Review &amp; Submit
+                        </button>
+                      )
+                    })()}
+                  </div>
+                </div>
+              )}
+
+              {/* In Coding mode: compact Exam Details + Small Question Palette below question card */}
+              {isCode && (
+                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10, marginTop: 'auto', alignItems: 'start' }}>
+                  {renderExamDetailsCard(true)}
+                  <div className="glow-card" style={{ padding: '9px 11px' }}>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 6 }}>
+                      <span style={{ fontSize: '0.68rem', fontWeight: 700, color: 'var(--color-text-muted)', textTransform: 'uppercase', letterSpacing: '0.06em' }}>
+                        Question Palette
+                      </span>
+                      <span style={{ fontSize: '0.68rem', color: '#EAA812', fontWeight: 700 }}>
+                        {answeredCount}/{session.questions.length}
+                      </span>
+                    </div>
+                    <div style={{ display: 'flex', flexWrap: 'wrap', gap: 5 }}>
+                      {session.questions.map((q, i) => {
+                        const secName = getSectionLabelForQuestion(q)
+                        if (secName !== sectionGroups.activeSec) return null
+                        const isAns = isQuestionAnswered(q)
+                        const isFlag = flagged.has(q.id)
+                        const isCurr = i === currentQ
+                        return (
+                          <button
+                            key={q.id}
+                            className={`q-nav-btn ${isCurr ? 'current' : isAns ? 'answered' : isFlag ? 'flagged' : ''}`}
+                            onClick={() => navigateToQuestion(i)}
+                            style={{ width: 28, height: 28, fontSize: '0.72rem' }}
+                          >
+                            {isFlag ? '•' : i + 1}
+                          </button>
+                        )
+                      })}
+                    </div>
+                  </div>
+                </div>
+              )}
+            </div>
+
+            {/* ── Right Column: Code Editor (in Code Mode) OR Question Palette (in MCQ Mode) ── */}
+            {isCode ? (
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 12, minHeight: 0, height: '100%', overflowY: 'auto' }}>
+                <div style={{
+                  background: 'rgba(56, 189, 248, 0.08)',
+                  border: '1px solid rgba(56, 189, 248, 0.25)',
+                  borderRadius: 8,
+                  padding: '8px 12px',
+                  fontSize: '0.78rem',
+                  color: '#38BDF8',
+                  display: 'flex',
+                  alignItems: 'center',
+                  gap: 8,
+                }}>
+                  <IconFileText size={15} color="#38BDF8" />
+                  <span><strong>Manual Evaluation:</strong> Coding solutions are submitted for instructor manual review and are not included in the instant live MCQ auto-grade.</span>
+                </div>
+                <ExamCodeEditor
+                  key={currentQuestion.id}
+                  value={codeAnswers[currentQuestion.id] || ''}
+                  onChange={handleCodeAnswer}
+                  height={405}
+                  questionId={String(currentQuestion.id)}
+                  examCode={examCode}
+                  sessionToken={sessionTokenRef.current}
+                  testCases={currentQuestion.test_cases || []}
+                  onRunComplete={result => {
+                    setRunResult({ output: result.output, error: result.stderr })
+                    if (result.passed && result.passed > 0) {
+                      // Mark as answered
+                      handleCodeAnswer(codeAnswers[currentQuestion.id] || '')
+                    }
+                  }}
+                />
+
+                {/* Navigation for coding mode */}
+                <div style={{ display: 'flex', justifyContent: 'space-between', gap: 10 }}>
                   <button
-                    type="button"
-                    onClick={handleClearAnswer}
-                    style={{
-                      background: 'rgba(239, 68, 68, 0.14)',
-                      border: '1px solid rgba(239, 68, 68, 0.4)',
-                      color: '#FCA5A5',
-                      padding: '8px 14px',
-                      borderRadius: 8,
-                      fontSize: '0.82rem',
-                      fontWeight: 700,
-                      cursor: 'pointer',
-                      display: 'flex',
-                      alignItems: 'center',
-                      gap: 6,
-                      transition: 'all 0.15s ease',
-                    }}
-                    title="Clear selected option for this question"
+                    className="btn btn-secondary"
+                    disabled={currentQ === 0 || Boolean(currentQ > 0 && sectionTimers[getSectionLabelForQuestion(session.questions[currentQ - 1])]?.expired)}
+                    onClick={() => navigateToQuestion(currentQ - 1)}
                   >
-                    <IconCross size={11} color="#F87171" />
-                    <span>Clear Response</span>
+                    ← Previous
                   </button>
-                )}
-              </div>
-
-              <div style={{ display: 'flex', gap: 10, alignItems: 'center' }}>
-                <button
-                  className={`btn ${isFlagged ? 'btn-warning' : 'btn-ghost'}`}
-                  style={{ color: isFlagged ? '#F59E0B' : undefined, fontWeight: 700 }}
-                  onClick={toggleFlag}
-                  title="Mark this question for review (Shortcut: F)"
-                >
-                  {isFlagged ? 'Marked for Review' : 'Mark for Review'}
-                </button>
-
-                {currentQ < session.questions.length - 1 && (
-                  <button
-                    type="button"
-                    onClick={handleMarkAndNext}
-                    style={{
-                      background: 'rgba(245, 158, 11, 0.14)',
-                      border: '1px solid rgba(245, 158, 11, 0.4)',
-                      color: '#FBBF24',
-                      padding: '8px 14px',
-                      borderRadius: 8,
-                      fontSize: '0.82rem',
-                      fontWeight: 700,
-                      cursor: 'pointer',
-                      display: 'flex',
-                      alignItems: 'center',
-                      gap: 6,
-                    }}
-                    title="Mark for review and advance to next question"
-                  >
-                    <span>Review &amp; Next</span>
-                  </button>
-                )}
-
-                {(() => {
-                  const curSecName = getSectionLabelForQuestion(currentQuestion)
-                  const nextQObj = session.questions[currentQ + 1]
-                  const nextBelongsSameSec = Boolean(nextQObj && getSectionLabelForQuestion(nextQObj) === curSecName)
-                  const hasNextSection = Boolean(sectionGroups.entries.some(([lbl]) => sectionTimers[lbl]?.status === 'pending'))
-                  if (nextBelongsSameSec) {
-                    return (
+                  <div style={{ display: 'flex', gap: 8 }}>
+                    <button
+                      className={`btn ${isFlagged ? 'btn-warning' : 'btn-ghost'}`}
+                      style={{ color: isFlagged ? '#F59E0B' : undefined }}
+                      onClick={toggleFlag}
+                    >
+                      {isFlagged ? 'Flagged' : 'Flag Question'}
+                    </button>
+                    {currentQ < session.questions.length - 1 ? (
                       <button
                         className="btn btn-primary"
                         onClick={() => navigateToQuestion(currentQ + 1)}
-                        style={{ display: 'flex', alignItems: 'center', gap: 6, fontWeight: 700, padding: '8px 20px' }}
-                        title="Save & advance to next question in this section"
                       >
-                        Save &amp; Next →
+                        Next Question →
                       </button>
-                    )
-                  }
-                  if (hasNextSection) {
-                    return (
+                    ) : (
+                      <button
+                        className="btn btn-success"
+                        onClick={() => setShowSubmitModal(true)}
+                      >
+                        Submit Exam
+                      </button>
+                    )}
+                  </div>
+                </div>
+              </div>
+            ) : (
+              /* Right Column in MCQ Mode: Compact Exam Details + Small Question Palette */
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 10, minHeight: 0, height: '100%', overflowY: 'auto' }}>
+                {renderExamDetailsCard(false)}
+
+                <div className="glow-card" style={{ padding: 13 }}>
+                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 8, gap: 6 }}>
+                    <h4 style={{
+                      fontFamily: 'var(--font-display)',
+                      fontSize: '0.74rem', fontWeight: 700,
+                      letterSpacing: '0.07em', textTransform: 'uppercase',
+                      color: 'var(--color-text-muted)', margin: 0,
+                    }}>
+                      {paletteScope === 'section' ? 'Section Palette' : 'All Questions'}
+                    </h4>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
                       <button
                         type="button"
-                        className="btn btn-primary"
-                        onClick={handleCompleteAndNextSection}
-                        style={{ display: 'flex', alignItems: 'center', gap: 6, fontWeight: 800, padding: '8px 18px' }}
-                        title="Complete current section (locks section) and open next section"
+                        onClick={() => setPaletteScope((s) => (s === 'section' ? 'all' : 'section'))}
+                        style={{
+                          fontSize: '0.64rem',
+                          fontWeight: 700,
+                          padding: '2px 6px',
+                          borderRadius: 5,
+                          cursor: 'pointer',
+                          border: '1px solid rgba(56, 189, 248, 0.35)',
+                          background: 'rgba(56, 189, 248, 0.12)',
+                          color: '#7DD3FC',
+                        }}
+                        title="Toggle between current section palette and full exam overview"
                       >
-                        Complete Section &amp; Next →
+                        {paletteScope === 'section' ? 'All Secs' : 'This Sec'}
                       </button>
-                    )
-                  }
-                  return (
-                    <button
-                      className="btn btn-success"
-                      onClick={() => setShowSubmitModal(true)}
-                      style={{ fontWeight: 800, padding: '8px 22px' }}
-                    >
-                      Review &amp; Submit
-                    </button>
-                  )
-                })()}
-              </div>
-            </div>
-          )}
-
-          {/* In Coding mode: compact Exam Details + Small Question Palette below question card */}
-          {isCode && (
-            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10, marginTop: 'auto', alignItems: 'start' }}>
-              {renderExamDetailsCard(true)}
-              <div className="glow-card" style={{ padding: '9px 11px' }}>
-                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 6 }}>
-                  <span style={{ fontSize: '0.68rem', fontWeight: 700, color: 'var(--color-text-muted)', textTransform: 'uppercase', letterSpacing: '0.06em' }}>
-                    Question Palette
-                  </span>
-                  <span style={{ fontSize: '0.68rem', color: '#EAA812', fontWeight: 700 }}>
-                    {answeredCount}/{session.questions.length}
-                  </span>
-                </div>
-                <div style={{ display: 'flex', flexWrap: 'wrap', gap: 5 }}>
-                  {session.questions.map((q, i) => {
-                    const secName = getSectionLabelForQuestion(q)
-                    if (secName !== sectionGroups.activeSec) return null
-                    const isAns = isQuestionAnswered(q)
-                    const isFlag = flagged.has(q.id)
-                    const isCurr = i === currentQ
-                    return (
-                      <button
-                        key={q.id}
-                        className={`q-nav-btn ${isCurr ? 'current' : isAns ? 'answered' : isFlag ? 'flagged' : ''}`}
-                        onClick={() => navigateToQuestion(i)}
-                        style={{ width: 28, height: 28, fontSize: '0.72rem' }}
-                      >
-                        {isFlag ? '•' : i + 1}
-                      </button>
-                    )
-                  })}
-                </div>
-              </div>
-            </div>
-          )}
-        </div>
-
-        {/* ── Right Column: Code Editor (in Code Mode) OR Question Palette (in MCQ Mode) ── */}
-        {isCode ? (
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 12, minHeight: 0, height: '100%', overflowY: 'auto' }}>
-            <div style={{
-              background: 'rgba(56, 189, 248, 0.08)',
-              border: '1px solid rgba(56, 189, 248, 0.25)',
-              borderRadius: 8,
-              padding: '8px 12px',
-              fontSize: '0.78rem',
-              color: '#38BDF8',
-              display: 'flex',
-              alignItems: 'center',
-              gap: 8,
-            }}>
-              <IconFileText size={15} color="#38BDF8" />
-              <span><strong>Manual Evaluation:</strong> Coding solutions are submitted for instructor manual review and are not included in the instant live MCQ auto-grade.</span>
-            </div>
-            <ExamCodeEditor
-              key={currentQuestion.id}
-              value={codeAnswers[currentQuestion.id] || ''}
-              onChange={handleCodeAnswer}
-              height={405}
-              questionId={String(currentQuestion.id)}
-              examCode={examCode}
-              sessionToken={sessionTokenRef.current}
-              testCases={currentQuestion.test_cases || []}
-              onRunComplete={result => {
-                setRunResult({ output: result.output, error: result.stderr })
-                if (result.passed && result.passed > 0) {
-                  // Mark as answered
-                  handleCodeAnswer(codeAnswers[currentQuestion.id] || '')
-                }
-              }}
-            />
-
-            {/* Navigation for coding mode */}
-            <div style={{ display: 'flex', justifyContent: 'space-between', gap: 10 }}>
-              <button
-                className="btn btn-secondary"
-                disabled={currentQ === 0 || Boolean(currentQ > 0 && sectionTimers[getSectionLabelForQuestion(session.questions[currentQ - 1])]?.expired)}
-                onClick={() => navigateToQuestion(currentQ - 1)}
-              >
-                ← Previous
-              </button>
-              <div style={{ display: 'flex', gap: 8 }}>
-                <button
-                  className={`btn ${isFlagged ? 'btn-warning' : 'btn-ghost'}`}
-                  style={{ color: isFlagged ? '#F59E0B' : undefined }}
-                  onClick={toggleFlag}
-                >
-                  {isFlagged ? 'Flagged' : 'Flag Question'}
-                </button>
-                {currentQ < session.questions.length - 1 ? (
-                  <button
-                    className="btn btn-primary"
-                    onClick={() => navigateToQuestion(currentQ + 1)}
-                  >
-                    Next Question →
-                  </button>
-                ) : (
-                  <button
-                    className="btn btn-success"
-                    onClick={() => setShowSubmitModal(true)}
-                  >
-                    Submit Exam
-                  </button>
-                )}
-              </div>
-            </div>
-          </div>
-        ) : (
-          /* Right Column in MCQ Mode: Compact Exam Details + Small Question Palette */
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 10, minHeight: 0, height: '100%', overflowY: 'auto' }}>
-            {renderExamDetailsCard(false)}
-
-            <div className="glow-card" style={{ padding: 13 }}>
-              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 8, gap: 6 }}>
-                <h4 style={{
-                  fontFamily: 'var(--font-display)',
-                  fontSize: '0.74rem', fontWeight: 700,
-                  letterSpacing: '0.07em', textTransform: 'uppercase',
-                  color: 'var(--color-text-muted)', margin: 0,
-                }}>
-                  {paletteScope === 'section' ? 'Section Palette' : 'All Questions'}
-                </h4>
-                <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
-                  <button
-                    type="button"
-                    onClick={() => setPaletteScope((s) => (s === 'section' ? 'all' : 'section'))}
-                    style={{
-                      fontSize: '0.64rem',
-                      fontWeight: 700,
-                      padding: '2px 6px',
-                      borderRadius: 5,
-                      cursor: 'pointer',
-                      border: '1px solid rgba(56, 189, 248, 0.35)',
-                      background: 'rgba(56, 189, 248, 0.12)',
-                      color: '#7DD3FC',
-                    }}
-                    title="Toggle between current section palette and full exam overview"
-                  >
-                    {paletteScope === 'section' ? 'All Secs' : 'This Sec'}
-                  </button>
-                  <span style={{ fontSize: '0.7rem', color: '#EAA812', fontWeight: 700 }}>
-                    {(() => {
-                      const scopeQs = paletteScope === 'section'
-                        ? session.questions.filter((q) => getSectionLabelForQuestion(q) === sectionGroups.activeSec)
-                        : session.questions
-                      const scopeAns = scopeQs.filter(isQuestionAnswered).length
-                      return `${scopeAns}/${scopeQs.length}`
-                    })()}
-                  </span>
-                </div>
-              </div>
-
-              {/* Interactive Palette Filter Tabs (scoped to Active Section when Section Palette active) */}
-              {(() => {
-                const scopeQs = paletteScope === 'section'
-                  ? session.questions.filter((q) => getSectionLabelForQuestion(q) === sectionGroups.activeSec)
-                  : session.questions
-                const scopeAns = scopeQs.filter(isQuestionAnswered).length
-                const scopeFlag = scopeQs.filter((q) => flagged.has(q.id)).length
-                return (
-              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: 4, marginBottom: 12 }}>
-                {[
-                  { id: 'all', label: 'All', count: scopeQs.length },
-                  { id: 'answered', label: 'Ans', count: scopeAns, color: '#10B981' },
-                  { id: 'unanswered', label: 'Left', count: scopeQs.length - scopeAns, color: '#94A3B8' },
-                  { id: 'flagged', label: 'Flag', count: scopeFlag, color: '#F59E0B' },
-                ].map(f => {
-                  const isActive = paletteFilter === f.id
-                  return (
-                    <button
-                      key={f.id}
-                      type="button"
-                      onClick={() => setPaletteFilter(f.id as any)}
-                      style={{
-                        background: isActive ? 'rgba(234, 168, 18, 0.22)' : 'rgba(255, 255, 255, 0.04)',
-                        border: isActive ? '1px solid #EAA812' : '1px solid rgba(255, 255, 255, 0.08)',
-                        borderRadius: 6,
-                        padding: '5px 2px',
-                        color: isActive ? '#EAA812' : '#94A3B8',
-                        fontSize: '0.68rem',
-                        fontWeight: 700,
-                        cursor: 'pointer',
-                        display: 'flex',
-                        flexDirection: 'column',
-                        alignItems: 'center',
-                        gap: 2,
-                        transition: 'all 0.15s ease',
-                      }}
-                      title={`Filter by ${f.label}`}
-                    >
-                      <span>{f.label}</span>
-                      <span style={{ color: f.color || (isActive ? '#EAA812' : '#CBD5E1'), fontWeight: 800 }}>
-                        {f.count}
+                      <span style={{ fontSize: '0.7rem', color: '#EAA812', fontWeight: 700 }}>
+                        {(() => {
+                          const scopeQs = paletteScope === 'section'
+                            ? session.questions.filter((q) => getSectionLabelForQuestion(q) === sectionGroups.activeSec)
+                            : session.questions
+                          const scopeAns = scopeQs.filter(isQuestionAnswered).length
+                          return `${scopeAns}/${scopeQs.length}`
+                        })()}
                       </span>
-                    </button>
-                  )
-                })}
-              </div>
-                )
-              })()}
+                    </div>
+                  </div>
 
-            <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, maxHeight: 240, overflowY: 'auto', paddingRight: 4 }}>
-              {session.questions.map((q, i) => {
-                const secLabel = getSectionLabelForQuestion(q)
-                if (paletteScope === 'section' && secLabel !== sectionGroups.activeSec) return null
-                const isSecExpired = Boolean(sectionTimers[secLabel]?.expired)
-                const isAns  = isQuestionAnswered(q)
-                const isFlag = flagged.has(q.id)
-                const isCurr = i === currentQ
+                  {/* Interactive Palette Filter Tabs (scoped to Active Section when Section Palette active) */}
+                  {(() => {
+                    const scopeQs = paletteScope === 'section'
+                      ? session.questions.filter((q) => getSectionLabelForQuestion(q) === sectionGroups.activeSec)
+                      : session.questions
+                    const scopeAns = scopeQs.filter(isQuestionAnswered).length
+                    const scopeFlag = scopeQs.filter((q) => flagged.has(q.id)).length
+                    return (
+                      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: 4, marginBottom: 12 }}>
+                        {[
+                          { id: 'all', label: 'All', count: scopeQs.length },
+                          { id: 'answered', label: 'Ans', count: scopeAns, color: '#10B981' },
+                          { id: 'unanswered', label: 'Left', count: scopeQs.length - scopeAns, color: '#94A3B8' },
+                          { id: 'flagged', label: 'Flag', count: scopeFlag, color: '#F59E0B' },
+                        ].map(f => {
+                          const isActive = paletteFilter === f.id
+                          return (
+                            <button
+                              key={f.id}
+                              type="button"
+                              onClick={() => setPaletteFilter(f.id as any)}
+                              style={{
+                                background: isActive ? 'rgba(234, 168, 18, 0.22)' : 'rgba(255, 255, 255, 0.04)',
+                                border: isActive ? '1px solid #EAA812' : '1px solid rgba(255, 255, 255, 0.08)',
+                                borderRadius: 6,
+                                padding: '5px 2px',
+                                color: isActive ? '#EAA812' : '#94A3B8',
+                                fontSize: '0.68rem',
+                                fontWeight: 700,
+                                cursor: 'pointer',
+                                display: 'flex',
+                                flexDirection: 'column',
+                                alignItems: 'center',
+                                gap: 2,
+                                transition: 'all 0.15s ease',
+                              }}
+                              title={`Filter by ${f.label}`}
+                            >
+                              <span>{f.label}</span>
+                              <span style={{ color: f.color || (isActive ? '#EAA812' : '#CBD5E1'), fontWeight: 800 }}>
+                                {f.count}
+                              </span>
+                            </button>
+                          )
+                        })}
+                      </div>
+                    )
+                  })()}
 
-                  // Filter logic
-                  if (paletteFilter === 'answered' && !isAns) return null
-                  if (paletteFilter === 'unanswered' && isAns) return null
-                  if (paletteFilter === 'flagged' && !isFlag) return null
+                  <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, maxHeight: 240, overflowY: 'auto', paddingRight: 4 }}>
+                    {session.questions.map((q, i) => {
+                      const secLabel = getSectionLabelForQuestion(q)
+                      if (paletteScope === 'section' && secLabel !== sectionGroups.activeSec) return null
+                      const isSecExpired = Boolean(sectionTimers[secLabel]?.expired)
+                      const isAns = isQuestionAnswered(q)
+                      const isFlag = flagged.has(q.id)
+                      const isCurr = i === currentQ
 
-                  return (
-                    <motion.button
-                      key={q.id}
-                      className={`q-nav-btn ${isCurr ? 'current' : isAns ? 'answered' : isFlag ? 'flagged' : ''}`}
-                      disabled={isSecExpired}
-                      onClick={() => navigateToQuestion(i)}
-                      whileHover={isSecExpired ? undefined : { scale: 1.12 }}
-                      whileTap={isSecExpired ? undefined : { scale: 0.95 }}
-                      style={isSecExpired ? { opacity: 0.4, cursor: 'not-allowed' } : undefined}
-                      title={isSecExpired ? `Q${i + 1} (Locked: Section expired)` : `Q${i + 1}${isAns ? ' (Answered)' : ' (Not Answered)'}${isFlag ? ' (Flagged)' : ''}`}
-                    >
-                      {isSecExpired ? '🔒' : isFlag ? '•' : i + 1}
-                    </motion.button>
-                  )
-                })}
-              </div>
+                      // Filter logic
+                      if (paletteFilter === 'answered' && !isAns) return null
+                      if (paletteFilter === 'unanswered' && isAns) return null
+                      if (paletteFilter === 'flagged' && !isFlag) return null
 
-            {/* Compact Single-Row Legend + Progress */}
-            <div style={{ marginTop: 14, display: 'flex', flexWrap: 'wrap', gap: 10 }}>
-              {[
-                { color: 'var(--color-primary)', label: 'Current' },
-                { color: 'var(--color-success)', label: 'Done' },
-                { color: 'var(--color-warning)', label: 'Flag' },
-                { color: 'var(--color-border)', label: 'Left' },
-              ].map(({ color, label }) => (
-                <div key={label} style={{ display: 'flex', alignItems: 'center', gap: 5, fontSize: '0.7rem', color: 'var(--color-text-faint)' }}>
-                  <div style={{ width: 9, height: 9, borderRadius: 2, background: color, flexShrink: 0 }} />
-                  {label}
+                      return (
+                        <motion.button
+                          key={q.id}
+                          className={`q-nav-btn ${isCurr ? 'current' : isAns ? 'answered' : isFlag ? 'flagged' : ''}`}
+                          disabled={isSecExpired}
+                          onClick={() => navigateToQuestion(i)}
+                          whileHover={isSecExpired ? undefined : { scale: 1.12 }}
+                          whileTap={isSecExpired ? undefined : { scale: 0.95 }}
+                          style={isSecExpired ? { opacity: 0.4, cursor: 'not-allowed' } : undefined}
+                          title={isSecExpired ? `Q${i + 1} (Locked: Section expired)` : `Q${i + 1}${isAns ? ' (Answered)' : ' (Not Answered)'}${isFlag ? ' (Flagged)' : ''}`}
+                        >
+                          {isSecExpired ? '🔒' : isFlag ? '•' : i + 1}
+                        </motion.button>
+                      )
+                    })}
+                  </div>
+
+                  {/* Compact Single-Row Legend + Progress */}
+                  <div style={{ marginTop: 14, display: 'flex', flexWrap: 'wrap', gap: 10 }}>
+                    {[
+                      { color: 'var(--color-primary)', label: 'Current' },
+                      { color: 'var(--color-success)', label: 'Done' },
+                      { color: 'var(--color-warning)', label: 'Flag' },
+                      { color: 'var(--color-border)', label: 'Left' },
+                    ].map(({ color, label }) => (
+                      <div key={label} style={{ display: 'flex', alignItems: 'center', gap: 5, fontSize: '0.7rem', color: 'var(--color-text-faint)' }}>
+                        <div style={{ width: 9, height: 9, borderRadius: 2, background: color, flexShrink: 0 }} />
+                        {label}
+                      </div>
+                    ))}
+                  </div>
+                  <div className="progress-bar-wrap" style={{ marginTop: 10 }}>
+                    <div
+                      className="progress-bar-fill"
+                      style={{ width: `${(answeredCount / (session.questions.length || 1)) * 100}%` }}
+                    />
+                  </div>
                 </div>
-              ))}
-            </div>
-            <div className="progress-bar-wrap" style={{ marginTop: 10 }}>
-              <div
-                className="progress-bar-fill"
-                style={{ width: `${(answeredCount / (session.questions.length || 1)) * 100}%` }}
-              />
-            </div>
-            </div>
+              </div>
+            )}
           </div>
-      )}
-      </div>
-      </>
+        </>
       ) : (
         <div style={{ flex: 1, display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#94a3b8', fontSize: '0.95rem', fontWeight: 700 }}>
           Questions are hidden until fullscreen mode is active.
@@ -3847,9 +3864,67 @@ export default function QuizPage() {
 
 
 
+      {/* ─── SECTION LOCK CONFIRMATION MODAL (In-Page, preserves Fullscreen) ─── */}
+      {pendingAdvanceSection && (
+        <div
+          style={{
+            position: 'fixed',
+            inset: 0,
+            zIndex: 10050,
+            background: 'rgba(6, 10, 22, 0.85)',
+            backdropFilter: 'blur(8px)',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            padding: 20,
+          }}
+        >
+          <div
+            style={{
+              maxWidth: 440,
+              width: '100%',
+              background: '#0F172A',
+              border: '1.5px solid rgba(234, 168, 18, 0.45)',
+              borderRadius: 16,
+              padding: '22px 20px',
+              color: '#F8FAFC',
+              boxShadow: '0 24px 60px rgba(0,0,0,0.75)',
+            }}
+          >
+            <div style={{ fontSize: '0.72rem', fontWeight: 800, color: '#FDE047', textTransform: 'uppercase', letterSpacing: '0.08em', marginBottom: 6 }}>
+              Confirm Section Completion
+            </div>
+            <h3 style={{ margin: '0 0 8px', fontSize: '1.1rem', fontWeight: 800 }}>
+              Complete &ldquo;{pendingAdvanceSection}&rdquo;?
+            </h3>
+            <p style={{ margin: '0 0 18px', fontSize: '0.84rem', color: '#CBD5E1', lineHeight: 1.5 }}>
+              Once completed, this section will be locked and cannot be reopened. Unused time will not carry forward to the next section.
+            </p>
+            <div style={{ display: 'flex', gap: 10, justifyContent: 'flex-end' }}>
+              <button
+                type="button"
+                className="btn btn-secondary"
+                onClick={() => setPendingAdvanceSection(null)}
+                style={{ fontWeight: 700, padding: '8px 14px' }}
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                className="btn btn-primary"
+                onClick={confirmCompleteAndNextSection}
+                style={{ fontWeight: 800, padding: '8px 16px' }}
+              >
+                Lock Section &amp; Continue →
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
       {/* ─── FULLSCREEN ENFORCEMENT OVERLAY (1.1) ─── */}
       <FullscreenEnforcementOverlay
-        isOpen={(!isFullscreen || showFullscreenOverlay) && !submitting && !isTerminated}
+        isOpen={(!isFullscreen || showFullscreenOverlay) && !sectionGuideModal && !pendingAdvanceSection && !submitting && !isTerminated}
         exitCount={fullscreenExitCount}
         maxExits={session?.violationThreshold || 5}
         countdownSeconds={fullscreenExitCount > 0 ? 10 : 0}

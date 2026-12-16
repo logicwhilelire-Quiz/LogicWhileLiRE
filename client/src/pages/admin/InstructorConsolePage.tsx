@@ -136,7 +136,7 @@ export default function InstructorConsolePage() {
   const [leaderboard, setLeaderboard] = useState<RankEntry[]>([]);
   const [violationsList, setViolationsList] = useState<ViolationEvent[]>([]);
   const [studentIssuesList, setStudentIssuesList] = useState<Array<{ id: string; hallTicket: string; studentName: string; issueType: string; severity: string; status?: 'open' | 'resolved'; details: string; timestamp: string }>>([]);
-  const [attemptsByRoll, setAttemptsByRoll] = useState<Record<string, { id: string; status: string }>>({});
+  const [attemptsByRoll, setAttemptsByRoll] = useState<Record<string, { id: string; status: string; active_section?: string | null; completed_sections?: number; total_sections?: number; answered_count?: number }>>({});
   const [activeTab, setActiveTab] = useState<"queue" | "leaderboard" | "monitor" | "violations">("queue");
 
   // Exam execution & Clock state
@@ -422,11 +422,18 @@ export default function InstructorConsolePage() {
             setExamStarted(true);
           }
           if (Array.isArray(snapRes.data.attempts)) {
-            const attMap: Record<string, { id: string; status: string }> = {};
+            const attMap: Record<string, { id: string; status: string; active_section?: string | null; completed_sections?: number; total_sections?: number; answered_count?: number }> = {};
             for (const att of snapRes.data.attempts) {
               const htKey = String(att.hall_ticket || "").toUpperCase().trim();
               if (htKey && att.id) {
-                attMap[htKey] = { id: String(att.id), status: String(att.status || "") };
+                attMap[htKey] = {
+                  id: String(att.id),
+                  status: String(att.status || ""),
+                  active_section: att.active_section || null,
+                  completed_sections: Number(att.completed_sections || 0),
+                  total_sections: Number(att.total_sections || 0),
+                  answered_count: Number(att.answered_count || 0),
+                };
               }
             }
             setAttemptsByRoll(attMap);
@@ -1731,9 +1738,14 @@ export default function InstructorConsolePage() {
                             </div>
                           )}
 
-                          <div style={{ fontSize: "0.74rem", color: "#94A3B8", marginBottom: 10 }}>
-                            Status: <strong style={{ color: examStarted ? "#38BDF8" : "#F59E0B" }}>{examStarted ? "Exam In Progress" : "In Lobby Waiting"}</strong>
+                          <div style={{ fontSize: "0.74rem", color: "#94A3B8", marginBottom: 6 }}>
+                            Status: <strong style={{ color: examStarted ? "#38BDF8" : "#F59E0B" }}>{examStarted ? (attemptsByRoll[roll.toUpperCase()]?.status || "Exam In Progress") : "In Lobby Waiting"}</strong>
                           </div>
+                          {attemptsByRoll[roll.toUpperCase()] && (attemptsByRoll[roll.toUpperCase()].total_sections || attemptsByRoll[roll.toUpperCase()].answered_count) ? (
+                            <div style={{ fontSize: "0.7rem", color: "#60A5FA", fontWeight: 700, marginBottom: 10, padding: "4px 8px", borderRadius: 6, background: "rgba(43,127,255,0.1)", border: "1px solid rgba(43,127,255,0.2)" }}>
+                              Sec: {attemptsByRoll[roll.toUpperCase()].active_section || '—'} · {attemptsByRoll[roll.toUpperCase()].completed_sections || 0}/{attemptsByRoll[roll.toUpperCase()].total_sections || 0} done · {attemptsByRoll[roll.toUpperCase()].answered_count || 0} saved
+                            </div>
+                          ) : <div style={{ marginBottom: 10 }} />}
 
                           <div style={{ display: "flex", gap: 6 }}>
                             <button

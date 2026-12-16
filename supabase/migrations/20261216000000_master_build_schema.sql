@@ -15,9 +15,9 @@ BEGIN
     ALTER TABLE public.questions ADD COLUMN IF NOT EXISTS pinned_options JSONB DEFAULT '[]'::jsonb;
     ALTER TABLE public.questions ADD COLUMN IF NOT EXISTS word_limit_min INTEGER DEFAULT 150;
     ALTER TABLE public.questions ADD COLUMN IF NOT EXISTS word_limit_max INTEGER DEFAULT 250;
-    ALTER TABLE public.questions ADD COLUMN IF NOT EXISTS paper_id UUID;
-    ALTER TABLE public.questions ADD COLUMN IF NOT EXISTS snapshot_source_id UUID;
-    ALTER TABLE public.questions ADD COLUMN IF NOT EXISTS college_id UUID;
+    ALTER TABLE public.questions ADD COLUMN IF NOT EXISTS paper_id TEXT;
+    ALTER TABLE public.questions ADD COLUMN IF NOT EXISTS snapshot_source_id TEXT;
+    ALTER TABLE public.questions ADD COLUMN IF NOT EXISTS college_id TEXT;
     ALTER TABLE public.questions ADD COLUMN IF NOT EXISTS department TEXT;
     ALTER TABLE public.questions ADD COLUMN IF NOT EXISTS category TEXT;
     ALTER TABLE public.questions ADD COLUMN IF NOT EXISTS is_archived BOOLEAN DEFAULT false;
@@ -31,8 +31,8 @@ BEGIN
     ALTER TABLE public.questions_ec ADD COLUMN IF NOT EXISTS pinned_options JSONB DEFAULT '[]'::jsonb;
     ALTER TABLE public.questions_ec ADD COLUMN IF NOT EXISTS word_limit_min INTEGER DEFAULT 150;
     ALTER TABLE public.questions_ec ADD COLUMN IF NOT EXISTS word_limit_max INTEGER DEFAULT 250;
-    ALTER TABLE public.questions_ec ADD COLUMN IF NOT EXISTS paper_id UUID;
-    ALTER TABLE public.questions_ec ADD COLUMN IF NOT EXISTS snapshot_source_id UUID;
+    ALTER TABLE public.questions_ec ADD COLUMN IF NOT EXISTS paper_id TEXT;
+    ALTER TABLE public.questions_ec ADD COLUMN IF NOT EXISTS snapshot_source_id TEXT;
     ALTER TABLE public.questions_ec ADD COLUMN IF NOT EXISTS is_archived BOOLEAN DEFAULT false;
   END IF;
 END $$;
@@ -45,7 +45,7 @@ BEGIN
     ALTER TABLE public.exam_codes ADD COLUMN IF NOT EXISTS watermark_opacity NUMERIC DEFAULT 0.08;
     ALTER TABLE public.exam_codes ADD COLUMN IF NOT EXISTS violation_action TEXT DEFAULT 'terminate';
     ALTER TABLE public.exam_codes ADD COLUMN IF NOT EXISTS camera_persistence_seconds INTEGER DEFAULT 4;
-    ALTER TABLE public.exam_codes ADD COLUMN IF NOT EXISTS paper_id UUID;
+    ALTER TABLE public.exam_codes ADD COLUMN IF NOT EXISTS paper_id TEXT;
   END IF;
 END $$;
 
@@ -72,7 +72,7 @@ CREATE TABLE IF NOT EXISTS public.question_papers (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
   title TEXT NOT NULL,
   description TEXT,
-  college_id UUID,
+  college_id TEXT,
   department TEXT,
   category TEXT,
   section TEXT,
@@ -91,7 +91,7 @@ CREATE TABLE IF NOT EXISTS public.question_papers (
 CREATE TABLE IF NOT EXISTS public.question_paper_items (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
   paper_id UUID NOT NULL REFERENCES public.question_papers(id) ON DELETE RESTRICT,
-  source_question_id UUID,
+  source_question_id TEXT,
   question_order INTEGER DEFAULT 0,
   section TEXT DEFAULT 'General',
   topic TEXT,
@@ -119,6 +119,35 @@ CREATE INDEX IF NOT EXISTS idx_question_papers_org
 
 CREATE INDEX IF NOT EXISTS idx_question_paper_items_paper_order
   ON public.question_paper_items (paper_id, question_order);
+
+-- Idempotent type fix if question_papers was previously created with UUID college_id/source_question_id
+DO $$
+BEGIN
+  IF EXISTS (
+    SELECT 1 FROM information_schema.columns
+    WHERE table_schema = 'public' AND table_name = 'question_papers' AND column_name = 'college_id' AND data_type = 'uuid'
+  ) THEN
+    ALTER TABLE public.question_papers ALTER COLUMN college_id TYPE TEXT USING college_id::text;
+  END IF;
+  IF EXISTS (
+    SELECT 1 FROM information_schema.columns
+    WHERE table_schema = 'public' AND table_name = 'question_paper_items' AND column_name = 'source_question_id' AND data_type = 'uuid'
+  ) THEN
+    ALTER TABLE public.question_paper_items ALTER COLUMN source_question_id TYPE TEXT USING source_question_id::text;
+  END IF;
+  IF EXISTS (
+    SELECT 1 FROM information_schema.columns
+    WHERE table_schema = 'public' AND table_name = 'questions_ec' AND column_name = 'snapshot_source_id' AND data_type = 'uuid'
+  ) THEN
+    ALTER TABLE public.questions_ec ALTER COLUMN snapshot_source_id TYPE TEXT USING snapshot_source_id::text;
+  END IF;
+  IF EXISTS (
+    SELECT 1 FROM information_schema.columns
+    WHERE table_schema = 'public' AND table_name = 'questions_ec' AND column_name = 'paper_id' AND data_type = 'uuid'
+  ) THEN
+    ALTER TABLE public.questions_ec ALTER COLUMN paper_id TYPE TEXT USING paper_id::text;
+  END IF;
+END $$;
 
 CREATE INDEX IF NOT EXISTS idx_questions_ec_paper_section
   ON public.questions_ec (exam_code, section, created_at);

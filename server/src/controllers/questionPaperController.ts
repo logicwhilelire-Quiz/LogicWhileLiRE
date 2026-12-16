@@ -303,7 +303,20 @@ export async function createQuestionPaper(req: Request, res: Response): Promise<
     updated_at: nowIso,
   };
 
-  const { error: insertPaperErr } = await supabase.from('question_papers').insert(paperRecord);
+  const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+  let { error: insertPaperErr } = await supabase.from('question_papers').insert(paperRecord);
+  if (insertPaperErr && String(insertPaperErr.code || '') === '22P02') {
+    // Graceful compatibility if live question_papers.college_id is currently UUID while colleges.id is integer
+    const sanitizedPaper = {
+      ...paperRecord,
+      college_id: paperRecord.college_id && UUID_RE.test(paperRecord.college_id) ? paperRecord.college_id : null,
+    };
+    const retry = await supabase.from('question_papers').insert(sanitizedPaper);
+    insertPaperErr = retry.error;
+    if (!insertPaperErr) {
+      Object.assign(paperRecord, sanitizedPaper);
+    }
+  }
   if (insertPaperErr && isMissingTableError(insertPaperErr)) {
     const existing = await loadFallbackPapers();
     existing.unshift({ ...paperRecord, items: snapshots });
@@ -312,7 +325,15 @@ export async function createQuestionPaper(req: Request, res: Response): Promise<
     res.status(500).json({ success: false, error: insertPaperErr.message });
     return;
   } else {
-    const { error: itemsErr } = await supabase.from('question_paper_items').insert(snapshots);
+    let { error: itemsErr } = await supabase.from('question_paper_items').insert(snapshots);
+    if (itemsErr && String(itemsErr.code || '') === '22P02') {
+      const sanitizedItems = snapshots.map((it) => ({
+        ...it,
+        source_question_id: it.source_question_id && UUID_RE.test(String(it.source_question_id)) ? it.source_question_id : null,
+      }));
+      const retryItems = await supabase.from('question_paper_items').insert(sanitizedItems);
+      itemsErr = retryItems.error;
+    }
     if (itemsErr) {
       res.status(500).json({ success: false, error: itemsErr.message });
       return;
@@ -484,7 +505,17 @@ export async function applyQuestionPaperToExam(req: Request, res: Response): Pro
     };
   });
 
+  const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
   let { error: insErr } = await supabase.from('questions_ec').insert(ecRows);
+  if (insErr && String(insErr.code || '') === '22P02') {
+    const uuidSafeRows = ecRows.map((r) => ({
+      ...r,
+      snapshot_source_id: r.snapshot_source_id && UUID_RE.test(String(r.snapshot_source_id)) ? r.snapshot_source_id : null,
+      paper_id: r.paper_id && UUID_RE.test(String(r.paper_id)) ? r.paper_id : null,
+    }));
+    const retryUuid = await supabase.from('questions_ec').insert(uuidSafeRows);
+    insErr = retryUuid.error;
+  }
   if (insErr && (String(insErr.code || '') === '42703' || String(insErr.code || '') === 'PGRST204')) {
     const trimmedRows = ecRows.map(({ pinned_options: _po, word_limit_min: _wl1, word_limit_max: _wl2, snapshot_source_id: _ss, paper_id: _pid, ...rest }) => rest);
     const retry = await supabase.from('questions_ec').insert(trimmedRows);

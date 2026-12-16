@@ -3582,13 +3582,24 @@ export async function advanceExamSection(req: Request, res: Response): Promise<v
     }
   }
 
-  await supabase
+  const { error: advUpdErr } = await supabase
     .from('exam_code_attempts')
     .update({
       section_timers: updatedTimers,
       partial_answers: existingPartial,
     })
     .eq('id', attempt.id);
+
+  if (advUpdErr && (String(advUpdErr.code || '') === '42703' || String(advUpdErr.code || '') === 'PGRST204')) {
+    const existingTb = attempt.topic_breakdown && typeof attempt.topic_breakdown === 'object' ? attempt.topic_breakdown : {};
+    await supabase
+      .from('exam_code_attempts')
+      .update({
+        topic_breakdown: { ...existingTb, __section_timers: updatedTimers },
+        partial_answers: existingPartial,
+      })
+      .eq('id', attempt.id);
+  }
 
   res.json({
     success: true,
@@ -5990,7 +6001,7 @@ export async function getAdminMonitorSnapshot(req: Request, res: Response): Prom
     const [{ data: attemptsData }, { data: violationsData }, { data: studentsData }] = await Promise.all([
       supabase
         .from('exam_code_attempts')
-        .select('id, exam_code, hall_ticket_no, student_name, status, score, max_score, correct_count, wrong_count, violation_count, violation_timeline, time_taken_seconds, start_time, end_time, override_reason, created_at, updated_at')
+        .select('id, exam_code, hall_ticket_no, student_name, status, score, max_score, correct_count, wrong_count, violation_count, violation_timeline, answers, topic_breakdown, time_taken_seconds, start_time, end_time, override_reason, created_at, updated_at')
         .eq('exam_code', code)
         .order('created_at', { ascending: false }),
       supabase
@@ -6064,6 +6075,11 @@ export async function getAdminMonitorSnapshot(req: Request, res: Response): Prom
         (rawStatus === 'in_progress' && overrideStr.includes('status:waiting_verification'));
       const flags = Math.max(Number(a.violation_count || 0), flagMap.get(ht) || 0);
       const pct = (a.max_score || 0) > 0 ? Math.round(((a.score || 0) / a.max_score) * 100) : undefined;
+      const stState = a.section_timers || a.topic_breakdown?.__section_timers || null;
+      const secEntries = Array.isArray(stState?.sections) ? stState.sections : [];
+      const activeSecObj = secEntries.find((s: any) => s.status === 'active') || null;
+      const completedSecCount = secEntries.filter((s: any) => s.status === 'completed' || s.status === 'locked').length;
+      const answeredCount = a.answers && typeof a.answers === 'object' ? Object.keys(a.answers).length : 0;
 
       return {
         id: a.id,
@@ -6081,6 +6097,10 @@ export async function getAdminMonitorSnapshot(req: Request, res: Response): Prom
         raw_score: a.score ?? 0,
         max_score: a.max_score ?? 0,
         flag_count: flags,
+        active_section: activeSecObj?.section_name || stState?.active_section || null,
+        completed_sections: completedSecCount,
+        total_sections: secEntries.length || 0,
+        answered_count: answeredCount,
         started_at: a.start_time || a.created_at,
         submitted_at: a.end_time || null,
       };
