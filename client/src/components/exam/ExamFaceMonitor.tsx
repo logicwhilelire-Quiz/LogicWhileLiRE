@@ -291,6 +291,8 @@ export default function ExamFaceMonitor({
         }}
       >
         <div
+          data-face-status={status}
+          title={cfg.label}
           style={{
             position: 'relative',
             width: '100%',
@@ -298,8 +300,8 @@ export default function ExamFaceMonitor({
             borderRadius: isTinyCard ? 8 : 12,
             overflow: 'hidden',
             background: '#050814',
-            border: `2px solid ${cfg.color}`,
-            boxShadow: `0 0 ${isTinyCard ? 10 : 18}px ${cfg.glow}`,
+            border: `2.5px solid ${cfg.color}`,
+            boxShadow: `0 0 ${isTinyCard ? 12 : 20}px ${cfg.glow}`,
             transition: 'border-color 0.25s ease, box-shadow 0.25s ease',
           }}
         >
@@ -310,58 +312,6 @@ export default function ExamFaceMonitor({
             height={renderH}
             style={{ width: '100%', height: '100%', objectFit: 'contain', display: 'block', background: '#050814' }}
           />
-          {!isTinyCard && (
-            <div
-              aria-hidden="true"
-              style={{
-                position: 'absolute',
-                inset: 12,
-                border: `1px dashed ${cfg.color}55`,
-                borderRadius: 10,
-                pointerEvents: 'none',
-              }}
-            />
-          )}
-          {/* Live camera indicator badge */}
-          <div
-            style={{
-              position: 'absolute',
-              top: isTinyCard ? 3 : 8,
-              left: isTinyCard ? 3 : 8,
-              display: 'inline-flex',
-              alignItems: 'center',
-              gap: isTinyCard ? 3 : 5,
-              padding: isTinyCard ? '1px 5px' : '2px 8px',
-              borderRadius: 999,
-              background: 'rgba(5, 8, 20, 0.82)',
-              border: `1px solid ${cfg.color}66`,
-              fontSize: isTinyCard ? '0.52rem' : '0.66rem',
-              fontWeight: 800,
-              color: cfg.color,
-              letterSpacing: '0.03em',
-            }}
-          >
-            <span style={{ width: isTinyCard ? 5 : 6, height: isTinyCard ? 5 : 6, borderRadius: '50%', background: cfg.color, boxShadow: `0 0 6px ${cfg.color}` }} />
-            <span>{isTinyCard ? 'CAM' : 'CAM LIVE'}</span>
-          </div>
-          {!isTinyCard && (
-            <div
-              style={{
-                position: 'absolute',
-                bottom: 8,
-                right: 8,
-                padding: '2px 9px',
-                borderRadius: 999,
-                background: 'rgba(5, 8, 20, 0.82)',
-                border: `1px solid ${cfg.color}66`,
-                fontSize: '0.68rem',
-                fontWeight: 700,
-                color: cfg.color,
-              }}
-            >
-              {cfg.label}
-            </div>
-          )}
         </div>
       </div>
     )

@@ -393,11 +393,12 @@ export default function ExamQuestionCard({
           <div
             className="question-card"
             style={{
-              background: 'linear-gradient(145deg, rgba(15, 23, 42, 0.98), rgba(0, 33, 71, 0.95))',
-              border: '1.5px solid rgba(234, 168, 18, 0.35)',
-              borderRadius: 14,
-              padding: '14px 20px 16px',
-              boxShadow: '0 15px 35px rgba(0, 0, 0, 0.4), inset 0 1px 0 rgba(234, 168, 18, 0.15)',
+              background: 'linear-gradient(145deg, rgba(15, 23, 42, 0.72), rgba(7, 25, 58, 0.78))',
+              backdropFilter: 'blur(20px) saturate(140%)',
+              border: '1.5px solid rgba(234, 168, 18, 0.4)',
+              borderRadius: 16,
+              padding: '18px 24px 20px',
+              boxShadow: '0 20px 48px rgba(0, 0, 0, 0.48), inset 0 1px 0 rgba(255, 255, 255, 0.14)',
               position: 'relative',
               width: '100%',
               boxSizing: 'border-box',
@@ -510,17 +511,17 @@ export default function ExamQuestionCard({
             <div
               className="question-prompt-box"
               style={{
-                maxHeight: question.type === 'code' ? 195 : 165,
+                maxHeight: question.type === 'code' ? 230 : 210,
                 overflowY: 'auto',
                 paddingRight: 4,
-                marginBottom: parsed.codeSnippet ? 8 : 12,
+                marginBottom: parsed.codeSnippet ? 10 : 14,
               }}
             >
               <p
                 style={{
-                  fontSize: fontSizeScale === 'xl' ? '1.2rem' : fontSizeScale === 'large' ? '1.1rem' : '1.02rem',
+                  fontSize: fontSizeScale === 'xl' ? '1.3rem' : fontSizeScale === 'large' ? '1.2rem' : '1.1rem',
                   fontWeight: 600,
-                  lineHeight: 1.5,
+                  lineHeight: 1.54,
                   color: '#FFFFFF',
                   letterSpacing: '-0.01em',
                   margin: 0,
@@ -771,7 +772,7 @@ export default function ExamQuestionCard({
 
                       <span
                         style={{
-                          fontSize: fontSizeScale === 'xl' ? '1.14rem' : fontSizeScale === 'large' ? '1.06rem' : '0.98rem',
+                          fontSize: fontSizeScale === 'xl' ? '1.18rem' : fontSizeScale === 'large' ? '1.1rem' : '1.02rem',
                           fontWeight: isSelected ? 700 : 500,
                           color: isSelected ? '#FFFFFF' : '#E2E8F0',
                           lineHeight: 1.5,

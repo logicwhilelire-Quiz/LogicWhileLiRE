@@ -211,7 +211,7 @@ export default function QuizPage() {
   const [soundEnabled, setSoundEnabled] = useState(true)
 
   /* ── Enhanced Candidate Controls & Telemetry ── */
-  const [fontSizeScale, setFontSizeScale] = useState<'normal' | 'large' | 'xl'>('normal')
+  const [fontSizeScale] = useState<'normal' | 'large' | 'xl'>('large')
   const [paletteFilter, setPaletteFilter] = useState<'all' | 'answered' | 'unanswered' | 'flagged'>('all')
   const [paletteScope, setPaletteScope] = useState<'section' | 'all'>('section')
   const [sectionTimers, setSectionTimers] = useState<Record<string, { remaining: number; total: number; expired: boolean; status?: 'pending' | 'active' | 'locked' | 'completed' }>>({})
@@ -424,7 +424,7 @@ export default function QuizPage() {
         try {
           const su = JSON.parse(localStorage.getItem('student_user') || 'null')
           const att = JSON.parse(localStorage.getItem('logicwhilelire_attempt') || 'null')
-          return (location.state as any)?.studentName || su?.name || att?.studentName || 'Candidate'
+          return (location.state as any)?.studentName || (data as any)?.student_name || (data as any)?.attempt?.student_name || su?.name || att?.candidateName || att?.studentName || 'Candidate'
         } catch { return 'Candidate' }
       })()
 
@@ -2418,7 +2418,8 @@ export default function QuizPage() {
       metaByName,
       activeSec: (currentQuestion.section || currentQuestion.module_name || currentQuestion.topic || 'General').trim() || 'General',
       totalCoding: session.questions.filter(q => q.type === 'code').length,
-      totalMcq: session.questions.length - session.questions.filter(q => q.type === 'code').length,
+      totalEssay: session.questions.filter(q => q.type === 'essay').length,
+      totalMcq: session.questions.filter(q => q.type !== 'code' && q.type !== 'essay').length,
     }
   })()
 
@@ -2518,7 +2519,12 @@ export default function QuizPage() {
   }
 
   const renderExamDetailsCard = (compact = false) => {
-    const { totalMcq, totalCoding } = sectionGroups
+    const { totalMcq, totalCoding, totalEssay } = sectionGroups
+    const mixParts = [
+      totalMcq > 0 ? `${totalMcq} MCQ` : '',
+      totalCoding > 0 ? `${totalCoding} Code` : '',
+      totalEssay > 0 ? `${totalEssay} Essay` : '',
+    ].filter(Boolean)
     return (
       <div className="glow-card" style={{ padding: compact ? '9px 11px' : '10px 12px' }}>
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 5, gap: 6 }}>
@@ -2547,9 +2553,7 @@ export default function QuizPage() {
           <div>
             <span style={{ color: '#64748B' }}>Mix:</span>{' '}
             <strong style={{ color: '#E2E8F0' }}>
-              {totalMcq > 0 ? `${totalMcq} MCQ` : ''}
-              {totalMcq > 0 && totalCoding > 0 ? ' + ' : ''}
-              {totalCoding > 0 ? `${totalCoding} Code` : ''}
+              {mixParts.join(' + ') || '0 Qs'}
             </strong>
           </div>
         </div>
@@ -2639,26 +2643,31 @@ export default function QuizPage() {
         className="exam-header"
         style={{
           zIndex: 100,
-          background: '#071024',
+          background: 'rgba(7, 16, 36, 0.78)',
+          backdropFilter: 'blur(20px) saturate(140%)',
+          borderBottom: '1px solid rgba(56, 189, 248, 0.24)',
+          boxShadow: '0 8px 32px rgba(0, 0, 0, 0.42)',
           padding: '6px 14px',
           minHeight: 74,
-          gap: 10,
+          gap: 12,
           flexWrap: 'nowrap',
           overflowX: 'auto',
         }}
       >
-        {/* Left: Compact Brand + Exam Info */}
-        <div style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: 0, flex: '0 1 auto' }}>
-          <BrandLogo size="xs" showTagline={false} />
-          <div style={{ height: 22, width: 1, background: 'rgba(255, 255, 255, 0.15)', flexShrink: 0 }} />
-          <div style={{ minWidth: 0 }}>
+        {/* Left: Compact Brand + Exam Info (zero overlap via flexShrink: 0 on logo wrapper) */}
+        <div style={{ display: 'flex', alignItems: 'center', gap: 10, minWidth: 0, flex: '0 1 auto' }}>
+          <div style={{ flexShrink: 0, display: 'flex', alignItems: 'center' }}>
+            <BrandLogo size="xs" showTagline={false} />
+          </div>
+          <div style={{ height: 22, width: 1, background: 'rgba(255, 255, 255, 0.16)', flexShrink: 0 }} />
+          <div style={{ minWidth: 0, flexShrink: 1 }}>
             <div
               className="exam-title"
               title={session.examName}
               style={{
-                fontSize: '0.88rem',
+                fontSize: '0.86rem',
                 lineHeight: 1.18,
-                maxWidth: 195,
+                maxWidth: 185,
                 overflow: 'hidden',
                 textOverflow: 'ellipsis',
                 whiteSpace: 'nowrap',
@@ -2672,15 +2681,16 @@ export default function QuizPage() {
           </div>
         </div>
 
-        {/* Center: Timer + Inline Live Camera + Strikes + Auto-Saved (all on ONE line) */}
-        <div style={{ display: 'flex', alignItems: 'center', gap: 7, flexWrap: 'nowrap' }}>
+        {/* Center: Timer + Clean Bordered Live Camera + Compact Status Box */}
+        <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'nowrap' }}>
           <motion.div
             style={{
               display: 'flex',
               alignItems: 'center',
               gap: 8,
               padding: '4px 11px',
-              background: '#081022',
+              background: 'rgba(8, 16, 34, 0.78)',
+              backdropFilter: 'blur(12px)',
               border: `1.8px solid ${timerColor}`,
               borderRadius: 10,
               boxShadow: `0 2px 12px ${timerColor}30`,
@@ -2700,7 +2710,7 @@ export default function QuizPage() {
                 style={{
                   fontFamily: 'var(--font-mono, monospace)',
                   fontVariantNumeric: 'tabular-nums',
-                  fontSize: '1.5rem',
+                  fontSize: '1.46rem',
                   fontWeight: 900,
                   color: timerStatus === 'ok' ? '#6EE7B7' : timerStatus === 'warning' ? '#FDE047' : '#FCA5A5',
                   letterSpacing: '0.04em',
@@ -2709,79 +2719,80 @@ export default function QuizPage() {
               >
                 {formatTime(timeLeft)}
               </div>
-              <span style={{ fontSize: '0.65rem', color: '#E2E8F0', textTransform: 'uppercase', letterSpacing: '0.07em', fontWeight: 800 }}>
+              <span style={{ fontSize: '0.64rem', color: '#E2E8F0', textTransform: 'uppercase', letterSpacing: '0.07em', fontWeight: 800 }}>
                 LEFT
               </span>
             </div>
           </motion.div>
 
-          {/* Full-frame larger live camera preview on same top bar */}
-          <ExamFaceMonitor onStatusChange={handleFaceStatus} shape="card" width={160} height={80} active={!isTerminated && !submitting} />
+          {/* Clean full-frame camera preview (green border when 1 face, red/amber + strike when 0/2+ faces) */}
+          <ExamFaceMonitor onStatusChange={handleFaceStatus} shape="card" width={142} height={70} active={!isTerminated && !submitting} />
 
-          {/* Strikes & Auto-Save in same bar */}
+          {/* Unified Compact Status Box: Strikes + Auto-Save + Active Section Timer */}
           <div
             style={{
               display: 'inline-flex',
               alignItems: 'center',
-              gap: 5,
-              padding: '4px 8px',
-              borderRadius: 7,
-              background: violationCount > 0 ? 'rgba(239, 68, 68, 0.14)' : 'rgba(56, 189, 248, 0.08)',
-              border: `1px solid ${violationCount > 0 ? 'rgba(239, 68, 68, 0.35)' : 'rgba(56, 189, 248, 0.25)'}`,
-              fontSize: '0.7rem',
-              fontWeight: 800,
-              color: violationCount > 0 ? '#FCA5A5' : '#7DD3FC',
-              fontFamily: 'monospace',
+              gap: 8,
+              padding: '5px 10px',
+              borderRadius: 10,
+              background: 'rgba(15, 23, 42, 0.65)',
+              backdropFilter: 'blur(12px)',
+              border: '1px solid rgba(148, 163, 184, 0.25)',
               whiteSpace: 'nowrap',
             }}
-            title="Proctor tab/window violation strikes"
           >
-            {violationCount > 0 ? <IconAlert size={12} color="#F87171" /> : <IconShield size={12} color="#38BDF8" />}
-            <span>{violationCount}/{session?.violationThreshold || 3} Strikes</span>
-          </div>
-
-          <div
-            style={{
-              display: 'inline-flex',
-              alignItems: 'center',
-              gap: 4,
-              padding: '4px 8px',
-              borderRadius: 7,
-              background: 'rgba(16, 185, 129, 0.12)',
-              border: '1px solid rgba(16, 185, 129, 0.35)',
-              color: '#34D399',
-              fontSize: '0.68rem',
-              fontWeight: 700,
-              whiteSpace: 'nowrap',
-            }}
-            title="Real-time dual-layer answer auto-save vault active."
-          >
-            <span style={{ width: 6, height: 6, borderRadius: '50%', background: '#10B981', boxShadow: '0 0 6px #10B981' }} />
-            <span>{lastAutoSavedAt ? `Saved ${lastAutoSavedAt}` : 'Auto-Save 10s'}</span>
-          </div>
-
-          {sectionTimers[sectionGroups.activeSec] && (
-            <div
-              data-testid="active-section-timer"
+            <span
               style={{
                 display: 'inline-flex',
                 alignItems: 'center',
-                gap: 5,
-                padding: '4px 9px',
-                borderRadius: 7,
-                background: sectionTimers[sectionGroups.activeSec].remaining <= 60 ? 'rgba(239, 68, 68, 0.16)' : 'rgba(234, 168, 18, 0.12)',
-                border: `1px solid ${sectionTimers[sectionGroups.activeSec].remaining <= 60 ? 'rgba(239, 68, 68, 0.4)' : 'rgba(234, 168, 18, 0.35)'}`,
-                color: sectionTimers[sectionGroups.activeSec].remaining <= 60 ? '#FCA5A5' : '#FDE047',
-                fontSize: '0.7rem',
+                gap: 4,
+                fontSize: '0.69rem',
                 fontWeight: 800,
+                color: violationCount > 0 ? '#FCA5A5' : '#7DD3FC',
                 fontFamily: 'monospace',
-                whiteSpace: 'nowrap',
               }}
-              title={`Section timer for ${sectionGroups.activeSec}`}
+              title="Proctor violation strikes"
             >
-              <span>Sec {formatTime(sectionTimers[sectionGroups.activeSec].remaining)}</span>
-            </div>
-          )}
+              {violationCount > 0 ? <IconAlert size={11} color="#F87171" /> : <IconShield size={11} color="#38BDF8" />}
+              <span>{violationCount}/{session?.violationThreshold || 3}</span>
+            </span>
+
+            <span style={{ color: 'rgba(148, 163, 184, 0.35)', fontSize: '0.7rem' }}>|</span>
+
+            <span
+              style={{
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: 4,
+                color: '#34D399',
+                fontSize: '0.68rem',
+                fontWeight: 700,
+              }}
+              title="Real-time answer auto-save active"
+            >
+              <span style={{ width: 6, height: 6, borderRadius: '50%', background: '#10B981', boxShadow: '0 0 6px #10B981' }} />
+              <span>{lastAutoSavedAt ? `Saved ${lastAutoSavedAt}` : 'Auto-Save'}</span>
+            </span>
+
+            {sectionTimers[sectionGroups.activeSec] && (
+              <>
+                <span style={{ color: 'rgba(148, 163, 184, 0.35)', fontSize: '0.7rem' }}>|</span>
+                <span
+                  data-testid="active-section-timer"
+                  style={{
+                    color: sectionTimers[sectionGroups.activeSec].remaining <= 60 ? '#FCA5A5' : '#FDE047',
+                    fontSize: '0.7rem',
+                    fontWeight: 800,
+                    fontFamily: 'monospace',
+                  }}
+                  title={`Section timer for ${sectionGroups.activeSec}`}
+                >
+                  Sec {formatTime(sectionTimers[sectionGroups.activeSec].remaining)}
+                </span>
+              </>
+            )}
+          </div>
 
           {session?.proctoringMode !== 'webcam' && (
             <div
@@ -2842,42 +2853,8 @@ export default function QuizPage() {
           ) : null}
         </div>
 
-        {/* Right: Font Scale + Proctor Desk + Sound + Theme + Submit Exam */}
-        <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'nowrap' }}>
-          <div
-            style={{
-              display: 'flex',
-              alignItems: 'center',
-              background: 'rgba(255, 255, 255, 0.05)',
-              border: '1px solid rgba(255, 255, 255, 0.12)',
-              borderRadius: 8,
-              padding: '2px',
-            }}
-            title="Adjust exam question reading font size"
-          >
-            {(['normal', 'large', 'xl'] as const).map(s => (
-              <button
-                key={s}
-                type="button"
-                onClick={() => setFontSizeScale(s)}
-                style={{
-                  background: fontSizeScale === s ? 'rgba(234, 168, 18, 0.25)' : 'transparent',
-                  border: fontSizeScale === s ? '1px solid #EAA812' : 'none',
-                  color: fontSizeScale === s ? '#EAA812' : '#94A3B8',
-                  borderRadius: 6,
-                  padding: '3px 7px',
-                  fontSize: s === 'normal' ? '0.7rem' : s === 'large' ? '0.8rem' : '0.88rem',
-                  fontWeight: 800,
-                  cursor: 'pointer',
-                  lineHeight: 1,
-                }}
-                title={s === 'normal' ? 'Standard font size' : s === 'large' ? 'Large font size' : 'Extra large font size'}
-              >
-                A
-              </button>
-            ))}
-          </div>
-
+        {/* Right: Theme + Proctor Desk + Sound + Wider Submit Exam */}
+        <div style={{ display: 'flex', alignItems: 'center', gap: 7, flexWrap: 'nowrap', flexShrink: 0 }}>
           <ThemeToggle compact />
 
           {batteryLevel !== null && batteryLevel <= 25 && (
@@ -2967,7 +2944,14 @@ export default function QuizPage() {
             id="open-submit-modal-btn"
             className="btn btn-primary btn-sm"
             onClick={() => setShowSubmitModal(true)}
-            style={{ fontWeight: 800, padding: '5px 12px', fontSize: '0.76rem', whiteSpace: 'nowrap' }}
+            style={{
+              fontWeight: 800,
+              padding: '7px 22px',
+              minWidth: 126,
+              fontSize: '0.82rem',
+              whiteSpace: 'nowrap',
+              boxShadow: '0 4px 16px rgba(255, 122, 0, 0.35)',
+            }}
           >
             Submit Exam
           </button>

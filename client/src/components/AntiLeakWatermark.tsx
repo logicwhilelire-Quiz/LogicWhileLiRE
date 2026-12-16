@@ -20,7 +20,7 @@ export const AntiLeakWatermark: React.FC<AntiLeakWatermarkProps> = ({
 }) => {
   const safeOpacity = useMemo(() => {
     const val = Number(opacity);
-    if (!Number.isFinite(val) || val <= 0) return 0.08;
+    if (!Number.isFinite(val) || val <= 0) return 0.1;
     return Math.min(0.28, Math.max(0.02, val));
   }, [opacity]);
 
