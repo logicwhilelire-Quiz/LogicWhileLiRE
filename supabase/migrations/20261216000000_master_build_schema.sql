@@ -43,9 +43,17 @@ BEGIN
   IF EXISTS (SELECT 1 FROM information_schema.tables WHERE table_schema = 'public' AND table_name = 'exam_codes') THEN
     ALTER TABLE public.exam_codes ADD COLUMN IF NOT EXISTS section_meta JSONB DEFAULT '[]'::jsonb;
     ALTER TABLE public.exam_codes ADD COLUMN IF NOT EXISTS watermark_opacity NUMERIC DEFAULT 0.08;
+    ALTER TABLE public.exam_codes ADD COLUMN IF NOT EXISTS watermark_show_exam_code BOOLEAN DEFAULT true;
     ALTER TABLE public.exam_codes ADD COLUMN IF NOT EXISTS violation_action TEXT DEFAULT 'terminate';
     ALTER TABLE public.exam_codes ADD COLUMN IF NOT EXISTS camera_persistence_seconds INTEGER DEFAULT 4;
+    ALTER TABLE public.exam_codes ADD COLUMN IF NOT EXISTS shuffle_questions BOOLEAN DEFAULT true;
+    ALTER TABLE public.exam_codes ADD COLUMN IF NOT EXISTS shuffle_options BOOLEAN DEFAULT true;
+    ALTER TABLE public.exam_codes ADD COLUMN IF NOT EXISTS allow_reentry BOOLEAN DEFAULT true;
     ALTER TABLE public.exam_codes ADD COLUMN IF NOT EXISTS paper_id TEXT;
+  END IF;
+  IF EXISTS (SELECT 1 FROM information_schema.tables WHERE table_schema = 'public' AND table_name = 'exams') THEN
+    ALTER TABLE public.exams ADD COLUMN IF NOT EXISTS shuffle_options BOOLEAN DEFAULT true;
+    ALTER TABLE public.exams ADD COLUMN IF NOT EXISTS allow_reentry BOOLEAN DEFAULT true;
   END IF;
 END $$;
 

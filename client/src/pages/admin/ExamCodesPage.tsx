@@ -131,6 +131,7 @@ export default function ExamCodesPage() {
     negative_marking: number;
     max_violations: number;
     watermark_opacity: number;
+    watermark_show_exam_code: boolean;
     violation_action: 'terminate' | 'auto_submit' | 'warn';
     camera_persistence_seconds: number;
   } | null>(null);
@@ -270,6 +271,7 @@ export default function ExamCodesPage() {
           negative_marking: Number(editingCode.negative_marking || 0),
           max_violations: Number(editingCode.max_violations || 5),
           watermark_opacity: Number(editingCode.watermark_opacity || 0.08),
+          watermark_show_exam_code: editingCode.watermark_show_exam_code !== false,
           violation_action: editingCode.violation_action || 'terminate',
           camera_persistence_seconds: Number(editingCode.camera_persistence_seconds || 4),
           ...(confirmLiveExam ? { confirm_live_exam: true } : {}),
@@ -636,6 +638,7 @@ export default function ExamCodesPage() {
                             negative_marking: Number(ec.negative_marking || 0),
                             max_violations: Number(ec.max_violations || 5),
                             watermark_opacity: Number((ec as any).watermark_opacity || 0.08),
+                            watermark_show_exam_code: (ec as any).watermark_show_exam_code !== false,
                             violation_action: ((ec as any).violation_action || 'terminate') as 'terminate' | 'auto_submit' | 'warn',
                             camera_persistence_seconds: Number((ec as any).camera_persistence_seconds || 4),
                           })} title="Edit Exam Details" style={{ display: 'inline-flex', alignItems: 'center', gap: 4, borderColor: 'rgba(234,179,8,0.35)', color: '#FBBF24' }}>
@@ -1106,6 +1109,15 @@ export default function ExamCodesPage() {
                   />
                 </div>
               </div>
+              <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: '0.84rem', color: '#E2E8F0', cursor: 'pointer', marginTop: 4 }}>
+                <input
+                  type="checkbox"
+                  checked={editingCode.watermark_show_exam_code !== false}
+                  onChange={e => setEditingCode({ ...editingCode, watermark_show_exam_code: e.target.checked })}
+                  style={{ width: 15, height: 15, accentColor: '#EAA812' }}
+                />
+                <span>Show Exam Code in diagonal watermark (Candidate Name + Hall Ticket always visible; Qs &amp; MCQ options swap automatically per student)</span>
+              </label>
               <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 10, marginTop: 8 }}>
                 <button type="button" className="btn btn-secondary" onClick={() => setEditingCode(null)} disabled={editSaving}>Cancel</button>
                 <button type="submit" className="btn btn-primary" disabled={editSaving}>{editSaving ? 'Saving...' : 'Save Changes'}</button>

@@ -65,6 +65,8 @@ interface ExamItem {
   leaderboard_enabled?: boolean;
   negative_marking?: number;
   shuffle_questions?: boolean;
+  shuffle_options?: boolean;
+  allow_reentry?: boolean;
   fullscreen_lock?: boolean;
   tab_switch_detection?: boolean;
   created_at: string;
@@ -250,6 +252,8 @@ export default function ExamControl() {
     leaderboard_enabled: true,
     negative_marking: 0,
     shuffle_questions: true,
+    shuffle_options: true,
+    allow_reentry: true,
     fullscreen_lock: true,
     tab_switch_detection: true,
     results_published: false,
@@ -288,6 +292,8 @@ export default function ExamControl() {
             leaderboard_enabled: e.leaderboard_enabled ?? true,
             negative_marking: e.negative_marking ?? 0,
             shuffle_questions: e.shuffle_questions ?? true,
+            shuffle_options: e.shuffle_options ?? true,
+            allow_reentry: e.allow_reentry ?? true,
             fullscreen_lock: e.fullscreen_lock ?? true,
             tab_switch_detection: e.tab_switch_detection ?? true,
           };
@@ -311,6 +317,8 @@ export default function ExamControl() {
               leaderboard_enabled: true,
               negative_marking: 0,
               shuffle_questions: true,
+              shuffle_options: true,
+              allow_reentry: true,
               fullscreen_lock: true,
               tab_switch_detection: true,
               created_at: ec.created_at || new Date().toISOString(),
@@ -405,6 +413,8 @@ export default function ExamControl() {
       leaderboard_enabled: true,
       negative_marking: 0,
       shuffle_questions: true,
+      shuffle_options: true,
+      allow_reentry: true,
       fullscreen_lock: true,
       tab_switch_detection: true,
       results_published: false,
@@ -423,6 +433,8 @@ export default function ExamControl() {
       leaderboard_enabled: exam.leaderboard_enabled ?? true,
       negative_marking: exam.negative_marking ?? 0,
       shuffle_questions: exam.shuffle_questions ?? true,
+      shuffle_options: exam.shuffle_options ?? true,
+      allow_reentry: exam.allow_reentry ?? true,
       fullscreen_lock: exam.fullscreen_lock ?? true,
       tab_switch_detection: exam.tab_switch_detection ?? true,
       results_published: exam.results_published ?? false,
@@ -491,6 +503,8 @@ export default function ExamControl() {
           leaderboard_enabled: form.leaderboard_enabled,
           negative_marking: Number(form.negative_marking),
           shuffle_questions: form.shuffle_questions,
+          shuffle_options: form.shuffle_options,
+          allow_reentry: form.allow_reentry,
           fullscreen_lock: form.fullscreen_lock,
           tab_switch_detection: form.tab_switch_detection,
           results_published: form.results_published,
@@ -509,6 +523,8 @@ export default function ExamControl() {
                   leaderboard_enabled: form.leaderboard_enabled,
                   negative_marking: Number(form.negative_marking),
                   shuffle_questions: form.shuffle_questions,
+                  shuffle_options: form.shuffle_options,
+                  allow_reentry: form.allow_reentry,
                   fullscreen_lock: form.fullscreen_lock,
                   tab_switch_detection: form.tab_switch_detection,
                   results_published: form.results_published,
@@ -1363,10 +1379,12 @@ export default function ExamControl() {
                     }}
                   >
                     {[
-                      { key: 'proctoring_enabled', label: 'AI Proctoring Wall', icon: <IconCamera size={16} color='#38BDF8' /> },
+                      { key: 'proctoring_enabled', label: 'AI Pro Camera Wall', icon: <IconCamera size={16} color='#38BDF8' /> },
                       { key: 'fullscreen_lock', label: 'Fullscreen Lockdown', icon: <IconShield size={16} color='#F59E0B' /> },
-                      { key: 'tab_switch_detection', label: 'Tab Switch Guard', icon: <IconProhibit size={16} color='#EF4444' /> },
-                      { key: 'shuffle_questions', label: 'Question Shuffle', icon: <IconRefresh size={16} color='#A855F7' /> },
+                      { key: 'tab_switch_detection', label: 'Tab & Multi-Face Guard', icon: <IconProhibit size={16} color='#EF4444' /> },
+                      { key: 'shuffle_questions', label: 'Question Swapping (Per Section)', icon: <IconRefresh size={16} color='#A855F7' /> },
+                      { key: 'shuffle_options', label: 'Options Swapping (MCQ)', icon: <IconRefresh size={16} color='#EC4899' /> },
+                      { key: 'allow_reentry', label: 'Terminated Re-Entry Resume', icon: <IconFlash size={16} color='#10B981' /> },
                       { key: 'leaderboard_enabled', label: 'Public Leaderboard', icon: <IconTrophy size={16} color='#EAB308' /> },
                       { key: 'results_published', label: 'Results Visible', icon: <IconChart size={16} color='#10B981' /> },
                     ].map((toggle) => {
@@ -1538,10 +1556,12 @@ export default function ExamControl() {
                     </label>
 
                     {[
-                      { key: 'proctoring_enabled', label: 'Enable AI Webcam Proctoring Wall' },
-                      { key: 'fullscreen_lock', label: 'Enforce Fullscreen Lockdown (Exit = Terminate)' },
+                      { key: 'proctoring_enabled', label: 'Enable AI Webcam Proctoring & Multi-Face Detection' },
+                      { key: 'fullscreen_lock', label: 'Enforce Fullscreen Lockdown (Exit = Strike/Terminate)' },
                       { key: 'tab_switch_detection', label: 'Strict Tab Switch & Devtools Detection' },
-                      { key: 'shuffle_questions', label: 'Randomize Question Order Per Candidate' },
+                      { key: 'shuffle_questions', label: 'Swap Question Order Within Each Section Per Student' },
+                      { key: 'shuffle_options', label: 'Swap MCQ Options Per Student (Score by Stable Option ID)' },
+                      { key: 'allow_reentry', label: 'Allow Admin/Inspector Re-Entry Resume for Terminated Students' },
                       { key: 'leaderboard_enabled', label: 'Enable Live Candidate Leaderboard' },
                       { key: 'results_published', label: 'Publish Results & Report Cards to Candidates' },
                     ].map((item) => (

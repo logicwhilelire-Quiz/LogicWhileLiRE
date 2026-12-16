@@ -96,6 +96,7 @@ interface ExamSession {
   endTimeMs?: number
   violationThreshold?: number
   watermarkOpacity?: number
+  watermarkShowExamCode?: boolean
   cameraPersistenceSeconds?: number
   violationAction?: 'terminate' | 'auto_submit' | 'warn'
 }
@@ -451,6 +452,7 @@ export default function QuizPage() {
         endTimeMs: computedEndTimeMs,
         violationThreshold: Number(exam?.max_violations) || Number(exam?.violation_threshold) || adminTabLimit || 3,
         watermarkOpacity: Number(exam?.watermark_opacity) > 0 ? Number(exam.watermark_opacity) : 0.08,
+        watermarkShowExamCode: exam?.watermark_show_exam_code !== false,
         cameraPersistenceSeconds: Number(exam?.camera_persistence_seconds) >= 2 ? Number(exam.camera_persistence_seconds) : 4,
         violationAction: (exam?.violation_action || 'terminate') as 'terminate' | 'auto_submit' | 'warn',
       })
@@ -2580,6 +2582,7 @@ export default function QuizPage() {
         examCode={session.examCode || examCode}
         hallTicket={hallTicket || session.candidateId}
         opacity={session.watermarkOpacity}
+        showExamCode={session.watermarkShowExamCode !== false}
       />
 
       {/* ── Pre-Section Guide Banner / Overlay ── */}

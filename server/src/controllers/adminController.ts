@@ -2410,12 +2410,27 @@ export async function updateExamSettings(req: Request, res: Response): Promise<v
     updated_at: new Date().toISOString(),
   };
 
-  const { data: updated, error } = await supabase
+  let { data: updated, error } = await supabase
     .from('exams')
     .update(updates)
     .eq('id', id)
     .select('*')
     .maybeSingle();
+
+  if (error && (String(error.code || '') === '42703' || String(error.code || '') === 'PGRST204')) {
+    const trimmed = { ...updates };
+    delete trimmed.shuffle_options;
+    delete trimmed.allow_reentry;
+    delete trimmed.shuffle_questions;
+    const retry = await supabase
+      .from('exams')
+      .update(trimmed)
+      .eq('id', id)
+      .select('*')
+      .maybeSingle();
+    updated = retry.data;
+    error = retry.error;
+  }
 
   if (error) {
     res.status(500).json({ success: false, error: error.message });
@@ -2425,16 +2440,22 @@ export async function updateExamSettings(req: Request, res: Response): Promise<v
   if (updated?.exam_code) {
     const code = String(updated.exam_code).toUpperCase();
     const ecMirror: Record<string, any> = { updated_at: new Date().toISOString() };
-    for (const k of ['duration_minutes', 'passing_percentage', 'proctoring_enabled', 'negative_marking', 'results_published', 'is_active', 'is_launched', 'max_violations']) {
+    for (const k of ['duration_minutes', 'passing_percentage', 'proctoring_enabled', 'negative_marking', 'results_published', 'is_active', 'is_launched', 'max_violations', 'shuffle_questions', 'shuffle_options', 'allow_reentry']) {
       if (settings[k] !== undefined) ecMirror[k] = settings[k];
     }
     if (settings.title !== undefined) ecMirror.exam_name = settings.title;
-    await supabase.from('exam_codes').update(ecMirror).eq('exam_code', code);
+    const { error: ecErr } = await supabase.from('exam_codes').update(ecMirror).eq('exam_code', code);
+    if (ecErr && (String(ecErr.code || '') === '42703' || String(ecErr.code || '') === 'PGRST204')) {
+      delete ecMirror.shuffle_questions;
+      delete ecMirror.shuffle_options;
+      delete ecMirror.allow_reentry;
+      await supabase.from('exam_codes').update(ecMirror).eq('exam_code', code);
+    }
     invalidateExamCaches(code);
   } else {
     // Fallback: exam originated directly in exam_codes table
     const ecPayload: Record<string, any> = { updated_at: new Date().toISOString() };
-    for (const k of ['duration_minutes', 'passing_percentage', 'proctoring_enabled', 'negative_marking', 'results_published', 'is_active', 'is_launched', 'max_violations']) {
+    for (const k of ['duration_minutes', 'passing_percentage', 'proctoring_enabled', 'negative_marking', 'results_published', 'is_active', 'is_launched', 'max_violations', 'shuffle_questions', 'shuffle_options', 'allow_reentry']) {
       if (settings[k] !== undefined) ecPayload[k] = settings[k];
     }
     if (settings.title !== undefined) ecPayload.exam_name = settings.title;

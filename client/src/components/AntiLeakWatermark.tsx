@@ -5,6 +5,7 @@ interface AntiLeakWatermarkProps {
   candidateName?: string;
   examCode?: string;
   opacity?: number;
+  showExamCode?: boolean;
 }
 
 /**
@@ -17,6 +18,7 @@ export const AntiLeakWatermark: React.FC<AntiLeakWatermarkProps> = ({
   candidateName,
   examCode,
   opacity,
+  showExamCode = true,
 }) => {
   const safeOpacity = useMemo(() => {
     const val = Number(opacity);
@@ -32,8 +34,8 @@ export const AntiLeakWatermark: React.FC<AntiLeakWatermarkProps> = ({
 
   const secondaryLine = useMemo(() => {
     const code = String(examCode || 'EXAM').trim().toUpperCase();
-    return `${code} · LogicWhile LiRE`;
-  }, [examCode]);
+    return showExamCode ? `${code} · LogicWhile LiRE` : 'LogicWhile LiRE';
+  }, [examCode, showExamCode]);
 
   const cells = useMemo(() => Array.from({ length: 40 }, (_, i) => i), []);
 

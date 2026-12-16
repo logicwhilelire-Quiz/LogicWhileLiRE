@@ -2310,7 +2310,10 @@ export async function getExamCodeQuestions(req: Request, res: Response): Promise
       { key: 'D', text: q.option_d },
     ].filter((o) => o.text !== undefined && o.text !== null && String(o.text).trim().length > 0);
 
-    const shuffledOpts = shuffleOptionsWithPinning(opts, q.pinned_options, studentSeed);
+    const shouldShuffleOptions = (exam as any)?.shuffle_options !== false;
+    const shuffledOpts = shouldShuffleOptions
+      ? shuffleOptionsWithPinning(opts, q.pinned_options, studentSeed)
+      : opts;
     const qOptMap: Record<string, string> = {};
     for (const o of shuffledOpts) {
       qOptMap[makeOptionId(effectiveCode, canonicalCandidate, String(q.id), o.key)] = o.key;
@@ -6363,8 +6366,12 @@ export async function updateExamCodeSettings(req: Request, res: Response): Promi
     'negative_marking',
     'auto_terminate',
     'watermark_opacity',
+    'watermark_show_exam_code',
     'violation_action',
     'camera_persistence_seconds',
+    'shuffle_questions',
+    'shuffle_options',
+    'allow_reentry',
     'results_published',
     'is_active',
     'is_launched',
@@ -6417,12 +6424,31 @@ export async function updateExamCodeSettings(req: Request, res: Response): Promi
   );
   if (!allowed) return;
 
-  const { data: updated, error: updErr } = await supabase
+  let { data: updated, error: updErr } = await supabase
     .from('exam_codes')
     .update(ecUpdates)
     .eq('id', existing.id)
     .select('*')
     .maybeSingle();
+
+  if (updErr && (String(updErr.code || '') === '42703' || String(updErr.code || '') === 'PGRST204')) {
+    const fallbackUpdates = { ...ecUpdates };
+    delete fallbackUpdates.watermark_show_exam_code;
+    delete fallbackUpdates.watermark_opacity;
+    delete fallbackUpdates.violation_action;
+    delete fallbackUpdates.camera_persistence_seconds;
+    delete fallbackUpdates.shuffle_questions;
+    delete fallbackUpdates.shuffle_options;
+    delete fallbackUpdates.allow_reentry;
+    const retry = await supabase
+      .from('exam_codes')
+      .update(fallbackUpdates)
+      .eq('id', existing.id)
+      .select('*')
+      .maybeSingle();
+    updated = retry.data;
+    updErr = retry.error;
+  }
 
   if (updErr) {
     res.status(500).json({ success: false, error: updErr.message });
