@@ -430,6 +430,148 @@ export function resolveMasterLetterForStudentAnswer(
   return '';
 }
 
+export interface RecomputedAttemptEvaluation {
+  score: number;
+  maxScore: number;
+  correctCount: number;
+  wrongCount: number;
+  unansweredCount: number;
+  mcqMaxScore: number;
+  codingQuestions: Array<{ id: string; title: string; marks: number; submitted: boolean }>;
+  topicBreakdown: Record<string, { correct: number; wrong: number; score: number; maxScore: number; penalty: number }>;
+  savedAnswerCount: number;
+}
+
+/**
+ * Computes authoritative score, correct/wrong/unanswered counts and topic breakdown
+ * from saved MCQ/coding/essay answers and persisted Option ID mappings.
+ */
+export async function recomputeAttemptCountsFromSavedAnswers(
+  attempt: any,
+  questionsInput?: any[],
+  overrideAnswers?: Record<string, any>,
+  overrideCodeAnswers?: Record<string, any>
+): Promise<RecomputedAttemptEvaluation> {
+  const effectiveCode = String(attempt?.exam_code || '').toUpperCase().trim();
+  const questions =
+    Array.isArray(questionsInput) && questionsInput.length > 0
+      ? questionsInput
+      : effectiveCode
+        ? await getQuestionsForExamCached(effectiveCode).catch(() => [])
+        : [];
+
+  const finalAnswers: Record<string, any> = {
+    ...((attempt?.partial_answers && typeof attempt.partial_answers === 'object' ? attempt.partial_answers : {}) as Record<string, any>),
+    ...((attempt?.answers && typeof attempt.answers === 'object' ? attempt.answers : {}) as Record<string, any>),
+    ...(overrideAnswers && typeof overrideAnswers === 'object' ? overrideAnswers : {}),
+  };
+
+  const finalCodeAnswers: Record<string, any> = {
+    ...((attempt?.code_answers && typeof attempt.code_answers === 'object' ? attempt.code_answers : {}) as Record<string, any>),
+    ...(overrideCodeAnswers && typeof overrideCodeAnswers === 'object' ? overrideCodeAnswers : {}),
+  };
+
+  const canonicalCandidate = String(
+    attempt?.hall_ticket_no || attempt?.hall_ticket || attempt?.id || 'student'
+  ).toUpperCase().trim();
+
+  const persistedOptionOrders: Record<string, Record<string, string>> =
+    (attempt?.option_orders && typeof attempt.option_orders === 'object' ? attempt.option_orders : null) ||
+    (attempt?.section_timers?.__meta?.option_orders && typeof attempt.section_timers.__meta.option_orders === 'object'
+      ? attempt.section_timers.__meta.option_orders
+      : {});
+
+  let totalScore = 0;
+  let maxScore = 0;
+  let correctCount = 0;
+  let wrongCount = 0;
+  let unansweredCount = 0;
+  let mcqMaxScore = 0;
+  const codingQuestions: Array<{ id: string; title: string; marks: number; submitted: boolean }> = [];
+  const topicBreakdown: Record<string, { correct: number; wrong: number; score: number; maxScore: number; penalty: number }> = {};
+
+  for (const q of questions || []) {
+    const qTypeNorm = String(q.question_type || q.type || '').toLowerCase();
+    const isEssayQ = qTypeNorm === 'essay' || qTypeNorm === 'writing' || qTypeNorm === 'subjective' || qTypeNorm === 'descriptive';
+    const isCodingQ =
+      !isEssayQ &&
+      (qTypeNorm === 'code' ||
+        qTypeNorm === 'coding' ||
+        (!q.option_a &&
+          !q.option_b &&
+          (String(q.topic || '').toLowerCase().includes('algorithm') || String(q.topic || '').toLowerCase().includes('code'))));
+
+    const qMarks = isEssayQ ? 0 : Number(q.marks || 1);
+    maxScore += qMarks;
+    const topic = q.topic || 'General';
+    if (!topicBreakdown[topic]) {
+      topicBreakdown[topic] = { correct: 0, wrong: 0, score: 0, maxScore: 0, penalty: 0 };
+    }
+    topicBreakdown[topic].maxScore += qMarks;
+
+    if (isCodingQ || isEssayQ) {
+      const codeAns = finalCodeAnswers[q.id] !== undefined ? finalCodeAnswers[q.id] : finalAnswers[q.id];
+      const isSubmitted = typeof codeAns === 'string' && codeAns.trim().length > 0;
+      codingQuestions.push({
+        id: q.id,
+        title: q.question || q.question_text || (isEssayQ ? 'Essay Writing' : 'Coding Challenge'),
+        marks: qMarks,
+        submitted: isSubmitted,
+      });
+      continue;
+    }
+
+    mcqMaxScore += qMarks;
+    const studentAnswer = finalAnswers[q.id] ?? finalAnswers[String(q.id)];
+    if (studentAnswer !== undefined && studentAnswer !== null && String(studentAnswer).trim() !== '') {
+      const studentMasterLetter = resolveMasterLetterForStudentAnswer(
+        q,
+        studentAnswer,
+        effectiveCode,
+        canonicalCandidate,
+        persistedOptionOrders[String(q.id)]
+      );
+
+      const expectedLetter = String(q.correct_answer || 'A').trim().toUpperCase();
+      const penalty = Number(q.penalty ?? q.negative_marks ?? 0);
+
+      if (studentMasterLetter && studentMasterLetter === expectedLetter) {
+        totalScore += qMarks;
+        correctCount++;
+        topicBreakdown[topic].correct++;
+        topicBreakdown[topic].score += qMarks;
+      } else {
+        wrongCount++;
+        const pen = penalty > 0 ? penalty : 0;
+        totalScore -= pen;
+        topicBreakdown[topic].wrong++;
+        topicBreakdown[topic].score -= pen;
+        topicBreakdown[topic].penalty += pen;
+      }
+    } else {
+      unansweredCount++;
+    }
+  }
+
+  totalScore = Math.max(0, Math.round(totalScore * 100) / 100);
+  for (const topic of Object.keys(topicBreakdown)) {
+    topicBreakdown[topic].score = Math.max(0, Math.round(topicBreakdown[topic].score * 100) / 100);
+    topicBreakdown[topic].penalty = Math.round((topicBreakdown[topic].penalty || 0) * 100) / 100;
+  }
+
+  return {
+    score: totalScore,
+    maxScore,
+    correctCount,
+    wrongCount,
+    unansweredCount,
+    mcqMaxScore,
+    codingQuestions,
+    topicBreakdown,
+    savedAnswerCount: Object.keys(finalAnswers).length,
+  };
+}
+
 // ─────────────────────────────────────────────
 // COLLEGES
 // ─────────────────────────────────────────────
@@ -2497,11 +2639,35 @@ export async function submitExamCodeAttempt(req: Request, res: Response): Promis
     res.status(404).json({ success: false, error: 'Exam not found or unavailable for your section', code: 'EXAM_NOT_FOUND' });
     return;
   }
-  if (attempt.status === 'completed') {
-    const scoreVal = attempt.score ?? 0;
-    const maxVal = attempt.max_score ?? 100;
-    const correctVal = attempt.correct_count ?? 0;
-    const wrongVal = attempt.wrong_count ?? 0;
+  if (['completed', 'submitted', 'auto_submitted_expired'].includes(String(attempt.status || ''))) {
+    let scoreVal = Number(attempt.score ?? 0);
+    let maxVal = Number(attempt.max_score ?? 100);
+    let correctVal = Number(attempt.correct_count ?? 0);
+    let wrongVal = Number(attempt.wrong_count ?? 0);
+    if (correctVal === 0 && wrongVal === 0) {
+      const recomputed = await recomputeAttemptCountsFromSavedAnswers({
+        ...attempt,
+        exam_code: effectiveCode,
+        hall_ticket_no: attempt.hall_ticket_no || attempt.hall_ticket || candidateId,
+      });
+      if (recomputed.correctCount > 0 || recomputed.wrongCount > 0) {
+        correctVal = recomputed.correctCount;
+        wrongVal = recomputed.wrongCount;
+        if (scoreVal === 0 && recomputed.score > 0) scoreVal = recomputed.score;
+        if (recomputed.maxScore > 0) maxVal = recomputed.maxScore;
+        supabase
+          .from('exam_code_attempts')
+          .update({
+            score: scoreVal,
+            max_score: maxVal,
+            correct_count: correctVal,
+            wrong_count: wrongVal,
+            topic_breakdown: recomputed.topicBreakdown,
+          })
+          .eq('id', attempt.id)
+          .then(() => {});
+      }
+    }
     const timeVal = attempt.time_taken_seconds ?? 0;
     res.status(200).json({
       success: true,
@@ -2565,89 +2731,22 @@ export async function submitExamCodeAttempt(req: Request, res: Response): Promis
     }
 
   // ── 1.5 Pure Server-Authoritative Scoring & Negative Marking ──
-  let totalScore = 0;
-  let maxScore = 0;
-  let correctCount = 0;
-  let wrongCount = 0;
-  let mcqScore = 0;
-  let mcqMaxScore = 0;
-  const codingQuestionsList: Array<{ id: string; title: string; marks: number; submitted: boolean }> = [];
-  const topicBreakdown: Record<string, { correct: number; wrong: number; score: number; maxScore: number; penalty?: number }> = {};
-  const optLetters = ['A', 'B', 'C', 'D'];
-
   const canonicalCandidate = String(attempt.hall_ticket_no || attempt.hall_ticket || candidateId || attempt.id || 'student').toUpperCase().trim();
   const studentIdentifier = `${canonicalCandidate}_${effectiveCode}`;
-  const persistedOptionOrders: Record<string, Record<string, string>> =
-    (attempt?.option_orders && typeof attempt.option_orders === 'object' ? attempt.option_orders : null) ||
-    (attempt?.section_timers?.__meta?.option_orders && typeof attempt.section_timers.__meta.option_orders === 'object' ? attempt.section_timers.__meta.option_orders : {});
-
-  for (const q of questions) {
-    const qTypeNorm = String(q.question_type || q.type || '').toLowerCase();
-    const isEssayQ = qTypeNorm === 'essay' || qTypeNorm === 'writing' || qTypeNorm === 'subjective' || qTypeNorm === 'descriptive';
-    const isCodingQ = !isEssayQ && (qTypeNorm === 'code' || qTypeNorm === 'coding' || (!q.option_a && !q.option_b && (String(q.topic || '').toLowerCase().includes('algorithm') || String(q.topic || '').toLowerCase().includes('code'))));
-    // Essay marks are strictly NA (excluded from automatic numeric exam total, e.g. 75 marks)
-    const qMarks = isEssayQ ? 0 : Number(q.marks || 1);
-    maxScore += qMarks;
-    const topic = q.topic || 'General';
-    if (!topicBreakdown[topic]) {
-      topicBreakdown[topic] = { correct: 0, wrong: 0, score: 0, maxScore: 0, penalty: 0 };
-    }
-    topicBreakdown[topic].maxScore += qMarks;
-
-    if (isCodingQ || isEssayQ) {
-      const codeAns = codeAnswers ? codeAnswers[q.id] : finalAnswers[q.id];
-      const isSubmitted = typeof codeAns === 'string' && codeAns.trim().length > 0;
-      codingQuestionsList.push({
-        id: q.id,
-        title: q.question || q.question_text || (isEssayQ ? 'Essay Writing' : 'Coding Challenge'),
-        marks: qMarks,
-        submitted: isSubmitted,
-      });
-      // Coding & Essay responses are evaluated separately (AI/manual); not scored by MCQ letter matcher
-      continue;
-    }
-
-    // MCQ question: scored strictly by Option ID (never position)
-    mcqMaxScore += qMarks;
-    const studentAnswer = finalAnswers[q.id];
-    if (studentAnswer !== undefined && studentAnswer !== null && String(studentAnswer).trim() !== '') {
-      const studentMasterLetter = resolveMasterLetterForStudentAnswer(
-        q,
-        studentAnswer,
-        effectiveCode,
-        canonicalCandidate,
-        persistedOptionOrders[String(q.id)]
-      );
-
-      const expectedLetter = String(q.correct_answer || 'A').trim().toUpperCase();
-      const penalty = Number(q.penalty ?? q.negative_marks ?? 0);
-
-      if (studentMasterLetter && studentMasterLetter === expectedLetter) {
-        totalScore += qMarks;
-        mcqScore += qMarks;
-        correctCount++;
-        topicBreakdown[topic].correct++;
-        topicBreakdown[topic].score += qMarks;
-      } else {
-        wrongCount++;
-        const pen = penalty > 0 ? penalty : 0;
-        totalScore -= pen;
-        mcqScore -= pen;
-        topicBreakdown[topic].wrong++;
-        topicBreakdown[topic].score -= pen;
-        topicBreakdown[topic].penalty = (topicBreakdown[topic].penalty || 0) + pen;
-      }
-    }
-  }
-
-  totalScore = Math.max(0, Math.round(totalScore * 100) / 100);
-  mcqScore = Math.max(0, Math.round(mcqScore * 100) / 100);
-
-  // Precision stabilization: guarantee topic breakdowns are cleanly rounded to 2 decimal places
-  for (const topic of Object.keys(topicBreakdown)) {
-    topicBreakdown[topic].score = Math.max(0, Math.round(topicBreakdown[topic].score * 100) / 100);
-    topicBreakdown[topic].penalty = Math.round((topicBreakdown[topic].penalty || 0) * 100) / 100;
-  }
+  const evalSummary = await recomputeAttemptCountsFromSavedAnswers(
+    { ...attempt, exam_code: effectiveCode, hall_ticket_no: canonicalCandidate },
+    questions,
+    finalAnswers,
+    codeAnswers
+  );
+  const totalScore = evalSummary.score;
+  const maxScore = evalSummary.maxScore;
+  const correctCount = evalSummary.correctCount;
+  const wrongCount = evalSummary.wrongCount;
+  const mcqScore = evalSummary.score;
+  const mcqMaxScore = evalSummary.mcqMaxScore;
+  const codingQuestionsList = evalSummary.codingQuestions;
+  const topicBreakdown = evalSummary.topicBreakdown;
 
   const vCount = violationCount !== undefined ? violationCount : (attempt.violation_count || 0);
   const adminMaxViolations = Number((exam as any)?.max_violations) > 0 ? Number((exam as any).max_violations) : 5;

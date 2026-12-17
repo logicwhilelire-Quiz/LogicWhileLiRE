@@ -645,9 +645,19 @@ class MockQueryBuilder {
     const parts = clause.split(',');
     this.filters.push((row) => {
       return parts.some((part) => {
-        const [col, op, val] = part.split('.');
-        if (op === 'eq') return row[col] === val;
-        if (op === 'neq') return row[col] !== val;
+        const segments = part.trim().split('.');
+        const col = segments[0];
+        const op = segments[1];
+        const val = segments.slice(2).join('.');
+        if (op === 'eq') return String(row[col] ?? '') === val || row[col] === val;
+        if (op === 'neq') return String(row[col] ?? '') !== val;
+        if (op === 'ilike') {
+          const clean = val.replace(/%/g, '').toLowerCase();
+          return String(row[col] ?? '').toLowerCase() === clean || String(row[col] ?? '').toLowerCase().includes(clean);
+        }
+        if (op === 'is') {
+          return val === 'null' ? (row[col] === null || row[col] === undefined) : String(row[col]) === val;
+        }
         return false;
       });
     });

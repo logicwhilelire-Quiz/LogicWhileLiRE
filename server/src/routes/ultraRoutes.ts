@@ -8,7 +8,7 @@ import { supabase } from '../db/supabase';
 import { adminAuth, requireRole } from '../middleware/adminAuth';
 import { auditLog } from '../middleware/auditLog';
 import { answerRateLimit } from '../middleware/rateLimiter';
-import { verifyExamEntry, deterministicShuffle, validateStudentEligibility, invalidateExamCaches, getQuestionsForExamCached } from '../controllers/examCodeController';
+import { verifyExamEntry, deterministicShuffle, validateStudentEligibility, invalidateExamCaches, getQuestionsForExamCached, recomputeAttemptCountsFromSavedAnswers } from '../controllers/examCodeController';
 import {
   normalizeDifficulty,
   normalizeQuestionType,
@@ -1468,74 +1468,70 @@ router.get('/exam-code/:code/result', async (req: Request, res: Response) => {
     }
 
     if (!attempt) {
-      if (code.includes('DEMO')) {
-        return res.json({
-          success: true,
-          data: {
-            score: 85,
-            totalMarks: 100,
-            percentage: 85,
-            correctAnswers: 12,
-            wrongAnswers: 2,
-            unanswered: 1,
-            timeTaken: 1420,
-            qrToken: `cert_${code}_${htRaw || 'DEMO'}`,
-            code_answers: {},
-            mcq_score: 85,
-            mcq_max_score: 100,
-            mcq_percentage: 85,
-            coding_questions: [],
-            has_coding_questions: false,
-          },
-        });
-      }
       return res.status(404).json({
         success: false,
         error: 'No completed assessment attempt found.',
       });
     }
 
-    // Inspect questions to identify coding vs MCQ questions
-    const { data: qList } = await supabase
-      .from('questions_ec')
-      .select('id, question, marks, topic, option_a, option_b, question_type')
-      .eq('exam_code', String(code).toUpperCase());
+    // Load full question set (including correct_answer/options/parent paper) via cached resolver
+    let qList: any[] = [];
+    try {
+      qList = await getQuestionsForExamCached(String(code).toUpperCase());
+    } catch {
+      const { data: fallbackQs } = await supabase
+        .from('questions_ec')
+        .select('id, question, marks, topic, option_a, option_b, option_c, option_d, correct_answer, question_type')
+        .eq('exam_code', String(code).toUpperCase());
+      qList = fallbackQs || [];
+    }
 
-    const codingQList: Array<{ id: string; title: string; marks: number; submitted: boolean }> = [];
-    let mcqMaxMarks = 0;
     const codeAns = attempt.code_answers || {};
+    const recomputed = await recomputeAttemptCountsFromSavedAnswers(
+      { ...attempt, exam_code: String(code).toUpperCase() },
+      qList
+    );
 
-    (qList || []).forEach((q: any) => {
-      const isCoding = q.question_type === 'code' || (!q.option_a && !q.option_b && (String(q.topic || '').toLowerCase().includes('algorithm') || String(q.topic || '').toLowerCase().includes('code')));
-      const qMarks = Number(q.marks || 1);
-      if (isCoding) {
-        const isSub = Boolean(codeAns[q.id] && String(codeAns[q.id]).trim().length > 0);
-        codingQList.push({
-          id: q.id,
-          title: q.question || 'Coding Problem',
-          marks: qMarks,
-          submitted: isSub,
-        });
-      } else {
-        mcqMaxMarks += qMarks;
-      }
-    });
+    const storedCorrect = Number(attempt.correct_answers ?? attempt.correct_count ?? 0);
+    const storedWrong = Number(attempt.wrong_answers ?? attempt.wrong_count ?? 0);
+    const needsRecompute = (storedCorrect === 0 && storedWrong === 0 && recomputed.savedAnswerCount > 0) ||
+      (attempt.correct_count === undefined && attempt.correct_answers === undefined);
 
+    const correctCnt = needsRecompute ? recomputed.correctCount : storedCorrect;
+    const wrongCnt = needsRecompute ? recomputed.wrongCount : storedWrong;
+    const codingQList = recomputed.codingQuestions;
+    const mcqMaxMarks = recomputed.mcqMaxScore;
     const hasCoding = codingQList.length > 0;
-    const mcqScore = Number(attempt.score || 0);
-    const totalMax = Number(attempt.total_marks || attempt.max_score || mcqMaxMarks || 0);
+    const storedScore = Number(attempt.score || 0);
+    const mcqScore = needsRecompute && storedScore === 0 && recomputed.score > 0 ? recomputed.score : storedScore;
+    const totalMax = Number(attempt.total_marks || attempt.max_score || recomputed.maxScore || mcqMaxMarks || 0);
     const mcqPercentage = mcqMaxMarks > 0 ? Math.round((mcqScore / mcqMaxMarks) * 100) : (totalMax > 0 ? Math.round((mcqScore / totalMax) * 100) : 0);
-    const overallPct = attempt.percentage !== undefined && attempt.percentage !== null
-      ? Number(attempt.percentage)
-      : (totalMax > 0 ? Math.round((mcqScore / totalMax) * 100) : 0);
+    const overallPct = needsRecompute && totalMax > 0
+      ? Math.round((mcqScore / totalMax) * 100)
+      : (attempt.percentage !== undefined && attempt.percentage !== null
+        ? Number(attempt.percentage)
+        : (totalMax > 0 ? Math.round((mcqScore / totalMax) * 100) : 0));
+
+    if (needsRecompute && (recomputed.correctCount > 0 || recomputed.wrongCount > 0 || recomputed.score > 0)) {
+      supabase
+        .from('exam_code_attempts')
+        .update({
+          score: mcqScore,
+          max_score: totalMax,
+          correct_count: correctCnt,
+          wrong_count: wrongCnt,
+          topic_breakdown: recomputed.topicBreakdown,
+        })
+        .eq('id', attempt.id)
+        .then(() => {});
+    }
 
     const isTerminated = attempt.status === 'terminated_cheating' || attempt.status === 'terminated' || attempt.status === 'Terminated - violation';
-    const correctCnt = Number(attempt.correct_answers ?? attempt.correct_count ?? 0);
-    const wrongCnt = Number(attempt.wrong_answers ?? attempt.wrong_count ?? 0);
-    const totalQs = (qList || []).length;
-    const unansweredCnt = attempt.unanswered !== undefined && attempt.unanswered !== null
-      ? Number(attempt.unanswered)
-      : Math.max(0, totalQs - correctCnt - wrongCnt - codingQList.filter((c) => c.submitted).length);
+    const unansweredCnt = needsRecompute
+      ? recomputed.unansweredCount
+      : (attempt.unanswered !== undefined && attempt.unanswered !== null
+        ? Number(attempt.unanswered)
+        : Math.max(0, (qList || []).length - correctCnt - wrongCnt - codingQList.filter((c) => c.submitted).length));
 
     let rankNum = 0;
     let totalCands = 0;
@@ -1572,7 +1568,7 @@ router.get('/exam-code/:code/result', async (req: Request, res: Response) => {
         timeTaken: Number(attempt.time_taken || attempt.time_taken_seconds || 0),
         rank: rankNum,
         totalCandidates: totalCands,
-        topicBreakdown: attempt.topic_breakdown || {},
+        topicBreakdown: (needsRecompute && Object.keys(recomputed.topicBreakdown).length > 0) ? recomputed.topicBreakdown : (attempt.topic_breakdown || {}),
         qrToken: attempt.qr_token || `token_${code}_${attempt.hall_ticket_no || attempt.hall_ticket}`,
         code_answers: codeAns,
         mcq_score: isTerminated ? 0 : mcqScore,
