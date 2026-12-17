@@ -1463,10 +1463,56 @@ export default function QuizPage() {
 
     window.addEventListener('storage', checkAdminState)
 
+    // Live Socket.IO listener during active exam for Pause / Resume / Stop & server timer sync
+    let activeSocket: Socket | null = null
+    try {
+      activeSocket = connectSocket(SOCKET_URL, {
+        transports: ['websocket', 'polling'],
+        reconnection: true,
+        timeout: 10000,
+      })
+      activeSocket.on('connect', () => {
+        activeSocket?.emit('exam:join', {
+          attemptId: attemptIdRef.current || `att_${examCode}_${hallTicket}`,
+          examCode: examCode.toUpperCase(),
+        })
+      })
+      activeSocket.on('EXAM_PAUSED', () => {
+        if (!isExamPausedRef.current) {
+          setIsExamPaused(true)
+          isExamPausedRef.current = true
+          soundFx.playSecurityAlertTone()
+        }
+      })
+      activeSocket.on('EXAM_RESUMED', () => {
+        if (isExamPausedRef.current) {
+          setIsExamPaused(false)
+          isExamPausedRef.current = false
+        }
+      })
+      activeSocket.on('EXAM_STOPPED', () => {
+        if (!hasTerminatedRef.current && !submitting) {
+          hasTerminatedRef.current = true
+          setBroadcastBanner('EXAM CONCLUDED BY CENTRAL COMMAND: Administrator has concluded this assessment session. All answers submitted.')
+          latestHandleSubmitRef.current()
+        }
+      })
+      activeSocket.on('timer:tick', (tick: { remaining_seconds?: number }) => {
+        if (typeof tick?.remaining_seconds === 'number' && session.endTimeMs && !isExamPausedRef.current) {
+          const expectedEnd = Date.now() + tick.remaining_seconds * 1000
+          const driftMs = session.endTimeMs - expectedEnd
+          if (Math.abs(driftMs) > 4000) {
+            serverClockOffsetRef.current = driftMs
+          }
+        }
+      })
+    } catch { }
+
     return () => {
       clearInterval(interval)
       window.removeEventListener('storage', checkAdminState)
       bc?.close()
+      activeSocket?.disconnect()
     }
   }, [examCode, session, isInWaitingList, isTerminated, submitting, handleSubmit])
 

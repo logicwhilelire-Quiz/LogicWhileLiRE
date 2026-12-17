@@ -13,8 +13,22 @@ export default function StudentLoginPage() {
   const [searchParams] = useSearchParams();
   const redirectTarget = searchParams.get('redirect') || '/student/dashboard';
   const registeredRoll = searchParams.get('registered') || searchParams.get('roll') || '';
+  const collegeParam = (searchParams.get('college') || '').trim();
+  const examParam = (searchParams.get('exam') || searchParams.get('code') || '').trim().toUpperCase();
 
   const [form, setForm] = useState({ login: registeredRoll, password: '' });
+  const [collegesList, setCollegesList] = useState<Array<{ id: number; college_name: string; college_code: string }>>([]);
+  const [selectedCollege, setSelectedCollege] = useState<string>(collegeParam);
+  const [collegeAccess, setCollegeAccess] = useState<{
+    college?: { college_name: string; college_code: string };
+    options?: {
+      direct_login_enabled?: boolean;
+      auto_verify_on_login?: boolean;
+      allow_roll_number_quick_login?: boolean;
+      allow_direct_exam_entry?: boolean;
+      default_exam_code?: string;
+    };
+  } | null>(null);
   const [showPassword, setShowPassword] = useState(false);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
@@ -25,10 +39,33 @@ export default function StudentLoginPage() {
   const [isWarmingUp, setIsWarmingUp] = useState(false);
   const [locationConsent, setLocationConsent] = useState(false);
 
-  // Proactive warm-up ping on mount
+  // Proactive warm-up ping + load colleges for optional campus direct-login context
   useEffect(() => {
     fetch(`${API_BASE_URL}/api/health`, { method: 'GET', keepalive: true }).catch(() => {});
+    fetch(`${API_BASE_URL}/api/colleges`)
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d) => {
+        if (d?.success && Array.isArray(d.colleges)) {
+          setCollegesList(d.colleges);
+        }
+      })
+      .catch(() => {});
   }, []);
+
+  useEffect(() => {
+    if (!selectedCollege) {
+      setCollegeAccess(null);
+      return;
+    }
+    fetch(`${API_BASE_URL}/api/colleges/${encodeURIComponent(selectedCollege)}/access-options`)
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d) => {
+        if (d?.success) {
+          setCollegeAccess({ college: d.college, options: d.options });
+        }
+      })
+      .catch(() => {});
+  }, [selectedCollege]);
 
   useEffect(() => {
     let timer: any;
@@ -216,6 +253,75 @@ export default function StudentLoginPage() {
       />
 
       <form onSubmit={handleSubmit}>
+        {/* Optional Campus / Direct Login Selector */}
+        {collegesList.length > 0 && (
+          <div style={{ marginBottom: 14 }}>
+            <label
+              htmlFor="student-college-select"
+              style={{
+                display: 'block',
+                fontSize: '0.7rem',
+                fontWeight: 800,
+                color: '#93C5FD',
+                textTransform: 'uppercase',
+                letterSpacing: '0.07em',
+                marginBottom: 6,
+              }}
+            >
+              Campus / College (Direct Login)
+            </label>
+            <select
+              id="student-college-select"
+              value={selectedCollege}
+              onChange={(e) => setSelectedCollege(e.target.value)}
+              style={{
+                ...inputStyle('college'),
+                padding: '10px 12px',
+                fontSize: '0.86rem',
+                cursor: 'pointer',
+              }}
+            >
+              <option value="">All Campuses / Auto-Detect by Hall Ticket</option>
+              {collegesList.map((c) => (
+                <option key={c.id} value={c.college_code} style={{ background: '#050B22', color: '#F8FAFC' }}>
+                  {c.college_name} ({c.college_code})
+                </option>
+              ))}
+            </select>
+            {collegeAccess?.college && (
+              <div
+                style={{
+                  marginTop: 8,
+                  padding: '8px 12px',
+                  borderRadius: 8,
+                  background: 'rgba(16, 185, 129, 0.12)',
+                  border: '1px solid rgba(16, 185, 129, 0.35)',
+                  color: '#6EE7B7',
+                  fontSize: '0.76rem',
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'space-between',
+                  gap: 8,
+                  flexWrap: 'wrap',
+                }}
+              >
+                <span>
+                  Direct Campus Access: <strong>{collegeAccess.college.college_name}</strong>
+                  {collegeAccess.options?.auto_verify_on_login ? ' · Zero-Disturbance Ready' : ''}
+                </span>
+                {collegeAccess.options?.allow_direct_exam_entry !== false && (
+                  <Link
+                    to={`/enter-exam?college=${encodeURIComponent(collegeAccess.college.college_code)}${(examParam || collegeAccess.options?.default_exam_code) ? `&code=${encodeURIComponent(examParam || collegeAccess.options?.default_exam_code || '')}` : ''}`}
+                    style={{ color: '#FFD000', fontWeight: 800, textDecoration: 'none' }}
+                  >
+                    Direct Exam Entry →
+                  </Link>
+                )}
+              </div>
+            )}
+          </div>
+        )}
+
         <div style={{ marginBottom: 18 }}>
           <label
             htmlFor="student-login-input"

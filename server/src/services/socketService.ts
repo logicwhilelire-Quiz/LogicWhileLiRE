@@ -39,6 +39,7 @@ export interface ExamStartedState {
 }
 // Idempotency + reconnect-sync store
 const examStartedState = new Map<string, ExamStartedState>();
+const examControlState = new Map<string, 'idle' | 'lobby' | 'started' | 'paused' | 'stopped'>();
 
 // In-memory registry of released students so supervisor release and start dispatch never fail
 export const releasedStudentsByExam = new Map<string, Set<string>>();
@@ -344,7 +345,13 @@ export function initSocketIO(httpServer: HttpServer): IOServer {
 
       const room = `exam:${attemptId}`;
       socket.join(room);
+      socket.join(`exam:${code}`);
       await sendTimerTick(socket, examCode);
+      if (examControlState.get(code) === 'paused') {
+        socket.emit('EXAM_PAUSED', { event: 'EXAM_PAUSED', examCode: code, timestamp: Date.now() });
+      } else if (examControlState.get(code) === 'stopped') {
+        socket.emit('EXAM_STOPPED', { event: 'EXAM_STOPPED', examCode: code, timestamp: Date.now() });
+      }
       if (!timerIntervals.has(room)) {
         const interval = setInterval(async () => {
           if (!io) return;
@@ -676,6 +683,7 @@ export async function broadcastExamStarted(params: {
     examStartedState.set(code, state);
   }
 
+  examControlState.set(code, 'started');
   if (io) {
     const elapsed = Math.floor((Date.now() - state.server_start_time) / 1000);
     const payload = {
@@ -713,6 +721,75 @@ export async function broadcastExamStarted(params: {
   scheduleThrottledRoomUpdate(code);
 
   return { payload: state, alreadyStarted };
+}
+
+/**
+ * Broadcasts server-authoritative exam lifecycle control commands (lobby / pause / resume / stop)
+ * across Socket.IO rooms and Supabase Realtime channels so remote candidate sessions sync immediately.
+ */
+export async function broadcastExamControlCommand(
+  examCode: string,
+  action: 'lobby' | 'pause' | 'resume' | 'stop'
+): Promise<{ state: 'lobby' | 'started' | 'paused' | 'stopped' }> {
+  const code = examCode.toUpperCase();
+  const nextState: 'lobby' | 'started' | 'paused' | 'stopped' =
+    action === 'lobby'
+      ? 'lobby'
+      : action === 'pause'
+      ? 'paused'
+      : action === 'resume'
+      ? 'started'
+      : 'stopped';
+
+  examControlState.set(code, nextState);
+  const eventName =
+    action === 'lobby'
+      ? 'EXAM_LOBBY_OPEN'
+      : action === 'pause'
+      ? 'EXAM_PAUSED'
+      : action === 'resume'
+      ? 'EXAM_RESUMED'
+      : 'EXAM_STOPPED';
+
+  const payload = {
+    event: eventName,
+    examCode: code,
+    state: nextState,
+    timestamp: Date.now(),
+  };
+
+  if (io) {
+    io.to(`exam:${code}`).emit(eventName, payload);
+    io.to(`lobby:${code}`).emit(eventName, payload);
+    io.to(`instructions:${code}`).emit(eventName, payload);
+    io.to(`monitor:${code}`).emit(eventName, payload);
+  }
+
+  try {
+    const realtimeEvent =
+      action === 'pause'
+        ? 'admin_pause'
+        : action === 'resume'
+        ? 'admin_resume'
+        : action === 'stop'
+        ? 'admin_terminate'
+        : 'admin_broadcast';
+    const channel = supabase.channel(`realtime:monitor-${code}`);
+    if (typeof (channel as any)?.send === 'function') {
+      await (channel as any).send({
+        type: 'broadcast',
+        event: realtimeEvent,
+        payload:
+          action === 'lobby'
+            ? { examCode: code, message: `Exam Lobby for ${code} is now OPEN.` }
+            : { examCode: code },
+      });
+    }
+  } catch {
+    // Non-fatal realtime channel fallback
+  }
+
+  return { state: nextState };
 }
 
 export function stopLeaderboardStream(examCode: string) {

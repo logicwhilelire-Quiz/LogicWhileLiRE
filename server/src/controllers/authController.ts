@@ -19,6 +19,7 @@ import { sanitizePostgrestValue } from '../utils/sanitizeFilter';
 import { verifyOptionalAdmin, verifyOptionalStudent } from '../utils/requestAuth';
 import { getPrimaryClientOrigin } from '../utils/url';
 import { extractLoginTelemetry } from '../utils/loginTelemetry';
+import { getCollegeAccessOptions } from '../services/collegeAccessService';
 
 const BCRYPT_ROUNDS = 12;
 const STUDENT_JWT_EXPIRY = (process.env.STUDENT_JWT_EXPIRY || '24h') as any;
@@ -646,15 +647,28 @@ export async function studentLogin(req: Request, res: Response): Promise<void> {
     return;
   }
 
-  // Check verification requirement
+  // Check verification requirement (respecting Admin per-college Direct Login / Auto-Verify toggle)
   if (student.is_verified === false) {
-    res.status(403).json({
-      success: false,
-      requires_verification: true,
-      error: 'Your account email is not yet verified. Please enter the verification code sent to your email.',
-      email: student.email,
-    });
-    return;
+    const collegeAccess = await getCollegeAccessOptions(student.college_id);
+    if (collegeAccess.direct_login_enabled && (collegeAccess.auto_verify_on_login || collegeAccess.skip_email_otp_gate)) {
+      student.is_verified = true;
+      try {
+        await supabase
+          .from('students')
+          .update({ is_verified: true, updated_at: new Date().toISOString() })
+          .eq('id', student.id);
+      } catch {
+        // Non-blocking auto-verification update
+      }
+    } else {
+      res.status(403).json({
+        success: false,
+        requires_verification: true,
+        error: 'Your account email is not yet verified. Please enter the verification code sent to your email.',
+        email: student.email,
+      });
+      return;
+    }
   }
 
   if (!student.is_active) {
@@ -979,7 +993,16 @@ export async function getStudentDashboard(req: Request, res: Response): Promise<
 
       return true;
     })
-    .sort((a: any, b: any) => Number(Boolean(b.is_launched)) - Number(Boolean(a.is_launched)));
+    .sort((a: any, b: any) => {
+      const liveDiff = Number(Boolean(b.is_launched)) - Number(Boolean(a.is_launched));
+      if (liveDiff !== 0) return liveDiff;
+      const aTime = a.start_time ? new Date(a.start_time).getTime() : Number.MAX_SAFE_INTEGER;
+      const bTime = b.start_time ? new Date(b.start_time).getTime() : Number.MAX_SAFE_INTEGER;
+      if (Number.isFinite(aTime) && Number.isFinite(bTime) && aTime !== bTime) {
+        return aTime - bTime;
+      }
+      return String(a.title || '').localeCompare(String(b.title || ''));
+    });
 
   // 2. Fetch past results (from both participants & exam_code_attempts)
   const rollNumber = sanitizePostgrestValue((student.roll_number || student.hall_ticket || '').toUpperCase());

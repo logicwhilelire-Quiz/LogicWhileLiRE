@@ -69,6 +69,7 @@ const InstructionsPage = lazyWithRetry(() => import('./pages/InstructionsPage'))
 const ExamCodeQuizPage = lazyWithRetry(() => import('./pages/ExamCodeQuizPage'));
 const ResultECPage = lazyWithRetry(() => import('./pages/ResultECPage'));
 const LeaderboardECPage = lazyWithRetry(() => import('./pages/LeaderboardECPage'));
+const ApplicationLeaderboardPage = lazyWithRetry(() => import('./pages/ApplicationLeaderboardPage'));
 const PracticeArenaPage = lazyWithRetry(() => import('./pages/PracticeArenaPage'));
 const InstitutionalStudentReportPage = lazyWithRetry(() => import('./pages/InstitutionalStudentReportPage'));
 const AboutPage = lazyWithRetry(() => import('./pages/AboutPage'));
@@ -117,7 +118,10 @@ function AppRoutes() {
         <Route path="/quiz/:examCode" element={<ExamCodeQuizPage />} />
         <Route path="/result-ec/:examCode" element={<ResultECPage />} />
         <Route path="/leaderboard-ec/:examCode" element={<LeaderboardECPage />} />
-        <Route path="/leaderboard/:examCode" element={<LeaderboardECPage />} />
+        <Route path="/leaderboard" element={<ApplicationLeaderboardPage />} />
+        <Route path="/leaderboard/:examCode" element={<ApplicationLeaderboardPage />} />
+        <Route path="/admin/leaderboard" element={<ApplicationLeaderboardPage />} />
+        <Route path="/inspector/leaderboard" element={<ApplicationLeaderboardPage />} />
         <Route path="/practice" element={<PracticeArenaPage />} />
         <Route path="/arena" element={<PracticeArenaPage />} />
         <Route path="/sectors" element={<PracticeArenaPage />} />
@@ -156,7 +160,7 @@ function AppRoutes() {
         <Route path="/enroll/:examId" element={<EnrollPage />} />
         <Route path="/enroll/:examId/verify" element={<OTPVerifyPage />} />
         <Route path="/exam" element={<ExamPage />} />
-        <Route path="/leaderboard/:examId" element={<LeaderboardPage />} />
+        <Route path="/legacy-leaderboard/:examId" element={<LeaderboardPage />} />
 
         {/* Admin Authentication & Control Center */}
         <Route path="/admin" element={<AdminLoginPage />} />

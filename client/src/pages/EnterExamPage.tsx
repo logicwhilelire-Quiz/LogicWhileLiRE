@@ -36,10 +36,23 @@ export default function EnterExamPage() {
   const [shaking, setShaking] = useState(false)
   const [isWarmingUp, setIsWarmingUp] = useState(false)
 
-  // Proactive warm-up ping on mount
+  // Proactive warm-up ping on mount + load college default exam code if ?college=CODE provided
   useEffect(() => {
     fetch(`${API_BASE_URL}/api/health`, { method: 'GET', keepalive: true }).catch(() => {})
-  }, [])
+    const collegeParam = (searchParams.get('college') || '').trim()
+    const codeFromUrl = (searchParams.get('code') || searchParams.get('examCode') || '').trim()
+    if (collegeParam && !codeFromUrl) {
+      fetch(`${API_BASE_URL}/api/colleges/${encodeURIComponent(collegeParam)}/access-options`)
+        .then((r) => (r.ok ? r.json() : null))
+        .then((d) => {
+          const defCode = String(d?.options?.default_exam_code || '').trim().toUpperCase()
+          if (defCode) {
+            setForm((prev) => ({ ...prev, examCode: prev.examCode || defCode }))
+          }
+        })
+        .catch(() => {})
+    }
+  }, [searchParams])
 
   useEffect(() => {
     try {

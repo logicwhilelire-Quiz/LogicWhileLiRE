@@ -18,6 +18,7 @@ import {
 } from '../utils/questionNormalize';
 import { buildExamSectionSummary } from '../utils/examSections';
 import { sanitizePostgrestValue } from '../utils/sanitizeFilter';
+import { getCollegeAccessOptions } from '../services/collegeAccessService';
 import { verifyOptionalAdmin, verifyOptionalStudent, timingSafeStringEqual } from '../utils/requestAuth';
 
 const router = Router();
@@ -956,35 +957,55 @@ router.get('/leaderboard/:examCode', async (req: Request, res: Response) => {
   }
 });
 
-// ─── HOMEPAGE & INSPECTOR UNIFIED LIVE LEADERBOARD + STUDENT MESSAGES SUMMARY ───
+// ─── APPLICATION & INSPECTOR LIVE LEADERBOARD (ADMIN & INSPECTOR ONLY) ───
 router.get('/live-leaderboard', async (req: Request, res: Response) => {
   try {
     const staffUser = verifyOptionalAdmin(req);
-    const isStaff = Boolean(staffUser);
+    const allowedRoles = new Set(['super_admin', 'admin', 'inspector', 'college_admin']);
+    if (!staffUser) {
+      return res.status(401).json({
+        success: false,
+        error: 'Authentication required. Only Administrators and Inspectors can access the Application Leaderboard.',
+        code: 'LEADERBOARD_ADMIN_INSPECTOR_ONLY',
+      });
+    }
+    if (!allowedRoles.has(String(staffUser.role || '').toLowerCase())) {
+      return res.status(403).json({
+        success: false,
+        error: 'Access denied. Only Administrators and Inspectors can access the Application Leaderboard.',
+        code: 'LEADERBOARD_FORBIDDEN',
+      });
+    }
+
+    const isStaff = true;
     const requestedCode = String(req.query.examCode || '').toUpperCase().trim();
 
     let examQuery = supabase
       .from('exam_codes')
-      .select('id, exam_code, exam_name, branch, passout_year, total_marks, duration_minutes, is_active, is_launched, is_leaderboard_public, is_archived, college_id, started_at, created_at')
+      .select('id, exam_code, exam_name, branch, passout_year, sections, total_marks, duration_minutes, is_active, is_launched, is_leaderboard_public, is_archived, college_id, started_at, created_at')
       .order('is_launched', { ascending: false })
       .order('created_at', { ascending: false })
-      .limit(20);
-
-    if (!isStaff) {
-      examQuery = examQuery.or('is_active.eq.true,is_launched.eq.true');
-    }
+      .limit(40);
 
     const { data: rawExams, error: exErr } = await examQuery;
     if (exErr) {
       return res.status(500).json({ success: false, error: exErr.message });
     }
 
+    const { data: collegesData } = await supabase
+      .from('colleges')
+      .select('id, college_name, college_code');
+    const collegeById = new Map<string, { college_name: string; college_code: string }>(
+      (collegesData || []).map((c: any) => [
+        String(c.id),
+        { college_name: String(c.college_name || ''), college_code: String(c.college_code || '') },
+      ])
+    );
+
     const filteredExams = (rawExams || []).filter((e: any) => {
       if (e.is_archived === true) return false;
-      if (!isStaff && e.is_leaderboard_public === false) return false;
       if (
-        isStaff &&
-        staffUser?.college_id &&
+        staffUser.college_id &&
         staffUser.role !== 'super_admin' &&
         staffUser.role !== 'admin' &&
         e.college_id &&
@@ -995,41 +1016,78 @@ router.get('/live-leaderboard', async (req: Request, res: Response) => {
       return true;
     });
 
-    const examOptions = filteredExams.slice(0, 12).map((e: any) => ({
-      exam_code: String(e.exam_code),
-      exam_name: String(e.exam_name || e.exam_code),
-      branch: e.branch || '',
-      passout_year: e.passout_year || null,
-      total_marks: Number(e.total_marks || 0),
-      duration_minutes: Number(e.duration_minutes || 60),
-      is_launched: Boolean(e.is_launched),
-      is_leaderboard_public: e.is_leaderboard_public !== false,
-    }));
+    const examOptions = filteredExams.slice(0, 25).map((e: any) => {
+      const colInfo = e.college_id ? collegeById.get(String(e.college_id)) : undefined;
+      return {
+        exam_code: String(e.exam_code),
+        exam_name: String(e.exam_name || e.exam_code),
+        college_id: e.college_id ? String(e.college_id) : '',
+        college_name: colInfo?.college_name || '',
+        branch: e.branch || '',
+        sections: Array.isArray(e.sections) ? e.sections : [],
+        passout_year: e.passout_year || null,
+        total_marks: Number(e.total_marks || 0),
+        duration_minutes: Number(e.duration_minutes || 60),
+        is_launched: Boolean(e.is_launched),
+        is_leaderboard_public: e.is_leaderboard_public !== false,
+      };
+    });
 
     const selectedExam =
-      (requestedCode ? examOptions.find((e) => e.exam_code === requestedCode) : null) ||
-      examOptions[0] ||
-      null;
+      (requestedCode && requestedCode !== 'ALL' ? examOptions.find((e) => e.exam_code === requestedCode) : null) ||
+      (requestedCode === 'ALL' ? null : examOptions[0] || null);
+
+    let attemptsQuery = supabase
+      .from('exam_code_attempts')
+      .select('id, exam_code, hall_ticket_no, student_name, score, max_score, correct_count, wrong_count, time_taken_seconds, answers, status, updated_at')
+      .in('status', ['completed', 'submitted', 'in_progress'])
+      .order('score', { ascending: false })
+      .order('time_taken_seconds', { ascending: true })
+      .limit(250);
+
+    if (selectedExam) {
+      attemptsQuery = attemptsQuery.eq('exam_code', selectedExam.exam_code);
+    } else if (requestedCode === 'ALL' && examOptions.length > 0) {
+      attemptsQuery = attemptsQuery.in('exam_code', examOptions.map((e) => e.exam_code));
+    }
 
     let entries: any[] = [];
-    if (selectedExam) {
-      const { data: attempts, error: attErr } = await supabase
-        .from('exam_code_attempts')
-        .select('id, hall_ticket_no, student_name, score, max_score, time_taken_seconds, answers, status, updated_at')
-        .eq('exam_code', selectedExam.exam_code)
-        .in('status', ['completed', 'submitted', 'in_progress'])
-        .order('score', { ascending: false })
-        .order('time_taken_seconds', { ascending: true })
-        .limit(25);
-
+    if (selectedExam || requestedCode === 'ALL') {
+      const { data: attempts, error: attErr } = await attemptsQuery;
       if (attErr) {
         console.warn('[live-leaderboard] attempts query warning:', attErr.message);
       }
 
-      const totalMaxFallback = Number(selectedExam.total_marks || 0);
+      const hts = Array.from(
+        new Set((attempts || []).map((a: any) => String(a.hall_ticket_no || '').trim().toUpperCase()).filter(Boolean))
+      );
+      const stuMap = new Map<string, any>();
+      for (let i = 0; i < hts.length; i += 100) {
+        const chunk = hts.slice(i, i + 100);
+        const { data: stuRows } = await supabase
+          .from('students')
+          .select('roll_number, hall_ticket, name, college_id, college_name, branch_code, section, batch, year_of_passing')
+          .in('roll_number', chunk);
+        for (const s of stuRows || []) {
+          if (s.roll_number) stuMap.set(String(s.roll_number).toUpperCase(), s);
+          if (s.hall_ticket) stuMap.set(String(s.hall_ticket).toUpperCase(), s);
+        }
+      }
+
+      const examMetaMap = new Map(examOptions.map((ex) => [ex.exam_code, ex]));
+      const totalMaxFallback = Number(selectedExam?.total_marks || 0);
       entries = (attempts || []).map((a: any, idx: number) => {
+        const ht = String(a.hall_ticket_no || '').toUpperCase();
+        const stu = stuMap.get(ht);
+        const exMeta = examMetaMap.get(String(a.exam_code || '').toUpperCase());
+        const resolvedColId = String(stu?.college_id || exMeta?.college_id || '');
+        const resolvedColName =
+          stu?.college_name ||
+          (resolvedColId ? collegeById.get(resolvedColId)?.college_name : '') ||
+          exMeta?.college_name ||
+          'Unassigned College';
         const sc = Number(a.score || 0);
-        const maxSc = Number(a.max_score || totalMaxFallback || 0);
+        const maxSc = Number(a.max_score || exMeta?.total_marks || totalMaxFallback || 0);
         const computedPct = maxSc > 0 ? Math.min(100, Math.round((sc / maxSc) * 100)) : 0;
         const ansCount =
           a.answers && typeof a.answers === 'object'
@@ -1038,11 +1096,21 @@ router.get('/live-leaderboard', async (req: Request, res: Response) => {
         return {
           rank: idx + 1,
           attempt_id: a.id,
-          hall_ticket: String(a.hall_ticket_no || ''),
-          name: String(a.student_name || a.hall_ticket_no || 'Candidate'),
+          exam_code: String(a.exam_code || selectedExam?.exam_code || ''),
+          exam_name: exMeta?.exam_name || String(a.exam_code || ''),
+          hall_ticket: ht,
+          name: String(a.student_name || stu?.name || a.hall_ticket_no || 'Candidate'),
+          college_id: resolvedColId,
+          college_name: resolvedColName,
+          branch: String(stu?.branch_code || exMeta?.branch || 'CSE').toUpperCase(),
+          section: String(stu?.section || 'A').toUpperCase(),
+          batch: String(stu?.batch || ''),
+          passout_year: stu?.year_of_passing || exMeta?.passout_year || null,
           score: sc,
           max_score: maxSc,
           percentage: computedPct,
+          correct_count: Number(a.correct_count || 0),
+          wrong_count: Number(a.wrong_count || 0),
           time_taken_seconds: Number(a.time_taken_seconds || 0),
           answered_count: ansCount,
           status: String(a.status || 'completed'),
@@ -1130,20 +1198,32 @@ router.get('/exam-code/:code/start', async (req: Request, res: Response) => {
       return res.status(404).json({ success: false, error: 'Exam not found or unavailable for your section', code: 'EXAM_NOT_FOUND' });
     }
 
-    // Enforce student email verification (Item 9)
+    // Enforce student email verification (respecting college-level auto-verify / zero-disturbance toggle)
     const safeHallTicket = sanitizePostgrestValue(hallTicket);
     const { data: studentRecord } = await supabase
       .from('students')
-      .select('id, email, is_verified')
+      .select('id, email, is_verified, college_id')
       .or(`hall_ticket.eq.${safeHallTicket},roll_number.eq.${safeHallTicket}`)
       .maybeSingle();
 
     if (studentRecord && studentRecord.is_verified === false) {
-      return res.status(403).json({
-        success: false,
-        error: 'Your email address is not verified. Please verify your email before starting this examination.',
-        code: 'EMAIL_NOT_VERIFIED',
-      });
+      const colOpts = await getCollegeAccessOptions(studentRecord.college_id);
+      if (colOpts.direct_login_enabled && (colOpts.auto_verify_on_login || colOpts.skip_email_otp_gate)) {
+        try {
+          await supabase
+            .from('students')
+            .update({ is_verified: true, updated_at: new Date().toISOString() })
+            .eq('id', studentRecord.id);
+        } catch {
+          // non-blocking
+        }
+      } else {
+        return res.status(403).json({
+          success: false,
+          error: 'Your email address is not verified. Please verify your email before starting this examination.',
+          code: 'EMAIL_NOT_VERIFIED',
+        });
+      }
     }
 
     // Enforce inspector start (Item 3)
@@ -2029,6 +2109,54 @@ router.post(
     lobbyDbCache.delete(code);
   }
 });
+
+// POST /api/v1/exams/:examCode/control (lobby, pause, resume, stop) — server-authoritative lifecycle broadcast
+router.post(
+  '/v1/exams/:examCode/control',
+  adminAuth,
+  requireRole('super_admin', 'admin', 'inspector', 'college_admin'),
+  async (req: Request, res: Response) => {
+    try {
+      const code = String(req.params.examCode || '').trim().toUpperCase();
+      const action = String(req.body?.action || '').trim().toLowerCase();
+      if (!code || !['lobby', 'pause', 'resume', 'stop'].includes(action)) {
+        return res.status(400).json({
+          success: false,
+          error: 'Valid examCode and action (lobby | pause | resume | stop) are required',
+        });
+      }
+
+      try {
+        if (action === 'lobby') {
+          await supabase.from('exam_codes').update({ is_active: true, is_launched: false }).eq('exam_code', code);
+        } else if (action === 'resume') {
+          await supabase.from('exam_codes').update({ is_active: true, is_launched: true }).eq('exam_code', code);
+        } else if (action === 'stop') {
+          await supabase.from('exam_codes').update({ is_launched: false }).eq('exam_code', code);
+        }
+      } catch {
+        // Non-fatal DB sync notice
+      }
+
+      invalidateExamCaches(code);
+      const socketSvc = await import('../services/socketService');
+      const { state } = await socketSvc.broadcastExamControlCommand(
+        code,
+        action as 'lobby' | 'pause' | 'resume' | 'stop'
+      );
+
+      return res.json({
+        success: true,
+        exam_code: code,
+        action,
+        state,
+        message: `Exam ${code} state updated to "${state}" across all connected terminals.`,
+      });
+    } catch (err: any) {
+      return res.status(500).json({ success: false, error: err?.message || 'Control command failed' });
+    }
+  }
+);
 
 // POST /api/v1/exams/:examCode/reset-state (super_admin only)
 router.post(

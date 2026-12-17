@@ -4,6 +4,7 @@ import { adminAuth, requireRole, requireCollegeScope, requireFacultyPermission }
 import { auditLog } from '../middleware/auditLog';
 import { supabase } from '../db/supabase';
 import { sanitizePostgrestValue } from '../utils/sanitizeFilter';
+import { getCollegeAccessOptions } from '../services/collegeAccessService';
 import {
   listColleges,
   createCollege,
@@ -79,6 +80,33 @@ const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 5 *
 
 // Public list of colleges for dropdown
 router.get('/colleges', listColleges);
+
+// Public read-only student direct-login options for a selected college (by id or college_code)
+router.get('/colleges/:codeOrId/access-options', async (req, res) => {
+  try {
+    const raw = String(req.params.codeOrId || '').trim();
+    if (!raw) {
+      return res.status(400).json({ success: false, error: 'College identifier required' });
+    }
+    const isNumeric = /^\d+$/.test(raw);
+    let q = supabase
+      .from('colleges')
+      .select('id, college_name, college_code, is_active, registration_enabled');
+    q = isNumeric ? q.eq('id', Number(raw)) : q.ilike('college_code', raw);
+    const { data: college } = await q.maybeSingle();
+    if (!college) {
+      return res.status(404).json({ success: false, error: 'College not found' });
+    }
+    const options = await getCollegeAccessOptions(college.id);
+    return res.json({
+      success: true,
+      college,
+      options,
+    });
+  } catch (err: any) {
+    return res.status(500).json({ success: false, error: err?.message || 'Failed to load college options' });
+  }
+});
 
 // Student exam entry verification (NO OTP) — rate-limited & validated
 router.post('/verify-exam-entry', enterExamRateLimit, validateBody(verifyExamEntrySchema), verifyExamEntry);

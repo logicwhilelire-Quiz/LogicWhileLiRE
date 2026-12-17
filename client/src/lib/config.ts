@@ -36,7 +36,7 @@ axios.defaults.withCredentials = true;
 // 60-second timeout ensures Render free-tier cold starts (~25-35s) complete cleanly without premature timeout aborts
 axios.defaults.timeout = 60000;
 
-// Request interceptor to automatically attach admin, inspector, faculty, student, and session tokens
+// Request interceptor to automatically attach the appropriate portal token without cross-portal leakage
 axios.interceptors.request.use((reqConfig) => {
   const adminToken = localStorage.getItem('admin_token') || sessionStorage.getItem('admin_token');
   const inspectorToken = localStorage.getItem('inspector_token') || sessionStorage.getItem('inspector_token');
@@ -48,13 +48,40 @@ axios.interceptors.request.use((reqConfig) => {
     reqConfig.headers = {} as any;
   }
 
-  const staffToken = adminToken || inspectorToken || facultyToken;
-  if (staffToken && (!reqConfig.headers.Authorization || reqConfig.headers.Authorization === 'Bearer ')) {
-    reqConfig.headers.Authorization = `Bearer ${staffToken}`;
-  } else if (studentToken && !reqConfig.headers.Authorization) {
-    reqConfig.headers.Authorization = `Bearer ${studentToken}`;
-  } else if (sessionToken && !reqConfig.headers.Authorization) {
-    reqConfig.headers.Authorization = `Bearer ${sessionToken}`;
+  const staffToken = inspectorToken || adminToken || facultyToken;
+  const pathname = typeof window !== 'undefined' ? window.location.pathname : '';
+  const reqUrl = String(reqConfig.url || '');
+
+  const isStaffEndpoint =
+    reqUrl.includes('/api/admin') ||
+    reqUrl.includes('/api/inspector') ||
+    reqUrl.includes('/api/v1/inspector') ||
+    reqUrl.includes('/api/live-leaderboard');
+
+  const isStudentEndpoint =
+    reqUrl.includes('/api/student') ||
+    reqUrl.includes('/api/exam-code') ||
+    reqUrl.includes('/api/session') ||
+    reqUrl.includes('/api/auth');
+
+  const isStaffPath =
+    pathname.startsWith('/admin') ||
+    pathname.startsWith('/inspector') ||
+    pathname.startsWith('/faculty') ||
+    pathname.startsWith('/leaderboard');
+
+  if (!reqConfig.headers.Authorization || reqConfig.headers.Authorization === 'Bearer ') {
+    if (isStaffEndpoint) {
+      if (staffToken) reqConfig.headers.Authorization = `Bearer ${staffToken}`;
+    } else if (isStudentEndpoint) {
+      const candidateTok = studentToken || sessionToken;
+      if (candidateTok) reqConfig.headers.Authorization = `Bearer ${candidateTok}`;
+    } else if (isStaffPath) {
+      if (staffToken) reqConfig.headers.Authorization = `Bearer ${staffToken}`;
+    } else {
+      const fallbackTok = studentToken || sessionToken || staffToken;
+      if (fallbackTok) reqConfig.headers.Authorization = `Bearer ${fallbackTok}`;
+    }
   }
   return reqConfig;
 });

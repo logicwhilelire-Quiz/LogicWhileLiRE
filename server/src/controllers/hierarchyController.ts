@@ -1558,7 +1558,49 @@ export async function exportBatchStudents(req: Request, res: Response): Promise<
     return true;
   });
 
-  const exportRows = filteredStudents.map((s: any, idx: number) => ({
+  const sortBy = String(req.query.sort_by || 'section_roll').toLowerCase();
+  const sortedStudents = [...filteredStudents].sort((a: any, b: any) => {
+    const aRoll = String(a.roll_number || a.hall_ticket || '');
+    const bRoll = String(b.roll_number || b.hall_ticket || '');
+    const aSec = String(a.section || 'A');
+    const bSec = String(b.section || 'A');
+    const aBranch = String(a.branch_code || a.branch || '');
+    const bBranch = String(b.branch_code || b.branch || '');
+    const aCol = String(a.college_name || a.college_id || '');
+    const bCol = String(b.college_name || b.college_id || '');
+    const aName = String(a.name || '');
+    const bName = String(b.name || '');
+
+    if (sortBy === 'roll_number') {
+      return aRoll.localeCompare(bRoll, undefined, { numeric: true });
+    }
+    if (sortBy === 'name') {
+      return aName.localeCompare(bName) || aRoll.localeCompare(bRoll, undefined, { numeric: true });
+    }
+    if (sortBy === 'branch_section_roll') {
+      return (
+        aBranch.localeCompare(bBranch) ||
+        aSec.localeCompare(bSec, undefined, { numeric: true }) ||
+        aRoll.localeCompare(bRoll, undefined, { numeric: true })
+      );
+    }
+    if (sortBy === 'college_section_roll') {
+      return (
+        aCol.localeCompare(bCol) ||
+        aBranch.localeCompare(bBranch) ||
+        aSec.localeCompare(bSec, undefined, { numeric: true }) ||
+        aRoll.localeCompare(bRoll, undefined, { numeric: true })
+      );
+    }
+    // Default: section -> department -> roll number
+    return (
+      aSec.localeCompare(bSec, undefined, { numeric: true }) ||
+      aBranch.localeCompare(bBranch) ||
+      aRoll.localeCompare(bRoll, undefined, { numeric: true })
+    );
+  });
+
+  const exportRows = sortedStudents.map((s: any, idx: number) => ({
     'S.No': idx + 1,
     'Roll Number': s.roll_number || s.hall_ticket || '',
     'Hall Ticket': s.hall_ticket || s.roll_number || '',
@@ -1576,9 +1618,27 @@ export async function exportBatchStudents(req: Request, res: Response): Promise<
     'Created At': s.created_at || '',
   }));
 
+  const sectionTotalsMap = new Map<string, { College: string; Department: string; Section: string; Total: number; Verified: number }>();
+  for (const s of sortedStudents) {
+    const col = String(s.college_name || s.college_id || 'Unassigned');
+    const dept = String(s.branch_code || s.branch || 'General').toUpperCase();
+    const sec = String(s.section || 'A').toUpperCase();
+    const key = `${col}::${dept}::${sec}`;
+    const cur = sectionTotalsMap.get(key) || { College: col, Department: dept, Section: sec, Total: 0, Verified: 0 };
+    cur.Total += 1;
+    if (s.is_verified !== false) cur.Verified += 1;
+    sectionTotalsMap.set(key, cur);
+  }
+  const summaryRows = Array.from(sectionTotalsMap.values()).sort(
+    (a, b) => a.College.localeCompare(b.College) || a.Department.localeCompare(b.Department) || a.Section.localeCompare(b.Section, undefined, { numeric: true })
+  );
+
   const worksheet = XLSX.utils.json_to_sheet(exportRows);
   const workbook = XLSX.utils.book_new();
   XLSX.utils.book_append_sheet(workbook, worksheet, 'Students_Roster');
+  if (summaryRows.length > 0) {
+    XLSX.utils.book_append_sheet(workbook, XLSX.utils.json_to_sheet(summaryRows), 'Section_Summary');
+  }
 
   const fileFormat = String(format).toLowerCase() === 'csv' ? 'csv' : 'xlsx';
   const fileName = `batch_students_${batch_id || section_id || 'all'}_${Date.now()}.${fileFormat}`;

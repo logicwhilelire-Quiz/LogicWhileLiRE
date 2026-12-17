@@ -742,16 +742,22 @@ export default function HierarchyManagementPage() {
   const [studentPage, setStudentPage] = useState(1);
   const HIERARCHY_PAGE_SIZE = 20;
 
-  const filteredStudents = students.filter((s) => {
-    if (!showArchived && s.is_archived) return false;
-    if (!searchStudent) return true;
-    const q = searchStudent.toLowerCase();
-    return (
-      s.name.toLowerCase().includes(q) ||
-      s.email.toLowerCase().includes(q) ||
-      (s.roll_number && s.roll_number.toLowerCase().includes(q))
+  const filteredStudents = students
+    .filter((s) => {
+      if (!showArchived && s.is_archived) return false;
+      if (!searchStudent) return true;
+      const q = searchStudent.toLowerCase();
+      return (
+        s.name.toLowerCase().includes(q) ||
+        s.email.toLowerCase().includes(q) ||
+        (s.roll_number && s.roll_number.toLowerCase().includes(q))
+      );
+    })
+    .sort((a, b) =>
+      String((a as any).section || '').localeCompare(String((b as any).section || ''), undefined, { numeric: true }) ||
+      String((a as any).branch_code || (a as any).branch || '').localeCompare(String((b as any).branch_code || (b as any).branch || '')) ||
+      String(a.roll_number || '').localeCompare(String(b.roll_number || ''), undefined, { numeric: true })
     );
-  });
 
   const hierarchyTotalPages = Math.max(1, Math.ceil(filteredStudents.length / HIERARCHY_PAGE_SIZE));
   const safeStudentPage = Math.min(studentPage, hierarchyTotalPages);
@@ -1320,15 +1326,26 @@ export default function HierarchyManagementPage() {
                 </button>
 
                 {selectedBatchId && (
-                  <a
-                    href={exportBatchStudentsUrl(selectedBatchId, 'xlsx')}
-                    target="_blank"
-                    rel="noreferrer"
-                    className="btn btn-secondary"
-                    style={{ padding: '8px 16px', borderRadius: 8, fontSize: '0.84rem', fontWeight: 700, display: 'flex', alignItems: 'center', gap: 6, textDecoration: 'none' }}
-                  >
-                    <span style={{ display: "inline-flex", alignItems: "center", gap: 6 }}><IconFileText size={14} /><span>Export Batch (Excel)</span></span>
-                  </a>
+                  <>
+                    <a
+                      href={exportBatchStudentsUrl(selectedBatchId, 'xlsx')}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="btn btn-secondary"
+                      style={{ padding: '8px 16px', borderRadius: 8, fontSize: '0.84rem', fontWeight: 700, display: 'flex', alignItems: 'center', gap: 6, textDecoration: 'none' }}
+                    >
+                      <span style={{ display: "inline-flex", alignItems: "center", gap: 6 }}><IconFileText size={14} /><span>Export Batch (Excel)</span></span>
+                    </a>
+                    <a
+                      href={exportBatchStudentsUrl(selectedBatchId, 'csv')}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="btn btn-secondary"
+                      style={{ padding: '8px 14px', borderRadius: 8, fontSize: '0.84rem', fontWeight: 700, display: 'flex', alignItems: 'center', gap: 6, textDecoration: 'none' }}
+                    >
+                      <span style={{ display: "inline-flex", alignItems: "center", gap: 6 }}><IconDownload size={14} /><span>CSV</span></span>
+                    </a>
+                  </>
                 )}
               </div>
             </div>

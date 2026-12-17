@@ -12,7 +12,9 @@ export default function FacultyLoginPage() {
   const [form, setForm] = useState({
     username: localStorage.getItem('last_faculty_user') || 'faculty',
     password: '',
+    totp_code: '',
   });
+  const [requireTotp, setRequireTotp] = useState(false);
   const [showPassword, setShowPassword] = useState(false);
   const [loading, setLoading] = useState(false);
   const [warmUpSeconds, setWarmUpSeconds] = useState(0);
@@ -53,8 +55,16 @@ export default function FacultyLoginPage() {
       const res = await adminLogin({
         username: form.username.trim(),
         password: form.password,
+        totp_code: form.totp_code ? form.totp_code.trim() : undefined,
         client_telemetry: collectClientLoginTelemetry(),
       } as any);
+      if (res.data?.require_2fa && !form.totp_code) {
+        setRequireTotp(true);
+        setError('');
+        setLoading(false);
+        setIsWarmingUp(false);
+        return;
+      }
       const user = res.data?.user;
       const token = res.data?.token;
 
@@ -256,6 +266,48 @@ export default function FacultyLoginPage() {
             </button>
           </div>
         </div>
+
+        {requireTotp && (
+          <div style={{ marginBottom: 16 }}>
+            <label
+              htmlFor="faculty-totp-input"
+              style={{
+                display: 'block',
+                fontSize: '0.74rem',
+                fontWeight: 800,
+                color: '#FB923C',
+                textTransform: 'uppercase',
+                letterSpacing: '0.06em',
+                marginBottom: 6,
+              }}
+            >
+              Authenticator 2FA Code
+            </label>
+            <input
+              id="faculty-totp-input"
+              type="text"
+              inputMode="numeric"
+              maxLength={6}
+              required
+              placeholder="6-digit TOTP code"
+              value={form.totp_code}
+              onChange={(e) => setForm({ ...form, totp_code: e.target.value.replace(/\D/g, '') })}
+              style={{
+                width: '100%',
+                padding: '11px 14px',
+                fontSize: '0.96rem',
+                letterSpacing: '0.18em',
+                fontFamily: 'monospace',
+                borderRadius: 10,
+                border: '1.5px solid rgba(255, 122, 0, 0.45)',
+                background: 'rgba(5, 11, 34, 0.85)',
+                color: '#F8FAFC',
+                outline: 'none',
+                boxSizing: 'border-box',
+              }}
+            />
+          </div>
+        )}
 
         {loading && warmUpSeconds >= 3 && (
           <div

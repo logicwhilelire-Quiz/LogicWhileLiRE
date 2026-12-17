@@ -4,6 +4,7 @@ import { motion, AnimatePresence } from 'framer-motion';
 import axios from 'axios';
 import AdminSidebar from '../../components/layout/AdminSidebar';
 import { API_BASE_URL } from '../../lib/config';
+import { updateAdminStudent } from '../../lib/api';
 import {
   COURSE_OPTIONS,
   getBranchesForCourse,
@@ -164,6 +165,28 @@ export default function CollegesPage() {
   const [collegeSearch, setCollegeSearch] = useState('');
   const [courseFilter, setCourseFilter] = useState('ALL');
 
+  // Selected College & Direct Student Login Options State
+  const [selectedAccessCollegeId, setSelectedAccessCollegeId] = useState<string>('');
+  const [accessOptions, setAccessOptions] = useState<{
+    direct_login_enabled: boolean;
+    auto_verify_on_login: boolean;
+    allow_roll_number_quick_login: boolean;
+    allow_direct_exam_entry: boolean;
+    skip_email_otp_gate: boolean;
+    default_exam_code: string;
+  }>({
+    direct_login_enabled: true,
+    auto_verify_on_login: false,
+    allow_roll_number_quick_login: true,
+    allow_direct_exam_entry: true,
+    skip_email_otp_gate: false,
+    default_exam_code: '',
+  });
+  const [accessLoading, setAccessLoading] = useState(false);
+  const [accessSaving, setAccessSaving] = useState(false);
+  const [verifyingCollegeStudents, setVerifyingCollegeStudents] = useState(false);
+  const [copiedAccessLink, setCopiedAccessLink] = useState<string | null>(null);
+
   // Deep-dive Inspector Modal State
   const [inspectCollege, setInspectCollege] = useState<College | null>(null);
   const [inspectTab, setInspectTab] = useState<'branches' | 'passout' | 'live' | 'students'>('branches');
@@ -173,6 +196,19 @@ export default function CollegesPage() {
   const [filterSection, setFilterSection] = useState('ALL');
   const [filterPassoutYear, setFilterPassoutYear] = useState('ALL');
   const [filterLiveStatus, setFilterLiveStatus] = useState('ALL');
+  const [editingRosterStudent, setEditingRosterStudent] = useState<{
+    id: string;
+    name: string;
+    roll_number: string;
+    email: string;
+    contact_number: string;
+    branch: string;
+    section: string;
+    batch: string;
+    passout_year: number;
+    is_verified: boolean;
+  } | null>(null);
+  const [savingRosterStudent, setSavingRosterStudent] = useState(false);
   const [page, setPage] = useState(1);
   const COLLEGE_PAGE_SIZE = 15;
 
@@ -280,6 +316,76 @@ export default function CollegesPage() {
   }
 
   useEffect(() => { load(); }, []);
+
+  useEffect(() => {
+    if (!selectedAccessCollegeId && colleges.length > 0) {
+      const firstActive = colleges.find((c) => !c.is_archived) || colleges[0];
+      if (firstActive) setSelectedAccessCollegeId(String(firstActive.id));
+    }
+  }, [colleges, selectedAccessCollegeId]);
+
+  useEffect(() => {
+    if (!selectedAccessCollegeId) return;
+    let active = true;
+    setAccessLoading(true);
+    api(`/api/admin/colleges/${encodeURIComponent(selectedAccessCollegeId)}/access-options`)
+      .then((res) => {
+        if (!active || !res.data?.options) return;
+        const o = res.data.options;
+        setAccessOptions({
+          direct_login_enabled: o.direct_login_enabled !== false,
+          auto_verify_on_login: Boolean(o.auto_verify_on_login),
+          allow_roll_number_quick_login: o.allow_roll_number_quick_login !== false,
+          allow_direct_exam_entry: o.allow_direct_exam_entry !== false,
+          skip_email_otp_gate: Boolean(o.skip_email_otp_gate),
+          default_exam_code: String(o.default_exam_code || ''),
+        });
+      })
+      .catch(() => {})
+      .finally(() => {
+        if (active) setAccessLoading(false);
+      });
+    return () => { active = false; };
+  }, [selectedAccessCollegeId]);
+
+  async function handleSaveAccessOptions() {
+    if (!selectedAccessCollegeId) return;
+    setAccessSaving(true);
+    setError('');
+    try {
+      const res = await api(`/api/admin/colleges/${encodeURIComponent(selectedAccessCollegeId)}/access-options`, {
+        method: 'PUT',
+        data: accessOptions,
+      });
+      if (res.data?.success) {
+        setSuccess('College student direct-login options saved successfully!');
+        setTimeout(() => setSuccess(''), 4000);
+      }
+    } catch (err: any) {
+      setError(err?.response?.data?.error || 'Failed to save college direct-login options.');
+    } finally {
+      setAccessSaving(false);
+    }
+  }
+
+  async function handleVerifyAllCollegeStudents() {
+    if (!selectedAccessCollegeId) return;
+    setVerifyingCollegeStudents(true);
+    setError('');
+    try {
+      const res = await api(`/api/admin/colleges/${encodeURIComponent(selectedAccessCollegeId)}/verify-all-students`, {
+        method: 'POST',
+      });
+      if (res.data?.success) {
+        setSuccess(res.data.message || 'All pending students in this college have been cleared for direct login!');
+        load();
+      }
+    } catch (err: any) {
+      setError(err?.response?.data?.error || 'Failed to verify students for this college.');
+    } finally {
+      setVerifyingCollegeStudents(false);
+    }
+  }
 
   function openAdd() {
     setEditCollege(null);
@@ -509,9 +615,62 @@ export default function CollegesPage() {
     }
   }
 
-  // Export full registered student roster CSV for inspected college
+  async function handleSaveRosterStudent(e: React.FormEvent) {
+    e.preventDefault();
+    if (!editingRosterStudent) return;
+    setSavingRosterStudent(true);
+    setError('');
+    try {
+      const payload = {
+        name: editingRosterStudent.name.trim(),
+        roll_number: editingRosterStudent.roll_number.trim().toUpperCase(),
+        hall_ticket: editingRosterStudent.roll_number.trim().toUpperCase(),
+        email: editingRosterStudent.email.trim().toLowerCase(),
+        phone: editingRosterStudent.contact_number.trim(),
+        branch: editingRosterStudent.branch.trim().toUpperCase(),
+        section: editingRosterStudent.section.trim().toUpperCase(),
+        batch: editingRosterStudent.batch.trim(),
+        passout_year: Number(editingRosterStudent.passout_year),
+        is_verified: editingRosterStudent.is_verified,
+      };
+      await updateAdminStudent(editingRosterStudent.id, payload);
+      if (inspectCollege && inspectCollege.students) {
+        const updatedStudents = inspectCollege.students.map((st) =>
+          st.id === editingRosterStudent.id
+            ? {
+                ...st,
+                name: payload.name,
+                roll_number: payload.roll_number,
+                email: payload.email,
+                contact_number: payload.phone,
+                branch: payload.branch,
+                section: payload.section,
+                batch: payload.batch,
+                passout_year: payload.passout_year,
+                is_verified: payload.is_verified,
+              }
+            : st
+        );
+        const updatedCollege = { ...inspectCollege, students: updatedStudents };
+        setInspectCollege(updatedCollege);
+        setColleges((prev) => prev.map((c) => (c.id === updatedCollege.id ? updatedCollege : c)));
+      }
+      setSuccess(`Updated student ${payload.name} (${payload.roll_number})`);
+      setEditingRosterStudent(null);
+    } catch (err: any) {
+      setError(err?.response?.data?.error || 'Failed to update student record');
+    } finally {
+      setSavingRosterStudent(false);
+    }
+  }
+
+  // Export full registered student roster CSV (sorted by Section -> Branch -> Roll Number)
   function exportCollegeStudentsCSV(college: College) {
-    const list = college.students || [];
+    const list = [...(college.students || [])].sort((a, b) =>
+      String(a.section || 'A').localeCompare(String(b.section || 'A'), undefined, { numeric: true }) ||
+      String(a.branch || '').localeCompare(String(b.branch || '')) ||
+      String(a.roll_number || '').localeCompare(String(b.roll_number || ''), undefined, { numeric: true })
+    );
     if (list.length === 0) {
       alert('No candidates registered under this college yet to export.');
       return;
@@ -589,33 +748,39 @@ export default function CollegesPage() {
     });
   }, [colleges, collegeSearch, courseFilter, archiveFilter]);
 
-  // Filtered students for inspect modal
+  // Filtered & sorted students for inspect modal (Section -> Branch -> Roll Number)
   const filteredStudents = useMemo(() => {
     if (!inspectCollege || !inspectCollege.students) return [];
-    return inspectCollege.students.filter(s => {
-      if (filterCourse !== 'ALL' && inferCourseFromBranch(s.branch) !== filterCourse) return false;
-      if (filterBranch !== 'ALL' && s.branch !== filterBranch) return false;
-      if (filterSection !== 'ALL' && s.section !== filterSection) return false;
-      if (filterPassoutYear !== 'ALL' && String(s.passout_year) !== filterPassoutYear) return false;
-      if (filterLiveStatus !== 'ALL') {
-        const state = s.live_status?.state || (s.is_blocked ? 'blocked' : s.is_verified ? 'cleared' : 'pending');
-        if (state !== filterLiveStatus.toLowerCase()) return false;
-      }
-      if (studentSearch.trim()) {
-        const q = studentSearch.toLowerCase().trim();
-        const matches =
-          s.name.toLowerCase().includes(q) ||
-          s.roll_number.toLowerCase().includes(q) ||
-          s.email.toLowerCase().includes(q) ||
-          s.contact_number.toLowerCase().includes(q) ||
-          (s.student_gate_pass && s.student_gate_pass.toLowerCase().includes(q)) ||
-          s.branch.toLowerCase().includes(q) ||
-          s.section.toLowerCase().includes(q) ||
-          s.batch.toLowerCase().includes(q);
-        if (!matches) return false;
-      }
-      return true;
-    });
+    return inspectCollege.students
+      .filter(s => {
+        if (filterCourse !== 'ALL' && inferCourseFromBranch(s.branch) !== filterCourse) return false;
+        if (filterBranch !== 'ALL' && s.branch !== filterBranch) return false;
+        if (filterSection !== 'ALL' && s.section !== filterSection) return false;
+        if (filterPassoutYear !== 'ALL' && String(s.passout_year) !== filterPassoutYear) return false;
+        if (filterLiveStatus !== 'ALL') {
+          const state = s.live_status?.state || (s.is_blocked ? 'blocked' : s.is_verified ? 'cleared' : 'pending');
+          if (state !== filterLiveStatus.toLowerCase()) return false;
+        }
+        if (studentSearch.trim()) {
+          const q = studentSearch.toLowerCase().trim();
+          const matches =
+            s.name.toLowerCase().includes(q) ||
+            s.roll_number.toLowerCase().includes(q) ||
+            s.email.toLowerCase().includes(q) ||
+            s.contact_number.toLowerCase().includes(q) ||
+            (s.student_gate_pass && s.student_gate_pass.toLowerCase().includes(q)) ||
+            s.branch.toLowerCase().includes(q) ||
+            s.section.toLowerCase().includes(q) ||
+            s.batch.toLowerCase().includes(q);
+          if (!matches) return false;
+        }
+        return true;
+      })
+      .sort((a, b) =>
+        String(a.section || 'A').localeCompare(String(b.section || 'A'), undefined, { numeric: true }) ||
+        String(a.branch || '').localeCompare(String(b.branch || '')) ||
+        String(a.roll_number || '').localeCompare(String(b.roll_number || ''), undefined, { numeric: true })
+      );
   }, [inspectCollege, studentSearch, filterCourse, filterBranch, filterSection, filterPassoutYear, filterLiveStatus]);
 
   // Overall totals across all loaded colleges
@@ -751,6 +916,176 @@ export default function CollegesPage() {
             <div className="text-muted text-xs">Awaiting admin gate pass</div>
           </div>
         </div>
+
+        {/* Select College & Configure Zero-Disturbance Student Direct Login Options */}
+        {colleges.length > 0 && (() => {
+          const activeSelCol = colleges.find((c) => String(c.id) === selectedAccessCollegeId) || colleges[0];
+          const originUrl = typeof window !== 'undefined' ? window.location.origin : '';
+          const directLoginUrl = activeSelCol
+            ? `${originUrl}/login?college=${encodeURIComponent(activeSelCol.college_code)}${accessOptions.default_exam_code ? `&exam=${encodeURIComponent(accessOptions.default_exam_code)}` : ''}`
+            : '';
+          const directExamUrl = activeSelCol
+            ? `${originUrl}/enter-exam?college=${encodeURIComponent(activeSelCol.college_code)}${accessOptions.default_exam_code ? `&code=${encodeURIComponent(accessOptions.default_exam_code)}` : ''}`
+            : '';
+          return (
+            <section
+              style={{
+                marginBottom: 24,
+                padding: '20px 24px',
+                borderRadius: 14,
+                background: 'linear-gradient(135deg, rgba(16, 185, 129, 0.08) 0%, rgba(15, 23, 42, 0.92) 100%)',
+                border: '1.5px solid rgba(56, 189, 248, 0.35)',
+              }}
+            >
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 12, marginBottom: 14 }}>
+                <div>
+                  <div style={{ fontSize: '0.74rem', fontWeight: 800, color: '#34D399', textTransform: 'uppercase', letterSpacing: '0.07em' }}>
+                    College Selection · Direct Student Login &amp; Zero-Disturbance Options
+                  </div>
+                  <h2 style={{ margin: '2px 0 0', fontSize: '1.15rem', fontWeight: 800, color: '#F8FAFC' }}>
+                    Select College to Configure Direct Student Access
+                  </h2>
+                </div>
+
+                <div style={{ display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap' }}>
+                  <select
+                    aria-label="Select college for direct student login options"
+                    className="form-input form-input-sm"
+                    value={selectedAccessCollegeId}
+                    onChange={(e) => setSelectedAccessCollegeId(e.target.value)}
+                    style={{ minWidth: 260, background: '#0B1536', border: '1px solid rgba(56,189,248,0.45)', color: '#F8FAFC', fontWeight: 700 }}
+                  >
+                    {colleges.map((c) => (
+                      <option key={c.id} value={String(c.id)}>
+                        {c.college_name} ({c.college_code})
+                      </option>
+                    ))}
+                  </select>
+
+                  {activeSelCol && (
+                    <button
+                      type="button"
+                      className="btn btn-secondary btn-sm"
+                      onClick={() => navigate(`/admin/hierarchy?college=${activeSelCol.id}`)}
+                      style={{ borderColor: 'rgba(234, 168, 18, 0.45)', color: '#FDE68A' }}
+                    >
+                      <IconLayers size={13} /> Manage Sections
+                    </button>
+                  )}
+                </div>
+              </div>
+
+              {accessLoading ? (
+                <div className="text-muted text-xs" style={{ padding: '8px 0' }}>Loading college direct-login options...</div>
+              ) : (
+                <>
+                  <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(230px, 1fr))', gap: 10, marginBottom: 14 }}>
+                    {[
+                      { key: 'direct_login_enabled' as const, title: 'Direct Student Login', desc: 'Allow students of this college to sign in directly via campus link' },
+                      { key: 'auto_verify_on_login' as const, title: 'Zero-Disturbance Auto-Verify', desc: 'Auto-clear unverified roster students on login without email blocks' },
+                      { key: 'allow_roll_number_quick_login' as const, title: 'Hall Ticket Quick Login', desc: 'Students can log in directly using Roll Number / Hall Ticket' },
+                      { key: 'allow_direct_exam_entry' as const, title: 'Direct Exam Code Entry', desc: 'Allow direct exam entry without OTP or registration hurdles' },
+                      { key: 'skip_email_otp_gate' as const, title: 'Skip Email OTP Gate', desc: 'Bypass email OTP prompts when entering exams or dashboard' },
+                    ].map((opt) => (
+                      <label
+                        key={opt.key}
+                        style={{
+                          display: 'flex',
+                          alignItems: 'flex-start',
+                          gap: 10,
+                          padding: '10px 12px',
+                          borderRadius: 10,
+                          background: accessOptions[opt.key] ? 'rgba(16, 185, 129, 0.10)' : 'rgba(255,255,255,0.03)',
+                          border: accessOptions[opt.key] ? '1px solid rgba(16, 185, 129, 0.35)' : '1px solid rgba(255,255,255,0.08)',
+                          cursor: 'pointer',
+                        }}
+                      >
+                        <input
+                          type="checkbox"
+                          checked={accessOptions[opt.key]}
+                          onChange={(e) => setAccessOptions((prev) => ({ ...prev, [opt.key]: e.target.checked }))}
+                          style={{ marginTop: 3, width: 16, height: 16, accentColor: '#10B981' }}
+                        />
+                        <div>
+                          <div style={{ fontSize: '0.84rem', fontWeight: 700, color: '#F8FAFC' }}>{opt.title}</div>
+                          <div style={{ fontSize: '0.73rem', color: '#94A3B8', lineHeight: 1.4 }}>{opt.desc}</div>
+                        </div>
+                      </label>
+                    ))}
+
+                    <div style={{ padding: '10px 12px', borderRadius: 10, background: 'rgba(255,255,255,0.03)', border: '1px solid rgba(255,255,255,0.08)' }}>
+                      <label style={{ display: 'block', fontSize: '0.76rem', fontWeight: 700, color: '#FDE68A', marginBottom: 6 }}>
+                        Default Exam Code (Optional)
+                      </label>
+                      <input
+                        type="text"
+                        className="form-input form-input-sm"
+                        placeholder="e.g. VRSEC-CSE-01"
+                        value={accessOptions.default_exam_code}
+                        onChange={(e) => setAccessOptions((prev) => ({ ...prev, default_exam_code: e.target.value.toUpperCase() }))}
+                        style={{ width: '100%', fontFamily: 'monospace', background: '#050B22', color: '#FFD000' }}
+                      />
+                    </div>
+                  </div>
+
+                  <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: 10, paddingTop: 10, borderTop: '1px solid rgba(255,255,255,0.08)' }}>
+                    <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
+                      {directLoginUrl && (
+                        <button
+                          type="button"
+                          className="btn btn-secondary btn-sm"
+                          onClick={() => {
+                            navigator.clipboard.writeText(directLoginUrl);
+                            setCopiedAccessLink('login');
+                            setTimeout(() => setCopiedAccessLink(null), 2500);
+                          }}
+                          style={{ fontSize: '0.76rem' }}
+                        >
+                          {copiedAccessLink === 'login' ? 'Copied Direct Login Link!' : `Copy Direct Student Login Link (${activeSelCol?.college_code})`}
+                        </button>
+                      )}
+                      {directExamUrl && (
+                        <button
+                          type="button"
+                          className="btn btn-secondary btn-sm"
+                          onClick={() => {
+                            navigator.clipboard.writeText(directExamUrl);
+                            setCopiedAccessLink('exam');
+                            setTimeout(() => setCopiedAccessLink(null), 2500);
+                          }}
+                          style={{ fontSize: '0.76rem', color: '#38BDF8', borderColor: 'rgba(56,189,248,0.35)' }}
+                        >
+                          {copiedAccessLink === 'exam' ? 'Copied Exam Entry Link!' : 'Copy Direct Exam Entry Link'}
+                        </button>
+                      )}
+                    </div>
+
+                    <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                      <button
+                        type="button"
+                        className="btn btn-secondary btn-sm"
+                        disabled={verifyingCollegeStudents}
+                        onClick={handleVerifyAllCollegeStudents}
+                        style={{ background: 'rgba(16, 185, 129, 0.14)', borderColor: 'rgba(16, 185, 129, 0.4)', color: '#34D399', fontWeight: 700 }}
+                      >
+                        {verifyingCollegeStudents ? 'Verifying...' : '1-Click Clear All Students in College'}
+                      </button>
+                      <button
+                        type="button"
+                        className="btn btn-primary btn-sm"
+                        disabled={accessSaving}
+                        onClick={handleSaveAccessOptions}
+                        style={{ fontWeight: 800 }}
+                      >
+                        {accessSaving ? 'Saving...' : 'Save Direct Login Options'}
+                      </button>
+                    </div>
+                  </div>
+                </>
+              )}
+            </section>
+          );
+        })()}
 
         {/* Unified Search, Filter & Real Count Toolbar */}
         {(() => {
@@ -1823,6 +2158,36 @@ export default function CollegesPage() {
                                     <button
                                       type="button"
                                       className="btn btn-ghost btn-sm"
+                                      onClick={() =>
+                                        setEditingRosterStudent({
+                                          id: s.id,
+                                          name: s.name || '',
+                                          roll_number: s.roll_number || '',
+                                          email: s.email || '',
+                                          contact_number: s.contact_number || '',
+                                          branch: s.branch || 'CSE',
+                                          section: s.section || 'A',
+                                          batch: s.batch || '',
+                                          passout_year: Number(s.passout_year || 2026),
+                                          is_verified: s.is_verified !== false,
+                                        })
+                                      }
+                                      style={{
+                                        fontSize: '0.72rem',
+                                        padding: '3px 8px',
+                                        color: '#FBBF24',
+                                        border: '1px solid rgba(234, 179, 8, 0.35)',
+                                        display: 'inline-flex',
+                                        alignItems: 'center',
+                                        gap: 3
+                                      }}
+                                      title="Edit student details"
+                                    >
+                                      <IconEdit size={10} color="#FBBF24" /> Edit
+                                    </button>
+                                    <button
+                                      type="button"
+                                      className="btn btn-ghost btn-sm"
                                       onClick={() => handleToggleVerifyStudent(s)}
                                       style={{
                                         fontSize: '0.72rem',
@@ -2103,6 +2468,112 @@ export default function CollegesPage() {
                 Close
               </button>
             </div>
+          </div>
+        </div>
+      )}
+
+      {/* ── EDIT STUDENT MODAL (DIRECT FROM COLLEGE ROSTER) ── */}
+      {editingRosterStudent && (
+        <div
+          className="modal-overlay"
+          style={{ zIndex: 1350, padding: 16, background: 'rgba(2, 6, 23, 0.85)' }}
+          onClick={() => setEditingRosterStudent(null)}
+        >
+          <div
+            className="modal"
+            style={{ maxWidth: 480, width: '100%', padding: 24, background: '#0B1536', border: '1px solid rgba(255,180,0,0.4)', borderRadius: 16 }}
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 16 }}>
+              <h3 style={{ margin: 0, fontSize: '1.15rem', fontWeight: 800, color: '#F8FAFC', display: 'inline-flex', alignItems: 'center', gap: 8 }}>
+                <IconEdit size={16} color="#FBBF24" /> Edit Student Details
+              </h3>
+              <button type="button" className="btn btn-ghost btn-sm" onClick={() => setEditingRosterStudent(null)}>
+                <IconCross size={16} color="#94A3B8" />
+              </button>
+            </div>
+            <form onSubmit={handleSaveRosterStudent} style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
+                <div>
+                  <label className="form-label">Full Name</label>
+                  <input
+                    className="form-input form-input-sm"
+                    value={editingRosterStudent.name}
+                    onChange={(e) => setEditingRosterStudent((p) => p ? { ...p, name: e.target.value } : p)}
+                    required
+                  />
+                </div>
+                <div>
+                  <label className="form-label">Roll / Hall Ticket</label>
+                  <input
+                    className="form-input form-input-sm font-mono"
+                    value={editingRosterStudent.roll_number}
+                    onChange={(e) => setEditingRosterStudent((p) => p ? { ...p, roll_number: e.target.value.toUpperCase() } : p)}
+                    required
+                  />
+                </div>
+              </div>
+              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
+                <div>
+                  <label className="form-label">Email</label>
+                  <input
+                    className="form-input form-input-sm"
+                    type="email"
+                    value={editingRosterStudent.email}
+                    onChange={(e) => setEditingRosterStudent((p) => p ? { ...p, email: e.target.value } : p)}
+                  />
+                </div>
+                <div>
+                  <label className="form-label">Phone</label>
+                  <input
+                    className="form-input form-input-sm"
+                    value={editingRosterStudent.contact_number}
+                    onChange={(e) => setEditingRosterStudent((p) => p ? { ...p, contact_number: e.target.value } : p)}
+                  />
+                </div>
+              </div>
+              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: 10 }}>
+                <div>
+                  <label className="form-label">Department / Branch</label>
+                  <input
+                    className="form-input form-input-sm"
+                    value={editingRosterStudent.branch}
+                    onChange={(e) => setEditingRosterStudent((p) => p ? { ...p, branch: e.target.value.toUpperCase() } : p)}
+                  />
+                </div>
+                <div>
+                  <label className="form-label">Section</label>
+                  <input
+                    className="form-input form-input-sm"
+                    value={editingRosterStudent.section}
+                    onChange={(e) => setEditingRosterStudent((p) => p ? { ...p, section: e.target.value.toUpperCase() } : p)}
+                  />
+                </div>
+                <div>
+                  <label className="form-label">Passout Year</label>
+                  <input
+                    className="form-input form-input-sm"
+                    type="number"
+                    value={editingRosterStudent.passout_year}
+                    onChange={(e) => setEditingRosterStudent((p) => p ? { ...p, passout_year: Number(e.target.value) || 2026 } : p)}
+                  />
+                </div>
+              </div>
+              <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: '0.84rem', color: '#E2E8F0', cursor: 'pointer' }}>
+                <input
+                  type="checkbox"
+                  checked={editingRosterStudent.is_verified}
+                  onChange={(e) => setEditingRosterStudent((p) => p ? { ...p, is_verified: e.target.checked } : p)}
+                />
+                Verified &amp; Cleared for Direct Login
+              </label>
+              <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8, marginTop: 6 }}>
+                <button type="button" className="btn btn-ghost btn-sm" onClick={() => setEditingRosterStudent(null)}>Cancel</button>
+                <button type="submit" className="btn btn-primary btn-sm" disabled={savingRosterStudent}>
+                  {savingRosterStudent ? 'Saving...' : 'Save Changes'}
+                </button>
+              </div>
+            </form>
           </div>
         </div>
       )}

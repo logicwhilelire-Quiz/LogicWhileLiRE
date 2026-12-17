@@ -3,6 +3,11 @@ import jwt from 'jsonwebtoken';
 import * as XLSX from 'xlsx';
 import PDFDocument from 'pdfkit';
 import { supabase, verifyDatabaseConnectivity } from '../db/supabase';
+import {
+  getAllCollegeAccessOptions,
+  getCollegeAccessOptions,
+  saveCollegeAccessOptions,
+} from '../services/collegeAccessService';
 import { resolveMasterLetterForStudentAnswer } from '../controllers/examCodeController';
 import {
   adminAuth,
@@ -467,8 +472,69 @@ router.post(
   },
   bulkImportStudents
 );
-router.get('/students/export', requireRole('super_admin'), exportBatchStudents);
+router.get('/students/export', requireRole('super_admin', 'admin', 'inspector'), exportBatchStudents);
 router.post('/students/:id/reset-password', requireRole('super_admin'), auditLog('RESET_STUDENT_PASSWORD', 'students'), resetStudentPassword);
+
+// ——— Per-College Direct Student Login & Zero-Disturbance Access Options ———
+router.get('/colleges/access-options', requireRole('super_admin', 'admin', 'inspector'), async (_req, res) => {
+  try {
+    const optionsMap = await getAllCollegeAccessOptions();
+    res.json({ success: true, optionsMap });
+  } catch (err: any) {
+    res.status(500).json({ success: false, error: err?.message || 'Failed to load college access options' });
+  }
+});
+
+router.get('/colleges/:id/access-options', requireRole('super_admin', 'admin', 'inspector'), async (req, res) => {
+  try {
+    const options = await getCollegeAccessOptions(String(req.params.id || ''));
+    res.json({ success: true, options });
+  } catch (err: any) {
+    res.status(500).json({ success: false, error: err?.message || 'Failed to load college access options' });
+  }
+});
+
+router.put(
+  '/colleges/:id/access-options',
+  requireRole('super_admin', 'admin', 'inspector'),
+  auditLog('UPDATE_COLLEGE_ACCESS_OPTIONS', 'colleges'),
+  async (req, res) => {
+    try {
+      const saved = await saveCollegeAccessOptions(String(req.params.id || ''), req.body || {});
+      res.json({ success: true, options: saved, message: 'College direct-login options saved.' });
+    } catch (err: any) {
+      res.status(500).json({ success: false, error: err?.message || 'Failed to update college access options' });
+    }
+  }
+);
+
+router.post(
+  '/colleges/:id/verify-all-students',
+  requireRole('super_admin', 'admin', 'inspector'),
+  auditLog('VERIFY_ALL_COLLEGE_STUDENTS', 'students'),
+  async (req, res) => {
+    try {
+      const collegeId = String(req.params.id || '').trim();
+      const { data: updated, error } = await supabase
+        .from('students')
+        .update({ is_verified: true, updated_at: new Date().toISOString() })
+        .eq('college_id', collegeId)
+        .eq('is_verified', false)
+        .select('id');
+      if (error) {
+        res.status(500).json({ success: false, error: error.message });
+        return;
+      }
+      res.json({
+        success: true,
+        verified_count: (updated || []).length,
+        message: `Verified ${(updated || []).length} pending student(s) for college #${collegeId}.`,
+      });
+    } catch (err: any) {
+      res.status(500).json({ success: false, error: err?.message || 'Failed to verify college students' });
+    }
+  }
+);
 
 // ——— Bulk Email Verification (super_admin only) ———
 router.post('/students/bulk-verify', requireRole('super_admin'), auditLog('BULK_VERIFY_STUDENTS', 'students'), bulkVerifyStudents);
@@ -982,6 +1048,15 @@ router.get('/results/export', requireRole('super_admin', 'admin', 'inspector', '
     const filterYear = String(req.query.year || req.query.passout_year || 'ALL').trim();
     const rawFormat = String(req.query.format || 'xlsx').toLowerCase();
     const format = rawFormat === 'csv' ? 'csv' : rawFormat === 'pdf' ? 'pdf' : 'xlsx';
+    const rawMode = String(req.query.mode || req.query.groupBy || 'complete_exam').toLowerCase();
+    const exportMode: 'complete_exam' | 'college_wise' | 'section_wise' | 'all_structured' =
+      rawMode === 'college_wise' || rawMode === 'college'
+        ? 'college_wise'
+        : rawMode === 'section_wise' || rawMode === 'section'
+        ? 'section_wise'
+        : rawMode === 'all_structured' || rawMode === 'structured'
+        ? 'all_structured'
+        : 'complete_exam';
     const callerRole = req.admin?.role;
     const callerSections: string[] = Array.isArray((req.admin as any)?.section_ids)
       ? (req.admin as any).section_ids.map((s: any) => String(s).toUpperCase().trim())
@@ -1102,19 +1177,20 @@ router.get('/results/export', requireRole('super_admin', 'admin', 'inspector', '
       return;
     }
 
-    const rowsOut = enriched.map((row, i) => ({
-      Rank: i + 1,
-      'Roll Number': row.hall_ticket,
-      Name: row.name,
-      College: row.college_name,
+    const toExportRow = (row: any, rankNum: number) => ({
+      Rank: rankNum,
+      'Exam Code': row.exam_code,
+      'Exam Name': row.exam_name,
+      College: row.college_name || 'Unassigned College',
       Course: row.course,
       'Branch / Sub-Course': row.branch,
+      Section: row.section,
+      'Roll Number': row.hall_ticket,
+      Name: row.name,
       Year: row.passout_year,
       Batch: row.batch,
-      Section: row.section,
       Email: row.email,
       Phone: row.phone,
-      'Exam Code': row.exam_code,
       Correct: row.correct,
       Wrong: row.wrong,
       Skipped: row.skipped,
@@ -1127,23 +1203,63 @@ router.get('/results/export', requireRole('super_admin', 'admin', 'inspector', '
       Violations: row.violations,
       Status: row.status,
       Platform: 'LogicWhile LiRE',
-    }));
+    });
+
+    const examSorted = [...enriched].sort(
+      (a, b) =>
+        String(a.exam_code || '').localeCompare(String(b.exam_code || '')) ||
+        b.score - a.score ||
+        a.time_seconds - b.time_seconds
+    );
+    const collegeSorted = [...enriched].sort(
+      (a, b) =>
+        String(a.college_name || 'Unassigned').localeCompare(String(b.college_name || 'Unassigned')) ||
+        b.score - a.score ||
+        a.time_seconds - b.time_seconds
+    );
+    const sectionSorted = [...enriched].sort(
+      (a, b) =>
+        String(a.college_name || 'Unassigned').localeCompare(String(b.college_name || 'Unassigned')) ||
+        String(a.branch || '').localeCompare(String(b.branch || '')) ||
+        String(a.section || '').localeCompare(String(b.section || '')) ||
+        b.score - a.score ||
+        String(a.hall_ticket || '').localeCompare(String(b.hall_ticket || ''), undefined, { numeric: true })
+    );
+
+    const examRowsOut = examSorted.map((row, i) => toExportRow(row, i + 1));
+    const collegeRowsOut = collegeSorted.map((row, i) => toExportRow(row, i + 1));
+    const sectionRowsOut = sectionSorted.map((row, i) => toExportRow(row, i + 1));
 
     const wb = XLSX.utils.book_new();
-    const ws = XLSX.utils.json_to_sheet(rowsOut);
-    XLSX.utils.book_append_sheet(wb, ws, 'Results');
+    let primaryRows = examRowsOut;
+    if (exportMode === 'all_structured') {
+      XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(examRowsOut), '1_Complete_Exam_Wise');
+      XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(collegeRowsOut), '2_College_Wise');
+      XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(sectionRowsOut), '3_Section_Wise');
+    } else if (exportMode === 'college_wise') {
+      primaryRows = collegeRowsOut;
+      XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(collegeRowsOut), 'College_Wise_Results');
+    } else if (exportMode === 'section_wise') {
+      primaryRows = sectionRowsOut;
+      XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(sectionRowsOut), 'Section_Wise_Results');
+    } else {
+      XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(examRowsOut), 'Complete_Exam_Results');
+    }
+
+    const modeSuffix = exportMode === 'complete_exam' ? 'ExamWise' : exportMode === 'college_wise' ? 'CollegeWise' : exportMode === 'section_wise' ? 'SectionWise' : 'Structured_All';
 
     if (format === 'csv') {
-      const csv = XLSX.utils.sheet_to_csv(ws);
+      const wsCsv = XLSX.utils.json_to_sheet(primaryRows);
+      const csv = XLSX.utils.sheet_to_csv(wsCsv);
       res.setHeader('Content-Type', 'text/csv; charset=utf-8');
-      res.setHeader('Content-Disposition', `attachment; filename="LogicWhileLiRE_Results_${rawExamCode || 'ALL'}.csv"`);
+      res.setHeader('Content-Disposition', `attachment; filename="LogicWhileLiRE_Results_${rawExamCode || 'ALL'}_${modeSuffix}.csv"`);
       res.send(csv);
       return;
     }
 
     const buf = XLSX.write(wb, { type: 'buffer', bookType: 'xlsx' });
     res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
-    res.setHeader('Content-Disposition', `attachment; filename="LogicWhileLiRE_Results_${rawExamCode || 'ALL'}.xlsx"`);
+    res.setHeader('Content-Disposition', `attachment; filename="LogicWhileLiRE_Results_${rawExamCode || 'ALL'}_${modeSuffix}.xlsx"`);
     res.send(buf);
   } catch (err: any) {
     res.status(500).json({ success: false, error: err?.message || 'Results export failed' });

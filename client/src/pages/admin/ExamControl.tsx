@@ -134,8 +134,22 @@ export default function ExamControl() {
     setTimeout(() => setCommandFeedback(null), 5000);
   };
 
-  const handleLaunchLobbyCommand = () => {
-    broadcastExamCommand(selectedControlCode, 'lobby', `Exam Lobby for [${selectedControlCode}] is now OPEN. Students can enter the waiting room.`);
+  const sendServerExamControl = async (action: 'lobby' | 'pause' | 'resume' | 'stop') => {
+    if (!selectedControlCode) return;
+    const token = localStorage.getItem('admin_token') || sessionStorage.getItem('admin_token') || localStorage.getItem('inspector_token') || '';
+    await axios.post(
+      `${API_BASE_URL}/api/v1/exams/${encodeURIComponent(selectedControlCode)}/control`,
+      { action },
+      { headers: token ? { Authorization: `Bearer ${token}` } : {} }
+    );
+  };
+
+  const handleLaunchLobbyCommand = async () => {
+    if (!selectedControlCode) return;
+    try {
+      await sendServerExamControl('lobby');
+    } catch {}
+    broadcastExamCommand(selectedControlCode, 'lobby', `Exam Lobby for [${selectedControlCode}] is now OPEN across all terminals. Students can enter the waiting room.`);
   };
 
   const handleStartExamCommand = async () => {
@@ -156,17 +170,29 @@ export default function ExamControl() {
   };
 
 
-  const handlePauseExamCommand = () => {
-    broadcastExamCommand(selectedControlCode, 'paused', `EXAM PAUSED: Active student testing screens for ${selectedControlCode} are frozen by Administrator.`);
+  const handlePauseExamCommand = async () => {
+    if (!selectedControlCode) return;
+    try {
+      await sendServerExamControl('pause');
+    } catch {}
+    broadcastExamCommand(selectedControlCode, 'paused', `EXAM PAUSED: Active student testing screens for ${selectedControlCode} are frozen globally.`);
   };
 
-  const handleResumeExamCommand = () => {
+  const handleResumeExamCommand = async () => {
+    if (!selectedControlCode) return;
+    try {
+      await sendServerExamControl('resume');
+    } catch {}
     broadcastExamCommand(selectedControlCode, 'started', `EXAM RESUMED: Student screens for ${selectedControlCode} are unlocked and countdown has resumed.`);
   };
 
-  const handleStopExamCommand = () => {
+  const handleStopExamCommand = async () => {
+    if (!selectedControlCode) return;
     if (!window.confirm(`Are you sure you want to stop and terminate exam [${selectedControlCode}]? All active student exams will be force-submitted and locked.`)) return;
-    broadcastExamCommand(selectedControlCode, 'stopped', `EXAM TERMINATED: Central command has ended the assessment. All answers auto-submitted.`);
+    try {
+      await sendServerExamControl('stop');
+    } catch {}
+    broadcastExamCommand(selectedControlCode, 'stopped', `EXAM TERMINATED: Central command has ended the assessment globally. All answers auto-submitted.`);
   };
 
   const fetchRosterFromServer = async () => {

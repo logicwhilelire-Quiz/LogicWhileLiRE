@@ -92,6 +92,7 @@ export default function StudentControl() {
   const [passoutYearFilter, setPassoutYearFilter] = useState<string>('ALL');
   const [liveStatusFilter, setLiveStatusFilter] = useState<string>('ALL');
   const [verificationFilter, setVerificationFilter] = useState<'ALL' | 'VERIFIED' | 'UNVERIFIED'>('ALL');
+  const [sortBy, setSortBy] = useState<'section_roll' | 'branch_section_roll' | 'college_section_roll' | 'roll_number' | 'name'>('section_roll');
   const [uploadMsg, setUploadMsg] = useState('');
   const [isAddModalOpen, setIsAddModalOpen] = useState(false);
   const [colleges, setColleges] = useState<College[]>([]);
@@ -181,17 +182,17 @@ export default function StudentControl() {
   };
 
   const handleExportRosterCsv = () => {
-    const csv = exportRosterCsvString(students as any);
+    const csv = exportRosterCsvString(sortedFiltered as any);
     const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = `LogicWhileLiRE_Student_Roster_${new Date().toISOString().slice(0, 10)}.csv`;
+    a.download = `LogicWhileLiRE_Students_${sectionFilter !== 'ALL' ? sectionFilter + '_' : ''}${new Date().toISOString().slice(0, 10)}.csv`;
     document.body.appendChild(a);
     a.click();
     document.body.removeChild(a);
     URL.revokeObjectURL(url);
-    setUploadMsg('[EXPORT] Student roster exported to CSV.');
+    setUploadMsg(`[EXPORT] Exported ${sortedFiltered.length} sorted student record(s) to CSV.`);
     setTimeout(() => setUploadMsg(''), 5000);
   };
 
@@ -675,7 +676,7 @@ export default function StudentControl() {
 
   const handleDownloadCredentialsCsv = () => {
     const headers = ['Name', 'Hall Ticket / Roll Number', 'Login ID (Email)', 'Access Password', 'Branch', 'Section', 'College', 'Portal Link'];
-    const rows = students.map((s) => [
+    const rows = sortedFiltered.map((s) => [
       `"${s.name.replace(/"/g, '""')}"`,
       `"${s.hall_ticket}"`,
       `"${s.email}"`,
@@ -695,7 +696,7 @@ export default function StudentControl() {
     a.click();
     document.body.removeChild(a);
     URL.revokeObjectURL(url);
-    setUploadMsg('[EXPORT] Bulk Credentials list (with Login ID, Hall Ticket & Passwords) downloaded successfully!');
+    setUploadMsg(`[EXPORT] Credentials list (${sortedFiltered.length} sorted students) downloaded successfully!`);
     setTimeout(() => setUploadMsg(''), 4000);
   };
 
@@ -838,9 +839,50 @@ export default function StudentControl() {
       (s.candidate_gate_pass && s.candidate_gate_pass.toLowerCase().includes(search.toLowerCase()));
     return matchesCourse && matchesBranch && matchesCollege && matchesSection && matchesBatch && matchesPassoutYear && matchesLiveStatus && matchesVerification && matchesSearch;
   });
+  const sortedFiltered = [...filtered].sort((a, b) => {
+    const aRoll = String(a.hall_ticket || '');
+    const bRoll = String(b.hall_ticket || '');
+    const aSec = String(a.section || 'A');
+    const bSec = String(b.section || 'A');
+    const aBranch = String(a.branch || '');
+    const bBranch = String(b.branch || '');
+    const aCol = String(a.college_name || '');
+    const bCol = String(b.college_name || '');
+    const aName = String(a.name || '');
+    const bName = String(b.name || '');
+
+    if (sortBy === 'roll_number') {
+      return aRoll.localeCompare(bRoll, undefined, { numeric: true });
+    }
+    if (sortBy === 'name') {
+      return aName.localeCompare(bName) || aRoll.localeCompare(bRoll, undefined, { numeric: true });
+    }
+    if (sortBy === 'branch_section_roll') {
+      return (
+        aBranch.localeCompare(bBranch) ||
+        aSec.localeCompare(bSec, undefined, { numeric: true }) ||
+        aRoll.localeCompare(bRoll, undefined, { numeric: true })
+      );
+    }
+    if (sortBy === 'college_section_roll') {
+      return (
+        aCol.localeCompare(bCol) ||
+        aBranch.localeCompare(bBranch) ||
+        aSec.localeCompare(bSec, undefined, { numeric: true }) ||
+        aRoll.localeCompare(bRoll, undefined, { numeric: true })
+      );
+    }
+    // Default: section_roll -> section, department, roll number
+    return (
+      aSec.localeCompare(bSec, undefined, { numeric: true }) ||
+      aBranch.localeCompare(bBranch) ||
+      aRoll.localeCompare(bRoll, undefined, { numeric: true })
+    );
+  });
+
   const effectiveStudentPage = Math.min(
     studentPage,
-    Math.max(1, Math.ceil(filtered.length / STUDENT_PAGE_SIZE))
+    Math.max(1, Math.ceil(sortedFiltered.length / STUDENT_PAGE_SIZE))
   );
 
   return (
@@ -1104,9 +1146,17 @@ export default function StudentControl() {
                       onClick={async () => {
                         try {
                           const token = localStorage.getItem('admin_token') || sessionStorage.getItem('admin_token') || localStorage.getItem('inspector_token') || '';
+                          const selectedColObj = colleges.find((c) => c.college_name === collegeFilter);
                           const res = await axios.get(`${API_BASE_URL}/api/admin/students/export`, {
                             headers: { Authorization: `Bearer ${token}` },
-                            params: { format: 'xlsx' },
+                            params: {
+                              format: 'xlsx',
+                              college_id: selectedColObj ? String(selectedColObj.id) : 'ALL',
+                              course: courseFilter,
+                              branch: branchFilter,
+                              section: sectionFilter,
+                              sort_by: sortBy,
+                            },
                             responseType: 'blob',
                           });
                           const blob = new Blob([res.data], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
@@ -1427,6 +1477,24 @@ export default function StudentControl() {
                 <option value="all">All Records</option>
               </select>
             </div>
+
+            {/* Sort Order Selector */}
+            <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+              <span style={{ fontSize: '0.76rem', color: '#38BDF8', fontWeight: 800 }}>SORT BY:</span>
+              <select
+                aria-label="Sort students"
+                className="form-input"
+                style={{ fontSize: '0.84rem', padding: '6px 10px', borderColor: 'rgba(56, 189, 248, 0.4)', color: '#BAE6FD' }}
+                value={sortBy}
+                onChange={(e) => setSortBy(e.target.value as any)}
+              >
+                <option value="section_roll">Section → Dept → Roll No</option>
+                <option value="branch_section_roll">Dept → Section → Roll No</option>
+                <option value="college_section_roll">College → Dept → Sec → Roll</option>
+                <option value="roll_number">Roll Number (A → Z)</option>
+                <option value="name">Student Name (A → Z)</option>
+              </select>
+            </div>
           </div>
 
           {!isSuperAdmin && (
@@ -1596,7 +1664,7 @@ export default function StudentControl() {
                     </td>
                   </tr>
                 )}
-                {filtered.slice((effectiveStudentPage - 1) * STUDENT_PAGE_SIZE, effectiveStudentPage * STUDENT_PAGE_SIZE).map((s) => (
+                {sortedFiltered.slice((effectiveStudentPage - 1) * STUDENT_PAGE_SIZE, effectiveStudentPage * STUDENT_PAGE_SIZE).map((s) => (
                   <tr
                     key={s.id}
                     style={{

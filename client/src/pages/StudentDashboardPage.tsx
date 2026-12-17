@@ -511,6 +511,136 @@ export default function StudentDashboardPage() {
 
         {/* Main Content Container */}
         <main style={{ maxWidth: 1240, margin: '0 auto', padding: '28px 20px' }}>
+          {/* UPCOMING & AVAILABLE EXAMINATIONS — PINNED AT THE TOP OF STUDENT PORTAL */}
+          <section
+            id="student-upcoming-exams-section"
+            style={{
+              background: 'linear-gradient(135deg, rgba(16, 185, 129, 0.08) 0%, rgba(15, 23, 42, 0.94) 100%)',
+              border: '2px solid rgba(56, 189, 248, 0.45)',
+              borderRadius: 14,
+              padding: '22px 26px',
+              marginBottom: 24,
+              boxShadow: '0 10px 34px rgba(14, 165, 233, 0.14)',
+            }}
+          >
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 16, gap: 12, flexWrap: 'wrap' }}>
+              <div>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                  <IconFlash size={18} color="#34D399" />
+                  <h2 style={{ fontSize: '1.25rem', fontWeight: 800, margin: 0, color: '#f8fafc' }}>
+                    Upcoming &amp; Available Examinations
+                  </h2>
+                </div>
+                <p style={{ margin: '4px 0 0', fontSize: '0.84rem', color: '#94a3b8' }}>
+                  Your section-targeted live and scheduled assessments appear here first for 1-click entry.
+                </p>
+              </div>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+                <span className="text-muted text-xs" style={{ fontWeight: 700, color: '#38BDF8' }}>
+                  {upcomingExams.length} assessment{upcomingExams.length !== 1 ? 's' : ''} available
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setRefreshTrigger((n) => n + 1)}
+                  className="btn btn-outline text-xs"
+                  style={{ padding: '5px 12px', borderRadius: 6, fontSize: '0.75rem', borderColor: 'rgba(56,189,248,0.4)', color: '#38BDF8' }}
+                >
+                  Refresh Exams
+                </button>
+              </div>
+            </div>
+
+            {upcomingExams.length === 0 ? (
+              <div
+                style={{
+                  background: 'rgba(15, 23, 42, 0.55)',
+                  border: '1px dashed rgba(255, 255, 255, 0.18)',
+                  borderRadius: 12,
+                  padding: '28px 20px',
+                  textAlign: 'center',
+                }}
+              >
+                <div style={{ display: 'flex', justifyContent: 'center', marginBottom: 8 }}>
+                  <IconMail size={28} color="#94A3B8" />
+                </div>
+                <h3 style={{ fontSize: '1.05rem', fontWeight: 800, margin: '0 0 6px 0', color: '#f8fafc' }}>
+                  No upcoming exam scheduled for your section right now
+                </h3>
+                <p className="text-muted text-sm" style={{ margin: 0 }}>
+                  Have an exam code from your invigilator? Enter it in the Live Assessment Launcher right below.
+                </p>
+              </div>
+            ) : (
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(300px, 1fr))', gap: 16 }}>
+                {[...upcomingExams]
+                  .sort((a, b) => Number(Boolean(b.is_launched)) - Number(Boolean(a.is_launched)))
+                  .map((exam) => (
+                    <div
+                      key={exam.id}
+                      style={{
+                        background: exam.is_launched ? 'rgba(16, 185, 129, 0.1)' : 'rgba(15, 23, 42, 0.8)',
+                        border: exam.is_launched ? '1.5px solid rgba(52, 211, 153, 0.55)' : '1px solid rgba(56, 189, 248, 0.3)',
+                        borderRadius: 12,
+                        padding: '18px 20px',
+                        display: 'flex',
+                        flexDirection: 'column',
+                        justifyContent: 'space-between',
+                        boxShadow: '0 4px 18px rgba(0,0,0,0.2)',
+                      }}
+                    >
+                      <div>
+                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 10, marginBottom: 10 }}>
+                          <h3 style={{ fontSize: '1.05rem', fontWeight: 700, margin: 0, color: '#f8fafc' }}>
+                            {exam.title}
+                          </h3>
+                          <span
+                            style={{
+                              fontSize: '0.72rem',
+                              fontWeight: 700,
+                              padding: '2px 8px',
+                              borderRadius: 12,
+                              background: exam.is_launched ? 'rgba(16, 185, 129, 0.22)' : 'rgba(34, 197, 94, 0.15)',
+                              color: exam.is_launched ? '#34d399' : '#4ade80',
+                              border: exam.is_launched ? '1px solid rgba(16, 185, 129, 0.45)' : '1px solid rgba(34, 197, 94, 0.3)',
+                              whiteSpace: 'nowrap',
+                            }}
+                          >
+                            {exam.is_launched ? '● Live Now' : '● Scheduled'}
+                          </span>
+                        </div>
+
+                        <div style={{ fontSize: '0.82rem', color: '#94a3b8', display: 'flex', flexDirection: 'column', gap: 6, marginBottom: 16 }}>
+                          {(exam.code || exam.exam_code) && (
+                            <div style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+                              <IconKey size={14} color="#FFBE00" /> Exam Code: <strong style={{ color: '#FFBE00', fontFamily: 'monospace' }}>{exam.code || exam.exam_code}</strong>
+                            </div>
+                          )}
+                          <div style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+                            <IconClock size={14} color="#94a3b8" /> Duration: <strong>{exam.duration_minutes || 60} Minutes</strong>
+                          </div>
+                          {exam.start_time && !Number.isNaN(new Date(exam.start_time).getTime()) && (
+                            <div>Starts: {new Date(exam.start_time).toLocaleString()}</div>
+                          )}
+                          {exam.end_time && !Number.isNaN(new Date(exam.end_time).getTime()) && (
+                            <div>Valid until: {new Date(exam.end_time).toLocaleDateString()}</div>
+                          )}
+                        </div>
+                      </div>
+
+                      <button
+                        type="button"
+                        onClick={() => handleLaunchExam(exam.code || exam.exam_code || exam.id)}
+                        className="btn btn-primary w-full text-xs"
+                        style={{ padding: '10px', fontWeight: 700, textAlign: 'center', background: 'linear-gradient(135deg, #FF7A00 0%, #EA580C 100%)', display: 'inline-flex', alignItems: 'center', justifyContent: 'center', gap: 6 }}
+                      >
+                        <IconLaunch size={14} /> Launch Assessment &rarr;
+                      </button>
+                    </div>
+                  ))}
+              </div>
+            )}
+          </section>
+
           <PortalGuideBanner
             portal="student"
             steps={[
@@ -1049,113 +1179,6 @@ export default function StudentDashboardPage() {
                 ))}
               </div>
             </div>
-            )}
-          </section>
-
-          {/* Upcoming & Available Examinations */}
-          <section style={{ marginBottom: 36 }}>
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 16, gap: 12, flexWrap: 'wrap' }}>
-              <h2 style={{ fontSize: '1.15rem', fontWeight: 700, margin: 0, color: '#e2e8f0' }}>
-                Upcoming &amp; Available Examinations
-              </h2>
-              <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-                <span className="text-muted text-xs">
-                  {upcomingExams.length} assessment{upcomingExams.length !== 1 ? 's' : ''} available
-                </span>
-                <button
-                  type="button"
-                  onClick={() => setRefreshTrigger((n) => n + 1)}
-                  className="btn btn-outline text-xs"
-                  style={{ padding: '4px 10px', borderRadius: 6, fontSize: '0.74rem' }}
-                >
-                  Refresh Exams
-                </button>
-              </div>
-            </div>
-
-            {upcomingExams.length === 0 ? (
-              <div
-                style={{
-                  background: 'rgba(30, 41, 59, 0.3)',
-                  border: '1px dashed rgba(255, 255, 255, 0.15)',
-                  borderRadius: 12,
-                  padding: '36px 20px',
-                  textAlign: 'center',
-                }}
-              >
-                <div style={{ display: 'flex', justifyContent: 'center', marginBottom: 8 }}>
-                  <IconMail size={32} color="#94A3B8" />
-                </div>
-                <h3 style={{ fontSize: '1.1rem', fontWeight: 800, margin: '0 0 6px 0', color: '#f8fafc' }}>
-                  No exam available
-                </h3>
-                <p className="text-muted text-sm" style={{ margin: 0 }}>
-                  No examinations are currently active or scheduled for your section. Check back before your next scheduled slot.
-                </p>
-              </div>
-            ) : (
-              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(320px, 1fr))', gap: 18 }}>
-                {upcomingExams.map((exam) => (
-                  <div
-                    key={exam.id}
-                    style={{
-                      background: 'rgba(15, 23, 42, 0.75)',
-                      border: '1px solid rgba(56, 189, 248, 0.25)',
-                      borderRadius: 12,
-                      padding: '20px 22px',
-                      display: 'flex',
-                      flexDirection: 'column',
-                      justifyContent: 'space-between',
-                      boxShadow: '0 4px 18px rgba(0,0,0,0.2)',
-                    }}
-                  >
-                    <div>
-                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 10, marginBottom: 10 }}>
-                        <h3 style={{ fontSize: '1.05rem', fontWeight: 700, margin: 0, color: '#f8fafc' }}>
-                          {exam.title}
-                        </h3>
-                        <span
-                          style={{
-                            fontSize: '0.72rem',
-                            fontWeight: 700,
-                            padding: '2px 8px',
-                            borderRadius: 12,
-                            background: exam.is_launched ? 'rgba(16, 185, 129, 0.22)' : 'rgba(34, 197, 94, 0.15)',
-                            color: exam.is_launched ? '#34d399' : '#4ade80',
-                            border: exam.is_launched ? '1px solid rgba(16, 185, 129, 0.45)' : '1px solid rgba(34, 197, 94, 0.3)',
-                            whiteSpace: 'nowrap',
-                          }}
-                        >
-                          {exam.is_launched ? '● Live Now' : '● Scheduled'}
-                        </span>
-                      </div>
-
-                      <div style={{ fontSize: '0.82rem', color: '#94a3b8', display: 'flex', flexDirection: 'column', gap: 6, marginBottom: 18 }}>
-                        {(exam.code || exam.exam_code) && (
-                          <div style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
-                            <IconKey size={14} color="#FFBE00" /> Exam Code: <strong style={{ color: '#FFBE00', fontFamily: 'monospace' }}>{exam.code || exam.exam_code}</strong>
-                          </div>
-                        )}
-                        <div style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
-                          <IconClock size={14} color="#94a3b8" /> Duration: <strong>{exam.duration_minutes || 60} Minutes</strong>
-                        </div>
-                        {exam.end_time && !Number.isNaN(new Date(exam.end_time).getTime()) && (
-                          <div>Valid until: {new Date(exam.end_time).toLocaleDateString()}</div>
-                        )}
-                      </div>
-                    </div>
-
-                    <button
-                      type="button"
-                      onClick={() => handleLaunchExam(exam.code || exam.exam_code || exam.id)}
-                      className="btn btn-primary w-full text-xs"
-                      style={{ padding: '10px', fontWeight: 700, textAlign: 'center', background: 'linear-gradient(135deg, #FF7A00 0%, #EA580C 100%)', display: 'inline-flex', alignItems: 'center', justifyContent: 'center', gap: 6 }}
-                    >
-                      <IconLaunch size={14} /> Launch Assessment &rarr;
-                    </button>
-                  </div>
-                ))}
-              </div>
             )}
           </section>
 

@@ -1,5 +1,5 @@
 import { useState, useEffect } from 'react';
-import { useNavigate, Link } from 'react-router-dom';
+import { useNavigate, Link, useSearchParams } from 'react-router-dom';
 import { adminLogin } from '../../lib/api';
 import { collectClientLoginTelemetry } from '../../lib/deviceTelemetry';
 import { API_BASE_URL } from '../../lib/config';
@@ -9,6 +9,9 @@ import { IconAlert, IconEye, IconFlash, IconShield } from '../../components/icon
 
 export default function AdminLoginPage() {
   const navigate = useNavigate();
+  const [searchParams] = useSearchParams();
+  const rawRedirect = searchParams.get('redirect') || '';
+  const safeRedirect = rawRedirect.startsWith('/') && !rawRedirect.startsWith('//') ? rawRedirect : '';
   const [form, setForm] = useState({
     username: localStorage.getItem('last_admin_user') || 'admin',
     password: '',
@@ -62,7 +65,7 @@ export default function AdminLoginPage() {
     if (form.username.trim()) {
       localStorage.setItem('last_admin_user', form.username.trim());
     }
-    navigate('/admin/dashboard');
+    navigate(safeRedirect || '/admin/dashboard');
   }
 
   async function handleSubmit(e?: React.FormEvent) {

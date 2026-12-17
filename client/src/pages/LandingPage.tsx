@@ -157,16 +157,23 @@ export default function LandingPage() {
   const [lbLoading, setLbLoading] = useState(true);
   const socketRef = useRef<Socket | null>(null);
   const staffUser = getStaffSessionUser();
-  const isStaffLoggedIn = hasStaffToken() && staffUser.role !== 'unauthenticated';
+  const staffRole = String(staffUser.role || 'unauthenticated').toLowerCase();
+  const isStaffLoggedIn = hasStaffToken() && staffRole !== 'unauthenticated';
+  const isLeaderboardStaff =
+    isStaffLoggedIn &&
+    (staffRole === 'super_admin' || staffRole === 'admin' || staffRole === 'inspector' || staffRole === 'college_admin');
 
   const fetchLiveLeaderboard = useCallback(async (examCodeOverride?: string) => {
+    if (!isLeaderboardStaff) {
+      setLbLoading(false);
+      return;
+    }
     try {
       const codeParam = examCodeOverride !== undefined ? examCodeOverride : selectedLbCode;
       const url = `${API_BASE_URL}/api/live-leaderboard${codeParam ? `?examCode=${encodeURIComponent(codeParam)}` : ''}`;
       const staffTok =
         localStorage.getItem('inspector_token') ||
         localStorage.getItem('admin_token') ||
-        localStorage.getItem('faculty_token') ||
         '';
       const res = await fetch(url, {
         credentials: 'include',
@@ -189,16 +196,20 @@ export default function LandingPage() {
     } finally {
       setLbLoading(false);
     }
-  }, [selectedLbCode]);
+  }, [isLeaderboardStaff, selectedLbCode]);
 
   useEffect(() => {
+    if (!isLeaderboardStaff) {
+      setLbLoading(false);
+      return;
+    }
     fetchLiveLeaderboard('');
     const interval = setInterval(() => fetchLiveLeaderboard(), 15000);
     return () => clearInterval(interval);
-  }, []);
+  }, [isLeaderboardStaff]);
 
   useEffect(() => {
-    if (!selectedLbCode) return;
+    if (!isLeaderboardStaff || !selectedLbCode) return;
     fetchLiveLeaderboard(selectedLbCode);
     if (socketRef.current) {
       socketRef.current.disconnect();
@@ -677,9 +688,9 @@ export default function LandingPage() {
                 >
                   <IconRefresh size={13} /> Refresh
                 </button>
-                {selectedLbCode && (
+                {isLeaderboardStaff && (
                   <Link
-                    to={`/leaderboard-ec/${encodeURIComponent(selectedLbCode)}`}
+                    to="/leaderboard"
                     style={{
                       padding: '7px 13px',
                       borderRadius: 8,
@@ -690,13 +701,64 @@ export default function LandingPage() {
                       textDecoration: 'none',
                     }}
                   >
-                    Full Rank Board →
+                    Full Application Leaderboard →
                   </Link>
                 )}
               </div>
             </div>
 
-            {lbLoading ? (
+            {!isLeaderboardStaff ? (
+              <div
+                style={{
+                  padding: '22px 18px',
+                  textAlign: 'center',
+                  borderRadius: 12,
+                  background: 'rgba(5, 11, 34, 0.78)',
+                  border: '1px solid rgba(255, 180, 0, 0.3)',
+                }}
+              >
+                <div style={{ fontSize: '0.74rem', fontWeight: 800, color: '#FFB400', textTransform: 'uppercase', letterSpacing: '0.08em', marginBottom: 6 }}>
+                  Restricted · Admin &amp; Inspector Access Only
+                </div>
+                <div style={{ fontSize: '0.95rem', fontWeight: 700, color: '#F8FAFC', marginBottom: 6 }}>
+                  Application Leaderboard is Protected
+                </div>
+                <p style={{ margin: '0 auto 16px', maxWidth: 560, fontSize: '0.82rem', color: '#94A3B8', lineHeight: 1.55 }}>
+                  Only authorized Administrators and Exam Inspectors can view the full application leaderboard or download complete exam-wise, college-wise, and section-wise standings.
+                </p>
+                <div style={{ display: 'flex', justifyContent: 'center', gap: 10, flexWrap: 'wrap' }}>
+                  <Link
+                    to="/inspector?redirect=/leaderboard"
+                    style={{
+                      padding: '8px 16px',
+                      borderRadius: 8,
+                      background: 'rgba(139, 92, 246, 0.22)',
+                      border: '1px solid rgba(167, 139, 250, 0.5)',
+                      color: '#DDD6FE',
+                      fontSize: '0.8rem',
+                      fontWeight: 700,
+                      textDecoration: 'none',
+                    }}
+                  >
+                    Inspector Leaderboard Access →
+                  </Link>
+                  <Link
+                    to="/admin?redirect=/leaderboard"
+                    style={{
+                      padding: '8px 16px',
+                      borderRadius: 8,
+                      background: 'linear-gradient(135deg, #FFB400 0%, #D97706 100%)',
+                      color: '#050B22',
+                      fontSize: '0.8rem',
+                      fontWeight: 800,
+                      textDecoration: 'none',
+                    }}
+                  >
+                    Admin Leaderboard Access →
+                  </Link>
+                </div>
+              </div>
+            ) : lbLoading ? (
               <div style={{ padding: '20px 0', textAlign: 'center', color: '#94A3B8', fontSize: '0.84rem' }}>
                 Loading live leaderboard standings...
               </div>
@@ -809,6 +871,19 @@ export default function LandingPage() {
               btnLabel="Admin Login"
               glowColor="#FFB400"
               delay={0.12}
+            />
+            <PortalCard
+              icon={<IconTrophy size={26} color="#34D399" />}
+              badge="Admin & Inspector"
+              badgeColor="#34D399"
+              badgeBg="rgba(16,185,129,0.14)"
+              title="Application Leaderboard"
+              desc="Restricted rank board with complete exam-wise, college-wise, and section-wise analytics & downloads."
+              href="/leaderboard"
+              btnId="landing-leaderboard-btn"
+              btnLabel="Open Leaderboard"
+              glowColor="#10B981"
+              delay={0.16}
             />
           </div>
         </div>

@@ -70,6 +70,7 @@ interface ExamStats {
 export default function ResultControl() {
   const navigate = useNavigate();
   const [selectedExam, setSelectedExam] = useState<string>('');
+  const [collegeFilter, setCollegeFilter] = useState<string>('ALL');
   const [courseFilter, setCourseFilter] = useState<string>('ALL');
   const [branchFilter, setBranchFilter] = useState<string>('ALL');
   const [sectionFilter, setSectionFilter] = useState<string>('ALL');
@@ -144,7 +145,10 @@ export default function ResultControl() {
     }>;
   } | null>(null);
 
-  const handleExportResults = async (format: 'xlsx' | 'csv' | 'pdf') => {
+  const handleExportResults = async (
+    format: 'xlsx' | 'csv' | 'pdf',
+    mode: 'complete_exam' | 'college_wise' | 'section_wise' | 'all_structured' = 'complete_exam'
+  ) => {
     setExportingResults(true);
     try {
       const token = localStorage.getItem('admin_token') || sessionStorage.getItem('admin_token') || localStorage.getItem('inspector_token') || localStorage.getItem('faculty_token') || '';
@@ -152,11 +156,13 @@ export default function ResultControl() {
         headers: { Authorization: `Bearer ${token}` },
         params: {
           examCode: selectedExam || 'ALL',
+          college_id: 'ALL',
           course: courseFilter,
           branch: branchFilter,
           section: sectionFilter,
           year: yearFilter,
           format,
+          mode,
         },
         responseType: 'blob',
       });
@@ -167,13 +173,21 @@ export default function ResultControl() {
           ? 'application/pdf'
           : 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
       });
+      const modeTag =
+        mode === 'college_wise'
+          ? '_CollegeWise'
+          : mode === 'section_wise'
+          ? '_SectionWise'
+          : mode === 'all_structured'
+          ? '_Structured_All'
+          : '_ExamWise';
       const url = URL.createObjectURL(blob);
       const a = document.createElement('a');
       a.href = url;
-      a.download = `LogicWhileLiRE_Results_${selectedExam || 'ALL'}.${format}`;
+      a.download = `LogicWhileLiRE_Results_${selectedExam || 'ALL'}${modeTag}.${format}`;
       a.click();
       URL.revokeObjectURL(url);
-      setActionMsg(`Exported ${format.toUpperCase()} results report cleanly.`);
+      setActionMsg(`Exported ${format.toUpperCase()} (${mode.replace('_', ' ')}) results report cleanly.`);
     } catch (err: any) {
       setActionMsg(err?.response?.data?.error || 'Export failed.');
     } finally {
@@ -467,8 +481,16 @@ export default function ResultControl() {
     }
   };
 
+  const collegeChoices = useMemo(() => {
+    const set = new Set<string>();
+    exams.forEach((ex) => { if (ex.college_name) set.add(ex.college_name); });
+    results.forEach((r) => { if (r.college_name) set.add(r.college_name); });
+    return Array.from(set).sort((a, b) => a.localeCompare(b));
+  }, [exams, results]);
+
   const filteredResults = useMemo(() => {
     return results.filter((r) => {
+      if (collegeFilter !== 'ALL' && (r.college_name || '') !== collegeFilter) return false;
       if (courseFilter !== 'ALL' && inferCourseFromBranch(r.branch) !== courseFilter) return false;
       if (branchFilter !== 'ALL' && (r.branch || '').toUpperCase() !== branchFilter.toUpperCase()) return false;
       if (sectionFilter !== 'ALL') {
@@ -480,12 +502,12 @@ export default function ResultControl() {
       if (statusFilter !== 'ALL' && String(r.status || '').toLowerCase() !== statusFilter.toLowerCase()) return false;
       if (searchQuery.trim()) {
         const q = searchQuery.toLowerCase().trim();
-        const hay = `${r.name || ''} ${r.hall_ticket || ''} ${r.exam_code || ''} ${r.section || ''}`.toLowerCase();
+        const hay = `${r.name || ''} ${r.hall_ticket || ''} ${r.exam_code || ''} ${r.section || ''} ${r.college_name || ''}`.toLowerCase();
         if (!hay.includes(q)) return false;
       }
       return true;
     });
-  }, [results, courseFilter, branchFilter, sectionFilter, yearFilter, statusFilter, searchQuery]);
+  }, [results, collegeFilter, courseFilter, branchFilter, sectionFilter, yearFilter, statusFilter, searchQuery]);
 
   const resultsTotalPages = Math.max(1, Math.ceil(filteredResults.length / RESULTS_PAGE_SIZE));
   const safeResultsPage = Math.min(page, resultsTotalPages);
@@ -622,6 +644,16 @@ export default function ResultControl() {
             </div>
 
             <select
+              aria-label="Filter results by college"
+              value={collegeFilter}
+              onChange={(e) => setCollegeFilter(e.target.value)}
+              style={{ background: 'rgba(30, 41, 59, 0.95)', border: '1px solid rgba(56, 189, 248, 0.35)', color: '#E2E8F0', borderRadius: 8, padding: '8px 10px', fontSize: '0.84rem', fontWeight: 700 }}
+            >
+              <option value="ALL">All Colleges</option>
+              {collegeChoices.map((col) => <option key={col} value={col}>{col}</option>)}
+            </select>
+
+            <select
               aria-label="Filter results by course"
               value={courseFilter}
               onChange={(e) => { setCourseFilter(e.target.value); setBranchFilter('ALL'); }}
@@ -669,27 +701,54 @@ export default function ResultControl() {
               <button
                 type="button"
                 disabled={exportingResults}
-                onClick={() => handleExportResults('xlsx')}
+                onClick={() => handleExportResults('xlsx', 'complete_exam')}
                 className="btn btn-sm"
-                style={{ padding: '6px 12px', fontSize: '0.8rem', background: 'rgba(16, 185, 129, 0.16)', border: '1px solid rgba(16, 185, 129, 0.45)', color: '#34D399', fontWeight: 700 }}
+                style={{ padding: '6px 11px', fontSize: '0.78rem', background: 'rgba(255, 180, 0, 0.16)', border: '1px solid rgba(255, 180, 0, 0.45)', color: '#FFD000', fontWeight: 700 }}
               >
-                Export Excel (.XLSX)
+                1. Exam-Wise (.XLSX)
               </button>
               <button
                 type="button"
                 disabled={exportingResults}
-                onClick={() => handleExportResults('pdf')}
+                onClick={() => handleExportResults('xlsx', 'college_wise')}
                 className="btn btn-sm"
-                style={{ padding: '6px 12px', fontSize: '0.8rem', background: 'rgba(236, 72, 153, 0.16)', border: '1px solid rgba(236, 72, 153, 0.45)', color: '#F9A8D4', fontWeight: 700 }}
+                style={{ padding: '6px 11px', fontSize: '0.78rem', background: 'rgba(56, 189, 248, 0.16)', border: '1px solid rgba(56, 189, 248, 0.45)', color: '#38BDF8', fontWeight: 700 }}
+              >
+                2. College-Wise (.XLSX)
+              </button>
+              <button
+                type="button"
+                disabled={exportingResults}
+                onClick={() => handleExportResults('xlsx', 'section_wise')}
+                className="btn btn-sm"
+                style={{ padding: '6px 11px', fontSize: '0.78rem', background: 'rgba(168, 85, 247, 0.16)', border: '1px solid rgba(168, 85, 247, 0.45)', color: '#D8B4FE', fontWeight: 700 }}
+              >
+                3. Section-Wise (.XLSX)
+              </button>
+              <button
+                type="button"
+                disabled={exportingResults}
+                onClick={() => handleExportResults('xlsx', 'all_structured')}
+                className="btn btn-sm"
+                style={{ padding: '6px 11px', fontSize: '0.78rem', background: 'rgba(16, 185, 129, 0.18)', border: '1px solid rgba(16, 185, 129, 0.5)', color: '#34D399', fontWeight: 800 }}
+              >
+                All 3 Sheets (.XLSX)
+              </button>
+              <button
+                type="button"
+                disabled={exportingResults}
+                onClick={() => handleExportResults('pdf', 'complete_exam')}
+                className="btn btn-sm"
+                style={{ padding: '6px 11px', fontSize: '0.78rem', background: 'rgba(236, 72, 153, 0.16)', border: '1px solid rgba(236, 72, 153, 0.45)', color: '#F9A8D4', fontWeight: 700 }}
               >
                 Export PDF
               </button>
               <button
                 type="button"
                 disabled={exportingResults}
-                onClick={() => handleExportResults('csv')}
+                onClick={() => handleExportResults('csv', 'section_wise')}
                 className="btn btn-sm"
-                style={{ padding: '6px 12px', fontSize: '0.8rem', background: 'rgba(56, 189, 248, 0.14)', border: '1px solid rgba(56, 189, 248, 0.4)', color: '#38BDF8', fontWeight: 700 }}
+                style={{ padding: '6px 11px', fontSize: '0.78rem', background: 'rgba(56, 189, 248, 0.14)', border: '1px solid rgba(56, 189, 248, 0.4)', color: '#38BDF8', fontWeight: 700 }}
               >
                 Export CSV
               </button>
