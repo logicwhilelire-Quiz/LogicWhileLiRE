@@ -38,6 +38,7 @@ const testFiles = [
   'test-master-build-phase5.js',
   'test-master-build-phase6.js',
   'test-result-counts-fix.js',
+  'test-route-guards-rbac.js',
 ];
 
 console.log('================================================================');

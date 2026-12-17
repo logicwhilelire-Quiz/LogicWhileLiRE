@@ -6,7 +6,7 @@
 
 import { Router, Request, Response } from 'express';
 import { supabase } from '../db/supabase';
-import { adminAuth } from '../middleware/adminAuth';
+import { adminAuth, requireRole } from '../middleware/adminAuth';
 import { otpRateLimit, mailDispatchRateLimit } from '../middleware/rateLimiter';
 import { validateBody, inspectorBroadcastSchema, inspectorCandidateActionSchema } from '../middleware/validate';
 import {
@@ -55,7 +55,7 @@ const EMAIL_DISPATCH_LEDGER: OutboundEmailRecord[] = [];
  * POST /api/v1/inspector/broadcast
  * Broadcasts an announcement or invigilator order to all students in an exam room
  */
-router.post('/broadcast', adminAuth, validateBody(inspectorBroadcastSchema), async (req: Request, res: Response) => {
+router.post('/broadcast', adminAuth, requireRole('super_admin', 'admin', 'inspector', 'college_admin'), validateBody(inspectorBroadcastSchema), async (req: Request, res: Response) => {
   try {
     const { examCode, message, priority = 'normal', inspectorName = 'Lead Inspector' } = req.body;
 
@@ -111,7 +111,7 @@ router.post('/broadcast', adminAuth, validateBody(inspectorBroadcastSchema), asy
  * POST /api/v1/inspector/candidate-action
  * Executes direct actions on a specific candidate: warn, whisper, pause, resume, extend_time, terminate
  */
-router.post('/candidate-action', adminAuth, validateBody(inspectorCandidateActionSchema), async (req: Request, res: Response) => {
+router.post('/candidate-action', adminAuth, requireRole('super_admin', 'admin', 'inspector', 'college_admin'), validateBody(inspectorCandidateActionSchema), async (req: Request, res: Response) => {
   try {
     const {
       examCode,
@@ -346,7 +346,7 @@ router.post('/report-issue', mailDispatchRateLimit, async (req: Request, res: Re
  * GET /api/v1/inspector/issues
  * Returns live & persisted student issue reports for Admin & Inspector portals
  */
-router.get('/issues', adminAuth, async (req: Request, res: Response) => {
+router.get('/issues', adminAuth, requireRole('super_admin', 'admin', 'inspector', 'college_admin'), async (req: Request, res: Response) => {
   try {
     const examCode = String(req.query.examCode || '').toUpperCase().trim();
     const issuesMap = new Map<string, any>();
@@ -416,7 +416,7 @@ router.get('/issues', adminAuth, async (req: Request, res: Response) => {
  * PATCH /api/v1/inspector/issues/:id/resolve
  * Marks a student issue open/resolved in proctor_logs and notifies connected consoles
  */
-router.patch('/issues/:id/resolve', adminAuth, async (req: Request, res: Response) => {
+router.patch('/issues/:id/resolve', adminAuth, requireRole('super_admin', 'admin', 'inspector', 'college_admin'), async (req: Request, res: Response) => {
   try {
     const id = String(req.params.id || '').trim();
     const statusVal = req.body?.status === 'open' ? 'open' : 'resolved';
@@ -461,7 +461,7 @@ router.patch('/issues/:id/resolve', adminAuth, async (req: Request, res: Respons
  * POST /api/v1/communication/send-otp
  * Dispatches a one-time passcode or verification code to candidate's email
  */
-router.post('/send-otp', adminAuth, otpRateLimit, async (req: Request, res: Response) => {
+router.post('/send-otp', adminAuth, requireRole('super_admin', 'admin', 'inspector', 'college_admin'), otpRateLimit, async (req: Request, res: Response) => {
   try {
     const { email, name = 'Candidate', examTitle = 'LogicWhileLiRE Assessment', otp } = req.body;
 
@@ -488,7 +488,7 @@ router.post('/send-otp', adminAuth, otpRateLimit, async (req: Request, res: Resp
  * POST /api/v1/communication/send-invitation
  * Sends candidate their exam pass code, hall ticket, and direct entrance URL
  */
-router.post('/send-invitation', adminAuth, mailDispatchRateLimit, async (req: Request, res: Response) => {
+router.post('/send-invitation', adminAuth, requireRole('super_admin', 'admin', 'inspector', 'college_admin'), mailDispatchRateLimit, async (req: Request, res: Response) => {
   try {
     const {
       email,
@@ -628,7 +628,7 @@ router.post('/send-receipt', mailDispatchRateLimit, async (req: Request, res: Re
  * GET /api/v1/inspector/audit-log/:examCode
  * Retrieves full forensic audit log for an examination
  */
-router.get('/audit-log/:examCode', adminAuth, (req: Request, res: Response) => {
+router.get('/audit-log/:examCode', adminAuth, requireRole('super_admin', 'admin', 'inspector', 'college_admin'), (req: Request, res: Response) => {
   const code = String(req.params.examCode).toUpperCase();
   const logs = AUDIT_LEDGER.filter((l) => l.examCode === code);
 
@@ -644,7 +644,7 @@ router.get('/audit-log/:examCode', adminAuth, (req: Request, res: Response) => {
  * GET /api/v1/inspector/email-logs/:examCode?
  * Retrieves outbound email communication records for invigilator verification
  */
-router.get(['/email-logs', '/email-logs/:examCode'], adminAuth, (req: Request, res: Response) => {
+router.get(['/email-logs', '/email-logs/:examCode'], adminAuth, requireRole('super_admin', 'admin', 'inspector', 'college_admin'), (req: Request, res: Response) => {
   const code = req.params.examCode ? String(req.params.examCode).toUpperCase() : null;
   const filtered = code ? EMAIL_DISPATCH_LEDGER.filter((e) => e.examCode === code) : EMAIL_DISPATCH_LEDGER;
 
@@ -660,7 +660,7 @@ router.get(['/email-logs', '/email-logs/:examCode'], adminAuth, (req: Request, r
  * POST /api/v1/inspector/test-email
  * Invigilator test workbench to live-dispatch any template
  */
-router.post('/test-email', adminAuth, async (req: Request, res: Response) => {
+router.post('/test-email', adminAuth, requireRole('super_admin', 'admin', 'inspector', 'college_admin'), async (req: Request, res: Response) => {
   try {
     const {
       type,
