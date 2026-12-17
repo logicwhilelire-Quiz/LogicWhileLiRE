@@ -108,10 +108,48 @@ export function preserveFormattedText(raw: unknown): string {
 }
 
 /**
+ * Returns true if the database error is a missing-column schema drift error (42703 / PGRST204).
+ */
+export function isDbColumnMissingError(err: any): boolean {
+  const code = String(err?.code || '');
+  const msg = String(err?.message || '');
+  return (
+    code === '42703' ||
+    code === 'PGRST204' ||
+    /could not find the ['"][^'"]+['"] column/i.test(msg) ||
+    /column ["']?[^"'\s]+["']? of relation/i.test(msg)
+  );
+}
+
+/**
+ * Extracts the offending missing column name from PostgreSQL / PostgREST errors.
+ */
+export function extractMissingDbColumn(err: any): string | null {
+  const msg = String(err?.message || '');
+  const pgrstMatch = msg.match(/could not find the ['"]([a-zA-Z0-9_]+)['"] column/i);
+  if (pgrstMatch?.[1]) return pgrstMatch[1];
+  const pgMatch = msg.match(/column ["']?([a-zA-Z0-9_]+)["']?(?:\s+of relation|\s+does not exist)/i);
+  if (pgMatch?.[1]) return pgMatch[1];
+  return null;
+}
+
+/**
+ * Returns true if the DB error is PostgreSQL value-too-long (22001).
+ */
+export function isDbValueTooLongError(err: any): boolean {
+  const code = String(err?.code || '');
+  const msg = String(err?.message || '');
+  return code === '22001' || /value too long for type/i.test(msg);
+}
+
+/**
  * Formats full Supabase/PostgreSQL error details for server diagnostics.
  */
 export function formatDbError(err: any): string {
   if (!err) return 'Unknown database error';
+  if (isDbValueTooLongError(err)) {
+    return 'One or more text fields exceed the maximum database column length. Shorten long values and retry.';
+  }
   const parts = [
     err.code ? `[code=${err.code}]` : null,
     err.message || String(err),

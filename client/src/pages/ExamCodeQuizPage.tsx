@@ -1605,9 +1605,9 @@ export default function QuizPage() {
                       handleSubmit()
                       return
                     }
-                    const targetActive = advData.active_section
+                    const targetActive = String(advData.active_section || '').trim().toLowerCase()
                     const nextIdx = session.questions.findIndex((q) => {
-                      const sl = (q.section || q.module_name || q.topic || 'General').trim() || 'General'
+                      const sl = ((q.section || q.module_name || q.topic || 'General').trim() || 'General').toLowerCase()
                       return sl === targetActive
                     })
                     if (nextIdx >= 0) {
@@ -1949,8 +1949,8 @@ export default function QuizPage() {
           setShowSubmitModal(true)
           return
         }
-        const targetActive = advData.active_section
-        const nextIdx = session.questions.findIndex((q) => getSectionLabelForQuestion(q) === targetActive)
+        const targetActive = String(advData.active_section || '').trim().toLowerCase()
+        const nextIdx = session.questions.findIndex((q) => getSectionLabelForQuestion(q).trim().toLowerCase() === targetActive)
         if (nextIdx >= 0) {
           currentQRef.current = nextIdx
           setCurrentQ(nextIdx)
@@ -3267,15 +3267,35 @@ export default function QuizPage() {
                   boxShadow: '0 6px 18px rgba(0, 0, 0, 0.3)',
                 }}>
                   <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                    <button
-                      className="btn btn-secondary"
-                      disabled={currentQ === 0 || Boolean(currentQ > 0 && sectionTimers[getSectionLabelForQuestion(session.questions[currentQ - 1])]?.expired)}
-                      onClick={() => navigateToQuestion(currentQ - 1)}
-                      style={{ display: 'flex', alignItems: 'center', gap: 6, fontWeight: 700 }}
-                      title="Go to previous question (blocked if previous section expired)"
-                    >
-                      ← Previous
-                    </button>
+                    {(() => {
+                      const curSecNorm = getSectionLabelForQuestion(currentQuestion).trim().toLowerCase()
+                      let prevIdx = -1
+                      for (let idx = currentQ - 1; idx >= 0; idx--) {
+                        const sec = getSectionLabelForQuestion(session.questions[idx])
+                        const secTimer = sectionTimers[sec]
+                        if (sec.trim().toLowerCase() === curSecNorm && !secTimer?.expired) {
+                          prevIdx = idx
+                          break
+                        }
+                      }
+                      if (prevIdx < 0 && currentQ > 0) {
+                        const fallbackSec = getSectionLabelForQuestion(session.questions[currentQ - 1])
+                        if (!sectionTimers[fallbackSec]?.expired && sectionTimers[fallbackSec]?.status !== 'pending') {
+                          prevIdx = currentQ - 1
+                        }
+                      }
+                      return (
+                        <button
+                          className="btn btn-secondary"
+                          disabled={prevIdx < 0}
+                          onClick={() => prevIdx >= 0 && navigateToQuestion(prevIdx)}
+                          style={{ display: 'flex', alignItems: 'center', gap: 6, fontWeight: 700 }}
+                          title="Go to previous question in this section"
+                        >
+                          ← Previous
+                        </button>
+                      )
+                    })()}
                     {answered && (
                       <button
                         type="button"
@@ -3336,15 +3356,16 @@ export default function QuizPage() {
                     )}
 
                     {(() => {
-                      const curSecName = getSectionLabelForQuestion(currentQuestion)
-                      const nextQObj = session.questions[currentQ + 1]
-                      const nextBelongsSameSec = Boolean(nextQObj && getSectionLabelForQuestion(nextQObj) === curSecName)
+                      const curSecNorm = getSectionLabelForQuestion(currentQuestion).trim().toLowerCase()
+                      const nextSameSecIdx = session.questions.findIndex(
+                        (q, idx) => idx > currentQ && getSectionLabelForQuestion(q).trim().toLowerCase() === curSecNorm
+                      )
                       const hasNextSection = Boolean(sectionGroups.entries.some(([lbl]) => sectionTimers[lbl]?.status === 'pending'))
-                      if (nextBelongsSameSec) {
+                      if (nextSameSecIdx >= 0) {
                         return (
                           <button
                             className="btn btn-primary"
-                            onClick={() => navigateToQuestion(currentQ + 1)}
+                            onClick={() => navigateToQuestion(nextSameSecIdx)}
                             style={{ display: 'flex', alignItems: 'center', gap: 6, fontWeight: 700, padding: '8px 20px' }}
                             title="Save & advance to next question in this section"
                           >

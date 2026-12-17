@@ -2405,7 +2405,14 @@ export async function updateExamSettings(req: Request, res: Response): Promise<v
   );
   if (!allowed) return;
 
-  const updates = {
+  const {
+    isDbColumnMissingError,
+    extractMissingDbColumn,
+    isDbValueTooLongError,
+    formatDbError,
+  } = await import('../utils/questionNormalize');
+
+  let updates: Record<string, any> = {
     ...settings,
     updated_at: new Date().toISOString(),
   };
@@ -2417,14 +2424,22 @@ export async function updateExamSettings(req: Request, res: Response): Promise<v
     .select('*')
     .maybeSingle();
 
-  if (error && (String(error.code || '') === '42703' || String(error.code || '') === 'PGRST204')) {
+  for (let retryPass = 0; retryPass < 6 && error && isDbColumnMissingError(error); retryPass++) {
+    const offendingCol = extractMissingDbColumn(error);
     const trimmed = { ...updates };
-    delete trimmed.shuffle_options;
-    delete trimmed.allow_reentry;
-    delete trimmed.shuffle_questions;
+    if (offendingCol && trimmed[offendingCol] !== undefined) {
+      delete trimmed[offendingCol];
+    } else {
+      delete trimmed.shuffle_options;
+      delete trimmed.allow_reentry;
+      delete trimmed.shuffle_questions;
+      delete trimmed.fullscreen_lock;
+      delete trimmed.tab_switch_detection;
+    }
+    updates = trimmed;
     const retry = await supabase
       .from('exams')
-      .update(trimmed)
+      .update(updates)
       .eq('id', id)
       .select('*')
       .maybeSingle();
@@ -2433,23 +2448,32 @@ export async function updateExamSettings(req: Request, res: Response): Promise<v
   }
 
   if (error) {
-    res.status(500).json({ success: false, error: error.message });
+    res.status(isDbValueTooLongError(error) ? 400 : 500).json({ success: false, error: formatDbError(error) });
     return;
   }
 
   if (updated?.exam_code) {
     const code = String(updated.exam_code).toUpperCase();
     const ecMirror: Record<string, any> = { updated_at: new Date().toISOString() };
-    for (const k of ['duration_minutes', 'passing_percentage', 'proctoring_enabled', 'negative_marking', 'results_published', 'is_active', 'is_launched', 'max_violations', 'shuffle_questions', 'shuffle_options', 'allow_reentry']) {
+    for (const k of ['duration_minutes', 'passing_percentage', 'proctoring_enabled', 'negative_marking', 'results_published', 'is_active', 'is_launched', 'max_violations', 'shuffle_questions', 'shuffle_options', 'allow_reentry', 'fullscreen_lock', 'tab_switch_detection']) {
       if (settings[k] !== undefined) ecMirror[k] = settings[k];
     }
     if (settings.title !== undefined) ecMirror.exam_name = settings.title;
-    const { error: ecErr } = await supabase.from('exam_codes').update(ecMirror).eq('exam_code', code);
-    if (ecErr && (String(ecErr.code || '') === '42703' || String(ecErr.code || '') === 'PGRST204')) {
-      delete ecMirror.shuffle_questions;
-      delete ecMirror.shuffle_options;
-      delete ecMirror.allow_reentry;
-      await supabase.from('exam_codes').update(ecMirror).eq('exam_code', code);
+    let ecPayload = { ...ecMirror };
+    let { error: ecErr } = await supabase.from('exam_codes').update(ecPayload).eq('exam_code', code);
+    for (let retryPass = 0; retryPass < 6 && ecErr && isDbColumnMissingError(ecErr); retryPass++) {
+      const missingCol = extractMissingDbColumn(ecErr);
+      if (missingCol && ecPayload[missingCol] !== undefined) {
+        delete ecPayload[missingCol];
+      } else {
+        delete ecPayload.shuffle_questions;
+        delete ecPayload.shuffle_options;
+        delete ecPayload.allow_reentry;
+        delete ecPayload.fullscreen_lock;
+        delete ecPayload.tab_switch_detection;
+      }
+      const retryEc = await supabase.from('exam_codes').update(ecPayload).eq('exam_code', code);
+      ecErr = retryEc.error;
     }
     invalidateExamCaches(code);
   } else {

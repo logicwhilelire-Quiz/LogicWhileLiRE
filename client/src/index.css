@@ -700,21 +700,30 @@ select optgroup {
   background-color: #ffffff;
   color: #07134B;
 }
-/* Admin consoles always use dark cards/surfaces regardless of theme toggle */
+/* Admin consoles and dark modals always use dark cards/surfaces regardless of theme toggle */
 .admin-layout select,
 .admin-layout select.form-input,
 .admin-layout select.form-select,
+.modal select,
+.modal select.form-input,
+.modal select.form-select,
 [data-theme="dark"] .admin-layout select,
 [data-theme="light"] .admin-layout select,
-[data-theme="emerald"] .admin-layout select {
+[data-theme="emerald"] .admin-layout select,
+[data-theme="light"] .modal select,
+[data-theme="emerald"] .modal select {
   color-scheme: dark;
   background-color: #0B1536;
   color: #f8fafc;
 }
 .admin-layout select option,
 .admin-layout select optgroup,
+.modal select option,
+.modal select optgroup,
 [data-theme="light"] .admin-layout select option,
-[data-theme="emerald"] .admin-layout select option {
+[data-theme="emerald"] .admin-layout select option,
+[data-theme="light"] .modal select option,
+[data-theme="emerald"] .modal select option {
   background-color: #0B1536;
   color: #f8fafc;
 }

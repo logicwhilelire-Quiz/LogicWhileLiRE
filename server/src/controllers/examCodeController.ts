@@ -16,6 +16,9 @@ import {
   resolveImportExamCode,
   formatDbError,
   preserveFormattedText,
+  isDbColumnMissingError,
+  extractMissingDbColumn,
+  isDbValueTooLongError,
 } from '../utils/questionNormalize';
 import { buildExamSectionSummary } from '../utils/examSections';
 import {
@@ -1047,18 +1050,33 @@ export async function getCollegesBreakdown(req: Request, res: Response): Promise
  */
 export async function createCollege(req: Request, res: Response): Promise<void> {
   const { college_name, college_code, city, state, contact_email, contact_phone, registration_enabled } = req.body;
-  if (!college_name || !college_code) {
+  const cleanName = String(college_name || '').trim();
+  const normalized = String(college_code || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+  const cleanCity = city !== undefined && city !== null ? String(city).trim() : null;
+  const cleanState = state !== undefined && state !== null ? String(state).trim() : null;
+  if (!cleanName || !normalized) {
     res.status(400).json({ success: false, error: 'college_name and college_code are required' });
     return;
   }
-  const normalized = college_code.toUpperCase().replace(/[^A-Z0-9]/g, '');
+  if (cleanName.length > 150) {
+    res.status(400).json({ success: false, error: 'college_name must be 150 characters or fewer' });
+    return;
+  }
+  if (normalized.length > 20) {
+    res.status(400).json({ success: false, error: 'college_code must be 20 alphanumeric characters or fewer' });
+    return;
+  }
+  if ((cleanCity && cleanCity.length > 100) || (cleanState && cleanState.length > 100)) {
+    res.status(400).json({ success: false, error: 'city and state must be 100 characters or fewer' });
+    return;
+  }
   const { data, error } = await supabase
     .from('colleges')
     .insert({
-      college_name,
+      college_name: cleanName,
       college_code: normalized,
-      city,
-      state,
+      city: cleanCity,
+      state: cleanState,
       contact_email,
       contact_phone,
       registration_enabled: registration_enabled !== false,
@@ -1070,6 +1088,8 @@ export async function createCollege(req: Request, res: Response): Promise<void> 
   if (error) {
     if (error.code === '23505') {
       res.status(409).json({ success: false, error: 'College code already exists. Use a different code.' });
+    } else if (isDbValueTooLongError(error)) {
+      res.status(400).json({ success: false, error: formatDbError(error) });
     } else {
       res.status(500).json({ success: false, error: error.message });
     }
@@ -1087,6 +1107,15 @@ export async function updateCollege(req: Request, res: Response): Promise<void> 
   const { id } = req.params;
   const { college_name, city, state, contact_email, contact_phone, is_active, registration_enabled } = req.body;
 
+  if (college_name !== undefined && String(college_name).trim().length > 150) {
+    res.status(400).json({ success: false, error: 'college_name must be 150 characters or fewer' });
+    return;
+  }
+  if ((city !== undefined && city !== null && String(city).trim().length > 100) || (state !== undefined && state !== null && String(state).trim().length > 100)) {
+    res.status(400).json({ success: false, error: 'city and state must be 100 characters or fewer' });
+    return;
+  }
+
   const allowed = await enforceLiveExamConfirmation(
     req,
     res,
@@ -1096,9 +1125,9 @@ export async function updateCollege(req: Request, res: Response): Promise<void> 
   if (!allowed) return;
 
   const updates: any = { updated_at: new Date().toISOString() };
-  if (college_name !== undefined) updates.college_name = college_name;
-  if (city !== undefined) updates.city = city;
-  if (state !== undefined) updates.state = state;
+  if (college_name !== undefined) updates.college_name = String(college_name).trim();
+  if (city !== undefined) updates.city = city ? String(city).trim() : city;
+  if (state !== undefined) updates.state = state ? String(state).trim() : state;
   if (contact_email !== undefined) updates.contact_email = contact_email;
   if (contact_phone !== undefined) updates.contact_phone = contact_phone;
   if (is_active !== undefined) updates.is_active = is_active;
@@ -1111,7 +1140,10 @@ export async function updateCollege(req: Request, res: Response): Promise<void> 
     .select()
     .single();
 
-  if (error) { res.status(500).json({ success: false, error: error.message }); return; }
+  if (error) {
+    res.status(isDbValueTooLongError(error) ? 400 : 500).json({ success: false, error: formatDbError(error) });
+    return;
+  }
   invalidateCache('colleges_breakdown');
   invalidateCache('colleges_list');
   res.json({ success: true, college: data });
@@ -1354,8 +1386,20 @@ export async function createExamCode(req: Request, res: Response): Promise<void>
   } = req.body;
 
   const effectiveCollegeId = college_id || (req as any).admin?.college_id;
-  if (!effectiveCollegeId || !exam_name || !start_time || !end_time) {
+  const cleanExamName = String(exam_name || '').trim();
+  const cleanSubject = subject ? String(subject).trim() : null;
+  const cleanBranch = branch ? String(branch).trim().toUpperCase() : null;
+
+  if (!effectiveCollegeId || !cleanExamName || !start_time || !end_time) {
     res.status(400).json({ success: false, error: 'college_id, exam_name, start_time, end_time are required' });
+    return;
+  }
+  if (cleanExamName.length > 150) {
+    res.status(400).json({ success: false, error: 'exam_name must be 150 characters or fewer' });
+    return;
+  }
+  if ((cleanSubject && cleanSubject.length > 100) || (cleanBranch && cleanBranch.length > 100)) {
+    res.status(400).json({ success: false, error: 'subject and branch must be 100 characters or fewer' });
     return;
   }
 
@@ -1396,11 +1440,11 @@ export async function createExamCode(req: Request, res: Response): Promise<void>
       : [];
 
   const insertPayload: Record<string, any> = {
-    exam_code: examCode,
-    college_id: parseInt(college_id, 10),
-    exam_name,
-    subject: subject || null,
-    branch: branch ? String(branch).trim().toUpperCase() : null,
+    exam_code: examCode.slice(0, 30),
+    college_id: parseInt(String(effectiveCollegeId), 10),
+    exam_name: cleanExamName,
+    subject: cleanSubject,
+    branch: cleanBranch,
     passout_year: passout_year ? Number(passout_year) : null,
     section_id: section_id ? String(section_id).trim() : (targetedSections[0] || null),
     section_ids: targetedSections,
@@ -1423,7 +1467,10 @@ export async function createExamCode(req: Request, res: Response): Promise<void>
     .select(`*, college:college_id ( college_name, college_code )`)
     .single();
 
-  if (error) { res.status(500).json({ success: false, error: error.message }); return; }
+  if (error) {
+    res.status(isDbValueTooLongError(error) ? 400 : 500).json({ success: false, error: formatDbError(error) });
+    return;
+  }
 
   // Log in audit log
   if ((req as any).admin) {
@@ -6465,6 +6512,8 @@ export async function updateExamCodeSettings(req: Request, res: Response): Promi
     'proctoring_enabled',
     'negative_marking',
     'auto_terminate',
+    'fullscreen_lock',
+    'tab_switch_detection',
     'watermark_opacity',
     'watermark_show_exam_code',
     'violation_action',
@@ -6524,25 +6573,41 @@ export async function updateExamCodeSettings(req: Request, res: Response): Promi
   );
   if (!allowed) return;
 
+  let workingUpdates: Record<string, any> = { ...ecUpdates };
   let { data: updated, error: updErr } = await supabase
     .from('exam_codes')
-    .update(ecUpdates)
+    .update(workingUpdates)
     .eq('id', existing.id)
     .select('*')
     .maybeSingle();
 
-  if (updErr && (String(updErr.code || '') === '42703' || String(updErr.code || '') === 'PGRST204')) {
-    const fallbackUpdates = { ...ecUpdates };
-    delete fallbackUpdates.watermark_show_exam_code;
-    delete fallbackUpdates.watermark_opacity;
-    delete fallbackUpdates.violation_action;
-    delete fallbackUpdates.camera_persistence_seconds;
-    delete fallbackUpdates.shuffle_questions;
-    delete fallbackUpdates.shuffle_options;
-    delete fallbackUpdates.allow_reentry;
+  const optionalEcCols = [
+    'fullscreen_lock',
+    'tab_switch_detection',
+    'watermark_show_exam_code',
+    'watermark_opacity',
+    'violation_action',
+    'camera_persistence_seconds',
+    'shuffle_questions',
+    'shuffle_options',
+    'allow_reentry',
+    'branch',
+    'passout_year',
+    'course',
+  ];
+
+  for (let retryPass = 0; retryPass < 5 && updErr && isDbColumnMissingError(updErr); retryPass++) {
+    const offendingCol = extractMissingDbColumn(updErr);
+    if (offendingCol && workingUpdates[offendingCol] !== undefined) {
+      delete workingUpdates[offendingCol];
+    } else {
+      for (const col of optionalEcCols) {
+        delete workingUpdates[col];
+      }
+    }
     const retry = await supabase
       .from('exam_codes')
-      .update(fallbackUpdates)
+      .update(workingUpdates)
       .eq('id', existing.id)
       .select('*')
       .maybeSingle();
@@ -6551,16 +6616,28 @@ export async function updateExamCodeSettings(req: Request, res: Response): Promi
   }
 
   if (updErr) {
-    res.status(500).json({ success: false, error: updErr.message });
+    res.status(isDbValueTooLongError(updErr) ? 400 : 500).json({ success: false, error: formatDbError(updErr) });
     return;
   }
 
   const examMirror: Record<string, any> = { updated_at: new Date().toISOString() };
-  for (const k of ['duration_minutes', 'passing_percentage', 'proctoring_enabled', 'negative_marking', 'results_published', 'is_active', 'is_launched', 'max_violations']) {
+  for (const k of ['duration_minutes', 'passing_percentage', 'proctoring_enabled', 'negative_marking', 'results_published', 'is_active', 'is_launched', 'max_violations', 'fullscreen_lock', 'tab_switch_detection']) {
     if (ecUpdates[k] !== undefined) examMirror[k] = ecUpdates[k];
   }
   if (ecUpdates.exam_name !== undefined) examMirror.title = ecUpdates.exam_name;
-  await supabase.from('exams').update(examMirror).eq('exam_code', existing.exam_code);
+  let mirrorPayload = { ...examMirror };
+  let { error: mirrorErr } = await supabase.from('exams').update(mirrorPayload).eq('exam_code', existing.exam_code);
+  for (let retryPass = 0; retryPass < 4 && mirrorErr && isDbColumnMissingError(mirrorErr); retryPass++) {
+    const missingMirrorCol = extractMissingDbColumn(mirrorErr);
+    if (missingMirrorCol && mirrorPayload[missingMirrorCol] !== undefined) {
+      delete mirrorPayload[missingMirrorCol];
+    } else {
+      delete mirrorPayload.fullscreen_lock;
+      delete mirrorPayload.tab_switch_detection;
+    }
+    const r2 = await supabase.from('exams').update(mirrorPayload).eq('exam_code', existing.exam_code);
+    mirrorErr = r2.error;
+  }
 
   invalidateExamCaches(existing.exam_code);
   res.json({ success: true, exam: updated, exam_code: existing.exam_code });
@@ -6819,27 +6896,35 @@ export async function evaluateSubjectiveAttempt(req: Request, res: Response): Pr
     } : {}),
   };
 
+  let compatPayload: Record<string, any> = { ...fullUpdate };
   let { error: updErr } = await supabase
     .from('exam_code_attempts')
-    .update(fullUpdate)
+    .update(compatPayload)
     .eq('id', attemptId);
 
-  if (updErr && (String(updErr.code || '') === '42703' || String(updErr.code || '') === 'PGRST204')) {
-    const {
-      subjective_grades: _sg,
-      manual_score: _ms,
-      evaluation_remarks: _er,
-      evaluated_by: _eb,
-      evaluated_at: _ea,
-      essay_eval_status: _es,
-      essay_rating: _erating,
-      essay_rubric_reasons: _err,
-      essay_override_log: _eol,
-      ...compatUpdate
-    } = fullUpdate;
+  for (let retryPass = 0; retryPass < 5 && updErr && isDbColumnMissingError(updErr); retryPass++) {
+    const offendingCol = extractMissingDbColumn(updErr);
+    if (offendingCol && compatPayload[offendingCol] !== undefined) {
+      delete compatPayload[offendingCol];
+    } else {
+      const {
+        subjective_grades: _sg,
+        manual_score: _ms,
+        evaluation_remarks: _er,
+        evaluated_by: _eb,
+        evaluated_at: _ea,
+        essay_eval_status: _es,
+        essay_rating: _erating,
+        essay_rubric_reasons: _err,
+        essay_override_log: _eol,
+        essay_feedback: _ef,
+        ...rest
+      } = compatPayload;
+      compatPayload = rest;
+    }
     const retry = await supabase
       .from('exam_code_attempts')
-      .update(compatUpdate)
+      .update(compatPayload)
       .eq('id', attemptId);
     updErr = retry.error;
   }

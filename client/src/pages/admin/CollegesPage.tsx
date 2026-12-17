@@ -220,6 +220,12 @@ export default function CollegesPage() {
     contact_email: '',
     contact_phone: '',
     registration_enabled: true,
+    direct_login_enabled: true,
+    auto_verify_on_login: false,
+    allow_roll_number_quick_login: true,
+    allow_direct_exam_entry: true,
+    skip_email_otp_gate: false,
+    default_exam_code: '',
   });
 
   function enhanceCollegeRecord(c: any): College {
@@ -389,13 +395,27 @@ export default function CollegesPage() {
 
   function openAdd() {
     setEditCollege(null);
-    setForm({ college_name: '', college_code: '', city: '', state: 'Andhra Pradesh', contact_email: '', contact_phone: '', registration_enabled: true });
+    setForm({
+      college_name: '',
+      college_code: '',
+      city: '',
+      state: 'Andhra Pradesh',
+      contact_email: '',
+      contact_phone: '',
+      registration_enabled: true,
+      direct_login_enabled: true,
+      auto_verify_on_login: false,
+      allow_roll_number_quick_login: true,
+      allow_direct_exam_entry: true,
+      skip_email_otp_gate: false,
+      default_exam_code: '',
+    });
     setShowForm(true);
     setError('');
     setSuccess('');
   }
 
-  function openEdit(college: College) {
+  async function openEdit(college: College) {
     setEditCollege(college);
     setForm({
       college_name: college.college_name,
@@ -405,25 +425,74 @@ export default function CollegesPage() {
       contact_email: college.contact_email || '',
       contact_phone: college.contact_phone || '',
       registration_enabled: college.registration_enabled !== false,
+      direct_login_enabled: true,
+      auto_verify_on_login: false,
+      allow_roll_number_quick_login: true,
+      allow_direct_exam_entry: true,
+      skip_email_otp_gate: false,
+      default_exam_code: '',
     });
     setShowForm(true);
     setError('');
     setSuccess('');
+    try {
+      const optRes = await api(`/api/admin/colleges/${college.id}/access-options`);
+      const opts = optRes.data?.options;
+      if (opts) {
+        setForm((prev) => ({
+          ...prev,
+          direct_login_enabled: opts.direct_login_enabled !== false,
+          auto_verify_on_login: Boolean(opts.auto_verify_on_login),
+          allow_roll_number_quick_login: opts.allow_roll_number_quick_login !== false,
+          allow_direct_exam_entry: opts.allow_direct_exam_entry !== false,
+          skip_email_otp_gate: Boolean(opts.skip_email_otp_gate),
+          default_exam_code: opts.default_exam_code || '',
+        }));
+      }
+    } catch { /* non-blocking default fallback */ }
   }
 
   async function submitSaveCollege(confirmLiveExam = false) {
     setSaving(true);
     setError('');
     try {
+      const collegePayload = {
+        college_name: form.college_name,
+        college_code: form.college_code,
+        city: form.city,
+        state: form.state,
+        contact_email: form.contact_email,
+        contact_phone: form.contact_phone,
+        registration_enabled: form.registration_enabled,
+      };
+      const accessPayload = {
+        direct_login_enabled: form.direct_login_enabled,
+        auto_verify_on_login: form.auto_verify_on_login,
+        allow_roll_number_quick_login: form.allow_roll_number_quick_login,
+        allow_direct_exam_entry: form.allow_direct_exam_entry,
+        skip_email_otp_gate: form.skip_email_otp_gate,
+        default_exam_code: form.default_exam_code.trim().toUpperCase(),
+      };
+      let savedCollegeId: string | number | undefined = editCollege?.id;
       if (editCollege) {
         await api(`/api/admin/colleges/${editCollege.id}`, {
           method: 'PATCH',
-          data: confirmLiveExam ? { ...form, confirm_live_exam: true } : form,
+          data: confirmLiveExam ? { ...collegePayload, confirm_live_exam: true } : collegePayload,
         });
-        setSuccess('College updated successfully');
+        setSuccess('College & direct-login settings updated successfully');
       } else {
-        await api('/api/admin/colleges', { method: 'POST', data: form });
-        setSuccess('College created successfully');
+        const createdRes = await api('/api/admin/colleges', { method: 'POST', data: collegePayload });
+        savedCollegeId = createdRes.data?.college?.id;
+        setSuccess('College created with student portal access settings');
+      }
+      if (savedCollegeId) {
+        await api(`/api/admin/colleges/${savedCollegeId}/access-options`, {
+          method: 'PUT',
+          data: accessPayload,
+        }).catch(() => {});
+        if (String(selectedAccessCollegeId) === String(savedCollegeId)) {
+          setAccessOptions(accessPayload);
+        }
       }
       setShowForm(false);
       load();
@@ -2253,7 +2322,7 @@ export default function CollegesPage() {
               exit={{ opacity: 0, scale: 0.94, y: 20 }}
               transition={{ duration: 0.3, ease: [0.22, 1, 0.36, 1] }}
               className="modal"
-              style={{ maxWidth: 520, background: 'rgba(15, 23, 42, 0.98)', border: '1px solid rgba(255,255,255,0.1)' }}
+              style={{ maxWidth: 560, maxHeight: '90vh', overflowY: 'auto', background: 'rgba(15, 23, 42, 0.98)', border: '1px solid rgba(255,255,255,0.12)' }}
               onClick={e => e.stopPropagation()}
             >
               <h3 style={{ fontWeight: 800, fontSize: '1.25rem', marginBottom: 20, color: '#f8fafc', display: 'inline-flex', alignItems: 'center', gap: 8 }}>
@@ -2292,12 +2361,14 @@ export default function CollegesPage() {
                 <div className="form-group" style={{ margin: 0 }}>
                   <label className="form-label">College Name *</label>
                   <input className="form-input" placeholder="VR Siddhartha Engineering College" value={form.college_name}
+                    maxLength={150}
                     onChange={e => setForm(p => ({ ...p, college_name: e.target.value }))} required />
                 </div>
 
                 <div className="form-group" style={{ margin: 0 }}>
                   <label className="form-label">College Code *</label>
                   <input className="form-input font-mono" placeholder="e.g. ENG01" value={form.college_code}
+                    maxLength={20}
                     onChange={e => setForm(p => ({ ...p, college_code: e.target.value.toUpperCase().replace(/[^A-Z0-9]/g, '') }))}
                     required disabled={!!editCollege}
                     style={{ fontFamily: 'monospace', letterSpacing: '0.08em' }} />
@@ -2311,11 +2382,13 @@ export default function CollegesPage() {
                   <div className="form-group" style={{ margin: 0 }}>
                     <label className="form-label">City</label>
                     <input className="form-input" placeholder="e.g. Hyderabad" value={form.city}
+                      maxLength={100}
                       onChange={e => setForm(p => ({ ...p, city: e.target.value }))} />
                   </div>
                   <div className="form-group" style={{ margin: 0 }}>
                     <label className="form-label">State</label>
                     <input className="form-input" value={form.state}
+                      maxLength={100}
                       onChange={e => setForm(p => ({ ...p, state: e.target.value }))} />
                   </div>
                 </div>
@@ -2343,9 +2416,52 @@ export default function CollegesPage() {
                     />
                     <div>
                       <div style={{ fontWeight: 600, fontSize: '0.9rem', color: '#f8fafc' }}>Allow Student Registration</div>
-                      <div className="text-muted text-xs">When enabled, students can register through the gate and select this college</div>
+                      <div className="text-muted text-xs">When enabled, students can register through the gate and select this college (2025–2030 batches)</div>
                     </div>
                   </label>
+                </div>
+
+                <div style={{ padding: '12px', background: 'rgba(56, 189, 248, 0.06)', borderRadius: 10, border: '1px solid rgba(56, 189, 248, 0.22)', display: 'flex', flexDirection: 'column', gap: 10 }}>
+                  <div style={{ fontSize: '0.78rem', fontWeight: 800, color: '#38BDF8', textTransform: 'uppercase', letterSpacing: '0.06em' }}>
+                    Direct Student Login &amp; Exam Access Controls
+                  </div>
+                  <label style={{ display: 'flex', alignItems: 'center', gap: 10, cursor: 'pointer', margin: 0 }}>
+                    <input
+                      type="checkbox"
+                      checked={form.direct_login_enabled}
+                      onChange={e => setForm(p => ({ ...p, direct_login_enabled: e.target.checked }))}
+                      style={{ width: 16, height: 16, accentColor: '#38BDF8' }}
+                    />
+                    <span style={{ fontSize: '0.84rem', color: '#E2E8F0', fontWeight: 600 }}>Enable Direct Student Login Without Extra Gate</span>
+                  </label>
+                  <label style={{ display: 'flex', alignItems: 'center', gap: 10, cursor: 'pointer', margin: 0 }}>
+                    <input
+                      type="checkbox"
+                      checked={form.auto_verify_on_login}
+                      onChange={e => setForm(p => ({ ...p, auto_verify_on_login: e.target.checked }))}
+                      style={{ width: 16, height: 16, accentColor: '#10B981' }}
+                    />
+                    <span style={{ fontSize: '0.84rem', color: '#E2E8F0', fontWeight: 600 }}>Auto-Verify Pending Accounts on Login</span>
+                  </label>
+                  <label style={{ display: 'flex', alignItems: 'center', gap: 10, cursor: 'pointer', margin: 0 }}>
+                    <input
+                      type="checkbox"
+                      checked={form.skip_email_otp_gate}
+                      onChange={e => setForm(p => ({ ...p, skip_email_otp_gate: e.target.checked }))}
+                      style={{ width: 16, height: 16, accentColor: '#F59E0B' }}
+                    />
+                    <span style={{ fontSize: '0.84rem', color: '#E2E8F0', fontWeight: 600 }}>Skip Email OTP Verification Gate for Direct Logins</span>
+                  </label>
+                  <div className="form-group" style={{ margin: 0 }}>
+                    <label className="form-label" style={{ fontSize: '0.76rem' }}>Default Quick Exam Code (Optional)</label>
+                    <input
+                      className="form-input font-mono"
+                      placeholder="e.g. GR-VRSEC-7TCBC8"
+                      maxLength={30}
+                      value={form.default_exam_code}
+                      onChange={e => setForm(p => ({ ...p, default_exam_code: e.target.value.toUpperCase() }))}
+                    />
+                  </div>
                 </div>
 
                 {editCollege && (

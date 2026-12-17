@@ -9,7 +9,26 @@ export default function OTPVerifyPage() {
   const { examId } = useParams<{ examId: string }>();
   const location = useLocation();
   const navigate = useNavigate();
-  const state = location.state as { participant_id: string; email: string; demo_otp?: string } | null;
+  const routeState = location.state as { participant_id: string; email: string; demo_otp?: string } | null;
+  const storageKey = `otp_verify_ctx_${examId || 'default'}`;
+
+  const [otpContext] = useState<{ participant_id: string; email: string; demo_otp?: string } | null>(() => {
+    if (routeState?.participant_id) {
+      try {
+        sessionStorage.setItem(storageKey, JSON.stringify(routeState));
+      } catch {}
+      return routeState;
+    }
+    try {
+      const saved = sessionStorage.getItem(storageKey);
+      if (saved) {
+        const parsed = JSON.parse(saved);
+        if (parsed?.participant_id) return parsed;
+      }
+    } catch {}
+    return null;
+  });
+  const state = otpContext;
 
   const [otp, setOtp] = useState(['', '', '', '', '', '']);
   const [loading, setLoading] = useState(false);
@@ -22,7 +41,7 @@ export default function OTPVerifyPage() {
       navigate(`/enroll/${examId}`);
     }
     inputRefs.current[0]?.focus();
-  }, []);
+  }, [examId, navigate, state?.participant_id]);
 
   function handleOtpChange(index: number, value: string) {
     if (!/^\d?$/.test(value)) return; // digits only
@@ -67,6 +86,9 @@ export default function OTPVerifyPage() {
       if (res.data?.token) {
         localStorage.setItem('session_token', res.data.token);
       }
+      try {
+        sessionStorage.removeItem(storageKey);
+      } catch {}
       setSuccess(true);
       setTimeout(() => {
         navigate('/exam', { state: { session_id: res.data.session_id, participant_name: res.data.participant_name } });
