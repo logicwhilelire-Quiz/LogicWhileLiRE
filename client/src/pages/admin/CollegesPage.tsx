@@ -175,10 +175,10 @@ export default function CollegesPage() {
     skip_email_otp_gate: boolean;
     default_exam_code: string;
   }>({
-    direct_login_enabled: true,
+    direct_login_enabled: false,
     auto_verify_on_login: false,
-    allow_roll_number_quick_login: true,
-    allow_direct_exam_entry: true,
+    allow_roll_number_quick_login: false,
+    allow_direct_exam_entry: false,
     skip_email_otp_gate: false,
     default_exam_code: '',
   });
@@ -220,10 +220,10 @@ export default function CollegesPage() {
     contact_email: '',
     contact_phone: '',
     registration_enabled: true,
-    direct_login_enabled: true,
+    direct_login_enabled: false,
     auto_verify_on_login: false,
-    allow_roll_number_quick_login: true,
-    allow_direct_exam_entry: true,
+    allow_roll_number_quick_login: false,
+    allow_direct_exam_entry: false,
     skip_email_otp_gate: false,
     default_exam_code: '',
   });
@@ -339,10 +339,10 @@ export default function CollegesPage() {
         if (!active || !res.data?.options) return;
         const o = res.data.options;
         setAccessOptions({
-          direct_login_enabled: o.direct_login_enabled !== false,
+          direct_login_enabled: Boolean(o.direct_login_enabled),
           auto_verify_on_login: Boolean(o.auto_verify_on_login),
-          allow_roll_number_quick_login: o.allow_roll_number_quick_login !== false,
-          allow_direct_exam_entry: o.allow_direct_exam_entry !== false,
+          allow_roll_number_quick_login: false,
+          allow_direct_exam_entry: Boolean(o.allow_direct_exam_entry),
           skip_email_otp_gate: Boolean(o.skip_email_otp_gate),
           default_exam_code: String(o.default_exam_code || ''),
         });
@@ -403,10 +403,10 @@ export default function CollegesPage() {
       contact_email: '',
       contact_phone: '',
       registration_enabled: true,
-      direct_login_enabled: true,
+      direct_login_enabled: false,
       auto_verify_on_login: false,
-      allow_roll_number_quick_login: true,
-      allow_direct_exam_entry: true,
+      allow_roll_number_quick_login: false,
+      allow_direct_exam_entry: false,
       skip_email_otp_gate: false,
       default_exam_code: '',
     });
@@ -425,10 +425,10 @@ export default function CollegesPage() {
       contact_email: college.contact_email || '',
       contact_phone: college.contact_phone || '',
       registration_enabled: college.registration_enabled !== false,
-      direct_login_enabled: true,
+      direct_login_enabled: false,
       auto_verify_on_login: false,
-      allow_roll_number_quick_login: true,
-      allow_direct_exam_entry: true,
+      allow_roll_number_quick_login: false,
+      allow_direct_exam_entry: false,
       skip_email_otp_gate: false,
       default_exam_code: '',
     });
@@ -441,10 +441,10 @@ export default function CollegesPage() {
       if (opts) {
         setForm((prev) => ({
           ...prev,
-          direct_login_enabled: opts.direct_login_enabled !== false,
+          direct_login_enabled: Boolean(opts.direct_login_enabled),
           auto_verify_on_login: Boolean(opts.auto_verify_on_login),
-          allow_roll_number_quick_login: opts.allow_roll_number_quick_login !== false,
-          allow_direct_exam_entry: opts.allow_direct_exam_entry !== false,
+          allow_roll_number_quick_login: false,
+          allow_direct_exam_entry: Boolean(opts.allow_direct_exam_entry),
           skip_email_otp_gate: Boolean(opts.skip_email_otp_gate),
           default_exam_code: opts.default_exam_code || '',
         }));
@@ -1050,11 +1050,10 @@ export default function CollegesPage() {
                 <>
                   <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(230px, 1fr))', gap: 10, marginBottom: 14 }}>
                     {[
-                      { key: 'direct_login_enabled' as const, title: 'Direct Student Login', desc: 'Allow students of this college to sign in directly via campus link' },
-                      { key: 'auto_verify_on_login' as const, title: 'Zero-Disturbance Auto-Verify', desc: 'Auto-clear unverified roster students on login without email blocks' },
-                      { key: 'allow_roll_number_quick_login' as const, title: 'Hall Ticket Quick Login', desc: 'Students can log in directly using Roll Number / Hall Ticket' },
-                      { key: 'allow_direct_exam_entry' as const, title: 'Direct Exam Code Entry', desc: 'Allow direct exam entry without OTP or registration hurdles' },
-                      { key: 'skip_email_otp_gate' as const, title: 'Skip Email OTP Gate', desc: 'Bypass email OTP prompts when entering exams or dashboard' },
+                      { key: 'direct_login_enabled' as const, title: 'Direct Campus Login (OFF by default)', desc: 'Enable campus-scoped sign-in link (still requires Password or OTP)' },
+                      { key: 'auto_verify_on_login' as const, title: 'Auto-Verify Email on Verified Login', desc: 'Auto-clear email verification flag after valid Password/OTP authentication' },
+                      { key: 'allow_direct_exam_entry' as const, title: 'Campus Exam Code Pre-Fill', desc: 'Allow pre-filling the default exam code after Password/OTP login' },
+                      { key: 'skip_email_otp_gate' as const, title: 'Skip Extra Email OTP Prompt', desc: 'Skip repeated email OTP gates once authenticated with password' },
                     ].map((opt) => (
                       <label
                         key={opt.key}

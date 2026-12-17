@@ -1380,12 +1380,24 @@ router.get('/exam-code/:code/start', async (req: Request, res: Response) => {
       }, { onConflict: 'exam_code,hall_ticket' });
     } catch {}
 
+    const { getAuthoritativeExamClock } = await import('../services/socketService');
+    const serverClock = getAuthoritativeExamClock(
+      code,
+      Math.max(60, Number(exam.duration_minutes || 60) * 60),
+      exam.started_at ? new Date(exam.started_at).getTime() : null
+    );
+
     res.json({
       success: true,
       sessionId: `sess_${code}_${hallTicket}_${Date.now()}`,
       exam,
       questions: formattedQuestions,
       candidateId: hallTicket,
+      server_clock: serverClock,
+      remaining_seconds: serverClock.remaining_seconds,
+      adjusted_end_time_ms: serverClock.adjusted_end_time_ms,
+      paused: serverClock.paused,
+      stopped: serverClock.stopped,
     });
   } catch (err) {
     console.error('[ExamStart]', err);
@@ -2105,6 +2117,77 @@ router.post(
     lobbyDbCache.delete(code);
   }
 });
+
+// GET /api/exam-code/:code/timer-state & /api/v1/exams/:examCode/timer-state
+// Unified server-authoritative clock endpoint across all browsers, pause/resume/stop, refresh & disconnect
+router.get(
+  ['/exam-code/:code/timer-state', '/v1/exams/:examCode/timer-state'],
+  async (req: Request, res: Response) => {
+    try {
+      const code = String(req.params.code || req.params.examCode || '').trim().toUpperCase();
+      if (!code) {
+        return res.status(400).json({ success: false, error: 'Exam code is required' });
+      }
+      const attemptId = String(req.query.attemptId || req.query.attempt_id || '').trim();
+      const hallTicket = sanitizePostgrestValue(req.query.hallTicket || req.query.hall_ticket || '').toUpperCase();
+
+      const { data: exam } = await supabase
+        .from('exam_codes')
+        .select('exam_code, duration_minutes, started_at, section_meta, is_active')
+        .eq('exam_code', code)
+        .maybeSingle();
+
+      const { getAuthoritativeExamClock } = await import('../services/socketService');
+      const fallbackDur = Math.max(60, Number(exam?.duration_minutes || 60) * 60);
+      const clock = getAuthoritativeExamClock(
+        code,
+        fallbackDur,
+        exam?.started_at ? new Date(exam.started_at).getTime() : null
+      );
+
+      let syncedSections: any = null;
+      if (attemptId || hallTicket) {
+        try {
+          let attQuery = supabase.from('exam_code_attempts').select('id, section_timers, hall_ticket_no').eq('exam_code', code);
+          if (attemptId) {
+            attQuery = attQuery.eq('id', attemptId);
+          } else if (hallTicket) {
+            attQuery = attQuery.or(`hall_ticket_no.ilike.${hallTicket},hall_ticket.ilike.${hallTicket}`);
+          }
+          const { data: att } = await attQuery.order('created_at', { ascending: false }).limit(1).maybeSingle();
+          if (att) {
+            const qs = await getQuestionsForExamCached(code);
+            if (qs && qs.length > 0) {
+              const { syncServerSectionTimers } = await import('../utils/sectionShuffleAndTimers');
+              const secSummary = buildExamSectionSummary(qs, exam?.section_meta);
+              syncedSections = syncServerSectionTimers(
+                att.section_timers,
+                qs,
+                secSummary,
+                fallbackDur,
+                Date.now(),
+                undefined,
+                {
+                  isPaused: clock.paused,
+                  pausedAtMs: clock.paused_at_ms,
+                  accumulatedPausedMs: clock.accumulated_paused_ms,
+                }
+              );
+            }
+          }
+        } catch { /* non-blocking section sync */ }
+      }
+
+      return res.json({
+        success: true,
+        ...clock,
+        ...(syncedSections ? { section_timers: syncedSections, active_section: syncedSections.active_section } : {}),
+      });
+    } catch (err: any) {
+      return res.status(500).json({ success: false, error: err?.message || 'Failed to read timer state' });
+    }
+  }
+);
 
 // POST /api/v1/exams/:examCode/control (lobby, pause, resume, stop) — server-authoritative lifecycle broadcast
 router.post(

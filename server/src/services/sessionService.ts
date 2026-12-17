@@ -220,17 +220,86 @@ export async function startSession(
  */
 export async function getTimeRemaining(
   sessionId: string
-): Promise<{ remainingSeconds: number; serverTime: string; status: string }> {
+): Promise<{
+  remainingSeconds: number;
+  serverTime: string;
+  status: string;
+  control_state?: string;
+  paused?: boolean;
+  stopped?: boolean;
+}> {
   const { data: session, error } = await supabase
     .from('exam_sessions')
-    .select('end_time, status, submitted_at')
+    .select('end_time, status, submitted_at, exam_id, started_at')
     .eq('id', sessionId)
     .single();
 
   if (error || !session) throw new Error('Session not found');
 
   if (session.status === 'submitted' || session.status === 'terminated') {
-    return { remainingSeconds: 0, serverTime: new Date().toISOString(), status: session.status };
+    return {
+      remainingSeconds: 0,
+      serverTime: new Date().toISOString(),
+      status: session.status,
+      control_state: 'stopped',
+      paused: false,
+      stopped: true,
+    };
+  }
+
+  // Check if the linked exam_code has an authoritative server clock (including pause/resume/stop)
+  if ((session as any).exam_id) {
+    try {
+      const { data: examRow } = await supabase
+        .from('exams')
+        .select('exam_code, duration_minutes')
+        .eq('id', (session as any).exam_id)
+        .maybeSingle();
+      const linkedCode = String((examRow as any)?.exam_code || '').toUpperCase().trim();
+      if (linkedCode) {
+        const { getAuthoritativeExamClock } = await import('./socketService');
+        const fallbackDur = Math.max(60, Number((examRow as any)?.duration_minutes || 60) * 60);
+        const clk = getAuthoritativeExamClock(
+          linkedCode,
+          fallbackDur,
+          (session as any).started_at ? new Date((session as any).started_at).getTime() : null
+        );
+        if (clk.paused) {
+          return {
+            remainingSeconds: clk.remaining_seconds,
+            serverTime: new Date().toISOString(),
+            status: 'paused',
+            control_state: 'paused',
+            paused: true,
+            stopped: false,
+          };
+        }
+        if (clk.stopped) {
+          await autoSubmitSession(sessionId, 'admin_stopped');
+          return {
+            remainingSeconds: 0,
+            serverTime: new Date().toISOString(),
+            status: 'submitted',
+            control_state: 'stopped',
+            paused: false,
+            stopped: true,
+          };
+        }
+        if (clk.started_at_ms) {
+          if (clk.remaining_seconds === 0 && session.status === 'in_progress') {
+            await autoSubmitSession(sessionId, 'timer_expired');
+          }
+          return {
+            remainingSeconds: clk.remaining_seconds,
+            serverTime: new Date().toISOString(),
+            status: clk.remaining_seconds === 0 ? 'submitted' : session.status,
+            control_state: clk.control_state,
+            paused: false,
+            stopped: false,
+          };
+        }
+      }
+    } catch { /* fall back to session.end_time */ }
   }
 
   const now = new Date();
@@ -246,6 +315,9 @@ export async function getTimeRemaining(
     remainingSeconds,
     serverTime: now.toISOString(),
     status: remainingSeconds === 0 ? 'submitted' : session.status,
+    control_state: remainingSeconds === 0 ? 'stopped' : 'started',
+    paused: false,
+    stopped: remainingSeconds === 0,
   };
 }
 

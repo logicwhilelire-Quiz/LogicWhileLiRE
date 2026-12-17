@@ -2,6 +2,7 @@ import { useState, useEffect } from 'react';
 import { useNavigate, Link } from 'react-router-dom';
 import { adminLogin } from '../lib/api';
 import { collectClientLoginTelemetry } from '../lib/deviceTelemetry';
+import { validateLoginCredentials } from '../lib/loginValidation';
 import { API_BASE_URL } from '../lib/config';
 import PortalAuthShell from '../components/PortalAuthShell';
 import ServerWakeupModal from '../components/ServerWakeupModal';
@@ -10,7 +11,7 @@ import { IconAlert, IconEye, IconFlash, IconAward } from '../components/icons/Hu
 export default function FacultyLoginPage() {
   const navigate = useNavigate();
   const [form, setForm] = useState({
-    username: localStorage.getItem('last_faculty_user') || 'faculty',
+    username: '',
     password: '',
     totp_code: '',
   });
@@ -43,8 +44,9 @@ export default function FacultyLoginPage() {
 
   async function handleSubmit(e?: React.FormEvent) {
     if (e) e.preventDefault();
-    if (!form.username.trim() || !form.password) {
-      setError('Please enter your faculty username and password.');
+    const check = validateLoginCredentials(form.username, form.password, 'faculty username or email');
+    if (!check.valid) {
+      setError(check.error!);
       return;
     }
 
@@ -165,7 +167,7 @@ export default function FacultyLoginPage() {
             id="faculty-username-input"
             type="text"
             required
-            placeholder="faculty or faculty@logicwhilelire.com"
+            placeholder="Enter faculty username or email"
             value={form.username}
             onChange={(e) => setForm({ ...form, username: e.target.value })}
             autoComplete="username"

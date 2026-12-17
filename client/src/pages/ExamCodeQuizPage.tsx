@@ -379,12 +379,17 @@ export default function QuizPage() {
       }
       const proctoringMode: 'webcam' | 'screen' | 'dual' = exam?.proctoring_mode || 'webcam'
       const fullDuration = (exam?.duration_minutes || 60) * 60
-      const serverRemaining = Number(data.time_left_seconds ?? exam?.time_left_seconds)
+      const serverRemaining = Number((data as any).remaining_seconds ?? data.time_left_seconds ?? exam?.time_left_seconds)
       let initialTimeLeft: number
       const nowSynced = Date.now() + serverClockOffsetRef.current
+      const serverClock = (data as any).server_clock
+      if (data.paused || serverClock?.paused) {
+        setIsExamPaused(true)
+        isExamPausedRef.current = true
+      }
 
       if (!Number.isNaN(serverRemaining) && serverRemaining > 0) {
-        // Single source of truth from server /start response
+        // Single source of truth from server clock
         initialTimeLeft = Math.min(fullDuration, Math.max(1, Math.floor(serverRemaining)))
       } else if (routerServerStartTime && routerDurationSeconds) {
         const elapsed = Math.floor((nowSynced - routerServerStartTime) / 1000)
@@ -398,7 +403,7 @@ export default function QuizPage() {
           ? Math.max(1, fullDuration - elapsed)
           : fullDuration
       } else {
-        // Standard full duration for this exam attempt (e.g. 30 or 60 min)
+        // Standard full duration for this exam attempt
         initialTimeLeft = fullDuration
       }
 
@@ -1415,55 +1420,77 @@ export default function QuizPage() {
     }
   }, [examCode, hallTicket])
 
-  // ── Administrator Command Real-Time Synchronizer (Pause, Resume, Conclude) ──
+  // ── Server-Authoritative Timer & Lifecycle Synchronizer (Pause, Resume, Stop, Refresh & Disconnect) ──
   useEffect(() => {
     if (!examCode || !session || isInWaitingList || isTerminated || submitting) return
 
-    const checkAdminState = () => {
+    const syncFromServerClock = async () => {
       try {
-        const state =
-          localStorage.getItem(`admin_exam_state_${examCode}`) ||
-          localStorage.getItem(`admin_exam_state_${examCode.toUpperCase()}`)
+        const { data: ts } = await axios.get(`${BASE}/api/exam-code/${encodeURIComponent(examCode)}/timer-state`, {
+          params: {
+            attemptId: attemptIdRef.current || undefined,
+            hallTicket: hallTicket || undefined,
+          },
+          timeout: 6000,
+        })
+        if (!ts?.success) return
 
-        if (state === 'paused') {
-          if (!isExamPausedRef.current) {
-            setIsExamPaused(true)
-            isExamPausedRef.current = true
-            soundFx.playSecurityAlertTone()
-          }
-        } else if (state === 'started') {
-          if (isExamPausedRef.current) {
-            setIsExamPaused(false)
-            isExamPausedRef.current = false
-          }
-        } else if (state === 'stopped') {
+        if (ts.stopped || ts.control_state === 'stopped') {
           if (!hasTerminatedRef.current && !submitting) {
             hasTerminatedRef.current = true
             setBroadcastBanner('EXAM CONCLUDED BY CENTRAL COMMAND: Administrator has concluded this assessment session. All answers submitted.')
-            handleSubmit()
+            latestHandleSubmitRef.current()
+          }
+          return
+        }
+
+        const srvPaused = Boolean(ts.paused || ts.control_state === 'paused')
+        if (srvPaused !== isExamPausedRef.current) {
+          setIsExamPaused(srvPaused)
+          isExamPausedRef.current = srvPaused
+          if (srvPaused) soundFx.playSecurityAlertTone()
+        }
+
+        if (typeof ts.remaining_seconds === 'number') {
+          const srvRem = Math.max(0, Number(ts.remaining_seconds))
+          if (typeof ts.server_now_ms === 'number') {
+            serverClockOffsetRef.current = ts.server_now_ms - Date.now()
+          }
+          setTimeLeft(srvRem)
+          if (typeof ts.adjusted_end_time_ms === 'number') {
+            setSession((prev) => (prev ? { ...prev, endTimeMs: ts.adjusted_end_time_ms } : prev))
+          }
+          if (srvRem === 0 && !srvPaused && !hasTerminatedRef.current && !submitting) {
+            latestHandleSubmitRef.current()
           }
         }
-      } catch { }
-    }
 
-    checkAdminState()
-    const interval = setInterval(checkAdminState, 5000)
-
-    let bc: BroadcastChannel | null = null
-    if (typeof BroadcastChannel !== 'undefined') {
-      try {
-        bc = new BroadcastChannel('logicwhilelire_admin_exam_commands')
-        bc.onmessage = (e) => {
-          if (e.data?.examCode?.toUpperCase() === examCode.toUpperCase()) {
-            checkAdminState()
+        if (ts.section_timers?.sections) {
+          const nextMap: Record<string, { remaining: number; total: number; expired: boolean; status?: 'pending' | 'active' | 'locked' | 'completed' }> = {}
+          for (const [sn, srv] of Object.entries(ts.section_timers.sections) as Array<[string, any]>) {
+            const st = srv.status as 'pending' | 'active' | 'locked' | 'completed'
+            nextMap[sn] = {
+              remaining: Math.max(0, Number(srv.remaining_seconds ?? srv.duration_seconds)),
+              total: Number(srv.duration_seconds || 600),
+              expired: st === 'locked' || st === 'completed' || Number(srv.remaining_seconds) <= 0,
+              status: st,
+            }
           }
+          sectionTimersRef.current = nextMap
+          setSectionTimers(nextMap)
         }
-      } catch { }
+      } catch {
+        // Offline / transient error: local interval holds display while offline queue buffers answers
+      }
     }
 
-    window.addEventListener('storage', checkAdminState)
+    syncFromServerClock()
+    const interval = setInterval(syncFromServerClock, 3000)
+    const handleNetworkOrFocus = () => { syncFromServerClock() }
+    window.addEventListener('online', handleNetworkOrFocus)
+    window.addEventListener('focus', handleNetworkOrFocus)
 
-    // Live Socket.IO listener during active exam for Pause / Resume / Stop & server timer sync
+    // Live Socket.IO listener during active exam for instant Pause / Resume / Stop & 1s server ticks
     let activeSocket: Socket | null = null
     try {
       activeSocket = connectSocket(SOCKET_URL, {
@@ -1476,19 +1503,28 @@ export default function QuizPage() {
           attemptId: attemptIdRef.current || `att_${examCode}_${hallTicket}`,
           examCode: examCode.toUpperCase(),
         })
+        syncFromServerClock()
       })
-      activeSocket.on('EXAM_PAUSED', () => {
+      activeSocket.on('EXAM_PAUSED', (evt: any) => {
         if (!isExamPausedRef.current) {
           setIsExamPaused(true)
           isExamPausedRef.current = true
           soundFx.playSecurityAlertTone()
         }
+        if (typeof evt?.remaining_seconds === 'number') {
+          setTimeLeft(Math.max(0, Number(evt.remaining_seconds)))
+        }
+        syncFromServerClock()
       })
-      activeSocket.on('EXAM_RESUMED', () => {
+      activeSocket.on('EXAM_RESUMED', (evt: any) => {
         if (isExamPausedRef.current) {
           setIsExamPaused(false)
           isExamPausedRef.current = false
         }
+        if (typeof evt?.remaining_seconds === 'number') {
+          setTimeLeft(Math.max(0, Number(evt.remaining_seconds)))
+        }
+        syncFromServerClock()
       })
       activeSocket.on('EXAM_STOPPED', () => {
         if (!hasTerminatedRef.current && !submitting) {
@@ -1497,12 +1533,21 @@ export default function QuizPage() {
           latestHandleSubmitRef.current()
         }
       })
-      activeSocket.on('timer:tick', (tick: { remaining_seconds?: number }) => {
-        if (typeof tick?.remaining_seconds === 'number' && session.endTimeMs && !isExamPausedRef.current) {
-          const expectedEnd = Date.now() + tick.remaining_seconds * 1000
-          const driftMs = session.endTimeMs - expectedEnd
-          if (Math.abs(driftMs) > 4000) {
-            serverClockOffsetRef.current = driftMs
+      activeSocket.on('timer:tick', (tick: any) => {
+        if (typeof tick?.paused === 'boolean') {
+          setIsExamPaused(tick.paused)
+          isExamPausedRef.current = tick.paused
+        }
+        if (tick?.stopped && !hasTerminatedRef.current && !submitting) {
+          hasTerminatedRef.current = true
+          latestHandleSubmitRef.current()
+          return
+        }
+        if (typeof tick?.remaining_seconds === 'number') {
+          const srvRem = Math.max(0, Number(tick.remaining_seconds))
+          setTimeLeft((prev) => (Math.abs(prev - srvRem) >= 1 ? srvRem : prev))
+          if (typeof tick?.adjusted_end_time_ms === 'number') {
+            setSession((prev) => (prev ? { ...prev, endTimeMs: tick.adjusted_end_time_ms } : prev))
           }
         }
       })
@@ -1510,11 +1555,11 @@ export default function QuizPage() {
 
     return () => {
       clearInterval(interval)
-      window.removeEventListener('storage', checkAdminState)
-      bc?.close()
+      window.removeEventListener('online', handleNetworkOrFocus)
+      window.removeEventListener('focus', handleNetworkOrFocus)
       activeSocket?.disconnect()
     }
-  }, [examCode, session, isInWaitingList, isTerminated, submitting, handleSubmit])
+  }, [examCode, hallTicket, session?.examCode, isInWaitingList, isTerminated, submitting])
 
   // ── Dual-Layer Continuous Answer Auto-Save Vault ──
   useEffect(() => {

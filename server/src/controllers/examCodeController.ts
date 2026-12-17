@@ -2561,12 +2561,24 @@ export async function getExamCodeQuestions(req: Request, res: Response): Promise
 
     const sectionSummary = buildExamSectionSummary(sanitizedQuestions, exam?.section_meta);
     const totalDurSecs = Number(exam?.duration_minutes || exam?.duration || 60) * 60;
+    const { getAuthoritativeExamClock } = await import('../services/socketService');
+    const examClock = getAuthoritativeExamClock(
+      effectiveCode,
+      totalDurSecs,
+      exam?.started_at ? new Date(exam.started_at).getTime() : null
+    );
     const syncedTimers = syncServerSectionTimers(
       activeAttemptRecord?.section_timers,
       sanitizedQuestions,
       sectionSummary,
       totalDurSecs,
-      Date.now()
+      Date.now(),
+      undefined,
+      {
+        isPaused: examClock.paused,
+        pausedAtMs: examClock.paused_at_ms,
+        accumulatedPausedMs: examClock.accumulated_paused_ms,
+      }
     );
     syncedTimers.__meta = {
       question_order: sanitizedQuestions.map((sq: any) => String(sq.id)),
@@ -2589,6 +2601,11 @@ export async function getExamCodeQuestions(req: Request, res: Response): Promise
       section_summary: sectionSummary,
       section_timers: syncedTimers,
       active_section: syncedTimers.active_section,
+      server_clock: examClock,
+      remaining_seconds: examClock.remaining_seconds,
+      adjusted_end_time_ms: examClock.adjusted_end_time_ms,
+      paused: examClock.paused,
+      stopped: examClock.stopped,
       questions: sanitizedQuestions,
       total: sanitizedQuestions.length,
     });
@@ -3515,12 +3532,20 @@ export async function saveExamCodeAnswer(req: Request, res: Response): Promise<v
     if (examQuestions && examQuestions.length > 0) {
       const sectionSummary = buildExamSectionSummary(examQuestions, exam?.section_meta);
       const totalDurSecs = Number(exam?.duration_minutes || exam?.duration || 60) * 60;
+      const { getAuthoritativeExamClock } = await import('../services/socketService');
+      const clkSave = getAuthoritativeExamClock(code, totalDurSecs, exam?.started_at ? new Date(exam.started_at).getTime() : null);
       syncedTimersForSave = syncServerSectionTimers(
         attempt.section_timers,
         examQuestions,
         sectionSummary,
         totalDurSecs,
-        Date.now()
+        Date.now(),
+        undefined,
+        {
+          isPaused: clkSave.paused,
+          pausedAtMs: clkSave.paused_at_ms,
+          accumulatedPausedMs: clkSave.accumulated_paused_ms,
+        }
       );
       for (const qRow of examQuestions) {
         const qSec = resolveQuestionSectionName(qRow);
@@ -3705,17 +3730,29 @@ export async function getExamCodeResumeState(req: Request, res: Response): Promi
   }
 
   let syncedTimersForResume = attempt.section_timers || null;
+  const { getAuthoritativeExamClock } = await import('../services/socketService');
+  const totalDurSecsResume = Number(exam?.duration_minutes || exam?.duration || 60) * 60;
+  const examClockResume = getAuthoritativeExamClock(
+    code,
+    totalDurSecsResume,
+    exam?.started_at ? new Date(exam.started_at).getTime() : null
+  );
   try {
     const examQuestions = await getQuestionsForExamCached(code);
     if (examQuestions && examQuestions.length > 0) {
       const sectionSummary = buildExamSectionSummary(examQuestions, exam?.section_meta);
-      const totalDurSecs = Number(exam?.duration_minutes || exam?.duration || 60) * 60;
       syncedTimersForResume = syncServerSectionTimers(
         attempt.section_timers,
         examQuestions,
         sectionSummary,
-        totalDurSecs,
-        Date.now()
+        totalDurSecsResume,
+        Date.now(),
+        undefined,
+        {
+          isPaused: examClockResume.paused,
+          pausedAtMs: examClockResume.paused_at_ms,
+          accumulatedPausedMs: examClockResume.accumulated_paused_ms,
+        }
       );
       if (attempt.id) {
         await supabase
@@ -3734,6 +3771,11 @@ export async function getExamCodeResumeState(req: Request, res: Response): Promi
     code_answers: attempt.code_answers || {},
     section_timers: syncedTimersForResume,
     active_section: syncedTimersForResume?.active_section || null,
+    server_clock: examClockResume,
+    remaining_seconds: examClockResume.remaining_seconds,
+    adjusted_end_time_ms: examClockResume.adjusted_end_time_ms,
+    paused: examClockResume.paused,
+    stopped: examClockResume.stopped,
     last_question_index: attempt.last_question_index ?? 0,
     violation_count: Number(attempt.violation_count || attempt.violations_count || 0),
     fullscreen_exits: Number(attempt.fullscreen_exit_count || 0),
@@ -3795,6 +3837,8 @@ export async function advanceExamSection(req: Request, res: Response): Promise<v
   );
   const sectionSummary = buildExamSectionSummary(orderedQuestions, exam?.section_meta);
   const totalDurSecs = Number(exam?.duration_minutes || exam?.duration || 60) * 60;
+  const { getAuthoritativeExamClock } = await import('../services/socketService');
+  const advClk = getAuthoritativeExamClock(code, totalDurSecs, exam?.started_at ? new Date(exam.started_at).getTime() : null);
 
   const updatedTimers = syncServerSectionTimers(
     attempt.section_timers,
@@ -3802,7 +3846,12 @@ export async function advanceExamSection(req: Request, res: Response): Promise<v
     sectionSummary,
     totalDurSecs,
     Date.now(),
-    { type: 'advance', fromSection: fromSection ? String(fromSection) : undefined }
+    { type: 'advance', fromSection: fromSection ? String(fromSection) : undefined },
+    {
+      isPaused: advClk.paused,
+      pausedAtMs: advClk.paused_at_ms,
+      accumulatedPausedMs: advClk.accumulated_paused_ms,
+    }
   );
 
   // Also persist any buffered answers supplied in body before locking section
@@ -5652,7 +5701,7 @@ export async function getAttemptStatus(req: Request, res: Response): Promise<voi
     return;
   }
 
-  const { getExamStartedState, isStudentReleasedInMemory } = await import('../services/socketService');
+  const { getExamStartedState, getAuthoritativeExamClock, isStudentReleasedInMemory } = await import('../services/socketService');
   const startedState = getExamStartedState(code);
   const memoryReleased = isStudentReleasedInMemory(code, hallTicket);
 
@@ -5741,7 +5790,7 @@ export async function startStudentAttempt(req: Request, res: Response): Promise<
     return;
   }
 
-  const { getExamStartedState, isStudentReleasedInMemory } = await import('../services/socketService');
+  const { getExamStartedState, getAuthoritativeExamClock, isStudentReleasedInMemory } = await import('../services/socketService');
   const startedState = getExamStartedState(code);
   const memoryReleased = isStudentReleasedInMemory(code, hallTicket);
 
@@ -5773,6 +5822,7 @@ export async function startStudentAttempt(req: Request, res: Response): Promise<
 
   const examStartTime = startedState ? startedState.server_start_time : (attempt?.start_time ? new Date(attempt.start_time).getTime() : Date.now());
   const examDuration = startedState ? startedState.duration_seconds : 3600;
+  const startClock = getAuthoritativeExamClock(code, examDuration, examStartTime);
 
   // Ensure attempt status is in_progress
   if (attempt?.id) {
@@ -5793,8 +5843,13 @@ export async function startStudentAttempt(req: Request, res: Response): Promise<
     success: true,
     authorized: true,
     resumed: attempt?.status === 'in_progress',
-    server_start_time: examStartTime,
-    duration_seconds: examDuration,
+    server_start_time: startClock.started_at_ms ?? examStartTime,
+    duration_seconds: startClock.duration_seconds,
+    remaining_seconds: startClock.remaining_seconds,
+    adjusted_end_time_ms: startClock.adjusted_end_time_ms,
+    paused: startClock.paused,
+    stopped: startClock.stopped,
+    server_clock: startClock,
     status: 'in_progress',
   });
 }

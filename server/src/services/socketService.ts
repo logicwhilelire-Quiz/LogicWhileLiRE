@@ -37,9 +37,83 @@ export interface ExamStartedState {
   duration_seconds: number;
   allow_late_join: boolean;
 }
+export interface AuthoritativeExamClock {
+  exam_code: string;
+  control_state: 'idle' | 'lobby' | 'started' | 'paused' | 'stopped';
+  started_at_ms: number | null;
+  duration_seconds: number;
+  paused: boolean;
+  stopped: boolean;
+  paused_at_ms: number | null;
+  accumulated_paused_ms: number;
+  active_elapsed_seconds: number;
+  remaining_seconds: number;
+  adjusted_end_time_ms: number | null;
+  server_now_ms: number;
+}
+
 // Idempotency + reconnect-sync store
 const examStartedState = new Map<string, ExamStartedState>();
 const examControlState = new Map<string, 'idle' | 'lobby' | 'started' | 'paused' | 'stopped'>();
+const examPauseMeta = new Map<string, { pausedAtMs: number | null; accumulatedPausedMs: number }>();
+
+export function getAuthoritativeExamClock(
+  examCode: string,
+  fallbackDurationSec = 3600,
+  fallbackStartedAtMs?: number | null
+): AuthoritativeExamClock {
+  const code = String(examCode || '').toUpperCase().trim();
+  const started = examStartedState.get(code);
+  const controlState = examControlState.get(code) || (started ? 'started' : 'idle');
+  const pauseMeta = examPauseMeta.get(code) || { pausedAtMs: null, accumulatedPausedMs: 0 };
+  const nowMs = Date.now();
+  const startedAtMs = started?.server_start_time ?? fallbackStartedAtMs ?? null;
+  const durationSeconds = Math.max(1, Number(started?.duration_seconds || fallbackDurationSec || 3600));
+  const paused = controlState === 'paused';
+  const stopped = controlState === 'stopped';
+
+  if (!startedAtMs) {
+    return {
+      exam_code: code,
+      control_state: controlState,
+      started_at_ms: null,
+      duration_seconds: durationSeconds,
+      paused,
+      stopped,
+      paused_at_ms: pauseMeta.pausedAtMs,
+      accumulated_paused_ms: pauseMeta.accumulatedPausedMs,
+      active_elapsed_seconds: 0,
+      remaining_seconds: stopped ? 0 : durationSeconds,
+      adjusted_end_time_ms: null,
+      server_now_ms: nowMs,
+    };
+  }
+
+  const effectiveNowMs = paused && pauseMeta.pausedAtMs ? pauseMeta.pausedAtMs : nowMs;
+  const activeElapsedMs = Math.max(0, effectiveNowMs - startedAtMs - pauseMeta.accumulatedPausedMs);
+  const activeElapsedSeconds = Math.floor(activeElapsedMs / 1000);
+  const remainingSeconds = stopped
+    ? 0
+    : Math.max(0, Math.round((durationSeconds * 1000 - activeElapsedMs) / 1000));
+  const livePauseGapMs = paused && pauseMeta.pausedAtMs ? Math.max(0, nowMs - pauseMeta.pausedAtMs) : 0;
+  const adjustedEndTimeMs =
+    startedAtMs + durationSeconds * 1000 + pauseMeta.accumulatedPausedMs + livePauseGapMs;
+
+  return {
+    exam_code: code,
+    control_state: controlState,
+    started_at_ms: startedAtMs,
+    duration_seconds: durationSeconds,
+    paused,
+    stopped,
+    paused_at_ms: pauseMeta.pausedAtMs,
+    accumulated_paused_ms: pauseMeta.accumulatedPausedMs,
+    active_elapsed_seconds: activeElapsedSeconds,
+    remaining_seconds: remainingSeconds,
+    adjusted_end_time_ms: adjustedEndTimeMs,
+    server_now_ms: nowMs,
+  };
+}
 
 // In-memory registry of released students so supervisor release and start dispatch never fail
 export const releasedStudentsByExam = new Map<string, Set<string>>();
@@ -73,10 +147,14 @@ export function resetExamStartedState(examCode?: string): void {
   if (examCode) {
     const code = examCode.toUpperCase();
     examStartedState.delete(code);
+    examControlState.delete(code);
+    examPauseMeta.delete(code);
     releasedStudentsByExam.delete(code);
     releasedAllExams.delete(code);
   } else {
     examStartedState.clear();
+    examControlState.clear();
+    examPauseMeta.clear();
     releasedStudentsByExam.clear();
     releasedAllExams.clear();
   }
@@ -347,10 +425,11 @@ export function initSocketIO(httpServer: HttpServer): IOServer {
       socket.join(room);
       socket.join(`exam:${code}`);
       await sendTimerTick(socket, examCode);
-      if (examControlState.get(code) === 'paused') {
-        socket.emit('EXAM_PAUSED', { event: 'EXAM_PAUSED', examCode: code, timestamp: Date.now() });
-      } else if (examControlState.get(code) === 'stopped') {
-        socket.emit('EXAM_STOPPED', { event: 'EXAM_STOPPED', examCode: code, timestamp: Date.now() });
+      const joinClock = getAuthoritativeExamClock(code);
+      if (joinClock.paused) {
+        socket.emit('EXAM_PAUSED', { event: 'EXAM_PAUSED', ...joinClock, timestamp: joinClock.server_now_ms });
+      } else if (joinClock.stopped) {
+        socket.emit('EXAM_STOPPED', { event: 'EXAM_STOPPED', ...joinClock, timestamp: joinClock.server_now_ms });
       }
       if (!timerIntervals.has(room)) {
         const interval = setInterval(async () => {
@@ -602,34 +681,84 @@ export function initSocketIO(httpServer: HttpServer): IOServer {
 
 // Timer helpers
 
-async function computeRemainingSeconds(examCode: string): Promise<{ remaining: number; status: string }> {
+async function computeRemainingSeconds(examCode: string): Promise<{
+  remaining: number;
+  status: string;
+  clock: AuthoritativeExamClock;
+}> {
+  const code = String(examCode || '').toUpperCase().trim();
+  const existingStarted = examStartedState.get(code);
+  let fallbackDuration = existingStarted?.duration_seconds || 3600;
+  let fallbackStartedAt: number | null = existingStarted?.server_start_time ?? null;
+
   const { data: exam } = await supabase
     .from('exam_codes')
-    .select('end_time, is_active')
-    .eq('exam_code', examCode.toUpperCase())
+    .select('duration_minutes, started_at, end_time, is_active')
+    .eq('exam_code', code)
     .maybeSingle();
 
-  if (!exam || !exam.is_active) return { remaining: 0, status: 'expired' };
-  const endTime = new Date(exam.end_time).getTime();
-  const now = Date.now();
-  const remaining = Math.max(0, Math.floor((endTime - now) / 1000));
-  return { remaining, status: remaining > 0 ? 'in_progress' : 'expired' };
+  if (exam) {
+    if (Number(exam.duration_minutes) > 0 && !existingStarted) {
+      fallbackDuration = Number(exam.duration_minutes) * 60;
+    }
+    if (exam.started_at && !existingStarted) {
+      const parsedStart = new Date(exam.started_at).getTime();
+      if (Number.isFinite(parsedStart)) {
+        fallbackStartedAt = parsedStart;
+        examStartedState.set(code, {
+          exam_id: code,
+          server_start_time: parsedStart,
+          duration_seconds: fallbackDuration,
+          allow_late_join: true,
+        });
+      }
+    }
+  }
+
+  const clock = getAuthoritativeExamClock(code, fallbackDuration, fallbackStartedAt);
+  if (clock.stopped || (exam && exam.is_active === false && !clock.paused)) {
+    return {
+      remaining: 0,
+      status: 'expired',
+      clock: { ...clock, remaining_seconds: 0, stopped: true },
+    };
+  }
+  const status = clock.paused ? 'paused' : clock.remaining_seconds > 0 ? 'in_progress' : 'expired';
+  return { remaining: clock.remaining_seconds, status, clock };
 }
 
 async function sendTimerTick(socket: Socket, examCode: string) {
-  const { remaining, status } = await computeRemainingSeconds(examCode);
-  socket.emit('timer:tick', { remaining_seconds: remaining, status });
-  if (remaining === 0) {
-    socket.emit('exam:auto-submit', { reason: 'time_expired' });
+  const { remaining, status, clock } = await computeRemainingSeconds(examCode);
+  socket.emit('timer:tick', {
+    remaining_seconds: remaining,
+    status,
+    control_state: clock.control_state,
+    paused: clock.paused,
+    stopped: clock.stopped,
+    accumulated_paused_ms: clock.accumulated_paused_ms,
+    adjusted_end_time_ms: clock.adjusted_end_time_ms,
+    server_now_ms: clock.server_now_ms,
+  });
+  if (remaining === 0 && !clock.paused && clock.started_at_ms) {
+    socket.emit('exam:auto-submit', { reason: clock.stopped ? 'admin_stopped' : 'time_expired' });
   }
 }
 
 async function sendTimerTickToRoom(room: string, examCode: string) {
   if (!io) return;
-  const { remaining, status } = await computeRemainingSeconds(examCode);
-  io.to(room).emit('timer:tick', { remaining_seconds: remaining, status });
-  if (remaining === 0) {
-    io.to(room).emit('exam:auto-submit', { reason: 'time_expired' });
+  const { remaining, status, clock } = await computeRemainingSeconds(examCode);
+  io.to(room).emit('timer:tick', {
+    remaining_seconds: remaining,
+    status,
+    control_state: clock.control_state,
+    paused: clock.paused,
+    stopped: clock.stopped,
+    accumulated_paused_ms: clock.accumulated_paused_ms,
+    adjusted_end_time_ms: clock.adjusted_end_time_ms,
+    server_now_ms: clock.server_now_ms,
+  });
+  if (remaining === 0 && !clock.paused && clock.started_at_ms) {
+    io.to(room).emit('exam:auto-submit', { reason: clock.stopped ? 'admin_stopped' : 'time_expired' });
     const interval = timerIntervals.get(room);
     if (interval) {
       clearInterval(interval);
@@ -681,6 +810,7 @@ export async function broadcastExamStarted(params: {
     };
     // Store before emitting so reconnectors immediately see it
     examStartedState.set(code, state);
+    examPauseMeta.set(code, { pausedAtMs: null, accumulatedPausedMs: 0 });
   }
 
   examControlState.set(code, 'started');
@@ -732,6 +862,10 @@ export async function broadcastExamControlCommand(
   action: 'lobby' | 'pause' | 'resume' | 'stop'
 ): Promise<{ state: 'lobby' | 'started' | 'paused' | 'stopped' }> {
   const code = examCode.toUpperCase();
+  const prevState = examControlState.get(code) || (examStartedState.has(code) ? 'started' : 'idle');
+  const pauseMeta = examPauseMeta.get(code) || { pausedAtMs: null, accumulatedPausedMs: 0 };
+  const nowMs = Date.now();
+
   const nextState: 'lobby' | 'started' | 'paused' | 'stopped' =
     action === 'lobby'
       ? 'lobby'
@@ -741,7 +875,38 @@ export async function broadcastExamControlCommand(
       ? 'started'
       : 'stopped';
 
+  if (action === 'pause') {
+    if (prevState !== 'paused' || !pauseMeta.pausedAtMs) {
+      pauseMeta.pausedAtMs = nowMs;
+    }
+    examPauseMeta.set(code, pauseMeta);
+  } else if (action === 'resume') {
+    if (pauseMeta.pausedAtMs) {
+      pauseMeta.accumulatedPausedMs += Math.max(0, nowMs - pauseMeta.pausedAtMs);
+      pauseMeta.pausedAtMs = null;
+    }
+    if (!examStartedState.has(code)) {
+      examStartedState.set(code, {
+        exam_id: code,
+        server_start_time: nowMs,
+        duration_seconds: 3600,
+        allow_late_join: true,
+      });
+    }
+    examPauseMeta.set(code, pauseMeta);
+  } else if (action === 'lobby') {
+    examStartedState.delete(code);
+    examPauseMeta.set(code, { pausedAtMs: null, accumulatedPausedMs: 0 });
+  } else if (action === 'stop') {
+    if (pauseMeta.pausedAtMs) {
+      pauseMeta.accumulatedPausedMs += Math.max(0, nowMs - pauseMeta.pausedAtMs);
+      pauseMeta.pausedAtMs = null;
+    }
+    examPauseMeta.set(code, pauseMeta);
+  }
+
   examControlState.set(code, nextState);
+  const clockSnapshot = getAuthoritativeExamClock(code);
   const eventName =
     action === 'lobby'
       ? 'EXAM_LOBBY_OPEN'
@@ -755,7 +920,8 @@ export async function broadcastExamControlCommand(
     event: eventName,
     examCode: code,
     state: nextState,
-    timestamp: Date.now(),
+    ...clockSnapshot,
+    timestamp: nowMs,
   };
 
   if (io) {

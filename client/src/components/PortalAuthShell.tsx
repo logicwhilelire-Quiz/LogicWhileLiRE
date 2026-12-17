@@ -1,6 +1,7 @@
-import React, { useState } from 'react';
-import { Link } from 'react-router-dom';
+import React, { useState, useEffect } from 'react';
+import { Link, useNavigate } from 'react-router-dom';
 import { motion } from 'framer-motion';
+import { API_BASE_URL } from '../lib/config';
 import BrandLogo from './BrandLogo';
 import ThemeToggle from './ui/ThemeToggle';
 import { IconUsers, IconAward, IconShield, IconRadio, IconLaunch } from './icons/HumanIcons';
@@ -108,7 +109,89 @@ export default function PortalAuthShell({
   maxWidth = 450,
   children,
 }: PortalAuthShellProps) {
+  const navigate = useNavigate();
   const [hoveredTab, setHoveredTab] = useState<PortalKey | null>(null);
+  const [serverStatus, setServerStatus] = useState<{ state: 'checking' | 'online' | 'offline'; latencyMs?: number }>({ state: 'checking' });
+
+  const [activeSession, setActiveSession] = useState<{
+    label: string;
+    role: string;
+    targetPath: string;
+  } | null>(() => {
+    try {
+      const stuTok = localStorage.getItem('student_token');
+      const stuUsrRaw = localStorage.getItem('student_user');
+      if (stuTok && stuUsrRaw) {
+        const u = JSON.parse(stuUsrRaw);
+        return { label: u?.name || u?.email || u?.roll_number || 'Student', role: 'Student', targetPath: '/student/dashboard' };
+      }
+      const insTok = localStorage.getItem('inspector_token');
+      const insUsrRaw = localStorage.getItem('inspector_user');
+      if (insTok && insUsrRaw) {
+        const u = JSON.parse(insUsrRaw);
+        return { label: u?.name || u?.username || 'Inspector', role: u?.role || 'Inspector', targetPath: '/admin/inspector' };
+      }
+      const facTok = localStorage.getItem('faculty_token');
+      const facUsrRaw = localStorage.getItem('faculty_user');
+      if (facTok && facUsrRaw) {
+        const u = JSON.parse(facUsrRaw);
+        return { label: u?.name || u?.username || 'Faculty', role: u?.role || 'Faculty', targetPath: '/admin/questions' };
+      }
+      const admTok = localStorage.getItem('admin_token');
+      const admUsrRaw = localStorage.getItem('admin_user');
+      if (admTok && admUsrRaw) {
+        const u = JSON.parse(admUsrRaw);
+        const r = String(u?.role || 'admin');
+        const targetPath = r === 'faculty' ? '/admin/questions' : (r === 'inspector' || r === 'college_admin') ? '/admin/inspector' : '/admin/dashboard';
+        return { label: u?.name || u?.username || 'Administrator', role: r, targetPath };
+      }
+    } catch {}
+    return null;
+  });
+
+  useEffect(() => {
+    let active = true;
+    const pingHealth = async () => {
+      const t0 = performance.now();
+      try {
+        const resp = await fetch(`${API_BASE_URL}/api/health`, { method: 'GET', keepalive: true });
+        if (!active) return;
+        if (resp.ok) {
+          setServerStatus({ state: 'online', latencyMs: Math.round(performance.now() - t0) });
+        } else {
+          setServerStatus({ state: 'offline' });
+        }
+      } catch {
+        if (active) setServerStatus({ state: 'offline' });
+      }
+    };
+    pingHealth();
+    const timer = setInterval(pingHealth, 30000);
+    return () => {
+      active = false;
+      clearInterval(timer);
+    };
+  }, []);
+
+  const handleSwitchAccount = () => {
+    try {
+      [
+        'student_token',
+        'student_user',
+        'admin_token',
+        'admin_user',
+        'inspector_token',
+        'inspector_user',
+        'faculty_token',
+        'faculty_user',
+        'session_token',
+      ].forEach((k) => {
+        localStorage.removeItem(k);
+        sessionStorage.removeItem(k);
+      });
+    } catch {}
+    setActiveSession(null);
+  };
 
   return (
     <div
@@ -206,7 +289,62 @@ export default function PortalAuthShell({
             <span style={{ color: '#CBD5E1' }}>LIRE Sub-Branch Portal</span>
           </div>
 
-          <ThemeToggle />
+          <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+            <div
+              data-testid="server-status-indicator"
+              title="Live API backend health status"
+              style={{
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: 6,
+                fontSize: '0.7rem',
+                fontWeight: 800,
+                padding: '4px 10px',
+                borderRadius: 999,
+                background:
+                  serverStatus.state === 'online'
+                    ? 'rgba(16, 185, 129, 0.14)'
+                    : serverStatus.state === 'offline'
+                      ? 'rgba(239, 68, 68, 0.14)'
+                      : 'rgba(245, 158, 11, 0.14)',
+                border: `1px solid ${
+                  serverStatus.state === 'online'
+                    ? 'rgba(16, 185, 129, 0.4)'
+                    : serverStatus.state === 'offline'
+                      ? 'rgba(239, 68, 68, 0.45)'
+                      : 'rgba(245, 158, 11, 0.4)'
+                }`,
+                color:
+                  serverStatus.state === 'online'
+                    ? '#4ADE80'
+                    : serverStatus.state === 'offline'
+                      ? '#FCA5A5'
+                      : '#FDE68A',
+              }}
+            >
+              <span
+                style={{
+                  width: 6,
+                  height: 6,
+                  borderRadius: '50%',
+                  background:
+                    serverStatus.state === 'online'
+                      ? '#10B981'
+                      : serverStatus.state === 'offline'
+                        ? '#EF4444'
+                        : '#F59E0B',
+                }}
+              />
+              <span>
+                {serverStatus.state === 'online'
+                  ? `Server Online${typeof serverStatus.latencyMs === 'number' ? ` (${serverStatus.latencyMs}ms)` : ''}`
+                  : serverStatus.state === 'offline'
+                    ? 'Server Waking Up / Offline'
+                    : 'Checking Server...'}
+              </span>
+            </div>
+            <ThemeToggle />
+          </div>
         </div>
       </div>
 
@@ -369,6 +507,66 @@ export default function PortalAuthShell({
                 background: `linear-gradient(90deg, transparent, ${accentColor}, #FF7A00, transparent)`,
               }}
             />
+
+            {/* Continue or Switch Active Account Banner */}
+            {activeSession && (
+              <div
+                data-testid="continue-switch-banner"
+                style={{
+                  marginBottom: 16,
+                  padding: '10px 12px',
+                  borderRadius: 12,
+                  background: 'rgba(56, 189, 248, 0.10)',
+                  border: '1px solid rgba(56, 189, 248, 0.35)',
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'space-between',
+                  gap: 10,
+                  flexWrap: 'wrap',
+                }}
+              >
+                <div style={{ fontSize: '0.78rem', color: '#E2E8F0', lineHeight: 1.35 }}>
+                  <div style={{ fontWeight: 800, color: '#38BDF8' }}>Active Session Detected</div>
+                  <div>
+                    Signed in as <strong>{activeSession.label}</strong> ({activeSession.role})
+                  </div>
+                </div>
+                <div style={{ display: 'flex', gap: 8 }}>
+                  <button
+                    type="button"
+                    onClick={() => navigate(activeSession.targetPath)}
+                    style={{
+                      padding: '5px 10px',
+                      borderRadius: 7,
+                      border: 'none',
+                      background: '#38BDF8',
+                      color: '#07134B',
+                      fontSize: '0.74rem',
+                      fontWeight: 800,
+                      cursor: 'pointer',
+                    }}
+                  >
+                    Continue →
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleSwitchAccount}
+                    style={{
+                      padding: '5px 10px',
+                      borderRadius: 7,
+                      border: '1px solid rgba(255,255,255,0.22)',
+                      background: 'rgba(255,255,255,0.06)',
+                      color: '#F8FAFC',
+                      fontSize: '0.74rem',
+                      fontWeight: 700,
+                      cursor: 'pointer',
+                    }}
+                  >
+                    Switch Account
+                  </button>
+                </div>
+              </div>
+            )}
 
             {/* Role Capabilities Pill Strip */}
             {capabilities.length > 0 && (

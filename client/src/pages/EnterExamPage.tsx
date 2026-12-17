@@ -1,8 +1,10 @@
 import { useState, useEffect } from 'react'
-import { useNavigate, useSearchParams } from 'react-router-dom'
+import { useNavigate, useSearchParams, Link } from 'react-router-dom'
 import { motion, AnimatePresence } from 'framer-motion'
 import axios from 'axios'
 import { API_BASE_URL } from '../lib/config'
+import { studentLogin } from '../lib/api'
+import { collectClientLoginTelemetry } from '../lib/deviceTelemetry'
 import SiteHeader from '../components/SiteHeader'
 import SiteFooter from '../components/SiteFooter'
 import BrandLogo from '../components/BrandLogo'
@@ -21,14 +23,17 @@ function ExamEntryBg() {
 interface FormState {
   examCode: string
   hallTicket: string
+  password: string
 }
 
 export default function EnterExamPage() {
   const navigate = useNavigate()
   const [searchParams] = useSearchParams()
+  const [hasStudentToken, setHasStudentToken] = useState<boolean>(() => Boolean(localStorage.getItem('student_token')))
   const [form, setForm] = useState<FormState>({
     examCode: (searchParams.get('code') || searchParams.get('examCode') || '').toUpperCase(),
     hallTicket: searchParams.get('hallTicket') || searchParams.get('rollNumber') || '',
+    password: '',
   })
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState('')
@@ -66,9 +71,11 @@ export default function EnterExamPage() {
       }
 
       setForm(prev => ({
+        ...prev,
         examCode: codeFromUrl || prev.examCode,
         hallTicket: hallFromUrl || prev.hallTicket || userHall,
       }))
+      setHasStudentToken(Boolean(localStorage.getItem('student_token')))
     } catch {}
   }, [searchParams])
 
@@ -85,7 +92,13 @@ export default function EnterExamPage() {
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault()
     if (!form.examCode.trim() || !form.hallTicket.trim()) {
-      setError('Please fill in all fields.')
+      setError('Please enter your Exam Code and Hall Ticket / Roll Number.')
+      triggerShake()
+      return
+    }
+    const activeToken = localStorage.getItem('student_token')
+    if (!activeToken && !form.password) {
+      setError('Password is required to verify identity. Hall-ticket-only entry is disabled.')
       triggerShake()
       return
     }
@@ -101,6 +114,21 @@ export default function EnterExamPage() {
     setError('')
 
     try {
+      if (!activeToken) {
+        const loginRes = await studentLogin({
+          login: form.hallTicket.trim(),
+          password: form.password,
+          client_telemetry: collectClientLoginTelemetry(),
+        } as any)
+        if (loginRes.data?.token) {
+          localStorage.setItem('student_token', loginRes.data.token)
+          setHasStudentToken(true)
+        }
+        if (loginRes.data?.student) {
+          localStorage.setItem('student_user', JSON.stringify(loginRes.data.student))
+        }
+      }
+
       const BASE = API_BASE_URL
       const { data } = await axios.get(
         `${BASE}/api/exam-code/${encodeURIComponent(form.examCode.trim())}/verify`,
@@ -298,7 +326,7 @@ export default function EnterExamPage() {
                   <label htmlFor="hallTicket" style={{ display: 'block', fontSize: '0.72rem', fontWeight: 800, color: '#EAA812', textTransform: 'uppercase', letterSpacing: '0.07em', marginBottom: 7 }}>2. HALL TICKET / ROLL NUMBER *</label>
                   <input
                     id="hallTicket" type="text" required
-                    placeholder="Enter Hall Ticket (e.g. 2201A0501)"
+                    placeholder="Enter your hall ticket or roll number"
                     value={form.hallTicket}
                     onChange={e => handleChange('hallTicket', e.target.value)}
                     autoComplete="off" spellCheck={false} maxLength={32}
@@ -308,6 +336,33 @@ export default function EnterExamPage() {
                   />
                   <div style={{ fontSize: '0.73rem', color: '#475569', marginTop: 5 }}>Your official student registration or university roll number</div>
                 </div>
+
+                {/* Password Verification Required when not already authenticated */}
+                {!hasStudentToken && (
+                  <div>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 7 }}>
+                      <label htmlFor="examEntryPassword" style={{ display: 'block', fontSize: '0.72rem', fontWeight: 800, color: '#EAA812', textTransform: 'uppercase', letterSpacing: '0.07em', margin: 0 }}>
+                        3. ACCOUNT PASSWORD *
+                      </label>
+                      <Link to="/forgot-password?portal=student" style={{ fontSize: '0.73rem', color: '#FFD000', textDecoration: 'none', fontWeight: 700 }}>
+                        Forgot / Activate via OTP?
+                      </Link>
+                    </div>
+                    <input
+                      id="examEntryPassword"
+                      type="password"
+                      required
+                      placeholder="Enter your student password"
+                      value={form.password}
+                      onChange={e => handleChange('password', e.target.value)}
+                      autoComplete="current-password"
+                      style={{ width: '100%', padding: '13px 16px', fontSize: '1rem', borderRadius: 10, border: '1.5px solid rgba(234,168,18,0.3)', background: 'rgba(234,168,18,0.06)', color: '#FFFFFF', outline: 'none', boxSizing: 'border-box', transition: 'all 0.25s ease' }}
+                    />
+                    <div style={{ fontSize: '0.72rem', color: '#94A3B8', marginTop: 5 }}>
+                      Password or prior Email OTP sign-in is required (hall-ticket-only entry disabled).
+                    </div>
+                  </div>
+                )}
 
                 {/* Error Banner */}
                 <AnimatePresence>

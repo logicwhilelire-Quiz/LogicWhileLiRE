@@ -554,83 +554,24 @@ export async function studentLogin(req: Request, res: Response): Promise<void> {
     }
   }
 
-  // If not found in students, check student_roster table for pre-imported institutional roster match
+  // If not found in students, check student_roster: never allow roll-number-only login; require OTP/password setup
   if (!student) {
     const safeRawLogin = sanitizePostgrestValue(rawLogin);
     const { data: rosterEntries } = await supabase
       .from('student_roster')
-      .select('*')
+      .select('id, email, roll_number')
       .or(`roll_number.ilike.${safeRawLogin},email.ilike.${safeRawLogin}`)
       .limit(1);
 
     if (rosterEntries && rosterEntries.length > 0) {
       const rosterStudent = rosterEntries[0];
-      const isRosterPassValid =
-        Boolean((rosterStudent.roll_number || '').trim()) &&
-        password.trim().toLowerCase() === (rosterStudent.roll_number || '').trim().toLowerCase();
-
-      if (isRosterPassValid) {
-        const newPasswordHash = await bcrypt.hash(password, BCRYPT_ROUNDS);
-        try {
-          const { data: provisionedStudent } = await supabase
-            .from('students')
-            .insert({
-              name: rosterStudent.name || rosterStudent.roll_number,
-              first_name: (rosterStudent.name || '').split(' ')[0] || '',
-              last_name: (rosterStudent.name || '').split(' ').slice(1).join(' ') || '',
-              email: rosterStudent.email || `${rosterStudent.roll_number.toLowerCase()}@logicwhilelire.com`,
-              roll_number: rosterStudent.roll_number,
-              hall_ticket: rosterStudent.roll_number,
-              college_id: rosterStudent.college_id ? (isNaN(Number(rosterStudent.college_id)) ? 80 : Number(rosterStudent.college_id)) : 80,
-              academic_year_id: rosterStudent.academic_year_id || null,
-              cohort_id: rosterStudent.cohort_id || null,
-              section_id: rosterStudent.section_id || null,
-              section: rosterStudent.section || 'A',
-              batch_id: rosterStudent.batch_id || null,
-              batch: rosterStudent.batch || null,
-              mobile: rosterStudent.phone || null,
-              contact_number: rosterStudent.phone || null,
-              password_hash: newPasswordHash,
-              failed_attempts: 0,
-              locked_until: null,
-              is_active: true,
-              is_verified: true,
-              must_change_password: true,
-            })
-            .select()
-            .maybeSingle();
-
-          if (provisionedStudent) {
-            student = provisionedStudent;
-          }
-        } catch {}
-
-        if (!student) {
-          const safeRosterRoll = sanitizePostgrestValue(rosterStudent.roll_number);
-          const safeRosterEmail = sanitizePostgrestValue(rosterStudent.email || rawLogin);
-          const { data: fetchedStudent } = await supabase
-            .from('students')
-            .select('*')
-            .or(`roll_number.ilike.${safeRosterRoll},email.ilike.${safeRosterEmail}`)
-            .limit(1);
-          if (fetchedStudent && fetchedStudent.length > 0) {
-            student = fetchedStudent[0];
-          } else {
-            student = {
-              id: rosterStudent.id,
-              name: rosterStudent.name || rosterStudent.roll_number,
-              email: rosterStudent.email || `${rosterStudent.roll_number.toLowerCase()}@logicwhilelire.com`,
-              roll_number: rosterStudent.roll_number,
-              hall_ticket: rosterStudent.roll_number,
-              college_id: rosterStudent.college_id ? (isNaN(Number(rosterStudent.college_id)) ? 80 : Number(rosterStudent.college_id)) : 80,
-              section: rosterStudent.section || 'A',
-              password_hash: newPasswordHash,
-              is_active: true,
-              is_verified: true,
-            };
-          }
-        }
-      }
+      res.status(403).json({
+        success: false,
+        requires_password_setup: true,
+        email: rosterStudent.email || undefined,
+        error: 'This roster account requires password setup via Forgot ID / Password (Email OTP) before signing in.',
+      });
+      return;
     }
   }
 
@@ -694,30 +635,21 @@ export async function studentLogin(req: Request, res: Response): Promise<void> {
     }
   }
 
-  let passwordValid = false;
-  if (student.password_hash) {
-    try {
-      passwordValid = await bcrypt.compare(password, student.password_hash);
-    } catch {
-      passwordValid = false;
-    }
+  if (!student.password_hash) {
+    res.status(403).json({
+      success: false,
+      requires_password_setup: true,
+      email: student.email,
+      error: 'Password not configured for this account. Please set a password via Forgot ID / Password (Email OTP) before logging in.',
+    });
+    return;
   }
 
-  // Institutional first-time onboarding fallback ONLY when no custom password_hash has been set yet
-  if (!passwordValid && !student.password_hash) {
-    const rawPassTrim = password.trim().toLowerCase();
-    const studentRollTrim = (student.roll_number || '').trim().toLowerCase();
-    const studentHallTrim = (student.hall_ticket || '').trim().toLowerCase();
-    if (
-      (studentRollTrim && rawPassTrim === studentRollTrim) ||
-      (studentHallTrim && rawPassTrim === studentHallTrim)
-    ) {
-      passwordValid = true;
-      student.must_change_password = true;
-      bcrypt.hash(password, BCRYPT_ROUNDS).then(hash => {
-        supabase.from('students').update({ password_hash: hash, must_change_password: true }).eq('id', student.id).then(() => {});
-      }).catch(() => {});
-    }
+  let passwordValid = false;
+  try {
+    passwordValid = await bcrypt.compare(password, student.password_hash);
+  } catch {
+    passwordValid = false;
   }
 
   if (!passwordValid) {

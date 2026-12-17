@@ -2,6 +2,7 @@ import { useState, useEffect } from 'react';
 import { useNavigate, Link, useSearchParams } from 'react-router-dom';
 import { adminLogin } from '../../lib/api';
 import { collectClientLoginTelemetry } from '../../lib/deviceTelemetry';
+import { validateLoginCredentials } from '../../lib/loginValidation';
 import { API_BASE_URL } from '../../lib/config';
 import PortalAuthShell from '../../components/PortalAuthShell';
 import ServerWakeupModal from '../../components/ServerWakeupModal';
@@ -13,7 +14,7 @@ export default function AdminLoginPage() {
   const rawRedirect = searchParams.get('redirect') || '';
   const safeRedirect = rawRedirect.startsWith('/') && !rawRedirect.startsWith('//') ? rawRedirect : '';
   const [form, setForm] = useState({
-    username: localStorage.getItem('last_admin_user') || 'admin',
+    username: '',
     password: '',
     totp_code: '',
   });
@@ -70,8 +71,9 @@ export default function AdminLoginPage() {
 
   async function handleSubmit(e?: React.FormEvent) {
     if (e) e.preventDefault();
-    if (!form.username.trim() || !form.password) {
-      setError('Please enter your admin username and password.');
+    const check = validateLoginCredentials(form.username, form.password, 'username or email');
+    if (!check.valid) {
+      setError(check.error!);
       return;
     }
 
@@ -172,7 +174,7 @@ export default function AdminLoginPage() {
             id="admin-username-input"
             type="text"
             required
-            placeholder="admin"
+            placeholder="Enter username or email"
             value={form.username}
             onChange={(e) => setForm({ ...form, username: e.target.value })}
             autoComplete="username"

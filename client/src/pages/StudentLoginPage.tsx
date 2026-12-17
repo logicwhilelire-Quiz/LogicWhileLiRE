@@ -3,6 +3,7 @@ import { useNavigate, Link, useSearchParams } from 'react-router-dom';
 import { motion, AnimatePresence } from 'framer-motion';
 import { studentLogin } from '../lib/api';
 import { collectClientLoginTelemetry, requestOptInLocationConsent } from '../lib/deviceTelemetry';
+import { validateLoginCredentials } from '../lib/loginValidation';
 import { API_BASE_URL } from '../lib/config';
 import PortalAuthShell from '../components/PortalAuthShell';
 import ServerWakeupModal from '../components/ServerWakeupModal';
@@ -86,15 +87,12 @@ export default function StudentLoginPage() {
 
   async function handleSubmit(e?: React.FormEvent) {
     if (e) e.preventDefault();
-    const loginQuery = form.login.trim();
-    if (!loginQuery) {
-      setError('Please enter your hall ticket or email');
+    const check = validateLoginCredentials(form.login, form.password, 'hall ticket or email');
+    if (!check.valid) {
+      setError(check.error!);
       return;
     }
-    if (!form.password) {
-      setError('Please enter your password');
-      return;
-    }
+    const loginQuery = check.identifier;
     setLoading(true);
     setError('');
     try {
@@ -306,10 +304,9 @@ export default function StudentLoginPage() {
                 }}
               >
                 <span>
-                  Direct Campus Access: <strong>{collegeAccess.college.college_name}</strong>
-                  {collegeAccess.options?.auto_verify_on_login ? ' · Zero-Disturbance Ready' : ''}
+                  Direct Campus Link: <strong>{collegeAccess.college.college_name}</strong>
                 </span>
-                {collegeAccess.options?.allow_direct_exam_entry !== false && (
+                {collegeAccess.options?.direct_login_enabled === true && collegeAccess.options?.allow_direct_exam_entry === true && (
                   <Link
                     to={`/enter-exam?college=${encodeURIComponent(collegeAccess.college.college_code)}${(examParam || collegeAccess.options?.default_exam_code) ? `&code=${encodeURIComponent(examParam || collegeAccess.options?.default_exam_code || '')}` : ''}`}
                     style={{ color: '#FFD000', fontWeight: 800, textDecoration: 'none' }}
@@ -341,7 +338,7 @@ export default function StudentLoginPage() {
             id="student-login-input"
             type="text"
             required
-            placeholder="e.g. 22B91A0501"
+            placeholder="Enter hall ticket or email"
             value={form.login}
             onChange={(e) => setForm({ ...form, login: e.target.value })}
             onFocus={() => setFocused('login')}

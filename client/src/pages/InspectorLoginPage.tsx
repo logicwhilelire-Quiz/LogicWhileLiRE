@@ -2,6 +2,7 @@ import { useState, useEffect } from 'react';
 import { useNavigate, Link, useSearchParams } from 'react-router-dom';
 import { adminLogin } from '../lib/api';
 import { collectClientLoginTelemetry } from '../lib/deviceTelemetry';
+import { validateLoginCredentials } from '../lib/loginValidation';
 import { API_BASE_URL } from '../lib/config';
 import PortalAuthShell from '../components/PortalAuthShell';
 import ServerWakeupModal from '../components/ServerWakeupModal';
@@ -13,7 +14,7 @@ export default function InspectorLoginPage() {
   const rawRedirect = searchParams.get('redirect') || '';
   const safeRedirect = rawRedirect.startsWith('/') && !rawRedirect.startsWith('//') ? rawRedirect : '';
   const [form, setForm] = useState({
-    username: localStorage.getItem('last_inspector_user') || 'inspector',
+    username: '',
     password: '',
     totp_code: '',
   });
@@ -46,8 +47,9 @@ export default function InspectorLoginPage() {
 
   async function handleSubmit(e?: React.FormEvent) {
     if (e) e.preventDefault();
-    if (!form.username.trim() || !form.password) {
-      setError('Please enter your inspector username and password.');
+    const check = validateLoginCredentials(form.username, form.password, 'inspector username or email');
+    if (!check.valid) {
+      setError(check.error!);
       return;
     }
 
@@ -168,7 +170,7 @@ export default function InspectorLoginPage() {
             id="inspector-username-input"
             type="text"
             required
-            placeholder="inspector"
+            placeholder="Enter inspector username or email"
             value={form.username}
             onChange={(e) => setForm({ ...form, username: e.target.value })}
             autoComplete="username"

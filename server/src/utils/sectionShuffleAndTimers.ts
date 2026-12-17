@@ -13,7 +13,14 @@ export interface ServerSectionTimerEntry {
   remaining_seconds: number;
   started_at_ms: number | null;
   locked_at_ms: number | null;
+  pause_baseline_ms?: number;
   status: 'pending' | 'active' | 'locked' | 'completed';
+}
+
+export interface ServerSectionPauseContext {
+  isPaused?: boolean;
+  pausedAtMs?: number | null;
+  accumulatedPausedMs?: number;
 }
 
 export interface ServerSectionTimersPayload {
@@ -227,7 +234,11 @@ export function syncServerSectionTimers(
   totalExamDurationSeconds: number,
   nowMs: number,
   action?: { type: 'advance'; fromSection?: string } | { type: 'switch'; targetSection: string },
+  pauseContext?: ServerSectionPauseContext,
 ): ServerSectionTimersPayload {
+  const effectiveNowMs =
+    pauseContext?.isPaused && pauseContext?.pausedAtMs ? pauseContext.pausedAtMs : nowMs;
+  const totalExamPausedMs = Math.max(0, Number(pauseContext?.accumulatedPausedMs || 0));
   // Derive ordered unique section list matching orderedQuestions / sectionSummary
   const secOrder: Array<{ name: string; duration_seconds: number }> = [];
   const qCounts = new Map<string, number>();
@@ -274,6 +285,7 @@ export function syncServerSectionTimers(
         remaining_seconds: Math.max(0, Number(prev.remaining_seconds ?? sec.duration_seconds)),
         started_at_ms: typeof prev.started_at_ms === 'number' ? prev.started_at_ms : null,
         locked_at_ms: typeof prev.locked_at_ms === 'number' ? prev.locked_at_ms : null,
+        pause_baseline_ms: typeof prev.pause_baseline_ms === 'number' ? prev.pause_baseline_ms : 0,
         status: prev.status,
       };
     } else {
@@ -282,8 +294,9 @@ export function syncServerSectionTimers(
         order: idx,
         duration_seconds: sec.duration_seconds,
         remaining_seconds: sec.duration_seconds,
-        started_at_ms: idx === 0 ? nowMs : null,
+        started_at_ms: idx === 0 ? effectiveNowMs : null,
         locked_at_ms: null,
+        pause_baseline_ms: idx === 0 ? totalExamPausedMs : 0,
         status: idx === 0 ? 'active' : 'pending',
       };
     }
@@ -299,7 +312,8 @@ export function syncServerSectionTimers(
     const firstPending = orderedNames.find((n) => sections[n].status === 'pending');
     if (firstPending) {
       sections[firstPending].status = 'active';
-      sections[firstPending].started_at_ms = sections[firstPending].started_at_ms ?? nowMs;
+      sections[firstPending].started_at_ms = sections[firstPending].started_at_ms ?? effectiveNowMs;
+      sections[firstPending].pause_baseline_ms = sections[firstPending].pause_baseline_ms ?? totalExamPausedMs;
       activeName = firstPending;
     }
   }
@@ -310,12 +324,13 @@ export function syncServerSectionTimers(
     if (targetToLock && sections[targetToLock]) {
       sections[targetToLock].status = 'completed';
       sections[targetToLock].remaining_seconds = 0;
-      sections[targetToLock].locked_at_ms = sections[targetToLock].locked_at_ms ?? nowMs;
+      sections[targetToLock].locked_at_ms = sections[targetToLock].locked_at_ms ?? effectiveNowMs;
     }
     const nextPending = orderedNames.find((n) => sections[n].status === 'pending');
     if (nextPending) {
       sections[nextPending].status = 'active';
-      sections[nextPending].started_at_ms = nowMs;
+      sections[nextPending].started_at_ms = effectiveNowMs;
+      sections[nextPending].pause_baseline_ms = totalExamPausedMs;
       sections[nextPending].remaining_seconds = sections[nextPending].duration_seconds;
       activeName = nextPending;
     } else {
@@ -331,18 +346,20 @@ export function syncServerSectionTimers(
     if (!current || current.status !== 'active') break;
 
     if (!current.started_at_ms) {
-      current.started_at_ms = nowMs;
+      current.started_at_ms = effectiveNowMs;
+      current.pause_baseline_ms = totalExamPausedMs;
     }
-    const elapsedSec = Math.max(0, Math.floor((nowMs - current.started_at_ms) / 1000));
+    const sectionPauseMs = Math.max(0, totalExamPausedMs - Number(current.pause_baseline_ms || 0));
+    const elapsedSec = Math.max(0, Math.floor((effectiveNowMs - current.started_at_ms - sectionPauseMs) / 1000));
     const remSec = Math.max(0, current.duration_seconds - elapsedSec);
     current.remaining_seconds = remSec;
 
-    if (remSec > 0) {
+    if (remSec > 0 || pauseContext?.isPaused) {
       break;
     }
 
     // Section hit zero: lock permanently (zero carry-forward) and advance to next pending section at its start timestamp
-    const sectionEndMs = current.started_at_ms + current.duration_seconds * 1000;
+    const sectionEndMs = current.started_at_ms + current.duration_seconds * 1000 + sectionPauseMs;
     current.status = 'locked';
     current.remaining_seconds = 0;
     current.locked_at_ms = sectionEndMs;
@@ -350,7 +367,8 @@ export function syncServerSectionTimers(
     const nextPending = orderedNames.find((n) => sections[n].status === 'pending');
     if (nextPending) {
       sections[nextPending].status = 'active';
-      sections[nextPending].started_at_ms = Math.min(nowMs, sectionEndMs);
+      sections[nextPending].started_at_ms = Math.min(effectiveNowMs, sectionEndMs);
+      sections[nextPending].pause_baseline_ms = totalExamPausedMs;
       activeName = nextPending;
     } else {
       break;

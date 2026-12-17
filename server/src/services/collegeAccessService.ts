@@ -18,10 +18,10 @@ let loadedFromDb = false;
 export function buildDefaultCollegeAccessOptions(collegeId: string | number): CollegeAccessOptions {
   return {
     college_id: String(collegeId),
-    direct_login_enabled: true,
+    direct_login_enabled: false,
     auto_verify_on_login: false,
-    allow_roll_number_quick_login: true,
-    allow_direct_exam_entry: true,
+    allow_roll_number_quick_login: false,
+    allow_direct_exam_entry: false,
     skip_email_otp_gate: false,
     default_exam_code: '',
     updated_at: new Date().toISOString(),
@@ -93,7 +93,16 @@ async function persistStore(): Promise<void> {
 
 export async function getAllCollegeAccessOptions(): Promise<Record<string, CollegeAccessOptions>> {
   await ensureLoaded();
-  return { ...memoryStore };
+  const sanitized: Record<string, CollegeAccessOptions> = {};
+  for (const [k, v] of Object.entries(memoryStore)) {
+    sanitized[k] = {
+      ...buildDefaultCollegeAccessOptions(k),
+      ...v,
+      allow_roll_number_quick_login: false,
+      college_id: k,
+    };
+  }
+  return sanitized;
 }
 
 export async function getCollegeAccessOptions(collegeId: string | number | null | undefined): Promise<CollegeAccessOptions> {
@@ -103,6 +112,7 @@ export async function getCollegeAccessOptions(collegeId: string | number | null 
   return {
     ...buildDefaultCollegeAccessOptions(key),
     ...(memoryStore[key] || {}),
+    allow_roll_number_quick_login: false,
     college_id: key,
   };
 }
@@ -118,9 +128,7 @@ export async function saveCollegeAccessOptions(
     ...current,
     ...(patch.direct_login_enabled !== undefined ? { direct_login_enabled: Boolean(patch.direct_login_enabled) } : {}),
     ...(patch.auto_verify_on_login !== undefined ? { auto_verify_on_login: Boolean(patch.auto_verify_on_login) } : {}),
-    ...(patch.allow_roll_number_quick_login !== undefined
-      ? { allow_roll_number_quick_login: Boolean(patch.allow_roll_number_quick_login) }
-      : {}),
+    allow_roll_number_quick_login: false,
     ...(patch.allow_direct_exam_entry !== undefined
       ? { allow_direct_exam_entry: Boolean(patch.allow_direct_exam_entry) }
       : {}),
