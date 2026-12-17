@@ -241,23 +241,13 @@ export default function ResultECPage() {
     []
 
   const hasCodingQuestions = Boolean(
-    activeResult.has_coding_questions ||
-    activeResult.hasCodingQuestions ||
-    initialCodingQuestions.length > 0 ||
-    Object.keys(resolvedCodeAnswers).length > 0
+    (activeResult.has_coding_questions || activeResult.hasCodingQuestions || initialCodingQuestions.length > 0) &&
+    initialCodingQuestions.length > 0
   )
 
-  const resolvedCodingQuestions: CodingQuestionItem[] =
-    initialCodingQuestions.length > 0
-      ? initialCodingQuestions
-      : hasCodingQuestions
-      ? [
-          { id: `${(examCode || 'exam').toLowerCase()}-code-01`, title: 'CODING CHALLENGE: Question 1', marks: 10 },
-          { id: `${(examCode || 'exam').toLowerCase()}-code-02`, title: 'CODING CHALLENGE: Question 2', marks: 10 },
-        ]
-      : []
+  const resolvedCodingQuestions: CodingQuestionItem[] = initialCodingQuestions
 
-  const codingMarksTotal = resolvedCodingQuestions.reduce((sum, cq) => sum + (cq.marks || 10), 0)
+  const codingMarksTotal = resolvedCodingQuestions.reduce((sum, cq) => sum + Number(cq.marks || 0), 0)
   const effectiveMcqMaxMarks =
     activeResult.mcq_max_score ??
     activeResult.mcqMaxMarks ??
@@ -616,7 +606,7 @@ export default function ResultECPage() {
                               {cq.title || cq.text || `Coding Problem ${idx + 1}`}
                             </div>
                             <div style={{ fontSize: '0.72rem', color: 'var(--color-text-faint)', marginTop: 2 }}>
-                              Weight: {cq.marks ?? 10} marks • Subjective Grade
+                              {Number(cq.marks) === 0 ? 'Marks: NA • AI / Faculty Essay Rubric' : `Weight: ${cq.marks ?? 10} marks • Subjective Grade`}
                             </div>
                           </div>
                           <div>

@@ -2,10 +2,12 @@ User-agent: *
 Allow: /
 Allow: /about
 Allow: /practice
+Allow: /login
+Allow: /register
+Allow: /enter-exam
 Allow: /admin/login
 Allow: /inspector/login
-Allow: /student/login
-Allow: /enroll
+Allow: /faculty/login
 
 # Disallow authenticated private views from search indexes
 Disallow: /admin/dashboard
@@ -13,8 +15,11 @@ Disallow: /admin/exams
 Disallow: /admin/students
 Disallow: /admin/hierarchy
 Disallow: /admin/settings
-Disallow: /inspector/console
+Disallow: /admin/leaderboard
+Disallow: /inspector/
+Disallow: /leaderboard
 Disallow: /quiz/
 Disallow: /exam/
+Disallow: /student/dashboard
 
 Sitemap: https://logicwhilelire.com/sitemap.xml

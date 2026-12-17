@@ -517,7 +517,7 @@ router.post(
       const collegeId = String(req.params.id || '').trim();
       const { data: updated, error } = await supabase
         .from('students')
-        .update({ is_verified: true, updated_at: new Date().toISOString() })
+        .update({ is_verified: true, is_active: true, updated_at: new Date().toISOString() })
         .eq('college_id', collegeId)
         .eq('is_verified', false)
         .select('id');

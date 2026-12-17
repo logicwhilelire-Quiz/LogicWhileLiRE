@@ -139,6 +139,13 @@ export default function StudentDashboardPage() {
   const [launchError, setLaunchError] = useState('');
   const [sectorViewMode, setSectorViewMode] = useState<'galaxy' | 'matrix'>('galaxy');
   const [refreshTrigger, setRefreshTrigger] = useState(0);
+  const [diagRunning, setDiagRunning] = useState(false);
+  const [diagResult, setDiagResult] = useState<{
+    camera: string;
+    browser: string;
+    internet: string;
+    checkedAt: string;
+  } | null>(null);
 
   useEffect(() => {
     // Read cached student from localStorage first for zero-latency instant rendering
@@ -189,6 +196,48 @@ export default function StudentDashboardPage() {
 
     loadDashboard();
   }, [refreshTrigger]);
+
+  const handleRunSystemChecks = async () => {
+    setDiagRunning(true);
+    let cameraStatus = 'Unavailable';
+    try {
+      if (navigator.mediaDevices && navigator.mediaDevices.getUserMedia) {
+        const testStream = await navigator.mediaDevices.getUserMedia({ video: true });
+        const hasLiveTrack = testStream.getVideoTracks().length > 0;
+        testStream.getTracks().forEach((t) => t.stop());
+        cameraStatus = hasLiveTrack ? 'Ready (Camera OK, Auto-Released)' : 'No Video Track';
+      }
+    } catch (camErr: any) {
+      cameraStatus = camErr?.name === 'NotAllowedError' ? 'Permission Blocked (Allow in Browser)' : 'Camera Missing/Busy';
+    }
+
+    const ua = navigator.userAgent || '';
+    const isEdge = /Edg\//i.test(ua);
+    const isChrome = /Chrome\//i.test(ua) && !isEdge;
+    const browserStatus = isEdge
+      ? 'Microsoft Edge (Supported)'
+      : isChrome
+        ? 'Google Chrome (Supported)'
+        : 'Other Browser (Use Chrome or Edge)';
+
+    let internetStatus = navigator.onLine ? 'Online' : 'Offline';
+    try {
+      const t0 = performance.now();
+      await axios.get(`${API_BASE_URL}/api/health`, { timeout: 8000 });
+      const latency = Math.round(performance.now() - t0);
+      internetStatus = `Connected (${latency}ms API ping)`;
+    } catch {
+      internetStatus = navigator.onLine ? 'API Unreachable / Reconnecting' : 'Offline';
+    }
+
+    setDiagResult({
+      camera: cameraStatus,
+      browser: browserStatus,
+      internet: internetStatus,
+      checkedAt: new Date().toLocaleTimeString(),
+    });
+    setDiagRunning(false);
+  };
 
   async function handleLogout() {
     try {
@@ -1265,6 +1314,77 @@ export default function StudentDashboardPage() {
                 ))}
               </div>
             )}
+          </section>
+
+          {/* In-Portal Student Help, System Readiness Check & Support */}
+          <section
+            id="student-help-guide"
+            style={{
+              marginTop: 28,
+              background: 'rgba(15, 23, 42, 0.78)',
+              border: '1px solid rgba(56, 189, 248, 0.25)',
+              borderRadius: 14,
+              padding: '22px 24px',
+            }}
+          >
+            <div style={{ display: 'flex', flexWrap: 'wrap', justifyContent: 'space-between', alignItems: 'center', gap: 12, marginBottom: 16 }}>
+              <div>
+                <h2 style={{ fontSize: '1.1rem', fontWeight: 800, margin: '0 0 4px 0', color: '#f8fafc', display: 'inline-flex', alignItems: 'center', gap: 8 }}>
+                  <IconShield size={18} color="#38BDF8" /> Student Exam Readiness &amp; Help Guide
+                </h2>
+                <p style={{ margin: 0, fontSize: '0.82rem', color: '#94a3b8' }}>
+                  Portal URL: <strong style={{ color: '#38BDF8' }}>https://logicwhilelire.com</strong> • Check camera, browser &amp; connection before entering the lobby.
+                </p>
+              </div>
+              <button
+                type="button"
+                id="run-system-check-btn"
+                onClick={handleRunSystemChecks}
+                disabled={diagRunning}
+                className="btn btn-primary btn-sm"
+                style={{ fontWeight: 700 }}
+              >
+                {diagRunning ? 'Checking System...' : 'Run Camera, Browser & Internet Check'}
+              </button>
+            </div>
+
+            {diagResult && (
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(210px, 1fr))', gap: 10, marginBottom: 16 }}>
+                <div style={{ padding: '10px 12px', borderRadius: 10, background: 'rgba(255,255,255,0.04)', border: '1px solid rgba(255,255,255,0.1)' }}>
+                  <div style={{ fontSize: '0.72rem', color: '#94a3b8', fontWeight: 700 }}>WEBCAM CHECK</div>
+                  <div style={{ fontSize: '0.86rem', color: diagResult.camera.startsWith('Ready') ? '#4ADE80' : '#FBBF24', fontWeight: 700 }}>{diagResult.camera}</div>
+                </div>
+                <div style={{ padding: '10px 12px', borderRadius: 10, background: 'rgba(255,255,255,0.04)', border: '1px solid rgba(255,255,255,0.1)' }}>
+                  <div style={{ fontSize: '0.72rem', color: '#94a3b8', fontWeight: 700 }}>BROWSER CHECK</div>
+                  <div style={{ fontSize: '0.86rem', color: diagResult.browser.includes('Supported') ? '#4ADE80' : '#FBBF24', fontWeight: 700 }}>{diagResult.browser}</div>
+                </div>
+                <div style={{ padding: '10px 12px', borderRadius: 10, background: 'rgba(255,255,255,0.04)', border: '1px solid rgba(255,255,255,0.1)' }}>
+                  <div style={{ fontSize: '0.72rem', color: '#94a3b8', fontWeight: 700 }}>INTERNET &amp; API ({diagResult.checkedAt})</div>
+                  <div style={{ fontSize: '0.86rem', color: diagResult.internet.startsWith('Connected') ? '#4ADE80' : '#FBBF24', fontWeight: 700 }}>{diagResult.internet}</div>
+                </div>
+              </div>
+            )}
+
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: 14, fontSize: '0.82rem', color: '#CBD5E1' }}>
+              <div style={{ padding: '12px', borderRadius: 10, background: 'rgba(2, 6, 23, 0.45)', border: '1px solid rgba(255,255,255,0.06)' }}>
+                <strong style={{ color: '#FDE047', display: 'block', marginBottom: 6 }}>1. Registration &amp; Activation</strong>
+                <div style={{ lineHeight: 1.55 }}>
+                  Use <strong>https://logicwhilelire.com/register</strong> for self-registration, or sign in directly at <strong>/login</strong> with your Roll Number / Email if Admin pre-registered your college roster.
+                </div>
+              </div>
+              <div style={{ padding: '12px', borderRadius: 10, background: 'rgba(2, 6, 23, 0.45)', border: '1px solid rgba(255,255,255,0.06)' }}>
+                <strong style={{ color: '#38BDF8', display: 'block', marginBottom: 6 }}>2. Exam Lobby &amp; Network</strong>
+                <div style={{ lineHeight: 1.55 }}>
+                  Join the lobby 10 minutes early. Answers auto-save locally and sync with retry during brief disconnects. Never close the tab until confirmation is shown.
+                </div>
+              </div>
+              <div style={{ padding: '12px', borderRadius: 10, background: 'rgba(2, 6, 23, 0.45)', border: '1px solid rgba(255,255,255,0.06)' }}>
+                <strong style={{ color: '#4ADE80', display: 'block', marginBottom: 6 }}>3. Whom to Contact</strong>
+                <div style={{ lineHeight: 1.55 }}>
+                  During an exam, use <strong>Report Issue</strong> inside the exam header to alert your Exam Inspector immediately, or contact your college placement coordinator / Admin desk (<span style={{ color: '#93C5FD' }}>support@logicwhilelire.com</span>).
+                </div>
+              </div>
+            </div>
           </section>
         </main>
       </div>
