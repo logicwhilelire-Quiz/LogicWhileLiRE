@@ -565,9 +565,8 @@ export async function studentLogin(req: Request, res: Response): Promise<void> {
     if (rosterEntries && rosterEntries.length > 0) {
       const rosterStudent = rosterEntries[0];
       const isRosterPassValid =
-        password.trim().toLowerCase() === (rosterStudent.roll_number || '').trim().toLowerCase() ||
-        password === 'Student@123' ||
-        password === 'Welcome@123';
+        Boolean((rosterStudent.roll_number || '').trim()) &&
+        password.trim().toLowerCase() === (rosterStudent.roll_number || '').trim().toLowerCase();
 
       if (isRosterPassValid) {
         const newPasswordHash = await bcrypt.hash(password, BCRYPT_ROUNDS);
@@ -710,9 +709,7 @@ export async function studentLogin(req: Request, res: Response): Promise<void> {
     const studentHallTrim = (student.hall_ticket || '').trim().toLowerCase();
     if (
       (studentRollTrim && rawPassTrim === studentRollTrim) ||
-      (studentHallTrim && rawPassTrim === studentHallTrim) ||
-      password === 'Student@123' ||
-      password === 'Welcome@123'
+      (studentHallTrim && rawPassTrim === studentHallTrim)
     ) {
       passwordValid = true;
       student.must_change_password = true;
