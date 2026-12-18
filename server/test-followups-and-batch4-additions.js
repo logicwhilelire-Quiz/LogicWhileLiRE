@@ -24,6 +24,7 @@ const { supabase } = require('./dist/db/supabase');
 const adminRoutes = require('./dist/routes/admin').default;
 const authRoutes = require('./dist/routes/auth').default;
 const examCodeRoutes = require('./dist/routes/examCode').default;
+const ultraRoutes = require('./dist/routes/ultraRoutes').default;
 const { sendMail } = require('./dist/services/mailService');
 const { loadSampleDataPack, removeSampleDataPack } = require('./dist/services/samplePackService');
 
@@ -72,6 +73,7 @@ function requestJson(serverUrl, method, urlPath, headers = {}, body = null) {
   app.use('/api/admin', adminRoutes);
   app.use('/api/auth', authRoutes);
   app.use('/api', examCodeRoutes);
+  app.use('/api', ultraRoutes);
 
   const server = http.createServer(app);
   await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
@@ -399,10 +401,66 @@ function requestJson(serverUrl, method, urlPath, headers = {}, body = null) {
     const mig3 = fs.readFileSync(path.join(rootDir, 'supabase', 'migrations', '20261218000002_batch6_indexes_and_missing_columns.sql'), 'utf8');
     const mig4 = fs.readFileSync(path.join(rootDir, 'supabase', 'migrations', '20261218000003_followups_partial_unique_archived_and_varchar.sql'), 'utf8');
     assert.ok(mig2.includes('view_column_usage') && mig2.includes('SKIPPED view-dependent column'));
+    assert.ok(mig2.includes('pg_policies') && mig2.includes('SKIPPED RLS-policy-dependent column'));
     assert.ok(mig2.includes('existing_types := array_append'));
     assert.ok(mig3.includes("table_name = 'proctor_logs'") && mig3.includes("column_name = 'session_token'"));
     assert.ok(mig4.includes('ADD COLUMN IF NOT EXISTS is_archived BOOLEAN DEFAULT false'));
     assert.ok(mig4.includes('PREFLIGHT ABORT'));
+    assert.ok(mig4.includes('DROPPED legacy unique constraint') && mig4.includes('DROPPED legacy unique index'));
+
+    // 7e. ultraRoutes GET /api/exam-code/:code/start writes hall_ticket_no without silent failure
+    await supabase.from('exam_codes').insert({
+      id: 'ec-ultra-start-1',
+      exam_code: 'DEMO-ULTRA-1',
+      exam_name: 'Ultra Upsert Check',
+      is_active: true,
+      is_launched: true,
+      started_at: new Date().toISOString(),
+    });
+    await supabase.from('questions_ec').insert({
+      id: 'q-ultra-1',
+      exam_code: 'DEMO-ULTRA-1',
+      section: 'Technical',
+      question_text: 'Sample ultra question?',
+      question_type: 'mcq',
+      option_a: 'Yes',
+      option_b: 'No',
+      option_c: 'Maybe',
+      option_d: 'N/A',
+      correct_answer: 'A',
+      marks: 1,
+    });
+    const ultraStartRes = await requestJson(baseUrl, 'GET', '/api/exam-code/DEMO-ULTRA-1/start?hallTicket=ULTRAHT01');
+    assert.strictEqual(ultraStartRes.status, 200, `Expected 200 from ultra start, got ${JSON.stringify(ultraStartRes.body)}`);
+    const { data: ultraAtt } = await supabase
+      .from('exam_code_attempts')
+      .select('exam_code, hall_ticket_no, hall_ticket, status')
+      .eq('exam_code', 'DEMO-ULTRA-1')
+      .eq('hall_ticket_no', 'ULTRAHT01')
+      .maybeSingle();
+    assert.ok(ultraAtt && ultraAtt.hall_ticket_no === 'ULTRAHT01', 'ultraRoutes upsert must persist hall_ticket_no cleanly');
+
+    // 7f. check-env CLI + DISABLE_OUTBOUND_MAIL toggle + staging-load-1000 /api/health preflight
+    const checkEnvSrc = fs.readFileSync(path.join(__dirname, 'scripts', 'check-env.js'), 'utf8');
+    const load1000Src = fs.readFileSync(path.join(__dirname, 'scripts', 'staging-load-1000.js'), 'utf8');
+    assert.ok(checkEnvSrc.includes('validateProductionEnvironment') && checkEnvSrc.includes('Values Never Printed'));
+    assert.ok(load1000Src.includes('runHealthPreflight') && load1000Src.includes('outbound_mail_disabled'));
+
+    const prevDisableMail = process.env.DISABLE_OUTBOUND_MAIL;
+    process.env.DISABLE_OUTBOUND_MAIL = 'true';
+    try {
+      const suppressedRes = await sendMail({
+        to: 'suppressed@lwit-campus.org',
+        subject: 'Load Test Check',
+        html: '<p>Test</p>',
+        template: 'student_otp',
+        forceResend: true,
+      });
+      assert.ok(String(suppressedRes.resend_id || '').startsWith('disabled_load_'));
+    } finally {
+      if (prevDisableMail === undefined) delete process.env.DISABLE_OUTBOUND_MAIL;
+      else process.env.DISABLE_OUTBOUND_MAIL = prevDisableMail;
+    }
 
     const ecCtrlSrc = fs.readFileSync(path.join(__dirname, 'src', 'controllers', 'examCodeController.ts'), 'utf8');
     const shufSrc = fs.readFileSync(path.join(__dirname, 'src', 'utils', 'sectionShuffleAndTimers.ts'), 'utf8');

@@ -385,6 +385,16 @@ export async function sendMail(options: SendMailOptions): Promise<SendMailResult
     };
   }
 
+  if (process.env.DISABLE_OUTBOUND_MAIL === 'true') {
+    console.info(`[MailService] 🚫 Outbound mail suppressed cleanly (DISABLE_OUTBOUND_MAIL=true) for template [${templateName}]`);
+    return {
+      success: true,
+      status: 'delivered',
+      resend_id: `disabled_load_${Date.now()}`,
+      log_id: `log_disabled_${Date.now()}`,
+    };
+  }
+
   // 0c. Cooldown & Anti-Duplicate Rules:
   //     - OTP, password reset, credential dispatch, and admin "resend" use a short 60s cooldown with wait message.
   //     - True duplicate bulk sends (exam_scheduled / exam_started_reminder or bulk dedupeKey) are blocked for 12h.

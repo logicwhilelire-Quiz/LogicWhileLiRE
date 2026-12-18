@@ -30,6 +30,7 @@ const EXAM_CODE = getArg('exam-code').toUpperCase();
 const TOTAL_USERS = Math.max(1, parseInt(getArg('users', '1000'), 10) || 1000);
 const CONCURRENCY = Math.max(1, Math.min(200, parseInt(getArg('concurrency', '50'), 10) || 50));
 const CONFIRM_STAGING = hasFlag('confirm-staging');
+const ALLOW_MAIL = hasFlag('allow-mail');
 
 const BLOCKED_PROD_HOSTS = ['logicwhilelire.com', 'logicwhilequiz.com', 'logicwhilelire-api.onrender.com'];
 
@@ -53,6 +54,26 @@ if (
 ) {
   console.error(`REFUSED: Target host "${parsedHost}" appears to be a production endpoint. Run this script ONLY against STAGING.`);
   process.exit(1);
+}
+
+async function runHealthPreflight() {
+  const res = await fetch(`${TARGET_URL}/api/health`, { method: 'GET' });
+  if (!res.ok) {
+    throw new Error(`Staging health probe failed with HTTP ${res.status}`);
+  }
+  const health = await res.json();
+  const appEnv = String(health?.app_env || '').toLowerCase();
+  if (appEnv !== 'staging') {
+    throw new Error(
+      `REFUSED: Target /api/health reported app_env="${appEnv || 'unknown'}" (expected "staging"). Set APP_ENV=staging on your staging server before running the load test.`
+    );
+  }
+  if (health?.outbound_mail_disabled !== true && !ALLOW_MAIL) {
+    throw new Error(
+      'REFUSED: Target /api/health has outbound email enabled (outbound_mail_disabled !== true). Set DISABLE_OUTBOUND_MAIL=true on staging so 1,000 test users do not burn email quota (or pass --allow-mail to override intentionally).'
+    );
+  }
+  console.log(`Preflight OK: app_env=${health.app_env}, outbound_mail_disabled=${health.outbound_mail_disabled}, db=${health?.database?.mode || 'unknown'}`);
 }
 
 async function httpJson(method, path, body = null) {
@@ -153,6 +174,7 @@ async function simulateCandidate(index) {
 }
 
 (async () => {
+  await runHealthPreflight();
   console.log('================================================================');
   console.log(`LogicWhile LiRE — Staging Load Test (${TOTAL_USERS} users, concurrency=${CONCURRENCY})`);
   console.log(`Target Staging API : ${TARGET_URL}`);

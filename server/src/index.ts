@@ -192,11 +192,15 @@ const handleHealthCheck = async (_req: express.Request, res: express.Response) =
   const isHealthy = dbStatus.connected || isDemo;
   // Always return HTTP 200 on liveness probe so Render orchestrator does not enter boot crash-loop on cold start
   const mem = process.memoryUsage();
+  const appEnv = String(process.env.APP_ENV || (isDemo ? 'mock' : process.env.NODE_ENV || 'development')).toLowerCase();
+  const outboundMailDisabled = process.env.DISABLE_OUTBOUND_MAIL === 'true';
   res.status(200).json({
     status: isHealthy ? 'ok' : 'degraded',
     service: 'LogicWhileLiRE Assessment Engine',
     version: '4.0.0',
     environment: process.env.NODE_ENV || 'development',
+    app_env: appEnv,
+    outbound_mail_disabled: outboundMailDisabled,
     demo_mode: isDemo,
     database: {
       connected: dbStatus.connected,

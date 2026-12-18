@@ -1286,19 +1286,27 @@ router.get('/exam-code/:code/start', async (req: Request, res: Response) => {
       };
     });
 
-    // Record or update attempt in exam_code_attempts
-    try {
-      await supabase.from('exam_code_attempts').upsert({
-        id: `att_${code}_${hallTicket}`,
-        exam_code: code,
-        hall_ticket: hallTicket,
-        hall_ticket_no: hallTicket,
-        student_name: hallTicket,
-        started_at: new Date().toISOString(),
-        start_time: new Date().toISOString(),
-        status: 'in_progress',
-      }, { onConflict: 'exam_code,hall_ticket' });
-    } catch {}
+    // Record or update attempt in exam_code_attempts using schema constraint uq_hall_ticket_exam_code (hall_ticket_no, exam_code)
+    const nowIso = new Date().toISOString();
+    const { error: attUpsertErr } = await supabase
+      .from('exam_code_attempts')
+      .upsert(
+        {
+          exam_code: code,
+          hall_ticket_no: hallTicket,
+          hall_ticket: hallTicket,
+          student_name: hallTicket,
+          start_time: nowIso,
+          status: 'in_progress',
+        },
+        { onConflict: 'hall_ticket_no,exam_code' }
+      );
+
+    if (attUpsertErr) {
+      console.error('[ExamStart] Failed to upsert exam_code_attempts:', attUpsertErr.message);
+      res.status(500).json({ success: false, error: 'Failed to initialize exam attempt record.' });
+      return;
+    }
 
     res.json({
       success: true,
