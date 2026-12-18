@@ -318,6 +318,83 @@ function requestJson(serverUrl, method, urlPath, headers = {}, body = null) {
     assert.strictEqual(bulkImportRes.body.inserted_count, 1, 'Bulk import must create fresh active row when old row is archived');
 
     const rootDir = path.resolve(__dirname, '..');
+
+    // 7b. Student self-registration (POST /api/auth/register) works when prior student row is archived (with active roster row present)
+    await supabase.from('student_roster').insert({
+      id: 'roster-reg-arch-1',
+      college_id: 1,
+      roll_number: 'REGARCH01',
+      name: 'Archived Roster User',
+      section: 'A',
+      email: 'reg.arch@lwit-campus.org',
+    });
+    await supabase.from('students').insert({
+      id: 'stu-reg-arch-old',
+      name: 'Archived Old Account',
+      email: 'reg.arch@lwit-campus.org',
+      hall_ticket: 'REGARCH01',
+      roll_number: 'REGARCH01',
+      college_id: 1,
+      section: 'A',
+      is_archived: true,
+      is_active: false,
+      is_verified: true,
+    });
+    const regRes = await requestJson(baseUrl, 'POST', '/api/auth/register', {}, {
+      name: 'Fresh Registered Student',
+      roll_number: 'REGARCH01',
+      college_id: '1',
+      section: 'A',
+      email: 'reg.arch@lwit-campus.org',
+      password: 'Str0ng!PassUser2026',
+    });
+    assert.strictEqual(regRes.status, 201, `Student self-registration with archived prior row failed: ${JSON.stringify(regRes.body)}`);
+
+    // 7c. Bulk Enroll participants (POST /api/admin/exams/:examId/bulk-enroll) works cleanly with CSV upload
+    await supabase.from('exams').insert({
+      id: 'ex-bulk-enroll-1',
+      exam_code: 'BE-TEST-01',
+      title: 'Bulk Enroll Test Exam',
+      is_active: true,
+    });
+    const boundary = '----LiREBulkEnrollBoundary999';
+    const csvPayload = 'Name,Hall Ticket,Mobile,Email\nAlice Enroll,BEHT20261,+919876543210,alice.enroll@lwit-campus.org\n';
+    const multipartBody =
+      `--${boundary}\r\n` +
+      `Content-Disposition: form-data; name="file"; filename="enroll.csv"\r\n` +
+      `Content-Type: text/csv\r\n\r\n` +
+      `${csvPayload}\r\n` +
+      `--${boundary}--\r\n`;
+    const beRes = await new Promise((resolve, reject) => {
+      const u = new URL('/api/admin/exams/ex-bulk-enroll-1/bulk-enroll', baseUrl);
+      const r = http.request(
+        {
+          hostname: u.hostname,
+          port: u.port,
+          path: u.pathname,
+          method: 'POST',
+          headers: {
+            ...authHdr,
+            'Content-Type': `multipart/form-data; boundary=${boundary}`,
+            'Content-Length': Buffer.byteLength(multipartBody),
+            'x-load-test': 'true',
+          },
+        },
+        (res) => {
+          let raw = '';
+          res.on('data', (c) => { raw += c; });
+          res.on('end', () => {
+            try { resolve({ status: res.statusCode, body: JSON.parse(raw) }); }
+            catch { resolve({ status: res.statusCode, body: raw }); }
+          });
+        }
+      );
+      r.on('error', reject);
+      r.write(multipartBody);
+      r.end();
+    });
+    assert.strictEqual(beRes.status, 200, `Bulk enroll failed: ${JSON.stringify(beRes.body)}`);
+    assert.strictEqual(beRes.body.inserted_count, 1);
     const mig2 = fs.readFileSync(path.join(rootDir, 'supabase', 'migrations', '20261218000001_batch4_exam_engine_varchar_and_papers.sql'), 'utf8');
     const mig3 = fs.readFileSync(path.join(rootDir, 'supabase', 'migrations', '20261218000002_batch6_indexes_and_missing_columns.sql'), 'utf8');
     const mig4 = fs.readFileSync(path.join(rootDir, 'supabase', 'migrations', '20261218000003_followups_partial_unique_archived_and_varchar.sql'), 'utf8');

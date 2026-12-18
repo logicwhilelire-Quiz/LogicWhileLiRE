@@ -225,7 +225,7 @@ export async function studentRegister(req: Request, res: Response): Promise<void
       .eq('college_id', collegeId);
 
     const matchedPre = (preStudents || []).find(
-      (s: any) => (s.roll_number || s.hall_ticket || '').trim().toUpperCase() === rawRoll
+      (s: any) => s.is_archived !== true && (s.roll_number || s.hall_ticket || '').trim().toUpperCase() === rawRoll
     );
     if (matchedPre) {
       rosterMatch = matchedPre;

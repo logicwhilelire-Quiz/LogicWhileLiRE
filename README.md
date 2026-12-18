@@ -122,7 +122,7 @@ The **LogicWhileLiRE** ecosystem features dedicated portals for Candidates, Invi
 
 #### 🏛️ C. Institutional Admin Management Portals
 - **Admin Control Center:** [http://localhost:5173/admin/dashboard](http://localhost:5173/admin/dashboard)
-  - Login: [http://localhost:5173/admin](http://localhost:5173/admin) (Username: `admin`, Password: `admin123`)
+  - Login: [http://localhost:5173/staff/login](http://localhost:5173/staff/login) (credentials configured via environment variables in `server/.env`)
 - **Exam Control & Scheduling:** [http://localhost:5173/admin/exams](http://localhost:5173/admin/exams)
 - **AI Question Bank & Generator:** [http://localhost:5173/admin/questions](http://localhost:5173/admin/questions)
 - **Student Master Directory:** [http://localhost:5173/admin/students](http://localhost:5173/admin/students)
