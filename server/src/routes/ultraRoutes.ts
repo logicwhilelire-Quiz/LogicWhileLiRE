@@ -2010,6 +2010,22 @@ router.post(
 
     invalidateExamCaches(examCodeClean);
 
+    // Auto-save created exam paper into reusable Exam Paper Library
+    try {
+      const { autoSaveExamPaperSnapshot } = await import('../controllers/questionPaperController');
+      await autoSaveExamPaperSnapshot({
+        sourceExamCode: examCodeClean,
+        title: String(exam_name || examCodeClean),
+        collegeId: college_id || null,
+        department: branch || null,
+        category: subject || 'Exam Paper',
+        sectionMeta: Array.isArray(section_meta) ? section_meta : [],
+        durationMinutes: Number(duration_minutes || 60),
+        questions: qRows,
+        createdBy: (req as any).admin?.username || (req as any).admin?.email || 'admin',
+      });
+    } catch { /* non-blocking */ }
+
     const sectionSummary = buildExamSectionSummary(qRows, Array.isArray(section_meta) ? section_meta : []);
 
     res.json({

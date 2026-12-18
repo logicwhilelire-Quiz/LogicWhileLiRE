@@ -185,7 +185,11 @@ export function shuffleOptionsWithPinning(
 
   if (movable.length <= 1) return [...origOpts];
 
-  const shuffledMovable = deterministicSeededShuffle(movable, seedStr);
+  let shuffledMovable = deterministicSeededShuffle(movable, seedStr);
+  // Prevent accidental identity permutation when >= 2 movable options exist
+  if (movable.length >= 2 && shuffledMovable.every((o, i) => o.key === movable[i].key)) {
+    shuffledMovable = [...shuffledMovable.slice(1), shuffledMovable[0]];
+  }
   let moveIdx = 0;
   return origOpts.map((_, idx) => {
     if (pinnedSlots.has(idx)) {

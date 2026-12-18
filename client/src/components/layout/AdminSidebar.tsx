@@ -60,6 +60,7 @@ export default function AdminSidebar({ activeTab }: AdminSidebarProps) {
     { id: 'exams', label: '4. Exam Control', path: '/admin/exams', icon: <IconSettings size={16} />, roles: ['super_admin', 'admin', 'inspector', 'faculty'] },
     { id: 'create', label: 'Create Exam', path: '/admin/create-exam', icon: <IconPlus size={16} />, roles: ['super_admin', 'admin', 'inspector'] },
     { id: 'exam-codes', label: 'Exam Codes', path: '/admin/exam-codes', icon: <IconKey size={16} />, roles: ['super_admin', 'admin', 'inspector'] },
+    { id: 'exam-papers', label: 'Exam Papers Library', path: '/admin/exam-papers', icon: <IconFileText size={16} />, roles: ['super_admin', 'admin', 'inspector', 'faculty'] },
     { id: 'questions', label: '5. Question Bank', path: '/admin/questions', icon: <IconBook size={16} />, roles: ['super_admin', 'admin', 'inspector', 'faculty'] },
     { id: 'import', label: 'Import Questions (Excel)', path: '/admin/import', icon: <IconDownload size={16} />, roles: ['super_admin', 'admin', 'inspector'] },
 

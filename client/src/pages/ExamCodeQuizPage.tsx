@@ -123,6 +123,9 @@ function shuffleForStudent<T>(array: T[], seed: string): T[] {
     const j = s % (i + 1)
       ;[result[i], result[j]] = [result[j], result[i]]
   }
+  if (result.length >= 2 && result.every((item, idx) => item === array[idx])) {
+    return [...result.slice(1), result[0]]
+  }
   return result
 }
 
@@ -156,6 +159,7 @@ export default function QuizPage() {
   }>({})
   const [waitingLaunchStarting, setWaitingLaunchStarting] = useState(false)
   const [currentQ, setCurrentQ] = useState(0)
+  const hasManualNavRef = useRef(false)
   const [answers, setAnswers] = useState<Record<string, number | string>>({})
   const [codeAnswers, setCodeAnswers] = useState<Record<string, string>>({})
   const [flagged, setFlagged] = useState<Set<string>>(new Set())
@@ -375,7 +379,16 @@ export default function QuizPage() {
       const fsActiveNow = Boolean(document.fullscreenElement)
       setIsFullscreen(fsActiveNow)
       if (!fsActiveNow) {
-        setShowFullscreenOverlay(true)
+        try {
+          if (document.documentElement.requestFullscreen) {
+            await document.documentElement.requestFullscreen()
+            setIsFullscreen(true)
+          } else {
+            setShowFullscreenOverlay(true)
+          }
+        } catch {
+          setShowFullscreenOverlay(true)
+        }
       }
       const proctoringMode: 'webcam' | 'screen' | 'dual' = exam?.proctoring_mode || 'webcam'
       const fullDuration = (exam?.duration_minutes || 60) * 60
@@ -588,6 +601,7 @@ export default function QuizPage() {
         } catch { }
 
         if (
+          !hasManualNavRef.current &&
           resumedQuestionIdx !== null &&
           resumedQuestionIdx >= 0 &&
           resumedQuestionIdx < randomizedQuestions.length
@@ -1507,7 +1521,8 @@ export default function QuizPage() {
       })
 
       // Tick ONLY the currently active section's countdown & lock on server at 0
-      const currQObj = session.questions[currentQ]
+      const activeIdxNow = currentQRef.current
+      const currQObj = session.questions[activeIdxNow]
       if (currQObj) {
         const curSec = (currQObj.section || currQObj.module_name || currQObj.topic || 'General').trim() || 'General'
         const prevMap = sectionTimersRef.current
@@ -1598,7 +1613,7 @@ export default function QuizPage() {
       }
     }, 1000)
     return () => clearInterval(timerRef.current)
-  }, [session, isInWaitingList, handleSubmit, currentQ, examCode, hallTicket])
+  }, [session, isInWaitingList, handleSubmit, examCode, hallTicket])
 
   /* ── Essay & Code 10-Second Continuous Autosave Interval ── */
   useEffect(() => {
@@ -1861,9 +1876,16 @@ export default function QuizPage() {
       setTimeout(() => setSectionLockNotice(''), 4000)
       return
     }
+    hasManualNavRef.current = true
     currentQRef.current = targetIdx
     setCurrentQ(targetIdx)
     syncPendingAnswers().catch(() => { })
+  }
+
+  const navigateToQuestionById = (qId: string) => {
+    if (!session) return
+    const exactIdx = session.questions.findIndex((item) => String(item.id) === String(qId))
+    if (exactIdx >= 0) navigateToQuestion(exactIdx)
   }
 
   const handleCompleteAndNextSection = () => {
@@ -3352,15 +3374,17 @@ export default function QuizPage() {
                         if (secName !== sectionGroups.activeSec) return null
                         const isAns = isQuestionAnswered(q)
                         const isFlag = flagged.has(q.id)
-                        const isCurr = i === currentQ
+                        const isCurr = String(currentQuestion?.id) === String(q.id)
                         return (
                           <button
                             key={q.id}
                             className={`q-nav-btn ${isCurr ? 'current' : isAns ? 'answered' : isFlag ? 'flagged' : ''}`}
-                            onClick={() => navigateToQuestion(i)}
-                            style={{ width: 28, height: 28, fontSize: '0.72rem' }}
+                            onClick={() => navigateToQuestionById(String(q.id))}
+                            style={{ width: 28, height: 28, fontSize: '0.72rem', position: 'relative' }}
+                            title={`Q${i + 1}${isFlag ? ' (Flagged)' : ''}`}
                           >
-                            {isFlag ? '•' : i + 1}
+                            {i + 1}
+                            {isFlag && <span style={{ position: 'absolute', top: 2, right: 2, width: 5, height: 5, borderRadius: '50%', background: '#F59E0B' }} />}
                           </button>
                         )
                       })}
@@ -3541,7 +3565,7 @@ export default function QuizPage() {
                       const isSecExpired = Boolean(sectionTimers[secLabel]?.expired)
                       const isAns = isQuestionAnswered(q)
                       const isFlag = flagged.has(q.id)
-                      const isCurr = i === currentQ
+                      const isCurr = String(currentQuestion?.id) === String(q.id)
 
                       // Filter logic
                       if (paletteFilter === 'answered' && !isAns) return null
@@ -3553,13 +3577,16 @@ export default function QuizPage() {
                           key={q.id}
                           className={`q-nav-btn ${isCurr ? 'current' : isAns ? 'answered' : isFlag ? 'flagged' : ''}`}
                           disabled={isSecExpired}
-                          onClick={() => navigateToQuestion(i)}
+                          onClick={() => navigateToQuestionById(String(q.id))}
                           whileHover={isSecExpired ? undefined : { scale: 1.12 }}
                           whileTap={isSecExpired ? undefined : { scale: 0.95 }}
-                          style={isSecExpired ? { opacity: 0.4, cursor: 'not-allowed' } : undefined}
+                          style={isSecExpired ? { opacity: 0.4, cursor: 'not-allowed', position: 'relative' } : { position: 'relative' }}
                           title={isSecExpired ? `Q${i + 1} (Locked: Section expired)` : `Q${i + 1}${isAns ? ' (Answered)' : ' (Not Answered)'}${isFlag ? ' (Flagged)' : ''}`}
                         >
-                          {isSecExpired ? '🔒' : isFlag ? '•' : i + 1}
+                          {isSecExpired ? '🔒' : i + 1}
+                          {!isSecExpired && isFlag && (
+                            <span style={{ position: 'absolute', top: 2, right: 2, width: 5, height: 5, borderRadius: '50%', background: '#F59E0B' }} />
+                          )}
                         </motion.button>
                       )
                     })}

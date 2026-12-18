@@ -1,5 +1,5 @@
 import { useEffect, useState, useMemo } from 'react'
-import { motion, AnimatePresence } from 'framer-motion'
+import { motion } from 'framer-motion'
 import { IconCode, IconLock, IconTarget, IconCross, IconCheck } from '../icons/HumanIcons'
 
 interface Question {
@@ -365,31 +365,15 @@ export default function ExamQuestionCard({
 
   const LABELS = ['A', 'B', 'C', 'D']
 
-  const slideVariants = {
-    enter: (dir: 'next' | 'prev') => ({
-      x: dir === 'next' ? 24 : -24,
-      opacity: 0,
-    }),
-    center: { x: 0, opacity: 1 },
-    exit: (dir: 'next' | 'prev') => ({
-      x: dir === 'next' ? -24 : 24,
-      opacity: 0,
-    }),
-  }
-
   return (
     <div style={{ position: 'relative', width: '100%' }}>
-      <AnimatePresence mode="wait" custom={direction}>
-        <motion.div
-          key={question.id}
-          custom={direction}
-          variants={slideVariants}
-          initial="enter"
-          animate="center"
-          exit="exit"
-          transition={{ duration: 0.22, ease: [0.16, 1, 0.3, 1] }}
-          style={{ width: '100%' }}
-        >
+      <motion.div
+        key={question.id}
+        initial={{ opacity: 0.92, x: direction === 'next' ? 8 : -8 }}
+        animate={{ opacity: 1, x: 0 }}
+        transition={{ duration: 0.14, ease: [0.16, 1, 0.3, 1] }}
+        style={{ width: '100%' }}
+      >
           <div
             className="question-card"
             style={{
@@ -794,7 +778,6 @@ export default function ExamQuestionCard({
             )}
           </div>
         </motion.div>
-      </AnimatePresence>
     </div>
   )
 }

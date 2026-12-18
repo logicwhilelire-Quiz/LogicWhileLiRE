@@ -96,6 +96,7 @@ import {
   listQuestionPapers,
   getQuestionPaperDetail,
   createQuestionPaper,
+  updateQuestionPaper,
   duplicateQuestionPaper,
   archiveQuestionPaper,
   applyQuestionPaperToExam,
@@ -257,6 +258,7 @@ router.delete('/questions/:id', requireRole('super_admin', 'inspector', 'paper_s
 router.get('/question-papers', requireRole('super_admin', 'inspector', 'paper_setter', 'faculty'), listQuestionPapers);
 router.get('/question-papers/:id', requireRole('super_admin', 'inspector', 'paper_setter', 'faculty'), getQuestionPaperDetail);
 router.post('/question-papers', requireRole('super_admin', 'inspector', 'paper_setter', 'faculty'), auditLog('CREATE_QUESTION_PAPER', 'question_papers'), createQuestionPaper);
+router.patch('/question-papers/:id', requireRole('super_admin', 'inspector', 'paper_setter', 'faculty'), auditLog('UPDATE_QUESTION_PAPER', 'question_papers'), updateQuestionPaper);
 router.post('/question-papers/:id/duplicate', requireRole('super_admin', 'inspector', 'paper_setter', 'faculty'), auditLog('DUPLICATE_QUESTION_PAPER', 'question_papers'), duplicateQuestionPaper);
 router.patch('/question-papers/:id/archive', requireRole('super_admin', 'inspector', 'paper_setter'), auditLog('ARCHIVE_QUESTION_PAPER', 'question_papers'), archiveQuestionPaper);
 router.post('/question-papers/:id/apply-to-exam', requireRole('super_admin', 'inspector'), auditLog('APPLY_QUESTION_PAPER', 'exam_codes'), applyQuestionPaperToExam);

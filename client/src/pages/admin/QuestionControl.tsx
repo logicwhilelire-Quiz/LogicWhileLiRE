@@ -101,7 +101,7 @@ const SECTOR_OPTIONS = [
 
 const INITIAL_FALLBACK_QUESTIONS: QuestionItem[] = [];
 
-export default function QuestionControl() {
+export default function QuestionControl({ defaultShowPapers = false }: { defaultShowPapers?: boolean } = {}) {
   const navigate = useNavigate();
   const fileInputRef = useRef<HTMLInputElement>(null);
 
@@ -130,7 +130,9 @@ export default function QuestionControl() {
   const [viewingQuestion, setViewingQuestion] = useState<QuestionItem | null>(null);
   const [archiveFilter, setArchiveFilter] = useState<'active' | 'archived' | 'all'>('active');
   const [savedPapers, setSavedPapers] = useState<SavedPaperItem[]>([]);
-  const [showSavedPapersPanel, setShowSavedPapersPanel] = useState(false);
+  const [showSavedPapersPanel, setShowSavedPapersPanel] = useState(defaultShowPapers);
+  const [editingPaper, setEditingPaper] = useState<SavedPaperItem | null>(null);
+  const [editPaperSaving, setEditPaperSaving] = useState(false);
   const [newPaperTitle, setNewPaperTitle] = useState('');
   const [newPaperDept, setNewPaperDept] = useState('CSE');
   const [newPaperCategory, setNewPaperCategory] = useState('Placement Assessment');
@@ -805,7 +807,24 @@ export default function QuestionControl() {
                             loadSavedPapers();
                           }}
                         >
-                          Duplicate
+                          Clone
+                        </button>
+                        <button
+                          type="button"
+                          className="btn btn-outline btn-sm"
+                          style={{ fontSize: '0.7rem', padding: '3px 8px', color: '#38BDF8', borderColor: 'rgba(56,189,248,0.35)' }}
+                          onClick={() => setEditingPaper({ ...sp })}
+                        >
+                          Edit
+                        </button>
+                        <button
+                          type="button"
+                          className="btn btn-outline btn-sm"
+                          style={{ fontSize: '0.7rem', padding: '3px 8px', color: '#34D399', borderColor: 'rgba(16,185,129,0.35)' }}
+                          onClick={() => navigate(`/admin/create-exam?paperId=${encodeURIComponent(sp.id)}`)}
+                          title="Use this saved paper directly in a brand-new exam without re-uploading"
+                        >
+                          Allocate to New Exam
                         </button>
                         <button
                           type="button"
@@ -1637,6 +1656,65 @@ export default function QuestionControl() {
               }
             }}
           />
+
+          {/* Edit Saved Question Paper Modal */}
+          {editingPaper && (
+            <div style={{ position: 'fixed', inset: 0, zIndex: 10000, background: 'rgba(2, 6, 23, 0.85)', display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 16 }} onClick={() => !editPaperSaving && setEditingPaper(null)}>
+              <div className="card" style={{ width: '100%', maxWidth: 480, background: '#0B1226', border: '1px solid rgba(56, 189, 248, 0.45)', borderRadius: 16, padding: 24 }} onClick={(e) => e.stopPropagation()}>
+                <h3 style={{ margin: '0 0 12px', fontSize: '1.1rem', fontWeight: 800, color: '#F8FAFC' }}>Edit Saved Question Paper</h3>
+                <form
+                  onSubmit={async (e) => {
+                    e.preventDefault();
+                    setEditPaperSaving(true);
+                    try {
+                      const token = localStorage.getItem('admin_token') || localStorage.getItem('faculty_token') || '';
+                      await axios.patch(
+                        `${API_BASE_URL}/api/admin/question-papers/${editingPaper.id}`,
+                        {
+                          title: editingPaper.title,
+                          department: editingPaper.department,
+                          category: editingPaper.category,
+                          duration_minutes: editingPaper.duration_minutes,
+                        },
+                        { headers: token ? { Authorization: `Bearer ${token}` } : {} }
+                      );
+                      setActionMsg(`Updated saved paper "${editingPaper.title}".`);
+                      setEditingPaper(null);
+                      loadSavedPapers();
+                    } catch (err: any) {
+                      setActionMsg(`[ERROR] ${err?.response?.data?.error || err.message}`);
+                    } finally {
+                      setEditPaperSaving(false);
+                    }
+                  }}
+                  style={{ display: 'flex', flexDirection: 'column', gap: 12 }}
+                >
+                  <div>
+                    <label className="form-label">Paper Title *</label>
+                    <input className="form-input" required value={editingPaper.title} onChange={(e) => setEditingPaper({ ...editingPaper, title: e.target.value })} />
+                  </div>
+                  <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
+                    <div>
+                      <label className="form-label">Department</label>
+                      <input className="form-input" value={editingPaper.department || ''} onChange={(e) => setEditingPaper({ ...editingPaper, department: e.target.value })} />
+                    </div>
+                    <div>
+                      <label className="form-label">Duration (mins)</label>
+                      <input className="form-input" type="number" min={1} value={editingPaper.duration_minutes || 60} onChange={(e) => setEditingPaper({ ...editingPaper, duration_minutes: Number(e.target.value) })} />
+                    </div>
+                  </div>
+                  <div>
+                    <label className="form-label">Category</label>
+                    <input className="form-input" value={editingPaper.category || ''} onChange={(e) => setEditingPaper({ ...editingPaper, category: e.target.value })} />
+                  </div>
+                  <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 10, marginTop: 6 }}>
+                    <button type="button" className="btn btn-secondary" onClick={() => setEditingPaper(null)} disabled={editPaperSaving}>Cancel</button>
+                    <button type="submit" className="btn btn-primary" disabled={editPaperSaving}>{editPaperSaving ? 'Saving...' : 'Save Paper'}</button>
+                  </div>
+                </form>
+              </div>
+            </div>
+          )}
         </main>
       </div>
     </AnimatedPage>

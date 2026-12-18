@@ -792,6 +792,10 @@ function Step5QuestionPaper({
     }).then((res) => {
       if (Array.isArray(res.data?.papers)) setSavedPapers(res.data.papers)
     }).catch(() => {})
+    const preselectedPaperId = new URLSearchParams(window.location.search).get('paperId')
+    if (preselectedPaperId) {
+      void handleLoadSavedPaper(preselectedPaperId)
+    }
   }, [])
 
   const handleLoadSavedPaper = async (paperId: string) => {

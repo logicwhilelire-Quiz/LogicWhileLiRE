@@ -5420,6 +5420,27 @@ export async function confirmImportQuestions(req: Request, res: Response): Promi
 
     invalidateExamCaches(targetCode);
 
+    // Automatically save uploaded question paper to reusable Exam Paper Library
+    try {
+      const { autoSaveExamPaperSnapshot } = await import('./questionPaperController');
+      const { data: examMetaRow } = await supabase
+        .from('exam_codes')
+        .select('exam_name, college_id, branch, subject, duration_minutes, section_meta')
+        .eq('exam_code', targetCode)
+        .maybeSingle();
+      await autoSaveExamPaperSnapshot({
+        sourceExamCode: targetCode,
+        title: String((examMetaRow as any)?.exam_name || resolvedTarget.examTitle || targetCode),
+        collegeId: (examMetaRow as any)?.college_id || req.admin?.college_id || null,
+        department: (examMetaRow as any)?.branch || null,
+        category: (examMetaRow as any)?.subject || 'Exam Paper',
+        sectionMeta: (examMetaRow as any)?.section_meta || [],
+        durationMinutes: Number((examMetaRow as any)?.duration_minutes || 60),
+        questions: savedRows,
+        createdBy: (req as any).admin?.username || (req as any).admin?.email || 'admin',
+      });
+    } catch { /* non-blocking paper library auto-save */ }
+
     const allRejected = [
       ...invalidQuestions.map((q: any) => ({
         row_number: q.row_number,
@@ -5894,18 +5915,32 @@ export async function startStudentAttempt(req: Request, res: Response): Promise<
     return;
   }
 
-  const { getExamStartedState, isStudentReleasedInMemory } = await import('../services/socketService');
+  const { getExamStartedState } = await import('../services/socketService');
   const startedState = getExamStartedState(code);
-  const memoryReleased = isStudentReleasedInMemory(code, hallTicket);
+  const examRec = await getExamByCodeCached(code);
+  const isExamStartedByAdminOrInspector = Boolean(
+    startedState?.server_start_time ||
+    examRec?.is_launched ||
+    examRec?.started_at
+  );
+
+  if (!isExamStartedByAdminOrInspector) {
+    res.status(403).json({
+      success: false,
+      error: 'Exam has not been started by the Administrator or Inspector yet. Please wait in the waiting lobby.',
+      code: 'EXAM_NOT_STARTED_BY_INSPECTOR',
+    });
+    return;
+  }
 
   const tokenCheck = await verifyAttemptToken(String(attemptId || ''), code, sessionToken, hallTicket);
-  if (!tokenCheck.valid && !startedState && !memoryReleased) {
+  if (!tokenCheck.valid && !startedState) {
     res.status(403).json({ success: false, error: 'Invalid or evicted session token', code: 'INVALID_TOKEN' });
     return;
   }
 
   const attempt = tokenCheck.attempt;
-  if (!attempt && !startedState && !memoryReleased) {
+  if (!attempt && !startedState) {
     res.status(404).json({ success: false, error: 'Attempt record not found' });
     return;
   }
@@ -5924,8 +5959,11 @@ export async function startStudentAttempt(req: Request, res: Response): Promise<
     return;
   }
 
-  const examStartTime = startedState ? startedState.server_start_time : (attempt?.start_time ? new Date(attempt.start_time).getTime() : Date.now());
-  const examDuration = startedState ? startedState.duration_seconds : 3600;
+  // Common start time and fixed end time across all candidates
+  const examStartTime = startedState?.server_start_time
+    || (examRec?.started_at ? new Date(examRec.started_at).getTime() : Date.now());
+  const examDuration = startedState?.duration_seconds
+    || ((Number(examRec?.duration_minutes || examRec?.duration || 60)) * 60);
 
   // Ensure attempt status is in_progress
   if (attempt?.id) {

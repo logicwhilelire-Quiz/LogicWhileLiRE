@@ -36,10 +36,9 @@ export default function InstructionsPage() {
   })();
 
   const examDetails = stored.examDetails || routerState.examDetails || {};
-  const serverStartTime = routerState.serverStartTime || stored.serverStartTime;
-  const isExamLive = Boolean(serverStartTime);
-  const [countdown, setCountdown] = useState(isExamLive ? 3 : 15);
-  const [canProceed, setCanProceed] = useState(isExamLive);
+  const serverStartTime = routerState.serverStartTime;
+  const [countdown, setCountdown] = useState(5);
+  const [canProceed, setCanProceed] = useState(false);
   const [systemOk, setSystemOk] = useState(false);
   const [isStarting, setIsStarting] = useState(false);
   const [startError, setStartError] = useState('');
@@ -57,7 +56,7 @@ export default function InstructionsPage() {
   const [currentMaxViolations, setCurrentMaxViolations] = useState<number>(maxViolations);
   const [liveServerStart, setLiveServerStart] = useState<number | null>(serverStartTime || null);
   const [liveDuration, setLiveDuration] = useState<number>(durationSeconds);
-  const [examLiveDispatched, setExamLiveDispatched] = useState<boolean>(isExamLive);
+  const [examLiveDispatched, setExamLiveDispatched] = useState<boolean>(false);
 
   // Synchronous WebSocket connection for live start dispatch and inspector config
   useEffect(() => {
@@ -86,7 +85,7 @@ export default function InstructionsPage() {
     });
 
     socket.on('STUDENT_RELEASED', (data: any) => {
-      if (data?.examCode?.toUpperCase() === examCode.toUpperCase()) {
+      if (data?.examCode?.toUpperCase() === examCode.toUpperCase() && examLiveDispatched) {
         setCanProceed(true);
       }
     });
@@ -124,28 +123,25 @@ export default function InstructionsPage() {
     return () => clearInterval(interval);
   }, [examCode, examLiveDispatched]);
 
-  // Strict Waiting Hall release verification on mount
+  // Strict server-side start & release verification on mount (prevents early skip from instructions)
   useEffect(() => {
     async function verifyRelease() {
       if (!examCode) return;
-      if (serverStartTime || routerState.isReleased || stored.isReleased || stored.is_released) {
-        return;
-      }
       const attemptId = canonicalAttemptId;
       const hallTicket = canonicalHt;
-      if (!attemptId && !hallTicket) {
+      if (!attemptId && (!hallTicket || hallTicket === 'CANDIDATE')) {
         navigate(`/waiting-lobby/${examCode}`, { replace: true });
         return;
       }
       try {
-        const res = await getAttemptStatus(examCode, { attemptId, hallTicket });
-        if (res.data?.is_released) {
-          try {
-            const updated = { ...stored, isReleased: true };
-            localStorage.setItem('logicwhilelire_attempt', JSON.stringify(updated));
-          } catch {}
-        } else if (res.data?.status === 'waiting_verification' || res.data?.status === 'in_lobby') {
-          // If supervisor has not released the candidate yet, route to Waiting Lobby
+        const [lobbyRes, attRes] = await Promise.all([
+          getExamLobbyStats(examCode),
+          getAttemptStatus(examCode, { attemptId, hallTicket }),
+        ]);
+        const serverStartedAt = lobbyRes.data?.exam_started?.server_start_time;
+        if (!serverStartedAt) {
+          setExamLiveDispatched(false);
+          setCanProceed(false);
           navigate(`/contest/${encodeURIComponent(examCode)}/waiting-lobby`, {
             replace: true,
             state: {
@@ -156,25 +152,42 @@ export default function InstructionsPage() {
               isReleased: false,
             },
           });
+          return;
         }
+        setExamLiveDispatched(true);
+        setLiveServerStart(serverStartedAt);
+        if (lobbyRes.data?.exam_started?.duration_seconds) {
+          setLiveDuration(lobbyRes.data.exam_started.duration_seconds);
+        }
+        if (attRes.data?.status === 'waiting_verification' || attRes.data?.status === 'in_lobby') {
+          if (!attRes.data?.is_released) {
+            navigate(`/contest/${encodeURIComponent(examCode)}/waiting-lobby`, {
+              replace: true,
+              state: { hallTicket, attemptId, candidate: stored, examCode, isReleased: false },
+            });
+            return;
+          }
+        }
+        setCanProceed(true);
+        setCountdown(0);
       } catch {
-        // Non-blocking fallback
+        setCanProceed(false);
       }
     }
     verifyRelease();
-  }, [examCode, serverStartTime, canonicalAttemptId, canonicalHt]);
+  }, [examCode, canonicalAttemptId, canonicalHt]);
 
   // Countdown timer (only unlocks entry when admin/inspector has started the exam)
   useEffect(() => {
     if (countdown <= 0) {
-      if (examLiveDispatched || isExamLive) {
+      if (examLiveDispatched) {
         setCanProceed(true);
       }
       return;
     }
     const t = setTimeout(() => setCountdown((c) => c - 1), 1000);
     return () => clearTimeout(t);
-  }, [countdown, examLiveDispatched, isExamLive]);
+  }, [countdown, examLiveDispatched]);
 
   // System check — stop preview tracks right after check so webcam does not stay active idle
   useEffect(() => {

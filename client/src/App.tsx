@@ -173,6 +173,7 @@ function AppRoutes() {
         <Route path="/admin/mail-logs" element={<MailLogsPage />} />
         <Route path="/admin/email-logs" element={<MailLogsPage />} />
         <Route path="/admin/questions" element={<QuestionControl />} />
+        <Route path="/admin/exam-papers" element={<QuestionControl defaultShowPapers={true} />} />
         <Route path="/admin/question-control" element={<QuestionControl />} />
         <Route path="/admin/students" element={<StudentControl />} />
         <Route path="/admin/monitor" element={<MonitorControl />} />
