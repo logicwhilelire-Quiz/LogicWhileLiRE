@@ -139,13 +139,22 @@ export default function Dashboard() {
               </p>
             </div>
 
-            <div style={{ display: 'flex', gap: 12 }}>
+            <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>
               <button
-                onClick={() => navigate('/admin/exams')}
+                id="dashboard-create-exam-btn"
+                onClick={() => navigate('/admin/create-exam')}
                 className="btn btn-primary"
                 style={{ padding: '10px 20px', fontWeight: 700, borderRadius: 8, display: 'flex', alignItems: 'center', gap: 8 }}
               >
-                <span style={{ display: "inline-flex", alignItems: "center", gap: 6 }}><IconPlus size={15} /><span>Create / Launch Exam</span></span>
+                <span style={{ display: "inline-flex", alignItems: "center", gap: 6 }}><IconPlus size={15} /><span>Create Multi-Section Exam</span></span>
+              </button>
+              <button
+                id="dashboard-exam-control-btn"
+                onClick={() => navigate('/admin/exams')}
+                className="btn btn-secondary"
+                style={{ padding: '10px 16px', fontWeight: 700, borderRadius: 8, display: 'flex', alignItems: 'center', gap: 8 }}
+              >
+                <span style={{ display: "inline-flex", alignItems: "center", gap: 6 }}><IconRocket size={15} /><span>Exam Control &amp; Launch</span></span>
               </button>
               <button
                 id="dashboard-live-monitor-btn"
@@ -353,6 +362,74 @@ export default function Dashboard() {
                 </table>
               </div>
             )}
+          </div>
+
+          {/* Exam Creation Quick Workflows */}
+          <div style={{ marginBottom: 28 }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12, flexWrap: 'wrap', gap: 8 }}>
+              <h2 style={{ fontSize: '1.15rem', fontWeight: 700, color: 'var(--color-text)', margin: 0 }}>
+                Exam Creation &amp; Allocation Hub
+              </h2>
+              <span style={{ fontSize: '0.76rem', color: '#94A3B8' }}>
+                Direct workflows displayed for rapid test setup, paper reuse, and multi-section delivery
+              </span>
+            </div>
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: 14 }}>
+              {[
+                {
+                  title: 'Create Multi-Section Exam',
+                  desc: 'Infosys 7-section preset or custom sections with timers, marks, shuffle & AI Essay.',
+                  action: 'Create Exam',
+                  route: '/admin/create-exam',
+                  accent: '#FFB400',
+                },
+                {
+                  title: 'Exam Control & Settings',
+                  desc: 'Edit active exams, toggle answer reveal, violation limits & launch controls.',
+                  action: 'Open Exam Control',
+                  route: '/admin/exams',
+                  accent: '#38BDF8',
+                },
+                {
+                  title: 'Exam Codes & Allocations',
+                  desc: 'Allocate across 2+ classes/sections with per-allocation Edit & Download.',
+                  action: 'Manage Exam Codes',
+                  route: '/admin/exam-codes',
+                  accent: '#10B981',
+                },
+                {
+                  title: 'Exam Papers Library',
+                  desc: 'Auto-saved uploaded papers: clone, edit, preview in Student View & reuse cleanly.',
+                  action: 'Open Paper Library',
+                  route: '/admin/exam-papers',
+                  accent: '#A855F7',
+                },
+              ].map((wf) => (
+                <div
+                  key={wf.route}
+                  className="card"
+                  onClick={() => navigate(wf.route)}
+                  style={{
+                    padding: '16px 18px',
+                    background: 'rgba(13, 24, 53, 0.85)',
+                    border: `1px solid ${wf.accent}35`,
+                    borderLeft: `4px solid ${wf.accent}`,
+                    borderRadius: 10,
+                    cursor: 'pointer',
+                    display: 'flex',
+                    flexDirection: 'column',
+                    justifyContent: 'space-between',
+                    gap: 10,
+                  }}
+                >
+                  <div>
+                    <div style={{ fontWeight: 700, fontSize: '0.94rem', color: '#F8FAFC', marginBottom: 4 }}>{wf.title}</div>
+                    <div style={{ fontSize: '0.78rem', color: '#94A3B8', lineHeight: 1.45 }}>{wf.desc}</div>
+                  </div>
+                  <span style={{ fontSize: '0.76rem', fontWeight: 800, color: wf.accent }}>{wf.action} →</span>
+                </div>
+              ))}
+            </div>
           </div>
 
           {/* Quick Launch Cards */}

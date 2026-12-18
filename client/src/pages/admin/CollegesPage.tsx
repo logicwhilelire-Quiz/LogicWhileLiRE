@@ -144,6 +144,7 @@ export default function CollegesPage() {
   const [loading, setLoading] = useState(true);
   const [showForm, setShowForm] = useState(false);
   const [editCollege, setEditCollege] = useState<College | null>(null);
+  const [codeManuallyEdited, setCodeManuallyEdited] = useState(false);
   const [saving, setSaving] = useState(false);
   const [importing, setImporting] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -323,8 +324,30 @@ export default function CollegesPage() {
 
   useEffect(() => { load(); loadCatalog(); }, []);
 
+  function suggestCollegeCode(name: string): string {
+    const words = String(name || '')
+      .toUpperCase()
+      .replace(/[^A-Z0-9\s]/g, ' ')
+      .split(/\s+/)
+      .filter((w) => w && !['OF', 'AND', 'THE', 'FOR', 'IN', 'AT'].includes(w));
+    if (words.length === 0) return '';
+    let base = words.length >= 2
+      ? words.slice(0, 5).map((w) => w[0]).join('')
+      : words[0].slice(0, 5);
+    if (base.length < 2) base = words[0].slice(0, 4);
+    const existingSet = new Set(colleges.map((c) => String(c.college_code || '').toUpperCase()));
+    let candidate = base;
+    let suffix = 2;
+    while (existingSet.has(candidate)) {
+      candidate = `${base}${suffix}`;
+      suffix += 1;
+    }
+    return candidate;
+  }
+
   function openAdd() {
     setEditCollege(null);
+    setCodeManuallyEdited(false);
     setForm({
       college_name: '',
       college_code: '',
@@ -345,6 +368,7 @@ export default function CollegesPage() {
 
   function openEdit(college: College) {
     setEditCollege(college);
+    setCodeManuallyEdited(true);
     const existingBranches = (college.branches || []).map((b) => String(b.branch_code || '').toUpperCase()).filter(Boolean);
     const existingSections = (college.sections || []).map((s) => String(s || '').trim()).filter(Boolean);
     const existingYears = (college.passout_years || []).filter(Boolean);
@@ -1155,6 +1179,26 @@ export default function CollegesPage() {
                           </button>
 
                           <button
+                            id={`create-exam-college-${college.id}`}
+                            className="btn btn-secondary btn-sm"
+                            onClick={() => navigate(`/admin/create-exam?college=${college.id}`)}
+                            style={{ fontSize: '0.78rem', padding: '5px 10px', display: 'inline-flex', alignItems: 'center', gap: 4, borderColor: 'rgba(16,185,129,0.35)', color: '#6EE7B7' }}
+                            title="Auto-allocate a new multi-section exam for this college"
+                          >
+                            <IconPlus size={12} /> Create Exam
+                          </button>
+
+                          <button
+                            id={`students-college-${college.id}`}
+                            className="btn btn-ghost btn-sm"
+                            onClick={() => navigate(`/admin/students?college=${college.id}`)}
+                            style={{ fontSize: '0.78rem', padding: '5px 10px', display: 'inline-flex', alignItems: 'center', gap: 4 }}
+                            title="Manage roster and bulk import for this college"
+                          >
+                            <IconUsers size={12} /> Students
+                          </button>
+
+                          <button
                             id={`archive-college-${college.id}`}
                             className="btn btn-secondary btn-sm"
                             onClick={() => handleArchiveCollege(college, !college.is_archived)}
@@ -1949,7 +1993,7 @@ export default function CollegesPage() {
               exit={{ opacity: 0, scale: 0.94, y: 20 }}
               transition={{ duration: 0.3, ease: [0.22, 1, 0.36, 1] }}
               className="modal"
-              style={{ maxWidth: 520, background: 'rgba(15, 23, 42, 0.98)', border: '1px solid rgba(255,255,255,0.1)' }}
+              style={{ maxWidth: 560, width: '95vw', maxHeight: '90vh', overflowY: 'auto', background: 'rgba(15, 23, 42, 0.98)', border: '1px solid rgba(255,255,255,0.1)' }}
               onClick={e => e.stopPropagation()}
             >
               <h3 style={{ fontWeight: 800, fontSize: '1.25rem', marginBottom: 20, color: '#f8fafc', display: 'inline-flex', alignItems: 'center', gap: 8 }}>
@@ -1988,13 +2032,37 @@ export default function CollegesPage() {
                 <div className="form-group" style={{ margin: 0 }}>
                   <label className="form-label">College Name *</label>
                   <input className="form-input" placeholder="VR Siddhartha Engineering College" value={form.college_name}
-                    onChange={e => setForm(p => ({ ...p, college_name: e.target.value }))} required />
+                    onChange={e => {
+                      const nextName = e.target.value;
+                      setForm(p => ({
+                        ...p,
+                        college_name: nextName,
+                        ...(!editCollege && !codeManuallyEdited ? { college_code: suggestCollegeCode(nextName) } : {}),
+                      }));
+                    }} required />
                 </div>
 
                 <div className="form-group" style={{ margin: 0 }}>
-                  <label className="form-label">College Code *</label>
-                  <input className="form-input font-mono" placeholder="e.g. ENG01" value={form.college_code}
-                    onChange={e => setForm(p => ({ ...p, college_code: e.target.value.toUpperCase().replace(/[^A-Z0-9]/g, '') }))}
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 4 }}>
+                    <label className="form-label" style={{ margin: 0 }}>College Code *</label>
+                    {!editCollege && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setCodeManuallyEdited(false);
+                          setForm(p => ({ ...p, college_code: suggestCollegeCode(p.college_name) }));
+                        }}
+                        style={{ background: 'none', border: 'none', color: '#38BDF8', fontSize: '0.72rem', fontWeight: 700, cursor: 'pointer', padding: 0 }}
+                      >
+                        Auto-Generate from Name
+                      </button>
+                    )}
+                  </div>
+                  <input className="form-input font-mono" placeholder="e.g. VRSEC" value={form.college_code}
+                    onChange={e => {
+                      setCodeManuallyEdited(true);
+                      setForm(p => ({ ...p, college_code: e.target.value.toUpperCase().replace(/[^A-Z0-9]/g, '') }));
+                    }}
                     required disabled={!!editCollege}
                     style={{ fontFamily: 'monospace', letterSpacing: '0.08em' }} />
                   <div className="text-xs text-muted" style={{ marginTop: 4 }}>
@@ -2029,11 +2097,40 @@ export default function CollegesPage() {
                 </div>
 
                 <div className="form-group" style={{ margin: 0, padding: '12px', background: 'rgba(255,255,255,0.03)', borderRadius: 10, border: '1px solid rgba(56, 189, 248, 0.25)' }}>
-                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8 }}>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8, flexWrap: 'wrap', gap: 6 }}>
                     <span style={{ fontWeight: 700, fontSize: '0.84rem', color: '#38BDF8' }}>
-                      Courses, Departments, Sections &amp; Passing Years (Admin-Editable Lists)
+                      Courses, Departments, Sections &amp; Passing Years (Auto-Provisioned on Save)
                     </span>
-                    {catalogSaving && <span className="text-xs text-muted">Syncing…</span>}
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setForm((p) => ({
+                            ...p,
+                            selected_courses: [...catalog.courses],
+                            selected_branches: catalog.branches.map((b) => b.code),
+                            selected_sections: [...catalog.sections],
+                            selected_years: [...catalog.passing_years],
+                          }))
+                        }
+                        style={{
+                          fontSize: '0.72rem',
+                          fontWeight: 700,
+                          padding: '3px 8px',
+                          borderRadius: 6,
+                          cursor: 'pointer',
+                          background: 'rgba(16, 185, 129, 0.16)',
+                          border: '1px solid rgba(16, 185, 129, 0.45)',
+                          color: '#6EE7B7',
+                        }}
+                      >
+                        Auto-Fill All Standards
+                      </button>
+                      {catalogSaving && <span className="text-xs text-muted">Syncing…</span>}
+                    </div>
+                  </div>
+                  <div style={{ fontSize: '0.72rem', color: '#94A3B8', marginBottom: 8 }}>
+                    Will automatically provision <strong>{form.selected_branches.length * form.selected_years.length}</strong> branch cohorts, <strong>{form.selected_sections.length}</strong> sections, and <strong>{form.selected_years.length}</strong> academic years.
                   </div>
 
                   {/* Courses */}

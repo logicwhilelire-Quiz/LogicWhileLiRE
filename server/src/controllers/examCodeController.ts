@@ -1014,11 +1014,24 @@ async function syncCollegeAcademicScope(collegeId: any, body: any): Promise<void
  */
 export async function createCollege(req: Request, res: Response): Promise<void> {
   const { college_name, college_code, city, state, contact_email, contact_phone, registration_enabled } = req.body;
-  if (!college_name || !college_code) {
-    res.status(400).json({ success: false, error: 'college_name and college_code are required' });
+  if (!college_name || String(college_name).trim() === '') {
+    res.status(400).json({ success: false, error: 'college_name is required' });
     return;
   }
-  const normalized = college_code.toUpperCase().replace(/[^A-Z0-9]/g, '');
+  const autoCode = String(college_name)
+    .toUpperCase()
+    .replace(/[^A-Z0-9\s]/g, ' ')
+    .split(/\s+/)
+    .filter((w) => w && !['OF', 'AND', 'THE', 'FOR', 'IN', 'AT'].includes(w))
+    .slice(0, 5)
+    .map((w) => w[0])
+    .join('');
+  const rawCode = String(college_code || '').trim() || autoCode || String(college_name).replace(/[^A-Za-z0-9]/g, '').slice(0, 6);
+  const normalized = rawCode.toUpperCase().replace(/[^A-Z0-9]/g, '');
+  if (!normalized) {
+    res.status(400).json({ success: false, error: 'college_code could not be derived' });
+    return;
+  }
   const { data, error } = await supabase
     .from('colleges')
     .insert({
