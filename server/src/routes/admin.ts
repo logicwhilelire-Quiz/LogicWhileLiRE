@@ -168,6 +168,7 @@ import {
 } from '../controllers/examCodeController';
 import { systemAlertAgent } from '../services/systemAlertService';
 import { getLiveExamImpactHandler } from '../utils/liveExamGuard';
+import { getSamplePackStatus, loadSampleDataPack, removeSampleDataPack } from '../services/samplePackService';
 
 const router = Router();
 
@@ -1273,6 +1274,35 @@ router.get('/results/:attemptId/answer-sheet', requireRole('super_admin', 'admin
     });
   } catch (err: any) {
     res.status(500).json({ success: false, error: err?.message || 'Failed to build answer sheet' });
+  }
+});
+
+// Admin Sample Testing Data Pack (Admin-triggered only; never auto-seeded in production)
+router.get('/sample-pack/status', requireRole('super_admin', 'inspector'), async (_req, res) => {
+  try {
+    const status = await getSamplePackStatus();
+    res.json({ success: true, ...status });
+  } catch (err: any) {
+    res.status(500).json({ success: false, error: err?.message || 'Failed to inspect sample pack status' });
+  }
+});
+
+router.post('/sample-pack/load', requireRole('super_admin'), auditLog('LOAD_SAMPLE_PACK', 'sample_pack'), async (req, res) => {
+  try {
+    const actor = String((req.admin as any)?.name || (req.admin as any)?.email || req.admin?.role || 'super_admin');
+    const result = await loadSampleDataPack(actor);
+    res.json(result);
+  } catch (err: any) {
+    res.status(500).json({ success: false, error: err?.message || 'Failed to load sample data pack' });
+  }
+});
+
+router.post('/sample-pack/remove', requireRole('super_admin'), auditLog('REMOVE_SAMPLE_PACK', 'sample_pack'), async (_req, res) => {
+  try {
+    const result = await removeSampleDataPack();
+    res.json(result);
+  } catch (err: any) {
+    res.status(500).json({ success: false, error: err?.message || 'Failed to remove sample data pack' });
   }
 });
 

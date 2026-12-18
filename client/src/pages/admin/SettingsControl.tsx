@@ -51,6 +51,9 @@ export default function SettingsControl() {
   const [driveConnecting, setDriveConnecting] = useState(false);
   const [healthTelemetry, setHealthTelemetry] = useState<any>(null);
   const [healthLoading, setHealthLoading] = useState(false);
+  const [sampleStatus, setSampleStatus] = useState<any>(null);
+  const [sampleBusy, setSampleBusy] = useState(false);
+  const [sampleNotice, setSampleNotice] = useState<{ text: string; ok: boolean } | null>(null);
   const [driveConfig, setDriveConfig] = useState<{
     configured: boolean;
     auth_mode?: 'oauth2' | 'service_account' | 'none';
@@ -80,9 +83,53 @@ export default function SettingsControl() {
       .finally(() => setHealthLoading(false));
   };
 
+  const fetchSamplePackStatus = () => {
+    const token = localStorage.getItem('admin_token') || sessionStorage.getItem('admin_token') || localStorage.getItem('inspector_token') || '';
+    axios
+      .get(`${API_BASE_URL}/api/admin/sample-pack/status`, { headers: { Authorization: `Bearer ${token}` } })
+      .then((r) => setSampleStatus(r.data))
+      .catch(() => {});
+  };
+
+  const handleLoadSamplePack = async () => {
+    setSampleBusy(true);
+    setSampleNotice(null);
+    try {
+      const token = localStorage.getItem('admin_token') || sessionStorage.getItem('admin_token') || '';
+      const r = await axios.post(`${API_BASE_URL}/api/admin/sample-pack/load`, {}, { headers: { Authorization: `Bearer ${token}` } });
+      setSampleStatus(r.data?.status || null);
+      setSampleNotice({
+        ok: true,
+        text: r.data?.already_loaded
+          ? 'SAMPLE data pack is already loaded (SAMPLE-LIT, 5 SAMPLE students, SAMPLE-INFOSYS-01).'
+          : 'Loaded SAMPLE testing pack: 1 college (SAMPLE-LIT), 5 SAMPLE students, 7-section Infosys paper & SAMPLE-INFOSYS-01 exam.',
+      });
+    } catch (err: any) {
+      setSampleNotice({ ok: false, text: err?.response?.data?.error || 'Could not load sample data pack.' });
+    } finally {
+      setSampleBusy(false);
+    }
+  };
+
+  const handleRemoveSamplePack = async () => {
+    setSampleBusy(true);
+    setSampleNotice(null);
+    try {
+      const token = localStorage.getItem('admin_token') || sessionStorage.getItem('admin_token') || '';
+      const r = await axios.post(`${API_BASE_URL}/api/admin/sample-pack/remove`, {}, { headers: { Authorization: `Bearer ${token}` } });
+      setSampleStatus(r.data?.status || null);
+      setSampleNotice({ ok: true, text: 'All SAMPLE records removed cleanly without affecting institutional data.' });
+    } catch (err: any) {
+      setSampleNotice({ ok: false, text: err?.response?.data?.error || 'Could not remove sample data.' });
+    } finally {
+      setSampleBusy(false);
+    }
+  };
+
   useEffect(() => {
     fetchBackupHistory();
     fetchHealthTelemetry();
+    fetchSamplePackStatus();
     axios.get(`${API_BASE_URL}/api/sectors`).then((r) => {
       if (r.data?.success && Array.isArray(r.data.sectors) && r.data.sectors.length > 0) {
         setSectors((prev) =>
@@ -210,7 +257,7 @@ export default function SettingsControl() {
       if (saved) return JSON.parse(saved);
     } catch {}
     return {
-      platformName: 'LogicWhileLiRE',
+      platformName: 'LogicWhile LiRE',
       tagline: 'Elevating Coding Knowledge',
       engineBrand: 'LI: Live • R: Rank • E: Engine',
       institutionName: 'Aerospace Engineering & Tech Partner',
@@ -218,7 +265,7 @@ export default function SettingsControl() {
       electricBlue: '#2B7FFF',
       midnightNavy: '#050814',
       maintenanceMode: false,
-      maintenanceMsg: 'LogicWhileLiRE portal is undergoing scheduled administrative maintenance.',
+      maintenanceMsg: 'LogicWhile LiRE portal is undergoing scheduled administrative maintenance.',
     };
   });
 
@@ -1095,6 +1142,100 @@ export default function SettingsControl() {
                   </table>
                 </div>
               )}
+            </div>
+          </div>
+
+          {/* Section 4.5: Admin-Triggered SAMPLE Data Pack & Official Guides/Templates */}
+          <div className="card" style={{ padding: 20, marginBottom: 24, borderRadius: 12, border: '1px solid rgba(251, 191, 36, 0.35)', background: 'rgba(11, 18, 38, 0.8)' }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12, flexWrap: 'wrap', marginBottom: 12 }}>
+              <div>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                  <h2 style={{ fontSize: '1.05rem', fontWeight: 700, color: '#FFFFFF', margin: 0 }}>
+                    Sample Data Pack (Testing Only) &amp; Official Guides
+                  </h2>
+                  <span style={{
+                    fontSize: '0.68rem', fontWeight: 800, padding: '2px 8px', borderRadius: 999,
+                    background: sampleStatus?.sample_loaded ? 'rgba(251, 191, 36, 0.2)' : 'rgba(148, 163, 184, 0.14)',
+                    color: sampleStatus?.sample_loaded ? '#FDE047' : '#CBD5E1',
+                    border: `1px solid ${sampleStatus?.sample_loaded ? 'rgba(251,191,36,0.4)' : 'rgba(148,163,184,0.28)'}`,
+                  }}>
+                    {sampleStatus?.sample_loaded ? 'SAMPLE LOADED' : 'PRODUCTION CLEAN (NO SAMPLE)'}
+                  </span>
+                </div>
+                <p style={{ margin: '4px 0 0', fontSize: '0.78rem', color: '#94A3B8' }}>
+                  Optional admin-triggered SAMPLE pack: 1 sample college (SAMPLE-LIT), 5 SAMPLE students, Infosys-style 7-section 60-question paper, and SAMPLE-INFOSYS-01 allocation. Removable in one click.
+                </p>
+              </div>
+              <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                <button
+                  type="button"
+                  disabled={sampleBusy}
+                  onClick={handleLoadSamplePack}
+                  className="btn btn-primary btn-sm"
+                  style={{ fontWeight: 700 }}
+                >
+                  {sampleBusy ? 'Working...' : 'Load SAMPLE Data Pack'}
+                </button>
+                <button
+                  type="button"
+                  disabled={sampleBusy}
+                  onClick={handleRemoveSamplePack}
+                  className="btn btn-danger btn-sm"
+                  style={{ fontWeight: 700 }}
+                >
+                  Remove SAMPLE Data (1-Click)
+                </button>
+              </div>
+            </div>
+
+            {sampleNotice && (
+              <div style={{
+                padding: '9px 12px', marginBottom: 12, borderRadius: 8, fontSize: '0.8rem', fontWeight: 600,
+                background: sampleNotice.ok ? 'rgba(16, 185, 129, 0.14)' : 'rgba(239, 68, 68, 0.14)',
+                border: `1px solid ${sampleNotice.ok ? 'rgba(16,185,129,0.4)' : 'rgba(239,68,68,0.4)'}`,
+                color: sampleNotice.ok ? '#6EE7B7' : '#FCA5A5',
+              }}>
+                {sampleNotice.text}
+              </div>
+            )}
+
+            <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>
+              <a
+                href={`${API_BASE_URL}/api/admin/questions/sample-template`}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="btn btn-secondary btn-sm"
+                style={{ fontSize: '0.76rem' }}
+              >
+                <IconDownload size={13} /> Question Excel Import Template
+              </a>
+              <a
+                href={`${API_BASE_URL}/api/admin/bulk-enroll/template`}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="btn btn-secondary btn-sm"
+                style={{ fontSize: '0.76rem' }}
+              >
+                <IconDownload size={13} /> Student Bulk Import Template
+              </a>
+              <a
+                href="/docs/LogicWhile_LiRE_Student_Guide.pdf"
+                target="_blank"
+                rel="noopener noreferrer"
+                className="btn btn-secondary btn-sm"
+                style={{ fontSize: '0.76rem' }}
+              >
+                <IconFileText size={13} /> Student Guide PDF
+              </a>
+              <a
+                href="/docs/LogicWhile_LiRE_HR_Report.pdf"
+                target="_blank"
+                rel="noopener noreferrer"
+                className="btn btn-secondary btn-sm"
+                style={{ fontSize: '0.76rem' }}
+              >
+                <IconFileText size={13} /> HR &amp; Operations Report PDF
+              </a>
             </div>
           </div>
 

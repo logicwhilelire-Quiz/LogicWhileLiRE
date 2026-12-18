@@ -1,4 +1,4 @@
-# LogicWhileLiRE — Enterprise 3D Examination & Assessment Engine
+# LogicWhile LiRE — Enterprise Examination & Live Rank Engine
 
 [![Node.js CI](https://img.shields.io/badge/Node.js-18%2B-339933?logo=node.js&logoColor=white)](https://nodejs.org/)
 [![React 18](https://img.shields.io/badge/React-18-61DAFB?logo=react&logoColor=black)](https://react.dev/)
@@ -15,9 +15,19 @@
 
 ## 🚀 Overview
 
-**LogicWhileLiRE** is an autonomous, high-throughput Campus Recruitment Training (CRT) and institutional examination platform engineered specifically for engineering colleges, technical universities, and large-scale competitive drives.
+**LogicWhile LiRE** (Live Rank Engine) is an autonomous, high-throughput institutional examination platform engineered for engineering colleges, technical universities, and large-scale placement drives (~1,000+ concurrent candidates).
 
-Engineered for 5,000+ candidate concurrency, LogicWhileLiRE integrates a complete **3D Full-Stack Experience**: interactive WebGL 3D Technical Sectors Universe, multi-axis 3D competency radar visualizers, proctored zero-OTP entrance system, server-authoritative timekeeping, and real-time behavioral telemetry.
+### Portals & Architecture Highlights
+- **Split Portal Home Page (`/`):**
+  - **Staff Portal (`/staff/login`):** Unified login with role selector for **Admin**, **Inspector**, and **Faculty**.
+  - **Candidate Portal:** Student login (`/login`), Gate Pass / Exam Entrance (`/enter-exam`), and Candidate Registration (`/gate`).
+  - **Standalone Live Leaderboard (`/leaderboard/:examCode`):** Publishable/unpublishable by both Admin and Inspector; visible to students only once published.
+- **Infosys-Style Multi-Section Exam Engine:**
+  - Reusable **Exam Papers Library** (`/admin/exam-papers`) with auto-save on upload, clone, edit, and Student Exam View preview.
+  - Per-section server countdown timers & locking, per-student question/option shuffling, synchronous Admin/Inspector waiting lobby launch, and support for MCQ, Pseudocode, Diagram, Essay (live word count + AI rating), and Coding (custom stdin compiler).
+- **Proctoring, Offline Resilience & Zero-Sample Production Policy:**
+  - Camera occlusion/multi-face/no-face alerts with warning counters, configurable violation limits, equal Admin/Inspector live controls & re-entry approval, IndexedDB/localStorage offline buffering, and zero sound/mic tracking.
+  - Production ships clean with no seeded demo data; Admins can optionally load and 1-click remove a marked **SAMPLE Data Pack** in Settings.
 
 ### Key Pillars & 3D Technical Sectors
 - **5-Sector Competency Framework:**
@@ -72,13 +82,8 @@ npm run dev
 ```
 *The client starts at `http://localhost:5173`.*
 
-### 3. Seed Demo Dataset
-
-In Terminal 3, initialize clean demo records:
-```bash
-cd server
-npm run seed:demo
-```
+### 3. Optional Admin-Triggered SAMPLE Data Pack & Additive Migrations
+Production databases ship **empty of demo data**. After configuring environment variables in `server/.env` (never hardcode passwords or secrets), apply additive SQL migrations in `supabase/migrations/` (including `20261218000000_batch2_student_portal_and_sectors.sql`, `20261218000001_batch4_exam_engine_varchar_and_papers.sql`, and `20261218000002_batch6_indexes_and_missing_columns.sql`) after taking a backup. Admins may optionally load and 1-click remove a marked **SAMPLE** dataset from **Admin -> Settings -> Sample Data Pack**.
 
 ### 4. Complete Output Portals Directory
 
@@ -224,7 +229,10 @@ Quiz/
 │   ├── load-test.js            # 500-candidate concurrency benchmark runner
 │   └── test-*.js               # Architectural, RBAC, and smoke test suites
 │
-├── docs/                       # Comprehensive documentation & runbooks
+├── docs/                       # Documentation, Student Guide PDF & HR Report
+│   ├── LogicWhile_LiRE_Student_Guide.pdf
+│   ├── LogicWhile_LiRE_HR_Report.pdf
+│   ├── LogicWhile_LiRE_HR_Report.md
 │   ├── BRAND.md                # Brand identity, typography & color palette
 │   ├── ADMIN_RUNBOOK.md        # Step-by-step administrator guide
 │   ├── MASTER_PROMPT.md        # Architecture specification & roadmap
@@ -240,8 +248,8 @@ Quiz/
 
 1. **Server-Authoritative Timers:** Client elapsed times are purely presentation mirrors; the server calculates test validity using UTC timestamps stored at exam generation.
 2. **Browser Lockout:** Tab-switching and focus loss increment server-side violation counters. Exceeding threshold (`VIOLATION_THRESHOLD=2`) immediately auto-terminates the session.
-3. **No Biometric Storage:** Client-side MediaPipe analyzes gaze and face presence in real-time. Only numeric confidence levels and violation incidents are logged—zero webcam video or audio feeds are stored or streamed to ensure absolute candidate privacy.
-4. **Credential Isolation:** Super-admin passwords require 12-round Bcrypt hashes. Server boot guard strictly rejects weak passwords (`admin`, `password`, `123456`) in production.
+3. **No Biometric Storage:** Client-side camera face detection analyzes presence locally in real-time; zero webcam video or audio is recorded or stored, and sound/microphone proctoring is removed platform-wide. Camera streams stop automatically on exam exit/submission.
+4. **Environment Secrets Only:** Staff and student authentication uses bcrypt password hashes and secrets read strictly from environment variables. Safe soft-archive governance prevents cascading deletes on colleges, exams, or students.
 
 ---
 
