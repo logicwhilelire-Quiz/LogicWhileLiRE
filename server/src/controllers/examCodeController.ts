@@ -42,6 +42,7 @@ import {
   broadcastStudentRejected,
   broadcastStudentBlocked,
   broadcastAttemptReset,
+  getExamStartedState,
 } from '../services/socketService';
 
 // ─────────────────────────────────────────────
@@ -6758,7 +6759,7 @@ export async function updateExamCodeSettings(req: Request, res: Response): Promi
 
   const { data: existingRows, error: findErr } = await supabase
     .from('exam_codes')
-    .select('id, exam_code, college_id')
+    .select('id, exam_code, college_id, is_launched, started_at, start_time')
     .or(`exam_code.eq.${sanitizePostgrestValue(upperCode)},id.eq.${sanitizePostgrestValue(codeOrId)}`)
     .limit(1);
   if (findErr) {
@@ -6773,6 +6774,35 @@ export async function updateExamCodeSettings(req: Request, res: Response): Promi
   if (callerRole === 'inspector' && callerCollegeId && String(existing.college_id) !== String(callerCollegeId)) {
     res.status(403).json({ success: false, error: 'Forbidden: Inspector cannot modify an exam belonging to another college' });
     return;
+  }
+
+  // Enforce before-start vs after-start editing boundaries (structural fields locked once started)
+  const startedState = getExamStartedState(existing.exam_code);
+  const examHasStarted = Boolean(existing.is_launched || existing.started_at || startedState?.server_start_time);
+  const postStartLockedFields = new Set([
+    'duration_minutes',
+    'passing_percentage',
+    'negative_marking',
+    'shuffle_questions',
+    'shuffle_options',
+    'section_id',
+    'section_ids',
+    'branch',
+    'passout_year',
+    'course',
+    'start_time',
+  ]);
+  if (examHasStarted) {
+    const blockedEdited = Object.keys(ecUpdates).filter((k) => postStartLockedFields.has(k));
+    if (blockedEdited.length > 0) {
+      res.status(400).json({
+        success: false,
+        code: 'EXAM_ALREADY_STARTED_LOCKED_FIELDS',
+        locked_fields: blockedEdited,
+        error: `Exam has already started. Structural field(s) (${blockedEdited.join(', ')}) cannot be modified live; only safe operational settings are editable.`,
+      });
+      return;
+    }
   }
 
   const allowed = await enforceLiveExamConfirmation(
@@ -6832,8 +6862,22 @@ export async function updateExamCodeSettings(req: Request, res: Response): Promi
   if (ecUpdates.exam_name !== undefined) examMirror.title = ecUpdates.exam_name;
   await supabase.from('exams').update(examMirror).eq('exam_code', existing.exam_code);
 
+  if (req.admin) {
+    recordAuditLog(
+      req.admin,
+      examHasStarted ? 'UPDATE_LIVE_EXAM_SAFE_SETTINGS' : 'UPDATE_PRE_START_EXAM_SETTINGS',
+      'exam_codes',
+      String(existing.exam_code || existing.id),
+      {
+        exam_started: examHasStarted,
+        updated_fields: Object.keys(ecUpdates).filter((k) => k !== 'updated_at'),
+      },
+      req
+    ).catch(() => {});
+  }
+
   invalidateExamCaches(existing.exam_code);
-  res.json({ success: true, exam: updated, exam_code: existing.exam_code });
+  res.json({ success: true, exam: updated, exam_code: existing.exam_code, exam_started: examHasStarted });
 }
 
 /**

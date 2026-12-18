@@ -76,9 +76,11 @@ async function main() {
     noAnswersSkipped: 0,
     wouldUpdateCounts: 0,
     wouldUpdateSectionTimes: 0,
+    scoreMismatches: 0,
     updatedRows: 0,
     errors: 0,
   };
+  const scoreMismatchExamples = [];
 
   const questionsCache = new Map();
   let offset = 0;
@@ -86,7 +88,7 @@ async function main() {
   while (true) {
     const { data: attempts, error } = await supabase
       .from('exam_code_attempts')
-      .select('id, exam_code, hall_ticket_no, answers, partial_answers, option_orders, section_timers, topic_breakdown, correct_count, wrong_count, unanswered, section_times')
+      .select('id, exam_code, hall_ticket_no, score, answers, partial_answers, option_orders, section_timers, topic_breakdown, correct_count, wrong_count, unanswered, section_times')
       .order('id', { ascending: true })
       .range(offset, offset + BATCH_SIZE - 1);
 
@@ -108,7 +110,7 @@ async function main() {
     if (missingCodes.length > 0) {
       const { data: qRows, error: qErr } = await supabase
         .from('questions_ec')
-        .select('id, exam_code, question_type, correct_answer, correct_option')
+        .select('id, exam_code, question_type, correct_answer, correct_option, marks, negative_marks')
         .in('exam_code', missingCodes);
 
       if (qErr) {
@@ -151,6 +153,44 @@ async function main() {
       const hasExistingSecTimes = a.section_times && typeof a.section_times === 'object' && Object.keys(a.section_times).length > 0;
 
       const patch = {};
+
+      if (DRY_RUN && hasAnswers && qs.length > 0 && a.score !== undefined && a.score !== null) {
+        let recomputedMarks = 0;
+        for (const q of qs) {
+          const qt = String(q.question_type || 'mcq').toLowerCase();
+          if (qt === 'code' || qt === 'coding' || qt === 'essay') continue;
+          const givenRaw = ansObj[q.id];
+          if (givenRaw === undefined || givenRaw === null || String(givenRaw).trim() === '') continue;
+          let givenKey = String(givenRaw).trim();
+          const optOrder = optOrders?.[q.id];
+          if (Array.isArray(optOrder) && givenKey.startsWith('opt_')) {
+            const matched = optOrder.find((o) => String(o.option_id || '') === givenKey);
+            if (matched?.origKey) givenKey = String(matched.origKey);
+          }
+          const normGiven = normalizeLetterAnswer(givenKey);
+          const expected = normalizeLetterAnswer(q.correct_answer ?? q.correct_option ?? '');
+          const qMarks = Number(q.marks ?? 1);
+          const qNeg = Number(q.negative_marks ?? 0);
+          if (expected && normGiven === expected) {
+            recomputedMarks += qMarks;
+          } else if (expected && qNeg > 0) {
+            recomputedMarks -= qNeg;
+          }
+        }
+        const storedScore = Number(a.score);
+        if (!Number.isNaN(storedScore) && Math.abs(recomputedMarks - storedScore) > 0.01) {
+          stats.scoreMismatches += 1;
+          if (scoreMismatchExamples.length < 10) {
+            scoreMismatchExamples.push({
+              attempt: a.id,
+              exam: code,
+              hall_ticket: a.hall_ticket_no || '-',
+              stored_score: storedScore,
+              recomputed_marks: Number(recomputedMarks.toFixed(2)),
+            });
+          }
+        }
+      }
 
       if (existingCorrect === 0 && existingWrong === 0 && hasAnswers && qs.length > 0) {
         let c = 0;
@@ -231,6 +271,15 @@ async function main() {
   console.log(`No stored answers skipped  : ${stats.noAnswersSkipped}`);
   console.log(`Attempts needing count fix : ${stats.wouldUpdateCounts}`);
   console.log(`Attempts needing sec_times : ${stats.wouldUpdateSectionTimes}`);
+  if (DRY_RUN) {
+    console.log(`Stored score mismatches    : ${stats.scoreMismatches}`);
+    if (scoreMismatchExamples.length > 0) {
+      console.log('--- Score Mismatch Examples (up to 10; MCQ/objective vs stored score) ---');
+      for (const ex of scoreMismatchExamples) {
+        console.log(`  attempt=${ex.attempt} exam=${ex.exam} ht=${ex.hall_ticket} stored=${ex.stored_score} recomputed_mcq=${ex.recomputed_marks}`);
+      }
+    }
+  }
   console.log(`Rows updated               : ${stats.updatedRows}`);
   console.log(`Errors                     : ${stats.errors}`);
 }

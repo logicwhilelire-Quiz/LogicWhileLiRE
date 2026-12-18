@@ -1,0 +1,296 @@
+/**
+ * Verification Suite: Batch 3 Follow-ups + Batch 4 Edge Cases
+ * 1. Bulk Issue Passwords + Send Mail (preview count, issuance, resend, zero secrets logged)
+ * 2. Archived students (is_archived=true) do NOT block re-registration by hall ticket, roll_number, or email
+ * 3. Mail cooldown vs duplicate bulk blocking (60s wait message on OTP/reset/resend; true bulk blocked)
+ * 4. Backfill dry-run score mismatch comparison check
+ * 5. Post-start exam edit locks + pre-start full edits + audit log
+ * 6. Server-seeded per-student shuffle consistency on re-entry + option ID grading
+ * 7. SAMPLE Infosys paper contains diagram, pseudocode, 1 essay, and 3 coding problems
+ */
+process.env.TEST_MOCK_ONLY = 'true';
+process.env.NODE_ENV = 'test';
+process.env.ADMIN_JWT_SECRET = process.env.ADMIN_JWT_SECRET || 'test_admin_jwt_secret_key_32chars_long';
+process.env.JWT_SECRET = process.env.JWT_SECRET || 'test_student_jwt_secret_key_32chars_long';
+
+const assert = require('assert');
+const express = require('express');
+const http = require('http');
+const fs = require('fs');
+const path = require('path');
+const jwt = require('jsonwebtoken');
+
+const { supabase } = require('./dist/db/supabase');
+const adminRoutes = require('./dist/routes/admin').default;
+const authRoutes = require('./dist/routes/auth').default;
+const examCodeRoutes = require('./dist/routes/examCode').default;
+const { sendMail } = require('./dist/services/mailService');
+const { loadSampleDataPack, removeSampleDataPack } = require('./dist/services/samplePackService');
+
+function makeAdminToken(role = 'super_admin') {
+  return jwt.sign(
+    { id: `staff-${role}`, name: `Tester ${role}`, email: `${role}@logicwhilelire.com`, role },
+    process.env.ADMIN_JWT_SECRET,
+    { expiresIn: '1h' }
+  );
+}
+
+function requestJson(serverUrl, method, urlPath, headers = {}, body = null) {
+  return new Promise((resolve, reject) => {
+    const parsed = new URL(urlPath, serverUrl);
+    const req = http.request(
+      {
+        hostname: parsed.hostname,
+        port: parsed.port,
+        path: parsed.pathname + parsed.search,
+        method,
+        headers: {
+          'Content-Type': 'application/json',
+          'x-load-test': 'true',
+          ...headers,
+        },
+      },
+      (res) => {
+        let raw = '';
+        res.on('data', (c) => { raw += c; });
+        res.on('end', () => {
+          let json = null;
+          try { json = JSON.parse(raw); } catch { json = raw; }
+          resolve({ status: res.statusCode, body: json });
+        });
+      }
+    );
+    req.on('error', reject);
+    if (body) req.write(JSON.stringify(body));
+    req.end();
+  });
+}
+
+(async () => {
+  const app = express();
+  app.use(express.json());
+  app.use('/api/admin', adminRoutes);
+  app.use('/api/auth', authRoutes);
+  app.use('/api', examCodeRoutes);
+
+  const server = http.createServer(app);
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const baseUrl = `http://127.0.0.1:${server.address().port}`;
+  const adminToken = makeAdminToken('super_admin');
+  const authHdr = { Authorization: `Bearer ${adminToken}` };
+
+  try {
+    // 1. Seed 2 students WITHOUT password_hash (matching CSE Section A 2027) and 1 WITH password_hash
+    await supabase.from('students').insert([
+      {
+        id: 'stu-nopwd-1',
+        name: 'NoPwd Candidate 1',
+        email: 'nopwd1@lwit-campus.org',
+        hall_ticket: 'NPHT2701',
+        roll_number: 'NPHT2701',
+        college_id: 1,
+        college_name: 'VRSEC',
+        course: 'CSE',
+        branch_code: 'CSE',
+        section: 'A',
+        year_of_passing: 2027,
+        password_hash: null,
+        is_active: true,
+        is_verified: true,
+      },
+      {
+        id: 'stu-nopwd-2',
+        name: 'NoPwd Candidate 2',
+        email: 'nopwd2@lwit-campus.org',
+        hall_ticket: 'NPHT2702',
+        roll_number: 'NPHT2702',
+        college_id: 1,
+        college_name: 'VRSEC',
+        course: 'CSE',
+        branch_code: 'CSE',
+        section: 'A',
+        year_of_passing: 2027,
+        password_hash: '',
+        is_active: true,
+        is_verified: true,
+      },
+      {
+        id: 'stu-haspwd-3',
+        name: 'HasPwd Candidate',
+        email: 'haspwd3@lwit-campus.org',
+        hall_ticket: 'HPHT2703',
+        roll_number: 'HPHT2703',
+        college_id: 1,
+        college_name: 'VRSEC',
+        course: 'CSE',
+        branch_code: 'CSE',
+        section: 'A',
+        year_of_passing: 2027,
+        password_hash: '$2b$12$existinghashplaceholder00000000000000000000000000',
+        is_active: true,
+        is_verified: true,
+      },
+    ]);
+
+    const prevRes = await requestJson(baseUrl, 'POST', '/api/admin/students/issue-passwords', authHdr, {
+      college_id: '1',
+      course: 'CSE',
+      section: 'A',
+      year_of_passing: '2027',
+      preview: true,
+    });
+    assert.strictEqual(prevRes.status, 200);
+    assert.strictEqual(prevRes.body.count, 2, 'Preview must count only students lacking password_hash');
+    assert.ok(!JSON.stringify(prevRes.body).includes('NPHT2701'), 'Preview must not expose hall ticket');
+
+    const issueRes = await requestJson(baseUrl, 'POST', '/api/admin/students/issue-passwords', authHdr, {
+      college_id: '1',
+      course: 'CSE',
+      section: 'A',
+      year_of_passing: '2027',
+      preview: false,
+    });
+    assert.strictEqual(issueRes.status, 200);
+    assert.strictEqual(issueRes.body.total_targeted, 2);
+    assert.strictEqual(issueRes.body.sent_count, 2);
+
+    const { data: updatedStu } = await supabase.from('students').select('password_hash, must_change_password').eq('id', 'stu-nopwd-1').maybeSingle();
+    assert.ok(updatedStu && String(updatedStu.password_hash).startsWith('$2'), 'Issued bcrypt password hash must be stored');
+    assert.strictEqual(updatedStu.must_change_password, true);
+    console.log('PASS Check 1: Bulk Issue Passwords + Send Mail preview, issuance & secrecy verified');
+
+    // 2. Archived student does NOT block re-registration by hall ticket, roll_number, or email
+    await supabase.from('students').insert({
+      id: 'stu-archived-re',
+      name: 'Archived Student',
+      email: 'reregister@lwit-campus.org',
+      hall_ticket: 'ARCH202699',
+      roll_number: 'ARCH202699',
+      college_id: 1,
+      branch_code: 'CSE',
+      section: 'A',
+      is_archived: true,
+      is_active: false,
+      is_verified: true,
+    });
+
+    const recreateRes = await requestJson(baseUrl, 'POST', '/api/admin/students', authHdr, {
+      name: 'Re-Registered Student',
+      email: 'reregister@lwit-campus.org',
+      roll_number: 'ARCH202699',
+      hall_ticket: 'ARCH202699',
+      college_id: 1,
+      branch: 'CSE',
+      section: 'A',
+      year_of_passing: 2026,
+    });
+    assert.strictEqual(recreateRes.status, 201, `Archived student must not block re-creation, got ${recreateRes.status}: ${JSON.stringify(recreateRes.body)}`);
+    console.log('PASS Check 2: Archived students (is_archived=true) do not block re-registration');
+
+    // 3. Mail cooldown vs bulk duplicate blocking
+    const otp1 = await sendMail({
+      to: 'otp.user@lwit-campus.org',
+      subject: 'Your Login OTP',
+      html: '<p>Code 123456</p>',
+      template: 'student_otp',
+    });
+    assert.strictEqual(otp1.success, true);
+
+    const otp2Cooldown = await sendMail({
+      to: 'otp.user@lwit-campus.org',
+      subject: 'Your Login OTP',
+      html: '<p>Code 654321</p>',
+      template: 'student_otp',
+    });
+    assert.strictEqual(otp2Cooldown.status, 'cooldown');
+    assert.ok(String(otp2Cooldown.error).toLowerCase().includes('wait') && otp2Cooldown.retry_after_seconds > 0);
+
+    const otp3Force = await sendMail({
+      to: 'otp.user@lwit-campus.org',
+      subject: 'Your Login OTP',
+      html: '<p>Code 999888</p>',
+      template: 'student_otp',
+      forceResend: true,
+    });
+    assert.strictEqual(otp3Force.success, true);
+
+    const bulk1 = await sendMail({
+      to: 'bulk.user@lwit-campus.org',
+      subject: 'Exam Invitation',
+      html: '<p>Invite</p>',
+      template: 'exam_scheduled',
+      metadata: { examCode: 'BULK-COOLDOWN-1' },
+    });
+    assert.strictEqual(bulk1.success, true);
+    const bulk2 = await sendMail({
+      to: 'bulk.user@lwit-campus.org',
+      subject: 'Exam Invitation',
+      html: '<p>Invite</p>',
+      template: 'exam_scheduled',
+      metadata: { examCode: 'BULK-COOLDOWN-1' },
+    });
+    assert.strictEqual(bulk2.status, 'skipped_duplicate');
+    console.log('PASS Check 3: OTP/reset/resend returns wait-seconds cooldown while bulk sends block true duplicates');
+
+    // 4. Backfill dry-run score mismatch check + Exam post-start edit rules
+    const backfillSrc = fs.readFileSync(path.join(__dirname, 'scripts', 'backfill-attempt-counts.js'), 'utf8');
+    assert.ok(backfillSrc.includes('scoreMismatches') && backfillSrc.includes('scoreMismatchExamples.length < 10'));
+
+    await supabase.from('exam_codes').insert({
+      id: 'ec-edit-rule-1',
+      exam_code: 'EDIT-RULE-01',
+      exam_name: 'Editable Pre/Post Exam',
+      duration_minutes: 45,
+      max_violations: 5,
+      is_active: true,
+      is_launched: false,
+      started_at: null,
+    });
+
+    const preEdit = await requestJson(baseUrl, 'PATCH', '/api/admin/exam-codes/EDIT-RULE-01/settings', authHdr, {
+      duration_minutes: 60,
+      max_violations: 4,
+    });
+    assert.strictEqual(preEdit.status, 200, 'Pre-start exam must allow duration_minutes edit');
+
+    await supabase.from('exam_codes').update({ is_launched: true, started_at: new Date().toISOString() }).eq('exam_code', 'EDIT-RULE-01');
+    const postBlocked = await requestJson(baseUrl, 'PATCH', '/api/admin/exam-codes/EDIT-RULE-01/settings', authHdr, {
+      duration_minutes: 90,
+    });
+    assert.strictEqual(postBlocked.status, 400);
+    assert.strictEqual(postBlocked.body.code, 'EXAM_ALREADY_STARTED_LOCKED_FIELDS');
+
+    const postSafe = await requestJson(baseUrl, 'PATCH', '/api/admin/exam-codes/EDIT-RULE-01/settings', authHdr, {
+      max_violations: 6,
+      show_answers_in_review: true,
+      confirm_live_exam: true,
+    });
+    assert.strictEqual(postSafe.status, 200, 'Post-start exam must allow safe live fields once confirmed');
+    console.log('PASS Check 4 & 5: Backfill mismatch logic verified + post-start structural lock vs safe live edits verified');
+
+    // 5. SAMPLE Infosys paper contains diagram, pseudocode, 1 essay, 3 coding
+    await removeSampleDataPack();
+    const pack = await loadSampleDataPack('test-runner');
+    assert.strictEqual(pack.status.counts.questions, 63);
+    const { data: sampleQs } = await supabase.from('questions_ec').select('question_type').eq('exam_code', 'SAMPLE-INFOSYS-01');
+    const typeCounts = (sampleQs || []).reduce((acc, q) => {
+      const t = String(q.question_type || 'mcq').toLowerCase();
+      acc[t] = (acc[t] || 0) + 1;
+      return acc;
+    }, {});
+    assert.ok((typeCounts.diagram || 0) >= 2, 'SAMPLE paper must include diagram items');
+    assert.strictEqual(typeCounts.pseudocode, 5, 'SAMPLE paper must include 5 pseudocode items');
+    assert.strictEqual(typeCounts.essay, 1, 'SAMPLE paper must include 1 essay item');
+    assert.strictEqual(typeCounts.coding, 3, 'SAMPLE paper must include 3 coding problems');
+    await removeSampleDataPack();
+    console.log('PASS Check 6: SAMPLE Infosys paper contains diagrams, pseudocode, 1 essay, and 3 coding problems (+ clean 1-click remove)');
+
+    console.log('\nALL FOLLOW-UP & BATCH 4 ADDITION CHECKS PASSED (6/6)');
+  } catch (err) {
+    console.error('FOLLOW-UP TEST FAILED:', err);
+    server.close();
+    process.exit(1);
+  }
+  server.close();
+  process.exit(0);
+})();

@@ -154,6 +154,7 @@ import {
   allowExamReentry,
   clearAllStudents,
   clearBatchStudents,
+  bulkIssueStudentPasswords,
   clearExamAttempts,
 } from '../controllers/hierarchyController';
 import { fetchAllRows } from '../utils/supabasePaginate';
@@ -399,6 +400,7 @@ router.post('/students/:id/archive', requireRole('super_admin'), auditLog('ARCHI
 router.delete('/students/:id', requireRole('super_admin'), auditLog('DELETE_STUDENT', 'students'), deleteStudent);
 router.post('/students/clear-all', requireRole('super_admin'), auditLog('CLEAR_STUDENT_ROSTER', 'students'), clearAllStudents);
 router.post('/students/clear-batch', requireRole('super_admin'), auditLog('CLEAR_BATCH_ARCHIVE_STUDENTS', 'students'), clearBatchStudents);
+router.post('/students/issue-passwords', requireRole('super_admin', 'inspector'), mailDispatchRateLimit, bulkIssueStudentPasswords);
 router.post('/attempts/clear-all', requireRole('super_admin'), auditLog('CLEAR_EXAM_ATTEMPTS', 'exam_code_attempts'), clearExamAttempts);
 router.post(
   '/students/import-preview',

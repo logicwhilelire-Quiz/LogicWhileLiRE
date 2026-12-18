@@ -259,14 +259,15 @@ export async function studentRegister(req: Request, res: Response): Promise<void
     }
   }
 
-  // 2. Composite unique check: (college_id, roll_number)
+  // 2. Composite unique check: (college_id, roll_number) — ignores soft-archived students
   const { data: existingRollStudents } = await supabase
     .from('students')
-    .select('id, email, roll_number, hall_ticket, is_verified, is_active')
+    .select('id, email, roll_number, hall_ticket, is_verified, is_active, is_archived')
     .eq('college_id', collegeId);
 
   const duplicateRollStudent = (existingRollStudents || []).find(
     (s: any) =>
+      s.is_archived !== true &&
       (s.roll_number || s.hall_ticket || '').trim().toUpperCase() === rawRoll &&
       s.is_verified !== false
   );
@@ -280,14 +281,15 @@ export async function studentRegister(req: Request, res: Response): Promise<void
     return;
   }
 
-  // 3. Email uniqueness check
-  const { data: existingEmail } = await supabase
+  // 3. Email uniqueness check — ignores soft-archived students
+  const { data: existingEmailList } = await supabase
     .from('students')
-    .select('id, email, is_verified')
-    .eq('email', normalizedEmail)
-    .maybeSingle();
+    .select('id, email, is_verified, is_archived')
+    .eq('email', normalizedEmail);
 
-  if (existingEmail && existingEmail.is_verified !== false) {
+  const activeEmailMatch = (existingEmailList || []).find((s: any) => s.is_archived !== true);
+
+  if (activeEmailMatch && activeEmailMatch.is_verified !== false) {
     res.status(409).json({
       success: false,
       error: 'An account with this email address already exists. Please log in or reset your password.',
@@ -297,8 +299,8 @@ export async function studentRegister(req: Request, res: Response): Promise<void
   }
 
   // 4. Clean up any prior unverified registration attempt for this email to allow fresh registration
-  if (existingEmail && existingEmail.is_verified === false) {
-    await supabase.from('students').delete().eq('id', existingEmail.id);
+  if (activeEmailMatch && activeEmailMatch.is_verified === false) {
+    await supabase.from('students').delete().eq('id', activeEmailMatch.id);
   }
 
   // 5. Generate 6-digit OTP and 32-byte direct verification token (10-min expiry, max 3 attempts)

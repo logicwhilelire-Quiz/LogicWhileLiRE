@@ -85,8 +85,8 @@ function requestJson(serverUrl, method, urlPath, headers = {}, body = null) {
     assert.strictEqual(loaded.body.status.counts.students, 5);
     assert.strictEqual(loaded.body.status.counts.papers, 1);
     assert.strictEqual(loaded.body.status.counts.exams, 1);
-    assert.strictEqual(loaded.body.status.counts.questions, 60);
-    console.log('PASS Check 1: Admin-triggered SAMPLE pack loads 1 college, 5 students, 60Q/7-section Infosys paper, and exam allocation');
+    assert.strictEqual(loaded.body.status.counts.questions, 63);
+    console.log('PASS Check 1: Admin-triggered SAMPLE pack loads 1 college, 5 students, 63Q (7 sections + diagrams + pseudocode + essay + 3 coding) paper, and exam allocation');
 
     // Check 3: Admin 1-click remove cleans all SAMPLE entities completely
     const removed = await requestJson(baseUrl, 'POST', '/api/admin/sample-pack/remove', authHeader, {});

@@ -72,7 +72,8 @@ export interface SendMailResult {
   success: boolean;
   id?: string;
   resend_id?: string;
-  status: 'sent' | 'delivered' | 'failed' | 'resending' | 'skipped_duplicate';
+  status: 'sent' | 'delivered' | 'failed' | 'resending' | 'skipped_duplicate' | 'cooldown';
+  retry_after_seconds?: number;
   error?: string;
   log_id?: string;
 }
@@ -384,30 +385,54 @@ export async function sendMail(options: SendMailOptions): Promise<SendMailResult
     };
   }
 
-  // 0c. Anti-Duplicate & Anti-Spam Check for exam templates + short cooldown across repeated sends
+  // 0c. Cooldown & Anti-Duplicate Rules:
+  //     - OTP, password reset, credential dispatch, and admin "resend" use a short 60s cooldown with wait message.
+  //     - True duplicate bulk sends (exam_scheduled / exam_started_reminder or bulk dedupeKey) are blocked for 12h.
   const examCodeMeta = String(options.metadata?.examCode || '').trim().toUpperCase();
-  const isExamBulkTemplate = templateName === 'exam_scheduled' || templateName === 'exam_started_reminder';
+  const tplLower = String(templateName || '').toLowerCase();
+  const isOtpOrResetOrResend =
+    tplLower.includes('otp') ||
+    tplLower.includes('password_reset') ||
+    tplLower.includes('recovery') ||
+    tplLower.includes('welcome') ||
+    tplLower.includes('credentials') ||
+    tplLower.includes('created') ||
+    options.sentBy === 'admin_resend' ||
+    Boolean(options.metadata?.resend_of);
+  const isExamBulkTemplate = !isOtpOrResetOrResend && (
+    tplLower === 'exam_scheduled' ||
+    tplLower === 'exam_started_reminder' ||
+    Boolean(options.dedupeKey)
+  );
   const recipientKey = realRecipients.join(',').toLowerCase();
-  const computedDedupeKey = options.dedupeKey
-    || (isExamBulkTemplate && examCodeMeta
-      ? `${templateName}:${examCodeMeta}:${recipientKey}`
-      : `${templateName}:${recipientKey}:${String(options.subject || '').trim().toLowerCase()}`);
 
-  if (computedDedupeKey && !options.forceResend) {
-    const windowMs = (options.dedupeKey || (isExamBulkTemplate && examCodeMeta))
-      ? MAIL_DEDUPE_TTL_MS
-      : 60 * 1000; // 60s double-click / duplicate send protection for non-bulk templates
-    const prevTs = recentMailDedupeMap.get(computedDedupeKey);
-    const cutoff = Date.now() - windowMs;
-    if (prevTs && prevTs > cutoff) {
-      return {
-        success: true,
-        status: 'skipped_duplicate',
-        error: 'Duplicate send blocked within anti-spam window',
-      };
-    }
-    // Check persisted logs so server restarts do not re-spam the same exam notification
-    if (options.dedupeKey || (isExamBulkTemplate && examCodeMeta)) {
+  if (!options.forceResend) {
+    if (isOtpOrResetOrResend) {
+      const COOLDOWN_MS = 60 * 1000;
+      const cooldownKey = `cooldown:${tplLower}:${recipientKey}`;
+      const prevTs = recentMailDedupeMap.get(cooldownKey);
+      const now = Date.now();
+      if (prevTs && now - prevTs < COOLDOWN_MS) {
+        const waitSec = Math.max(1, Math.ceil((prevTs + COOLDOWN_MS - now) / 1000));
+        return {
+          success: false,
+          status: 'cooldown',
+          retry_after_seconds: waitSec,
+          error: `Please wait ${waitSec} seconds before requesting another email.`,
+        };
+      }
+      recentMailDedupeMap.set(cooldownKey, now);
+    } else if (isExamBulkTemplate) {
+      const bulkKey = options.dedupeKey || `${tplLower}:${examCodeMeta || 'GENERAL'}:${recipientKey}`;
+      const prevTs = recentMailDedupeMap.get(bulkKey);
+      const cutoff = Date.now() - MAIL_DEDUPE_TTL_MS;
+      if (prevTs && prevTs > cutoff) {
+        return {
+          success: true,
+          status: 'skipped_duplicate',
+          error: 'Duplicate send blocked within anti-spam window',
+        };
+      }
       const alreadyInMem = memoryMailLogs.some(
         (m) =>
           (m.status === 'sent' || m.status === 'delivered') &&
@@ -417,15 +442,15 @@ export async function sendMail(options: SendMailOptions): Promise<SendMailResult
           new Date(m.created_at).getTime() > cutoff
       );
       if (alreadyInMem) {
-        recentMailDedupeMap.set(computedDedupeKey, Date.now());
+        recentMailDedupeMap.set(bulkKey, Date.now());
         return {
           success: true,
           status: 'skipped_duplicate',
           error: 'Duplicate send blocked (already dispatched)',
         };
       }
+      recentMailDedupeMap.set(bulkKey, Date.now());
     }
-    recentMailDedupeMap.set(computedDedupeKey, Date.now());
   }
 
   const resendApiKey = (process.env.NODE_ENV === 'test' || process.env.TEST_MOCK_ONLY === 'true')

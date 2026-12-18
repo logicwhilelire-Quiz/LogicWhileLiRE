@@ -152,6 +152,65 @@ export default function StudentControl() {
     confirmed: false,
   });
   const [clearingBatch, setClearingBatch] = useState(false);
+  const [issuePwdModalOpen, setIssuePwdModalOpen] = useState(false);
+  const [issuePwdScope, setIssuePwdScope] = useState({
+    college_id: 'ALL',
+    course: 'ALL',
+    section: 'ALL',
+    year_of_passing: 'ALL',
+  });
+  const [issuePwdLoading, setIssuePwdLoading] = useState(false);
+  const [issuePwdPreview, setIssuePwdPreview] = useState<{ count: number; students: any[] } | null>(null);
+  const [issuePwdResults, setIssuePwdResults] = useState<Array<{ id: string; name: string; email: string; status: 'sent' | 'failed'; error?: string }> | null>(null);
+
+  const previewIssuePasswords = async (scopeOverride = issuePwdScope) => {
+    setIssuePwdLoading(true);
+    try {
+      const token = localStorage.getItem('admin_token') || sessionStorage.getItem('admin_token') || localStorage.getItem('inspector_token') || '';
+      const res = await axios.post(
+        `${API_BASE_URL}/api/admin/students/issue-passwords`,
+        {
+          college_id: scopeOverride.college_id !== 'ALL' ? scopeOverride.college_id : undefined,
+          course: scopeOverride.course !== 'ALL' ? scopeOverride.course : undefined,
+          section: scopeOverride.section !== 'ALL' ? scopeOverride.section : undefined,
+          year_of_passing: scopeOverride.year_of_passing !== 'ALL' ? scopeOverride.year_of_passing : undefined,
+          preview: true,
+        },
+        { headers: { Authorization: `Bearer ${token}` } }
+      );
+      setIssuePwdPreview({ count: res.data?.count || 0, students: res.data?.students || [] });
+      setIssuePwdResults(null);
+    } catch (err: any) {
+      setUploadMsg(`[FAILED] ${err?.response?.data?.error || 'Could not preview missing passwords.'}`);
+    } finally {
+      setIssuePwdLoading(false);
+    }
+  };
+
+  const runIssuePasswords = async (onlyIds?: string[]) => {
+    setIssuePwdLoading(true);
+    try {
+      const token = localStorage.getItem('admin_token') || sessionStorage.getItem('admin_token') || localStorage.getItem('inspector_token') || '';
+      const res = await axios.post(
+        `${API_BASE_URL}/api/admin/students/issue-passwords`,
+        {
+          college_id: issuePwdScope.college_id !== 'ALL' ? issuePwdScope.college_id : undefined,
+          course: issuePwdScope.course !== 'ALL' ? issuePwdScope.course : undefined,
+          section: issuePwdScope.section !== 'ALL' ? issuePwdScope.section : undefined,
+          year_of_passing: issuePwdScope.year_of_passing !== 'ALL' ? issuePwdScope.year_of_passing : undefined,
+          preview: false,
+          ...(onlyIds && onlyIds.length > 0 ? { studentIds: onlyIds } : {}),
+        },
+        { headers: { Authorization: `Bearer ${token}` } }
+      );
+      setIssuePwdResults(res.data?.results || []);
+      setUploadMsg(`[CREDENTIALS] Issued passwords & mailed ${res.data?.sent_count || 0} student(s) (${res.data?.failed_count || 0} failed).`);
+    } catch (err: any) {
+      setUploadMsg(`[FAILED] ${err?.response?.data?.error || 'Could not issue passwords.'}`);
+    } finally {
+      setIssuePwdLoading(false);
+    }
+  };
 
   useEffect(() => {
     getAdminCatalog()
@@ -1166,6 +1225,37 @@ export default function StudentControl() {
                     >
                       <IconFlash size={14} color="#FFFFFF" />
                       <span>1-Click Approve All Pending ({pendingTotal})</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const matchedCol = colleges.find((c) => c.college_name === collegeFilter);
+                        const nextScope = {
+                          college_id: matchedCol?.id ? String(matchedCol.id) : 'ALL',
+                          course: courseFilter || 'ALL',
+                          section: sectionFilter || 'ALL',
+                          year_of_passing: passoutYearFilter || 'ALL',
+                        };
+                        setIssuePwdScope(nextScope);
+                        setIssuePwdModalOpen(true);
+                        previewIssuePasswords(nextScope);
+                      }}
+                      className="btn btn-sm"
+                      style={{
+                        background: 'rgba(139, 92, 246, 0.2)',
+                        border: '1px solid rgba(167, 139, 250, 0.45)',
+                        color: '#DDD6FE',
+                        fontWeight: 700,
+                        padding: '9px 14px',
+                        borderRadius: 8,
+                        display: 'flex',
+                        alignItems: 'center',
+                        gap: 6,
+                      }}
+                      title="Issue temporary passwords & send credential mails to students without a password"
+                    >
+                      <span>Issue Passwords + Send Mail</span>
                     </button>
 
                     <button
@@ -2967,6 +3057,118 @@ export default function StudentControl() {
                     </button>
                   </div>
                 </form>
+              </div>
+            </div>
+          )}
+
+          {/* Bulk Issue Passwords + Send Credentials Mail Modal */}
+          {issuePwdModalOpen && (
+            <div style={{ position: 'fixed', inset: 0, zIndex: 10000, background: 'rgba(2, 6, 23, 0.86)', display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 16 }} onClick={() => !issuePwdLoading && setIssuePwdModalOpen(false)}>
+              <div className="card" style={{ width: '100%', maxWidth: 660, maxHeight: '90vh', overflowY: 'auto', background: '#0B1226', border: '1px solid rgba(167, 139, 250, 0.45)', borderRadius: 16, padding: 24, color: '#F8FAFC' }} onClick={(e) => e.stopPropagation()}>
+                <h3 style={{ margin: '0 0 6px', fontSize: '1.15rem', fontWeight: 800, color: '#C4B5FD' }}>
+                  Bulk Issue Passwords &amp; Send Credentials Mail
+                </h3>
+                <p className="text-xs text-muted" style={{ marginBottom: 14 }}>
+                  Targets active students without an existing password hash. Passwords and hall tickets are never written to console or audit logs.
+                </p>
+
+                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(140px, 1fr))', gap: 10, marginBottom: 14 }}>
+                  <div>
+                    <label className="form-label">College</label>
+                    <select className="form-input" value={issuePwdScope.college_id} onChange={(e) => setIssuePwdScope((p) => ({ ...p, college_id: e.target.value }))}>
+                      <option value="ALL">All Colleges</option>
+                      {colleges.map((c) => <option key={c.id} value={String(c.id)}>{c.college_name}</option>)}
+                    </select>
+                  </div>
+                  <div>
+                    <label className="form-label">Course</label>
+                    <select className="form-input" value={issuePwdScope.course} onChange={(e) => setIssuePwdScope((p) => ({ ...p, course: e.target.value }))}>
+                      <option value="ALL">All Courses</option>
+                      {catalog.courses.map((c: any) => { const label = typeof c === 'string' ? c : c.name; return <option key={label} value={label}>{label}</option>; })}
+                    </select>
+                  </div>
+                  <div>
+                    <label className="form-label">Section</label>
+                    <select className="form-input" value={issuePwdScope.section} onChange={(e) => setIssuePwdScope((p) => ({ ...p, section: e.target.value }))}>
+                      <option value="ALL">All Sections</option>
+                      {catalog.sections.map((s) => <option key={s} value={s}>{s}</option>)}
+                    </select>
+                  </div>
+                  <div>
+                    <label className="form-label">Passing Year</label>
+                    <select className="form-input" value={issuePwdScope.year_of_passing} onChange={(e) => setIssuePwdScope((p) => ({ ...p, year_of_passing: e.target.value }))}>
+                      <option value="ALL">All Years</option>
+                      {catalog.passing_years.map((y) => <option key={y} value={String(y)}>{y}</option>)}
+                    </select>
+                  </div>
+                </div>
+
+                <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', marginBottom: 14 }}>
+                  <button type="button" className="btn btn-secondary btn-sm" disabled={issuePwdLoading} onClick={() => previewIssuePasswords(issuePwdScope)}>
+                    {issuePwdLoading ? 'Checking…' : 'Preview Count & List'}
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-primary btn-sm"
+                    disabled={issuePwdLoading || !issuePwdPreview || issuePwdPreview.count === 0}
+                    onClick={() => runIssuePasswords()}
+                  >
+                    {issuePwdLoading ? 'Sending…' : `Issue & Send Mail (${issuePwdPreview?.count ?? 0})`}
+                  </button>
+                  {issuePwdResults && issuePwdResults.some((r) => r.status === 'failed') && (
+                    <button
+                      type="button"
+                      className="btn btn-danger btn-sm"
+                      disabled={issuePwdLoading}
+                      onClick={() => runIssuePasswords(issuePwdResults.filter((r) => r.status === 'failed').map((r) => r.id))}
+                    >
+                      Resend Failed ({issuePwdResults.filter((r) => r.status === 'failed').length})
+                    </button>
+                  )}
+                </div>
+
+                {issuePwdResults ? (
+                  <div style={{ maxHeight: 240, overflowY: 'auto', border: '1px solid rgba(255,255,255,0.08)', borderRadius: 8 }}>
+                    <table style={{ width: '100%', fontSize: '0.78rem', borderCollapse: 'collapse' }}>
+                      <thead>
+                        <tr style={{ background: 'rgba(255,255,255,0.04)' }}>
+                          <th style={{ padding: '8px 10px', textAlign: 'left' }}>Name</th>
+                          <th style={{ padding: '8px 10px', textAlign: 'left' }}>Email</th>
+                          <th style={{ padding: '8px 10px', textAlign: 'right' }}>Status</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {issuePwdResults.map((r) => (
+                          <tr key={r.id} style={{ borderTop: '1px solid rgba(255,255,255,0.05)' }}>
+                            <td style={{ padding: '7px 10px' }}>{r.name}</td>
+                            <td style={{ padding: '7px 10px', color: '#94A3B8' }}>{r.email}</td>
+                            <td style={{ padding: '7px 10px', textAlign: 'right', color: r.status === 'sent' ? '#34D399' : '#F87171', fontWeight: 700 }}>
+                              {r.status === 'sent' ? 'SENT' : `FAILED${r.error ? `: ${r.error}` : ''}`}
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                ) : issuePwdPreview ? (
+                  <div style={{ padding: 12, borderRadius: 8, background: 'rgba(255,255,255,0.03)', border: '1px solid rgba(255,255,255,0.08)', fontSize: '0.8rem' }}>
+                    <div style={{ fontWeight: 700, marginBottom: 6 }}>
+                      Students without password_hash matching filter: <span style={{ color: '#FDE047' }}>{issuePwdPreview.count}</span>
+                    </div>
+                    {issuePwdPreview.students.slice(0, 12).map((s) => (
+                      <div key={s.id} style={{ color: '#CBD5E1', padding: '2px 0' }}>
+                        • {s.name} ({s.email}) — {s.course} · Sec {s.section} · {s.year_of_passing}
+                      </div>
+                    ))}
+                    {issuePwdPreview.count > 12 && (
+                      <div style={{ color: '#94A3B8', marginTop: 4 }}>… and {issuePwdPreview.count - 12} more</div>
+                    )}
+                  </div>
+                ) : null}
+
+                <div style={{ display: 'flex', justifyContent: 'flex-end', marginTop: 14 }}>
+                  <button type="button" className="btn btn-secondary" disabled={issuePwdLoading} onClick={() => setIssuePwdModalOpen(false)}>Close</button>
+                </div>
               </div>
             </div>
           )}

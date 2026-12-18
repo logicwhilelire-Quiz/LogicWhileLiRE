@@ -36,6 +36,41 @@ const INFOSYS_SAMPLE_SECTIONS = [
   { name: 'Essay', count: 1, marksPerQ: 0, totalMarks: 0, durationMin: 10, type: 'essay' },
 ] as const;
 
+function makeSvgDiagramDataUri(title: string, subtitle: string): string {
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="520" height="200" viewBox="0 0 520 200"><rect width="520" height="200" rx="12" fill="#0B1226"/><rect x="28" y="34" width="120" height="56" rx="8" fill="#1E293B" stroke="#38BDF8" stroke-width="2"/><text x="88" y="67" fill="#F8FAFC" font-size="14" font-family="Arial" text-anchor="middle">${title}</text><path d="M148 62 L208 62" stroke="#FFB400" stroke-width="2.5" marker-end="url(#arr)"/><rect x="210" y="34" width="120" height="56" rx="8" fill="#1E293B" stroke="#10B981" stroke-width="2"/><text x="270" y="67" fill="#F8FAFC" font-size="14" font-family="Arial" text-anchor="middle">Process Node</text><path d="M330 62 L386 62" stroke="#FFB400" stroke-width="2.5"/><rect x="388" y="34" width="104" height="56" rx="8" fill="#1E293B" stroke="#F472B6" stroke-width="2"/><text x="440" y="67" fill="#F8FAFC" font-size="14" font-family="Arial" text-anchor="middle">Output</text><text x="260" y="142" fill="#94A3B8" font-size="13" font-family="monospace" text-anchor="middle">${subtitle}</text></svg>`;
+  return `data:image/svg+xml;utf8,${encodeURIComponent(svg)}`;
+}
+
+const INFOSYS_SAMPLE_CODING_PROBLEMS = [
+  {
+    title: '[SAMPLE Coding #1] Two-Sum Pair Index Finder',
+    prompt: '[SAMPLE Coding #1] Given integer array length N on line 1, space-separated integers on line 2, and target sum T on line 3, print the two 0-based indices i j (i < j) whose values add up to T, or -1 if none.',
+    starterCode: 'n = int(input().strip())\narr = list(map(int, input().split()))\ntarget = int(input().strip())\n# Write solution\n',
+    testCases: [
+      { id: 'tc-1', input_text: '4\n2 7 11 15\n9', expected_output: '0 1', marks: 10, is_hidden: false },
+      { id: 'tc-2', input_text: '3\n3 2 4\n6', expected_output: '1 2', marks: 10, is_hidden: true },
+    ],
+  },
+  {
+    title: '[SAMPLE Coding #2] Balanced Bracket Validator',
+    prompt: '[SAMPLE Coding #2] Read a string containing (), {}, [] brackets and print VALID if every bracket closes in valid LIFO order, otherwise INVALID.',
+    starterCode: 's = input().strip()\n# Print VALID or INVALID\n',
+    testCases: [
+      { id: 'tc-1', input_text: '{[()]}', expected_output: 'VALID', marks: 10, is_hidden: false },
+      { id: 'tc-2', input_text: '([)]', expected_output: 'INVALID', marks: 10, is_hidden: true },
+    ],
+  },
+  {
+    title: '[SAMPLE Coding #3] Maximum Contiguous Subarray Sum',
+    prompt: '[SAMPLE Coding #3] Given N integers, print the maximum contiguous subarray sum using Kadane’s algorithm.',
+    starterCode: 'n = int(input().strip())\narr = list(map(int, input().split()))\n# Print max sum\n',
+    testCases: [
+      { id: 'tc-1', input_text: '5\n-2 1 -3 4 -1', expected_output: '4', marks: 10, is_hidden: false },
+      { id: 'tc-2', input_text: '4\n1 2 3 4', expected_output: '10', marks: 10, is_hidden: true },
+    ],
+  },
+];
+
 function buildSampleQuestions(): Array<Record<string, any>> {
   const rows: Array<Record<string, any>> = [];
   let order = 1;
@@ -63,6 +98,42 @@ function buildSampleQuestions(): Array<Record<string, any>> {
           difficulty: 'medium',
           display_order: order++,
           tags: ['SAMPLE', 'INFOSYS_PRESET', sec.name],
+        });
+        continue;
+      }
+
+      // Include explicit diagram questions (2 in Reasoning, 1 in Technical)
+      const isDiagramItem = (sec.name === 'Reasoning' && i <= 2) || (sec.name === 'Technical' && i === 1);
+      if (isDiagramItem) {
+        const diagUrl = makeSvgDiagramDataUri(`Node-${i}`, `Flow Ratio Step ${i}: Input x ${i + 1} -> Stage B`);
+        const qText = `[SAMPLE Diagram #${i}] Observe the flow diagram above. If Input = ${i + 3}, after passing through the Process Node (multiply by 2, add ${i}), what value reaches Output?`;
+        const opts = [
+          `${(i + 3) * 2 + i}`,
+          `${(i + 3) * 2}`,
+          `${i + 10}`,
+          `${(i + 3) + i}`,
+        ];
+        rows.push({
+          id: crypto.randomUUID(),
+          exam_code: SAMPLE_EXAM_CODE,
+          section: sec.name,
+          topic: sec.name,
+          module_name: sec.name,
+          question_type: 'diagram',
+          diagram_url: diagUrl,
+          image_url: diagUrl,
+          question_text: qText,
+          question: qText,
+          option_a: opts[0],
+          option_b: opts[1],
+          option_c: opts[2],
+          option_d: opts[3],
+          options: opts,
+          correct_answer: 'A',
+          marks: sec.marksPerQ,
+          difficulty: 'medium',
+          display_order: order++,
+          tags: ['SAMPLE', 'INFOSYS_PRESET', 'diagram', sec.name],
         });
         continue;
       }
@@ -142,6 +213,31 @@ function buildSampleQuestions(): Array<Record<string, any>> {
         tags: ['SAMPLE', 'INFOSYS_PRESET', sec.name],
       });
     }
+  }
+
+  // Append 3 dedicated SAMPLE Coding Problems with starter code & custom stdin/expected output test cases
+  for (const cp of INFOSYS_SAMPLE_CODING_PROBLEMS) {
+    rows.push({
+      id: crypto.randomUUID(),
+      exam_code: SAMPLE_EXAM_CODE,
+      section: 'Technical',
+      topic: 'Coding',
+      module_name: 'Technical Coding',
+      question_type: 'coding',
+      question_text: cp.prompt,
+      question: cp.prompt,
+      option_a: '',
+      option_b: '',
+      option_c: '',
+      option_d: '',
+      correct_answer: '',
+      marks: 10,
+      difficulty: 'medium',
+      starter_code: cp.starterCode,
+      test_cases: cp.testCases,
+      display_order: order++,
+      tags: ['SAMPLE', 'INFOSYS_PRESET', 'coding'],
+    });
   }
 
   return rows;
