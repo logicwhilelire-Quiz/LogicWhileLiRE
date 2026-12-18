@@ -23,10 +23,12 @@ BEGIN
     ALTER TABLE public.exam_code_attempts ADD COLUMN IF NOT EXISTS section_times JSONB DEFAULT '{}'::jsonb;
   END IF;
 
-  -- 3. Student profile header fields (course & passing year)
+  -- 3. Student profile header fields (course & canonical year_of_passing)
+  --    Reuses existing public.students.year_of_passing (defined in core_schema.sql)
+  --    rather than introducing a duplicate passout_year column.
   IF EXISTS (SELECT 1 FROM information_schema.tables WHERE table_schema = 'public' AND table_name = 'students') THEN
     ALTER TABLE public.students ADD COLUMN IF NOT EXISTS course TEXT;
-    ALTER TABLE public.students ADD COLUMN IF NOT EXISTS passout_year INTEGER;
+    ALTER TABLE public.students ADD COLUMN IF NOT EXISTS year_of_passing INTEGER;
   END IF;
 
   -- 4. Sector tagging column on questions & questions_ec for admin-uploaded sector practice questions

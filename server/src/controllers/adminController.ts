@@ -3720,7 +3720,17 @@ export async function dispatchAdminEmailController(req: Request, res: Response):
       metadata: finalMetadata,
       sentBy: (req as any).admin?.username || 'admin',
     });
-    res.json({ success: result.success, message: 'Email dispatched successfully', result });
+    if (!result.success) {
+      res.status(400).json({ success: false, error: result.error || 'Email validation or delivery failed', result });
+      return;
+    }
+    res.json({
+      success: true,
+      message: result.status === 'skipped_duplicate'
+        ? 'Duplicate email blocked within anti-spam window.'
+        : 'Email dispatched successfully',
+      result,
+    });
   } catch (err: any) {
     res.status(500).json({ success: false, error: err?.message || 'Failed to dispatch email' });
   }

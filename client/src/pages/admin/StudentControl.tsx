@@ -6,7 +6,15 @@ import AdminSidebar from '../../components/layout/AdminSidebar';
 import PaginationBar from '../../components/ui/PaginationBar';
 import BrandLogo from '../../components/BrandLogo';
 import { API_BASE_URL } from '../../lib/config';
-import { getHierarchyOverview, updateAdminStudent, archiveAdminStudent } from '../../lib/api';
+import {
+  getHierarchyOverview,
+  updateAdminStudent,
+  archiveAdminStudent,
+  getAdminCatalog,
+  saveAdminCatalog,
+  clearBatchStudents,
+  type AcademicCatalogPayload,
+} from '../../lib/api';
 import { getStaffSessionUser } from '../../lib/staffSession';
 import LiveExamConfirmModal, { type AffectedLiveExamItem } from '../../components/admin/LiveExamConfirmModal';
 import {
@@ -119,6 +127,88 @@ export default function StudentControl() {
     is_verified: boolean;
   } | null>(null);
   const [editSaving, setEditSaving] = useState(false);
+  const [catalog, setCatalog] = useState<AcademicCatalogPayload>({
+    courses: ['B.Tech', 'M.Tech', 'MBA', 'MCA'],
+    branches: COURSE_OPTIONS.flatMap((c) => getBranchesForCourse(c.value).map((b) => ({ code: b.code, label: b.label, course: c.value }))),
+    sections: ['A', 'B', 'C', 'D', 'E', 'F', 'CSE-A', 'CSE-B'],
+    passing_years: [2026, 2027, 2028, 2029, 2030],
+  });
+  const [catalogModalOpen, setCatalogModalOpen] = useState(false);
+  const [catalogSaving, setCatalogSaving] = useState(false);
+  const [catCourseInput, setCatCourseInput] = useState('');
+  const [catBranchCodeInput, setCatBranchCodeInput] = useState('');
+  const [catBranchCourseInput, setCatBranchCourseInput] = useState('B.Tech');
+  const [catSectionInput, setCatSectionInput] = useState('');
+  const [catYearInput, setCatYearInput] = useState('');
+
+  const [clearBatchModalOpen, setClearBatchModalOpen] = useState(false);
+  const [clearBatchScope, setClearBatchScope] = useState({
+    college_id: 'ALL',
+    year_of_passing: '2026',
+    branch: 'ALL',
+    section: 'ALL',
+    batch: 'ALL',
+    reason: 'End-of-term batch archive',
+    confirmed: false,
+  });
+  const [clearingBatch, setClearingBatch] = useState(false);
+
+  useEffect(() => {
+    getAdminCatalog()
+      .then((res) => {
+        if (res.data?.catalog) setCatalog(res.data.catalog);
+      })
+      .catch(() => {});
+  }, []);
+
+  const persistCatalog = async (next: AcademicCatalogPayload) => {
+    setCatalog(next);
+    setCatalogSaving(true);
+    try {
+      const res = await saveAdminCatalog(next);
+      if (res.data?.catalog) setCatalog(res.data.catalog);
+    } catch { /* retain optimistic state */ }
+    finally { setCatalogSaving(false); }
+  };
+
+  const handleClearBatchSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!clearBatchScope.confirmed) return;
+    setClearingBatch(true);
+    try {
+      const res = await clearBatchStudents({
+        confirm: true,
+        college_id: clearBatchScope.college_id !== 'ALL' ? clearBatchScope.college_id : undefined,
+        year_of_passing: clearBatchScope.year_of_passing !== 'ALL' ? clearBatchScope.year_of_passing : undefined,
+        branch: clearBatchScope.branch !== 'ALL' ? clearBatchScope.branch : undefined,
+        section: clearBatchScope.section !== 'ALL' ? clearBatchScope.section : undefined,
+        batch: clearBatchScope.batch !== 'ALL' ? clearBatchScope.batch : undefined,
+        reason: clearBatchScope.reason,
+      });
+      if (res.data?.backup_snapshot) {
+        const blob = new Blob([JSON.stringify(res.data.backup_snapshot, null, 2)], { type: 'application/json' });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = res.data.backup_file?.endsWith('.json') ? res.data.backup_file : `LogicWhileLiRE_PreClear_Backup_${Date.now()}.json`;
+        a.click();
+        URL.revokeObjectURL(url);
+      }
+      setUploadMsg(`[ARCHIVED] ${res.data?.message || 'Backup downloaded and batch safely archived.'}`);
+      setClearBatchModalOpen(false);
+      setClearBatchScope((p) => ({ ...p, confirmed: false }));
+      // Mark matching local items as archived or reload
+      const archivedIds = new Set<string>((res.data?.backup_snapshot?.students || []).map((st: any) => String(st.id)));
+      setStudents((prev) =>
+        prev.map((s) => (archivedIds.has(String(s.id)) ? { ...s, is_archived: true, archived_at: new Date().toISOString() } : s))
+      );
+    } catch (err: any) {
+      setUploadMsg(`[FAILED] ${err?.response?.data?.error || err.message}`);
+    } finally {
+      setClearingBatch(false);
+      setTimeout(() => setUploadMsg(''), 6000);
+    }
+  };
   const [liveConfirm, setLiveConfirm] = useState<{
     actionTitle: string;
     actionDescription: string;
@@ -749,6 +839,7 @@ export default function StudentControl() {
           hall_ticket: cleanRoll,
           name: newStudent.name.trim(),
           email: cleanEmail,
+          course: newStudent.course,
           branch: newStudent.branch,
           branch_code: newStudent.branch,
           college_id: resolvedCollegeId,
@@ -936,6 +1027,26 @@ export default function StudentControl() {
                     <IconPlus size={14} color="#FFFFFF" />
                     <span>Add Candidate</span>
                   </button>
+
+                  <button
+                    type="button"
+                    onClick={() => setCatalogModalOpen(true)}
+                    className="btn btn-secondary"
+                    style={{ padding: '10px 14px', fontWeight: 700, borderRadius: 8, border: '1px solid rgba(56, 189, 248, 0.4)', color: '#38BDF8' }}
+                    title="Add or remove registration dropdown options (Courses, Departments, Sections, Passing Years)"
+                  >
+                    Manage Dropdowns
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => setClearBatchModalOpen(true)}
+                    className="btn btn-secondary"
+                    style={{ padding: '10px 14px', fontWeight: 700, borderRadius: 8, border: '1px solid rgba(249, 115, 22, 0.45)', color: '#FB923C' }}
+                    title="Safely clear (archive) a batch after confirmation & automatic backup first"
+                  >
+                    Clear Batch Data
+                  </button>
                 </>
               )}
             </div>
@@ -1104,19 +1215,34 @@ export default function StudentControl() {
                       onClick={async () => {
                         try {
                           const token = localStorage.getItem('admin_token') || sessionStorage.getItem('admin_token') || localStorage.getItem('inspector_token') || '';
+                          const selectedCol = colleges.find((c) => c.college_name === collegeFilter);
                           const res = await axios.get(`${API_BASE_URL}/api/admin/students/export`, {
                             headers: { Authorization: `Bearer ${token}` },
-                            params: { format: 'xlsx' },
+                            params: {
+                              format: 'xlsx',
+                              college_id: selectedCol?.id || 'ALL',
+                              course: courseFilter,
+                              branch: branchFilter,
+                              section: sectionFilter,
+                              batch: batchFilter,
+                              year: passoutYearFilter,
+                            },
                             responseType: 'blob',
                           });
                           const blob = new Blob([res.data], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
                           const url = URL.createObjectURL(blob);
                           const a = document.createElement('a');
                           a.href = url;
-                          a.download = `LogicWhileLiRE_Students_Full_${new Date().toISOString().slice(0, 10)}.xlsx`;
+                          const filterTag = [
+                            selectedCol?.college_code || '',
+                            courseFilter !== 'ALL' ? courseFilter : '',
+                            sectionFilter !== 'ALL' ? `Sec-${sectionFilter}` : '',
+                            passoutYearFilter !== 'ALL' ? passoutYearFilter : '',
+                          ].filter(Boolean).join('_') || 'Full';
+                          a.download = `LogicWhileLiRE_Students_${filterTag}_${new Date().toISOString().slice(0, 10)}.xlsx`;
                           a.click();
                           URL.revokeObjectURL(url);
-                          setUploadMsg('[EXPORT] Full institutional student Excel (.XLSX) downloaded.');
+                          setUploadMsg(`[EXPORT] Filtered student Excel (.XLSX) [${filterTag}] downloaded with roll numbers & full details.`);
                         } catch (err: any) {
                           setUploadMsg(err?.response?.data?.error || '[EXPORT] Excel export failed.');
                         }
@@ -1286,9 +1412,9 @@ export default function StudentControl() {
                 }}
               >
                 <option value="ALL">All Courses</option>
-                {COURSE_OPTIONS.map((c) => (
-                  <option key={c.value} value={c.value}>
-                    {c.label}
+                {catalog.courses.map((c) => (
+                  <option key={c} value={c}>
+                    {c}
                   </option>
                 ))}
               </select>
@@ -1370,12 +1496,9 @@ export default function StudentControl() {
                 onChange={(e) => setPassoutYearFilter(e.target.value)}
               >
                 <option value="ALL">All Years (YOP)</option>
-                <option value="2025">2025 Class</option>
-                <option value="2026">2026 Class</option>
-                <option value="2027">2027 Class</option>
-                <option value="2028">2028 Class</option>
-                <option value="2029">2029 Class</option>
-                <option value="2030">2030 Class</option>
+                {catalog.passing_years.map((yr) => (
+                  <option key={yr} value={String(yr)}>{yr} Class</option>
+                ))}
               </select>
             </div>
 
@@ -2225,9 +2348,9 @@ export default function StudentControl() {
                           });
                         }}
                       >
-                        {COURSE_OPTIONS.map((c) => (
-                          <option key={c.value} value={c.value}>
-                            {c.label} — {c.fullName}
+                        {catalog.courses.map((c) => (
+                          <option key={c} value={c}>
+                            {c}
                           </option>
                         ))}
                       </select>
@@ -2243,7 +2366,7 @@ export default function StudentControl() {
                           const colSecs = selectedColId
                             ? hierarchySections.filter((sec) => Number(sec.college_id) === Number(selectedColId))
                             : [];
-                          const secChoices = buildSectionChoices(colSecs, nextBranch);
+                          const secChoices = Array.from(new Set([...buildSectionChoices(colSecs, nextBranch), ...catalog.sections]));
                           setNewStudent({
                             ...newStudent,
                             branch: nextBranch,
@@ -2251,11 +2374,13 @@ export default function StudentControl() {
                           });
                         }}
                       >
-                        {getBranchesForCourse(newStudent.course).map((b) => (
-                          <option key={b.code} value={b.code}>
-                            {b.label}
-                          </option>
-                        ))}
+                        {catalog.branches
+                          .filter((b) => !newStudent.course || b.course.toLowerCase() === newStudent.course.toLowerCase() || catalog.branches.every((x) => x.course.toLowerCase() !== newStudent.course.toLowerCase()))
+                          .map((b) => (
+                            <option key={b.code} value={b.code}>
+                              {b.label || b.code}
+                            </option>
+                          ))}
                       </select>
                     </div>
                     <div>
@@ -2265,7 +2390,7 @@ export default function StudentControl() {
                         value={newStudent.passout_year}
                         onChange={(e) => setNewStudent({ ...newStudent, passout_year: Number(e.target.value) })}
                       >
-                        {[2025, 2026, 2027, 2028, 2029, 2030].map((yr) => (
+                        {catalog.passing_years.map((yr) => (
                           <option key={yr} value={yr}>{yr}</option>
                         ))}
                       </select>
@@ -2285,7 +2410,7 @@ export default function StudentControl() {
                           const colSecs = selectedColId
                             ? hierarchySections.filter((sec) => Number(sec.college_id) === Number(selectedColId))
                             : [];
-                          return buildSectionChoices(colSecs, newStudent.branch).map((sec) => (
+                          return Array.from(new Set([...buildSectionChoices(colSecs, newStudent.branch), ...catalog.sections])).map((sec) => (
                             <option key={sec} value={sec}>
                               {sec.length === 1 ? `Section ${sec}` : sec}
                             </option>
@@ -2617,15 +2742,27 @@ export default function StudentControl() {
                   <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 0.8fr', gap: 10 }}>
                     <div>
                       <label className="form-label">Department / Branch</label>
-                      <input className="form-input" value={editingStudent.branch} onChange={(e) => setEditingStudent({ ...editingStudent, branch: e.target.value.toUpperCase() })} />
+                      <select className="form-input" value={editingStudent.branch} onChange={(e) => setEditingStudent({ ...editingStudent, branch: e.target.value })}>
+                        {Array.from(new Set([editingStudent.branch, ...catalog.branches.map((b) => b.code)].filter(Boolean))).map((code) => (
+                          <option key={code} value={code}>{code}</option>
+                        ))}
+                      </select>
                     </div>
                     <div>
                       <label className="form-label">Section</label>
-                      <input className="form-input" value={editingStudent.section} onChange={(e) => setEditingStudent({ ...editingStudent, section: e.target.value.toUpperCase() })} />
+                      <select className="form-input" value={editingStudent.section} onChange={(e) => setEditingStudent({ ...editingStudent, section: e.target.value })}>
+                        {Array.from(new Set([editingStudent.section, ...catalog.sections].filter(Boolean))).map((sec) => (
+                          <option key={sec} value={sec}>{sec}</option>
+                        ))}
+                      </select>
                     </div>
                     <div>
                       <label className="form-label">Passout Year</label>
-                      <input className="form-input" type="number" value={editingStudent.passout_year} onChange={(e) => setEditingStudent({ ...editingStudent, passout_year: Number(e.target.value) })} />
+                      <select className="form-input" value={editingStudent.passout_year} onChange={(e) => setEditingStudent({ ...editingStudent, passout_year: Number(e.target.value) })}>
+                        {Array.from(new Set([editingStudent.passout_year, ...catalog.passing_years].filter(Boolean))).sort((a, b) => a - b).map((yr) => (
+                          <option key={yr} value={yr}>{yr}</option>
+                        ))}
+                      </select>
                     </div>
                   </div>
                   <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: 10 }}>
@@ -2669,6 +2806,170 @@ export default function StudentControl() {
               }
             }}
           />
+
+          {/* Manage Admin-Controlled Registration Dropdowns Modal */}
+          {catalogModalOpen && (
+            <div style={{ position: 'fixed', inset: 0, zIndex: 10000, background: 'rgba(2, 6, 23, 0.84)', display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 16 }} onClick={() => setCatalogModalOpen(false)}>
+              <div className="card" style={{ width: '100%', maxWidth: 640, maxHeight: '90vh', overflowY: 'auto', background: '#0B1226', border: '1px solid rgba(56, 189, 248, 0.45)', borderRadius: 16, padding: 24, color: '#F8FAFC' }} onClick={(e) => e.stopPropagation()}>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 14 }}>
+                  <div>
+                    <h3 style={{ margin: 0, fontSize: '1.15rem', fontWeight: 800 }}>Manage Registration &amp; Dropdown Options</h3>
+                    <div className="text-xs text-muted">Changes sync immediately across Admin forms and the Student Registration page. {catalogSaving ? '(Saving…)' : ''}</div>
+                  </div>
+                  <button type="button" onClick={() => setCatalogModalOpen(false)} style={{ background: 'none', border: 'none', color: '#94A3B8', cursor: 'pointer' }}><IconCross size={18} /></button>
+                </div>
+
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+                  <div>
+                    <label className="form-label">Courses</label>
+                    <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, marginBottom: 6 }}>
+                      {catalog.courses.map((c) => (
+                        <span key={c} style={{ display: 'inline-flex', alignItems: 'center', gap: 6, padding: '4px 10px', borderRadius: 6, background: 'rgba(56,189,248,0.16)', border: '1px solid rgba(56,189,248,0.35)', fontSize: '0.8rem' }}>
+                          {c}
+                          <button type="button" onClick={() => void persistCatalog({ ...catalog, courses: catalog.courses.filter((x) => x !== c) })} style={{ background: 'none', border: 'none', color: '#F87171', cursor: 'pointer', padding: 0 }}>×</button>
+                        </span>
+                      ))}
+                    </div>
+                    <div style={{ display: 'flex', gap: 8 }}>
+                      <input className="form-input form-input-sm" placeholder="Add course (e.g. B.Sc)" value={catCourseInput} onChange={(e) => setCatCourseInput(e.target.value)} />
+                      <button type="button" className="btn btn-primary btn-sm" onClick={() => {
+                        const v = catCourseInput.trim();
+                        if (!v) return;
+                        void persistCatalog({ ...catalog, courses: Array.from(new Set([...catalog.courses, v])) });
+                        setCatCourseInput('');
+                      }}>+ Add Course</button>
+                    </div>
+                  </div>
+
+                  <div>
+                    <label className="form-label">Departments / Branches</label>
+                    <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, marginBottom: 6 }}>
+                      {catalog.branches.map((b) => (
+                        <span key={b.code} style={{ display: 'inline-flex', alignItems: 'center', gap: 6, padding: '4px 10px', borderRadius: 6, background: 'rgba(16,185,129,0.16)', border: '1px solid rgba(16,185,129,0.35)', fontSize: '0.8rem' }}>
+                          {b.code} ({b.course})
+                          <button type="button" onClick={() => void persistCatalog({ ...catalog, branches: catalog.branches.filter((x) => x.code !== b.code) })} style={{ background: 'none', border: 'none', color: '#F87171', cursor: 'pointer', padding: 0 }}>×</button>
+                        </span>
+                      ))}
+                    </div>
+                    <div style={{ display: 'flex', gap: 8 }}>
+                      <input className="form-input form-input-sm" placeholder="Branch code (e.g. AI&DS)" value={catBranchCodeInput} onChange={(e) => setCatBranchCodeInput(e.target.value.toUpperCase())} />
+                      <select className="form-input form-input-sm" value={catBranchCourseInput} onChange={(e) => setCatBranchCourseInput(e.target.value)} style={{ maxWidth: 140 }}>
+                        {catalog.courses.map((c) => <option key={c} value={c}>{c}</option>)}
+                      </select>
+                      <button type="button" className="btn btn-primary btn-sm" onClick={() => {
+                        const code = catBranchCodeInput.trim().toUpperCase();
+                        if (!code) return;
+                        if (!catalog.branches.some((b) => b.code === code)) {
+                          void persistCatalog({ ...catalog, branches: [...catalog.branches, { code, label: code, course: catBranchCourseInput || 'B.Tech' }] });
+                        }
+                        setCatBranchCodeInput('');
+                      }}>+ Add Dept</button>
+                    </div>
+                  </div>
+
+                  <div>
+                    <label className="form-label">Sections</label>
+                    <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, marginBottom: 6 }}>
+                      {catalog.sections.map((sec) => (
+                        <span key={sec} style={{ display: 'inline-flex', alignItems: 'center', gap: 6, padding: '4px 10px', borderRadius: 6, background: 'rgba(168,85,247,0.16)', border: '1px solid rgba(168,85,247,0.35)', fontSize: '0.8rem' }}>
+                          {sec}
+                          <button type="button" onClick={() => void persistCatalog({ ...catalog, sections: catalog.sections.filter((x) => x !== sec) })} style={{ background: 'none', border: 'none', color: '#F87171', cursor: 'pointer', padding: 0 }}>×</button>
+                        </span>
+                      ))}
+                    </div>
+                    <div style={{ display: 'flex', gap: 8 }}>
+                      <input className="form-input form-input-sm" placeholder="Add section (e.g. CSE-D)" value={catSectionInput} onChange={(e) => setCatSectionInput(e.target.value)} />
+                      <button type="button" className="btn btn-primary btn-sm" onClick={() => {
+                        const v = catSectionInput.trim();
+                        if (!v) return;
+                        void persistCatalog({ ...catalog, sections: Array.from(new Set([...catalog.sections, v])) });
+                        setCatSectionInput('');
+                      }}>+ Add Section</button>
+                    </div>
+                  </div>
+
+                  <div>
+                    <label className="form-label">Passing Years</label>
+                    <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, marginBottom: 6 }}>
+                      {catalog.passing_years.map((yr) => (
+                        <span key={yr} style={{ display: 'inline-flex', alignItems: 'center', gap: 6, padding: '4px 10px', borderRadius: 6, background: 'rgba(234,179,8,0.16)', border: '1px solid rgba(234,179,8,0.35)', fontSize: '0.8rem' }}>
+                          {yr}
+                          <button type="button" onClick={() => void persistCatalog({ ...catalog, passing_years: catalog.passing_years.filter((x) => x !== yr) })} style={{ background: 'none', border: 'none', color: '#F87171', cursor: 'pointer', padding: 0 }}>×</button>
+                        </span>
+                      ))}
+                    </div>
+                    <div style={{ display: 'flex', gap: 8 }}>
+                      <input className="form-input form-input-sm" type="number" min={2020} max={2045} placeholder="Add year (e.g. 2031)" value={catYearInput} onChange={(e) => setCatYearInput(e.target.value)} />
+                      <button type="button" className="btn btn-primary btn-sm" onClick={() => {
+                        const yr = Number(catYearInput);
+                        if (!Number.isInteger(yr) || yr < 1990 || yr > 2050) return;
+                        void persistCatalog({ ...catalog, passing_years: Array.from(new Set([...catalog.passing_years, yr])).sort((a, b) => a - b) });
+                        setCatYearInput('');
+                      }}>+ Add Year</button>
+                    </div>
+                  </div>
+                </div>
+
+                <div style={{ display: 'flex', justifyContent: 'flex-end', marginTop: 18 }}>
+                  <button type="button" className="btn btn-primary" onClick={() => setCatalogModalOpen(false)}>Done</button>
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* Safe Batch Clear (Auto-Backup + Soft Archive) Modal */}
+          {clearBatchModalOpen && (
+            <div style={{ position: 'fixed', inset: 0, zIndex: 10000, background: 'rgba(2, 6, 23, 0.86)', display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 16 }} onClick={() => !clearingBatch && setClearBatchModalOpen(false)}>
+              <div className="card" style={{ width: '100%', maxWidth: 520, background: '#0B1226', border: '1px solid rgba(249, 115, 22, 0.5)', borderRadius: 16, padding: 24, color: '#F8FAFC' }} onClick={(e) => e.stopPropagation()}>
+                <h3 style={{ margin: '0 0 6px', fontSize: '1.15rem', fontWeight: 800, color: '#FB923C' }}>Clear Batch Data (Auto-Backup + Safe Archive)</h3>
+                <p className="text-xs text-muted" style={{ marginBottom: 14 }}>
+                  No cascade delete is ever performed. LogicWhile LiRE automatically creates &amp; downloads a complete backup first, then soft-archives matching students while preserving exam results.
+                </p>
+                <form onSubmit={handleClearBatchSubmit} style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+                  <div>
+                    <label className="form-label">College</label>
+                    <select className="form-input" value={clearBatchScope.college_id} onChange={(e) => setClearBatchScope((p) => ({ ...p, college_id: e.target.value }))}>
+                      <option value="ALL">All Colleges</option>
+                      {colleges.map((c) => <option key={c.id} value={String(c.id)}>{c.college_name}</option>)}
+                    </select>
+                  </div>
+                  <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
+                    <div>
+                      <label className="form-label">Passing Year</label>
+                      <select className="form-input" value={clearBatchScope.year_of_passing} onChange={(e) => setClearBatchScope((p) => ({ ...p, year_of_passing: e.target.value }))}>
+                        <option value="ALL">All Years</option>
+                        {catalog.passing_years.map((yr) => <option key={yr} value={String(yr)}>{yr}</option>)}
+                      </select>
+                    </div>
+                    <div>
+                      <label className="form-label">Section</label>
+                      <select className="form-input" value={clearBatchScope.section} onChange={(e) => setClearBatchScope((p) => ({ ...p, section: e.target.value }))}>
+                        <option value="ALL">All Sections</option>
+                        {catalog.sections.map((sec) => <option key={sec} value={sec}>{sec}</option>)}
+                      </select>
+                    </div>
+                  </div>
+                  <div>
+                    <label className="form-label">Department / Branch</label>
+                    <select className="form-input" value={clearBatchScope.branch} onChange={(e) => setClearBatchScope((p) => ({ ...p, branch: e.target.value }))}>
+                      <option value="ALL">All Branches</option>
+                      {catalog.branches.map((b) => <option key={b.code} value={b.code}>{b.code}</option>)}
+                    </select>
+                  </div>
+                  <label style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '10px', borderRadius: 8, background: 'rgba(249,115,22,0.08)', border: '1px solid rgba(249,115,22,0.3)', fontSize: '0.82rem', cursor: 'pointer' }}>
+                    <input type="checkbox" checked={clearBatchScope.confirmed} onChange={(e) => setClearBatchScope((p) => ({ ...p, confirmed: e.target.checked }))} />
+                    <span>I confirm archiving this batch after the automatic backup completes.</span>
+                  </label>
+                  <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 10, marginTop: 6 }}>
+                    <button type="button" className="btn btn-secondary" onClick={() => setClearBatchModalOpen(false)} disabled={clearingBatch}>Cancel</button>
+                    <button type="submit" className="btn btn-primary" disabled={clearingBatch || !clearBatchScope.confirmed} style={{ background: '#EA580C', border: 'none' }}>
+                      {clearingBatch ? 'Backing up & Archiving…' : 'Backup & Archive Batch'}
+                    </button>
+                  </div>
+                </form>
+              </div>
+            </div>
+          )}
         </main>
       </div>
     </AnimatedPage>

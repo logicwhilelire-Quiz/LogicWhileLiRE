@@ -514,6 +514,37 @@ export const updateAdminStudent = (id: string, data: Record<string, any>) =>
 export const archiveAdminStudent = (id: string, archived = true, extra?: { confirm_live_exam?: boolean }) =>
   api.post<{ success: boolean; archived: boolean; student: any; message: string }>(`/api/admin/students/${id}/archive`, { archived, ...(extra || {}) });
 
+export interface AcademicCatalogPayload {
+  courses: string[];
+  branches: Array<{ code: string; label: string; course: string }>;
+  sections: string[];
+  passing_years: number[];
+}
+
+export const getAdminCatalog = () =>
+  api.get<{ success: boolean; catalog: AcademicCatalogPayload }>('/api/admin/catalog');
+
+export const saveAdminCatalog = (catalog: Partial<AcademicCatalogPayload>) =>
+  api.put<{ success: boolean; catalog: AcademicCatalogPayload; message: string }>('/api/admin/catalog', catalog);
+
+export const clearBatchStudents = (data: {
+  confirm: boolean;
+  college_id?: string | number;
+  batch?: string;
+  year_of_passing?: string | number;
+  branch?: string;
+  section?: string;
+  reason?: string;
+}) =>
+  api.post<{
+    success: boolean;
+    archived_count: number;
+    backup_taken: boolean;
+    backup_file: string;
+    backup_snapshot: any;
+    message: string;
+  }>('/api/admin/students/clear-batch', data);
+
 export const listHierarchyStudents = (params?: { section_id?: string | number; batch_id?: string | number; college_id?: string | number; search?: string }) =>
   api.get<{ success: boolean; students: HierarchyStudent[] }>('/api/admin/students', { params });
 

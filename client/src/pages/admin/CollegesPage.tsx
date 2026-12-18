@@ -4,6 +4,7 @@ import { motion, AnimatePresence } from 'framer-motion';
 import axios from 'axios';
 import AdminSidebar from '../../components/layout/AdminSidebar';
 import { API_BASE_URL } from '../../lib/config';
+import { getAdminCatalog, saveAdminCatalog, type AcademicCatalogPayload } from '../../lib/api';
 import {
   COURSE_OPTIONS,
   getBranchesForCourse,
@@ -184,7 +185,48 @@ export default function CollegesPage() {
     contact_email: '',
     contact_phone: '',
     registration_enabled: true,
+    selected_courses: ['B.Tech'] as string[],
+    selected_branches: ['CSE', 'ECE'] as string[],
+    selected_sections: ['A', 'B'] as string[],
+    selected_years: [2026, 2027, 2028, 2029, 2030] as number[],
   });
+
+  const [catalog, setCatalog] = useState<AcademicCatalogPayload>({
+    courses: ['B.Tech', 'M.Tech', 'MBA', 'MCA'],
+    branches: [
+      { code: 'CSE', label: 'Computer Science & Engineering (CSE)', course: 'B.Tech' },
+      { code: 'CSM', label: 'CSE — AI & ML (CSM)', course: 'B.Tech' },
+      { code: 'CSD', label: 'CSE — Data Science (CSD)', course: 'B.Tech' },
+      { code: 'IT', label: 'Information Technology (IT)', course: 'B.Tech' },
+      { code: 'ECE', label: 'Electronics & Communication (ECE)', course: 'B.Tech' },
+      { code: 'EEE', label: 'Electrical & Electronics (EEE)', course: 'B.Tech' },
+      { code: 'MECH', label: 'Mechanical Engineering (MECH)', course: 'B.Tech' },
+    ],
+    sections: ['A', 'B', 'C', 'D', 'E', 'F'],
+    passing_years: [2026, 2027, 2028, 2029, 2030],
+  });
+  const [newCourseInput, setNewCourseInput] = useState('');
+  const [newBranchInput, setNewBranchInput] = useState('');
+  const [newSectionInput, setNewSectionInput] = useState('');
+  const [newYearInput, setNewYearInput] = useState('');
+  const [catalogSaving, setCatalogSaving] = useState(false);
+
+  const loadCatalog = async () => {
+    try {
+      const res = await getAdminCatalog();
+      if (res.data?.catalog) setCatalog(res.data.catalog);
+    } catch { /* keep defaults */ }
+  };
+
+  const persistCatalogList = async (updated: AcademicCatalogPayload) => {
+    setCatalog(updated);
+    setCatalogSaving(true);
+    try {
+      const res = await saveAdminCatalog(updated);
+      if (res.data?.catalog) setCatalog(res.data.catalog);
+    } catch { /* optimistic UI retained */ }
+    finally { setCatalogSaving(false); }
+  };
 
   function enhanceCollegeRecord(c: any): College {
     const branches: CollegeBranch[] = Array.isArray(c.branches) ? c.branches : [];
@@ -279,11 +321,23 @@ export default function CollegesPage() {
     }
   }
 
-  useEffect(() => { load(); }, []);
+  useEffect(() => { load(); loadCatalog(); }, []);
 
   function openAdd() {
     setEditCollege(null);
-    setForm({ college_name: '', college_code: '', city: '', state: 'Andhra Pradesh', contact_email: '', contact_phone: '', registration_enabled: true });
+    setForm({
+      college_name: '',
+      college_code: '',
+      city: '',
+      state: 'Andhra Pradesh',
+      contact_email: '',
+      contact_phone: '',
+      registration_enabled: true,
+      selected_courses: catalog.courses.slice(0, 2),
+      selected_branches: catalog.branches.slice(0, 3).map(b => b.code),
+      selected_sections: catalog.sections.slice(0, 3),
+      selected_years: [...catalog.passing_years],
+    });
     setShowForm(true);
     setError('');
     setSuccess('');
@@ -291,6 +345,9 @@ export default function CollegesPage() {
 
   function openEdit(college: College) {
     setEditCollege(college);
+    const existingBranches = (college.branches || []).map((b) => String(b.branch_code || '').toUpperCase()).filter(Boolean);
+    const existingSections = (college.sections || []).map((s) => String(s || '').trim()).filter(Boolean);
+    const existingYears = (college.passout_years || []).filter(Boolean);
     setForm({
       college_name: college.college_name,
       college_code: college.college_code,
@@ -299,6 +356,10 @@ export default function CollegesPage() {
       contact_email: college.contact_email || '',
       contact_phone: college.contact_phone || '',
       registration_enabled: college.registration_enabled !== false,
+      selected_courses: catalog.courses.slice(0, 2),
+      selected_branches: existingBranches.length > 0 ? existingBranches : ['CSE'],
+      selected_sections: existingSections.length > 0 ? existingSections : ['A', 'B'],
+      selected_years: existingYears.length > 0 ? existingYears : [...catalog.passing_years],
     });
     setShowForm(true);
     setError('');
@@ -1965,6 +2026,121 @@ export default function CollegesPage() {
                   <label className="form-label">Contact Phone</label>
                   <input className="form-input" placeholder="+91 99999 99999" value={form.contact_phone}
                     onChange={e => setForm(p => ({ ...p, contact_phone: e.target.value }))} />
+                </div>
+
+                <div className="form-group" style={{ margin: 0, padding: '12px', background: 'rgba(255,255,255,0.03)', borderRadius: 10, border: '1px solid rgba(56, 189, 248, 0.25)' }}>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8 }}>
+                    <span style={{ fontWeight: 700, fontSize: '0.84rem', color: '#38BDF8' }}>
+                      Courses, Departments, Sections &amp; Passing Years (Admin-Editable Lists)
+                    </span>
+                    {catalogSaving && <span className="text-xs text-muted">Syncing…</span>}
+                  </div>
+
+                  {/* Courses */}
+                  <div style={{ marginBottom: 10 }}>
+                    <div className="text-xs text-muted" style={{ marginBottom: 4 }}>Courses / Programs</div>
+                    <div style={{ display: 'flex', flexWrap: 'wrap', gap: 5, marginBottom: 6 }}>
+                      {catalog.courses.map((course) => {
+                        const active = form.selected_courses.includes(course);
+                        return (
+                          <span key={course} style={{ display: 'inline-flex', alignItems: 'center', gap: 4, padding: '3px 8px', borderRadius: 6, fontSize: '0.74rem', background: active ? 'rgba(56,189,248,0.2)' : 'rgba(255,255,255,0.05)', border: active ? '1px solid #38BDF8' : '1px solid rgba(255,255,255,0.12)', color: active ? '#E0F2FE' : '#94A3B8' }}>
+                            <button type="button" onClick={() => setForm(p => ({ ...p, selected_courses: active ? p.selected_courses.filter(x => x !== course) : [...p.selected_courses, course] }))} style={{ background: 'none', border: 'none', color: 'inherit', cursor: 'pointer', fontWeight: 700, padding: 0 }}>{course}</button>
+                            <button type="button" title={`Remove ${course} from list`} onClick={() => { void persistCatalogList({ ...catalog, courses: catalog.courses.filter(x => x !== course) }); setForm(p => ({ ...p, selected_courses: p.selected_courses.filter(x => x !== course) })); }} style={{ background: 'none', border: 'none', color: '#F87171', cursor: 'pointer', padding: 0, lineHeight: 1 }}>×</button>
+                          </span>
+                        );
+                      })}
+                    </div>
+                    <div style={{ display: 'flex', gap: 6 }}>
+                      <input className="form-input form-input-sm" placeholder="Add course (e.g. BBA)" value={newCourseInput} onChange={e => setNewCourseInput(e.target.value)} style={{ flex: 1 }} />
+                      <button type="button" className="btn btn-secondary btn-sm" onClick={() => {
+                        const val = newCourseInput.trim();
+                        if (!val) return;
+                        if (!catalog.courses.includes(val)) void persistCatalogList({ ...catalog, courses: [...catalog.courses, val] });
+                        if (!form.selected_courses.includes(val)) setForm(p => ({ ...p, selected_courses: [...p.selected_courses, val] }));
+                        setNewCourseInput('');
+                      }}>+ Add</button>
+                    </div>
+                  </div>
+
+                  {/* Departments / Branches */}
+                  <div style={{ marginBottom: 10 }}>
+                    <div className="text-xs text-muted" style={{ marginBottom: 4 }}>Departments / Branches</div>
+                    <div style={{ display: 'flex', flexWrap: 'wrap', gap: 5, marginBottom: 6 }}>
+                      {catalog.branches.map((br) => {
+                        const active = form.selected_branches.includes(br.code);
+                        return (
+                          <span key={br.code} style={{ display: 'inline-flex', alignItems: 'center', gap: 4, padding: '3px 8px', borderRadius: 6, fontSize: '0.74rem', background: active ? 'rgba(16,185,129,0.2)' : 'rgba(255,255,255,0.05)', border: active ? '1px solid #10B981' : '1px solid rgba(255,255,255,0.12)', color: active ? '#D1FAE5' : '#94A3B8' }}>
+                            <button type="button" onClick={() => setForm(p => ({ ...p, selected_branches: active ? p.selected_branches.filter(x => x !== br.code) : [...p.selected_branches, br.code] }))} style={{ background: 'none', border: 'none', color: 'inherit', cursor: 'pointer', fontWeight: 700, padding: 0 }}>{br.code}</button>
+                            <button type="button" title={`Remove ${br.code} from list`} onClick={() => { void persistCatalogList({ ...catalog, branches: catalog.branches.filter(x => x.code !== br.code) }); setForm(p => ({ ...p, selected_branches: p.selected_branches.filter(x => x !== br.code) })); }} style={{ background: 'none', border: 'none', color: '#F87171', cursor: 'pointer', padding: 0, lineHeight: 1 }}>×</button>
+                          </span>
+                        );
+                      })}
+                    </div>
+                    <div style={{ display: 'flex', gap: 6 }}>
+                      <input className="form-input form-input-sm" placeholder="Add dept code (e.g. AI&DS)" value={newBranchInput} onChange={e => setNewBranchInput(e.target.value.toUpperCase())} style={{ flex: 1 }} />
+                      <button type="button" className="btn btn-secondary btn-sm" onClick={() => {
+                        const code = newBranchInput.trim().toUpperCase();
+                        if (!code) return;
+                        if (!catalog.branches.some(b => b.code === code)) {
+                          void persistCatalogList({ ...catalog, branches: [...catalog.branches, { code, label: code, course: form.selected_courses[0] || 'B.Tech' }] });
+                        }
+                        if (!form.selected_branches.includes(code)) setForm(p => ({ ...p, selected_branches: [...p.selected_branches, code] }));
+                        setNewBranchInput('');
+                      }}>+ Add</button>
+                    </div>
+                  </div>
+
+                  {/* Sections */}
+                  <div style={{ marginBottom: 10 }}>
+                    <div className="text-xs text-muted" style={{ marginBottom: 4 }}>Sections</div>
+                    <div style={{ display: 'flex', flexWrap: 'wrap', gap: 5, marginBottom: 6 }}>
+                      {catalog.sections.map((sec) => {
+                        const active = form.selected_sections.includes(sec);
+                        return (
+                          <span key={sec} style={{ display: 'inline-flex', alignItems: 'center', gap: 4, padding: '3px 8px', borderRadius: 6, fontSize: '0.74rem', background: active ? 'rgba(168,85,247,0.2)' : 'rgba(255,255,255,0.05)', border: active ? '1px solid #A855F7' : '1px solid rgba(255,255,255,0.12)', color: active ? '#F3E8FF' : '#94A3B8' }}>
+                            <button type="button" onClick={() => setForm(p => ({ ...p, selected_sections: active ? p.selected_sections.filter(x => x !== sec) : [...p.selected_sections, sec] }))} style={{ background: 'none', border: 'none', color: 'inherit', cursor: 'pointer', fontWeight: 700, padding: 0 }}>{sec}</button>
+                            <button type="button" title={`Remove ${sec} from list`} onClick={() => { void persistCatalogList({ ...catalog, sections: catalog.sections.filter(x => x !== sec) }); setForm(p => ({ ...p, selected_sections: p.selected_sections.filter(x => x !== sec) })); }} style={{ background: 'none', border: 'none', color: '#F87171', cursor: 'pointer', padding: 0, lineHeight: 1 }}>×</button>
+                          </span>
+                        );
+                      })}
+                    </div>
+                    <div style={{ display: 'flex', gap: 6 }}>
+                      <input className="form-input form-input-sm" placeholder="Add section (e.g. CSE-C)" value={newSectionInput} onChange={e => setNewSectionInput(e.target.value)} style={{ flex: 1 }} />
+                      <button type="button" className="btn btn-secondary btn-sm" onClick={() => {
+                        const val = newSectionInput.trim();
+                        if (!val) return;
+                        if (!catalog.sections.includes(val)) void persistCatalogList({ ...catalog, sections: [...catalog.sections, val] });
+                        if (!form.selected_sections.includes(val)) setForm(p => ({ ...p, selected_sections: [...p.selected_sections, val] }));
+                        setNewSectionInput('');
+                      }}>+ Add</button>
+                    </div>
+                  </div>
+
+                  {/* Passing Years */}
+                  <div>
+                    <div className="text-xs text-muted" style={{ marginBottom: 4 }}>Passing Years</div>
+                    <div style={{ display: 'flex', flexWrap: 'wrap', gap: 5, marginBottom: 6 }}>
+                      {catalog.passing_years.map((yr) => {
+                        const active = form.selected_years.includes(yr);
+                        return (
+                          <span key={yr} style={{ display: 'inline-flex', alignItems: 'center', gap: 4, padding: '3px 8px', borderRadius: 6, fontSize: '0.74rem', background: active ? 'rgba(234,179,8,0.2)' : 'rgba(255,255,255,0.05)', border: active ? '1px solid #FACC15' : '1px solid rgba(255,255,255,0.12)', color: active ? '#FEF08A' : '#94A3B8' }}>
+                            <button type="button" onClick={() => setForm(p => ({ ...p, selected_years: active ? p.selected_years.filter(x => x !== yr) : [...p.selected_years, yr].sort((a, b) => a - b) }))} style={{ background: 'none', border: 'none', color: 'inherit', cursor: 'pointer', fontWeight: 700, padding: 0 }}>{yr}</button>
+                            <button type="button" title={`Remove ${yr} from list`} onClick={() => { void persistCatalogList({ ...catalog, passing_years: catalog.passing_years.filter(x => x !== yr) }); setForm(p => ({ ...p, selected_years: p.selected_years.filter(x => x !== yr) })); }} style={{ background: 'none', border: 'none', color: '#F87171', cursor: 'pointer', padding: 0, lineHeight: 1 }}>×</button>
+                          </span>
+                        );
+                      })}
+                    </div>
+                    <div style={{ display: 'flex', gap: 6 }}>
+                      <input className="form-input form-input-sm" type="number" min={2020} max={2045} placeholder="Add passing year (e.g. 2031)" value={newYearInput} onChange={e => setNewYearInput(e.target.value)} style={{ flex: 1 }} />
+                      <button type="button" className="btn btn-secondary btn-sm" onClick={() => {
+                        const yr = Number(newYearInput);
+                        if (!Number.isInteger(yr) || yr < 1990 || yr > 2050) return;
+                        if (!catalog.passing_years.includes(yr)) void persistCatalogList({ ...catalog, passing_years: [...catalog.passing_years, yr].sort((a, b) => a - b) });
+                        if (!form.selected_years.includes(yr)) setForm(p => ({ ...p, selected_years: [...p.selected_years, yr].sort((a, b) => a - b) }));
+                        setNewYearInput('');
+                      }}>+ Add</button>
+                    </div>
+                  </div>
                 </div>
 
                 <div className="form-group" style={{ margin: 0, padding: '10px 12px', background: 'rgba(255,255,255,0.03)', borderRadius: 8, border: '1px solid rgba(255,255,255,0.08)' }}>

@@ -70,6 +70,8 @@ interface ExamStats {
 export default function ResultControl() {
   const navigate = useNavigate();
   const [selectedExam, setSelectedExam] = useState<string>('');
+  const [colleges, setColleges] = useState<Array<{ id: string | number; college_name: string }>>([]);
+  const [collegeFilter, setCollegeFilter] = useState<string>('ALL');
   const [courseFilter, setCourseFilter] = useState<string>('ALL');
   const [branchFilter, setBranchFilter] = useState<string>('ALL');
   const [sectionFilter, setSectionFilter] = useState<string>('ALL');
@@ -156,6 +158,7 @@ export default function ResultControl() {
         headers: { Authorization: `Bearer ${token}` },
         params: {
           examCode: selectedExam || 'ALL',
+          college_id: collegeFilter,
           course: courseFilter,
           branch: branchFilter,
           section: sectionFilter,
@@ -219,6 +222,7 @@ export default function ResultControl() {
       const code = examCodeToFetch !== undefined ? examCodeToFetch : selectedExam;
       const params: Record<string, string> = {};
       if (code && code !== 'ALL') params.examCode = code;
+      if (collegeFilter !== 'ALL') params.college_id = collegeFilter;
       if (branchFilter !== 'ALL') params.branch = branchFilter;
       if (sectionFilter !== 'ALL') params.section = sectionFilter;
       const res = await axios.get(`${API_BASE_URL}/api/admin/results`, {
@@ -250,10 +254,13 @@ export default function ResultControl() {
     } finally {
       setLoading(false);
     }
-  }, [selectedExam, branchFilter, sectionFilter]);
+  }, [selectedExam, collegeFilter, branchFilter, sectionFilter]);
 
   useEffect(() => {
     fetchResults();
+    axios.get(`${API_BASE_URL}/api/colleges`, { headers: getAuthHeaders() })
+      .then((res) => { if (Array.isArray(res.data?.colleges)) setColleges(res.data.colleges); })
+      .catch(() => {});
   }, []);
 
   const handleExamChange = (newCode: string) => {
@@ -714,6 +721,18 @@ export default function ResultControl() {
                 <option value="ALL">All Examinations (Combined View)</option>
               </select>
             </div>
+
+            <select
+              aria-label="Filter results by college"
+              value={collegeFilter}
+              onChange={(e) => setCollegeFilter(e.target.value)}
+              style={{ background: 'rgba(30, 41, 59, 0.95)', border: '1px solid rgba(56, 189, 248, 0.35)', color: '#E0F2FE', borderRadius: 8, padding: '8px 10px', fontSize: '0.84rem', fontWeight: 700 }}
+            >
+              <option value="ALL">All Colleges</option>
+              {colleges.map((col) => (
+                <option key={col.id} value={String(col.id)}>{col.college_name}</option>
+              ))}
+            </select>
 
             <select
               aria-label="Filter results by course"

@@ -589,25 +589,109 @@ export default function ExamCodesPage() {
                       <td className="text-muted text-sm">{ec.college?.college_name || '—'}</td>
                       <td>
                         <div className="font-bold text-sm">{ec.exam_name}</div>
-                        {(ec.branch || ec.passout_year || (ec.section_ids && ec.section_ids.length > 0) || ec.section_id) && (
-                          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 4, marginTop: 4 }}>
-                            {ec.branch && (
-                              <span style={{ fontSize: '0.68rem', fontWeight: 700, padding: '1px 6px', borderRadius: 4, background: 'rgba(56, 189, 248, 0.14)', color: '#38bdf8' }}>
-                                {ec.branch}
-                              </span>
-                            )}
-                            {ec.passout_year && (
-                              <span style={{ fontSize: '0.68rem', fontWeight: 700, padding: '1px 6px', borderRadius: 4, background: 'rgba(234, 179, 8, 0.14)', color: '#facc15' }}>
-                                YOP {ec.passout_year}
-                              </span>
-                            )}
-                            {((ec.section_ids && ec.section_ids.length > 0) ? ec.section_ids : (ec.section_id ? [ec.section_id] : [])).map((sec) => (
-                              <span key={sec} style={{ fontSize: '0.68rem', fontWeight: 700, padding: '1px 6px', borderRadius: 4, background: 'rgba(168, 85, 247, 0.14)', color: '#c084fc' }}>
-                                Sec {sec}
-                              </span>
-                            ))}
-                          </div>
-                        )}
+                        {(() => {
+                          const allocatedSections = (ec.section_ids && ec.section_ids.length > 0)
+                            ? ec.section_ids
+                            : (ec.section_id ? [ec.section_id] : []);
+                          const openEditAllocation = (targetSection?: string) => setEditingCode({
+                            exam_code: ec.exam_code,
+                            exam_name: ec.exam_name || '',
+                            subject: ec.subject || '',
+                            duration_minutes: ec.duration_minutes || 60,
+                            branch: ec.branch || '',
+                            passout_year: ec.passout_year ? String(ec.passout_year) : '',
+                            section_ids: allocatedSections,
+                            proctoring_enabled: ec.proctoring_enabled !== false,
+                            negative_marking: Number(ec.negative_marking || 0),
+                            max_violations: Number(ec.max_violations || 5),
+                            watermark_opacity: Number((ec as any).watermark_opacity || 0.08),
+                            watermark_show_exam_code: (ec as any).watermark_show_exam_code !== false,
+                            violation_action: ((ec as any).violation_action || 'terminate') as 'terminate' | 'auto_submit' | 'warn',
+                            camera_persistence_seconds: Number((ec as any).camera_persistence_seconds || 4),
+                            ...(targetSection ? { _focusSection: targetSection } : {}),
+                          } as any);
+                          const downloadAllocationSheet = async (targetSection: string) => {
+                            try {
+                              const token = localStorage.getItem('admin_token') || sessionStorage.getItem('admin_token') || '';
+                              const res = await axios.get(`${BASE_URL}/api/admin/students/export`, {
+                                headers: token ? { Authorization: `Bearer ${token}` } : {},
+                                params: {
+                                  college_id: (ec as any).college_id || 'ALL',
+                                  branch: ec.branch || 'ALL',
+                                  section: targetSection,
+                                  year: ec.passout_year ? String(ec.passout_year) : 'ALL',
+                                  format: 'xlsx',
+                                },
+                                responseType: 'blob',
+                              });
+                              const blob = new Blob([res.data], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
+                              const url = URL.createObjectURL(blob);
+                              const a = document.createElement('a');
+                              a.href = url;
+                              a.download = `${ec.exam_code}_Section_${targetSection}_Allocation.xlsx`;
+                              a.click();
+                              URL.revokeObjectURL(url);
+                            } catch {
+                              setError(`Failed to download allocation sheet for section ${targetSection}.`);
+                            }
+                          };
+
+                          return (
+                            <>
+                              {(ec.branch || ec.passout_year || allocatedSections.length > 0) && (
+                                <div style={{ display: 'flex', flexWrap: 'wrap', gap: 4, marginTop: 4 }}>
+                                  {ec.branch && (
+                                    <span style={{ fontSize: '0.68rem', fontWeight: 700, padding: '1px 6px', borderRadius: 4, background: 'rgba(56, 189, 248, 0.14)', color: '#38bdf8' }}>
+                                      {ec.branch}
+                                    </span>
+                                  )}
+                                  {ec.passout_year && (
+                                    <span style={{ fontSize: '0.68rem', fontWeight: 700, padding: '1px 6px', borderRadius: 4, background: 'rgba(234, 179, 8, 0.14)', color: '#facc15' }}>
+                                      YOP {ec.passout_year}
+                                    </span>
+                                  )}
+                                  {allocatedSections.map((sec) => (
+                                    <span key={sec} style={{ fontSize: '0.68rem', fontWeight: 700, padding: '1px 6px', borderRadius: 4, background: 'rgba(168, 85, 247, 0.14)', color: '#c084fc' }}>
+                                      Sec {sec}
+                                    </span>
+                                  ))}
+                                </div>
+                              )}
+                              {allocatedSections.length >= 2 && (
+                                <div data-testid={`multi-allocations-${ec.exam_code}`} style={{ marginTop: 8, padding: '6px 8px', borderRadius: 8, background: 'rgba(15, 23, 42, 0.65)', border: '1px solid rgba(168, 85, 247, 0.25)', display: 'flex', flexDirection: 'column', gap: 4 }}>
+                                  <div style={{ fontSize: '0.68rem', fontWeight: 800, color: '#C084FC', textTransform: 'uppercase' }}>
+                                    Multi-Section Allocations ({allocatedSections.length})
+                                  </div>
+                                  {allocatedSections.map((sec) => (
+                                    <div key={`alloc-row-${ec.id}-${sec}`} style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, fontSize: '0.74rem', padding: '3px 6px', borderRadius: 6, background: 'rgba(255,255,255,0.03)' }}>
+                                      <span style={{ fontWeight: 700, color: '#E2E8F0' }}>Section {sec}</span>
+                                      <div style={{ display: 'flex', gap: 4 }}>
+                                        <button
+                                          type="button"
+                                          className="btn btn-ghost btn-sm"
+                                          onClick={() => openEditAllocation(sec)}
+                                          style={{ padding: '2px 7px', fontSize: '0.7rem', color: '#FBBF24', border: '1px solid rgba(251,191,36,0.35)' }}
+                                          title={`Edit allocation for Section ${sec}`}
+                                        >
+                                          <IconEdit size={11} /> Edit
+                                        </button>
+                                        <button
+                                          type="button"
+                                          className="btn btn-ghost btn-sm"
+                                          onClick={() => void downloadAllocationSheet(sec)}
+                                          style={{ padding: '2px 7px', fontSize: '0.7rem', color: '#34D399', border: '1px solid rgba(52,211,153,0.35)' }}
+                                          title={`Download student allocation Excel for Section ${sec}`}
+                                        >
+                                          <IconDownload size={11} /> Download
+                                        </button>
+                                      </div>
+                                    </div>
+                                  ))}
+                                </div>
+                              )}
+                            </>
+                          );
+                        })()}
                       </td>
                       <td className="text-muted text-xs" style={{ whiteSpace: 'nowrap' }}>
                         <div>{formatDateTime(ec.start_time)}</div>

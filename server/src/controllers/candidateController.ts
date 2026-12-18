@@ -144,7 +144,7 @@ export async function registerCandidate(req: Request, res: Response): Promise<vo
   const expiresAt = new Date(Date.now() + 15 * 60 * 1000).toISOString();
 
   // 5. Relational persistence
-  const candidateRecord = {
+  const candidateRecord: Record<string, any> = {
     first_name: first_name.trim(),
     last_name: last_name.trim(),
     name: fullName,
@@ -154,6 +154,7 @@ export async function registerCandidate(req: Request, res: Response): Promise<vo
     year_of_passing: Number(year_of_passing),
     roll_number: normalizedRoll,
     hall_ticket: normalizedRoll,
+    course: String(req.body.course || '').trim() || undefined,
     branch_code: branch_code.toUpperCase().trim(),
     section: section.trim(),
     batch: req.body.batch || `Batch ${Number(year_of_passing)}`,
@@ -171,11 +172,18 @@ export async function registerCandidate(req: Request, res: Response): Promise<vo
     updated_at: new Date().toISOString(),
   };
 
-  const { data: newCandidate, error: insertError } = await supabase
+  let { data: newCandidate, error: insertError } = await supabase
     .from('students')
     .insert(candidateRecord)
     .select('*')
     .single();
+
+  if (insertError && String(insertError.message || '').includes('course')) {
+    const { course: _ignored, ...withoutCourse } = candidateRecord;
+    const retryRes = await supabase.from('students').insert(withoutCourse).select('*').single();
+    newCandidate = retryRes.data;
+    insertError = retryRes.error;
+  }
 
   if (insertError || !newCandidate) {
     console.error('[Candidate Register] DB Error:', insertError);

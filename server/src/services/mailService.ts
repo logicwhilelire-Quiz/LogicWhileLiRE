@@ -193,12 +193,18 @@ const DEFAULT_FORWARDERS: MailForwarderRule[] = [];
 let memoryForwarders: MailForwarderRule[] = [...DEFAULT_FORWARDERS];
 let forwardersLoadedFromDb = false;
 
+export function isValidEmailAddress(email: string): boolean {
+  const s = String(email || '').trim();
+  if (!s || s.length > 254) return false;
+  return /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(s);
+}
+
 function filterRealEmails(list: string[]): string[] {
   return list
     .map((e) => String(e || '').trim())
     .filter((email) => {
+      if (!isValidEmailAddress(email)) return false;
       const lower = email.toLowerCase();
-      if (!lower || !lower.includes('@') || !lower.includes('.')) return false;
       if (
         lower.endsWith('@example.com') ||
         lower.endsWith('@test.com') ||
@@ -338,7 +344,32 @@ export async function sendMail(options: SendMailOptions): Promise<SendMailResult
     }
   }
 
-  // 0. Anti-Spam & Placeholder Filter: Prevent fake / demo / loop emails from triggering real mail dispatch
+  // 0. Validate email format cleanly before attempting delivery
+  const invalidRecipients = toList.filter((addr) => !isValidEmailAddress(addr));
+  if (toList.length === 0 || invalidRecipients.length > 0) {
+    const errMsg = `Invalid email address format: ${invalidRecipients.join(', ') || 'missing recipient'}`;
+    systemAlertAgent.recordFailedMail({
+      to: toStr || 'invalid',
+      template: templateName,
+      error: errMsg,
+    }).catch(() => {});
+    return await persistMailLogAndForwarders({
+      toStr: toStr || 'invalid',
+      templateName,
+      subject: options.subject,
+      html: options.html,
+      text: options.text,
+      metadata: options.metadata,
+      sentBy,
+      isSuccess: false,
+      resendId: null,
+      errorMessage: errMsg,
+      activeForwarders: [],
+      skipForwarders: true,
+    });
+  }
+
+  // 0b. Anti-Spam & Placeholder Filter: Prevent fake / demo / loop emails from triggering real mail dispatch
   const realRecipients = filterRealEmails(toList);
   const realCc = filterRealEmails(Array.from(new Set(ccListRaw)));
   const realBcc = filterRealEmails(Array.from(new Set(bccListRaw))).filter((b) => !realRecipients.includes(b));
@@ -353,15 +384,21 @@ export async function sendMail(options: SendMailOptions): Promise<SendMailResult
     };
   }
 
-  // 0b. Anti-Duplicate & Anti-Spam Check for targeted templates / dedupeKey
+  // 0c. Anti-Duplicate & Anti-Spam Check for exam templates + short cooldown across repeated sends
   const examCodeMeta = String(options.metadata?.examCode || '').trim().toUpperCase();
   const isExamBulkTemplate = templateName === 'exam_scheduled' || templateName === 'exam_started_reminder';
+  const recipientKey = realRecipients.join(',').toLowerCase();
   const computedDedupeKey = options.dedupeKey
-    || (isExamBulkTemplate && examCodeMeta ? `${templateName}:${examCodeMeta}:${realRecipients.join(',').toLowerCase()}` : '');
+    || (isExamBulkTemplate && examCodeMeta
+      ? `${templateName}:${examCodeMeta}:${recipientKey}`
+      : `${templateName}:${recipientKey}:${String(options.subject || '').trim().toLowerCase()}`);
 
   if (computedDedupeKey && !options.forceResend) {
+    const windowMs = (options.dedupeKey || (isExamBulkTemplate && examCodeMeta))
+      ? MAIL_DEDUPE_TTL_MS
+      : 60 * 1000; // 60s double-click / duplicate send protection for non-bulk templates
     const prevTs = recentMailDedupeMap.get(computedDedupeKey);
-    const cutoff = Date.now() - MAIL_DEDUPE_TTL_MS;
+    const cutoff = Date.now() - windowMs;
     if (prevTs && prevTs > cutoff) {
       return {
         success: true,
@@ -370,21 +407,23 @@ export async function sendMail(options: SendMailOptions): Promise<SendMailResult
       };
     }
     // Check persisted logs so server restarts do not re-spam the same exam notification
-    const alreadyInMem = memoryMailLogs.some(
-      (m) =>
-        (m.status === 'sent' || m.status === 'delivered') &&
-        m.template === templateName &&
-        m.to_email.toLowerCase() === realRecipients.join(', ').toLowerCase() &&
-        (!examCodeMeta || String(m.metadata?.examCode || '').toUpperCase() === examCodeMeta) &&
-        new Date(m.created_at).getTime() > cutoff
-    );
-    if (alreadyInMem) {
-      recentMailDedupeMap.set(computedDedupeKey, Date.now());
-      return {
-        success: true,
-        status: 'skipped_duplicate',
-        error: 'Duplicate send blocked (already dispatched)',
-      };
+    if (options.dedupeKey || (isExamBulkTemplate && examCodeMeta)) {
+      const alreadyInMem = memoryMailLogs.some(
+        (m) =>
+          (m.status === 'sent' || m.status === 'delivered') &&
+          m.template === templateName &&
+          m.to_email.toLowerCase() === realRecipients.join(', ').toLowerCase() &&
+          (!examCodeMeta || String(m.metadata?.examCode || '').toUpperCase() === examCodeMeta) &&
+          new Date(m.created_at).getTime() > cutoff
+      );
+      if (alreadyInMem) {
+        recentMailDedupeMap.set(computedDedupeKey, Date.now());
+        return {
+          success: true,
+          status: 'skipped_duplicate',
+          error: 'Duplicate send blocked (already dispatched)',
+        };
+      }
     }
     recentMailDedupeMap.set(computedDedupeKey, Date.now());
   }

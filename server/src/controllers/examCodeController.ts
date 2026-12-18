@@ -901,6 +901,95 @@ export async function getCollegesBreakdown(req: Request, res: Response): Promise
   }
 }
 
+async function syncCollegeAcademicScope(collegeId: any, body: any): Promise<void> {
+  if (!collegeId || !body || typeof body !== 'object') return;
+  const selectedCourses: string[] = Array.isArray(body.selected_courses) ? body.selected_courses : [];
+  const selectedBranches: string[] = Array.isArray(body.selected_branches) ? body.selected_branches : [];
+  const selectedSections: string[] = Array.isArray(body.selected_sections) ? body.selected_sections : [];
+  const selectedYears: number[] = Array.isArray(body.selected_years)
+    ? body.selected_years.map((y: any) => Number(y)).filter((y: number) => Number.isInteger(y) && y >= 1990)
+    : [];
+
+  if (selectedCourses.length === 0 && selectedBranches.length === 0 && selectedSections.length === 0 && selectedYears.length === 0) {
+    return;
+  }
+
+  try {
+    if (selectedYears.length > 0) {
+      const { data: existingYears } = await supabase
+        .from('academic_years')
+        .select('id, year')
+        .eq('college_id', collegeId);
+      const existingYearSet = new Set((existingYears || []).map((y: any) => String(y.year)));
+      for (const yr of selectedYears) {
+        if (!existingYearSet.has(String(yr))) {
+          await supabase.from('academic_years').insert({
+            id: `ay-${collegeId}-${yr}`,
+            college_id: collegeId,
+            year: String(yr),
+            is_active: true,
+          });
+        }
+      }
+    }
+
+    if (selectedBranches.length > 0) {
+      const { data: existingCohorts } = await supabase
+        .from('cohorts')
+        .select('id, branch, degree, yop, year_of_passing')
+        .eq('college_id', collegeId);
+      const defaultYear = selectedYears[0] || 2028;
+      const defaultCourse = selectedCourses[0] || 'B.Tech';
+
+      for (const brRaw of selectedBranches) {
+        const br = String(brRaw || '').trim().toUpperCase();
+        if (!br) continue;
+        const yearsToEnsure = selectedYears.length > 0 ? selectedYears : [defaultYear];
+        for (const yr of yearsToEnsure) {
+          const exists = (existingCohorts || []).some(
+            (c: any) => String(c.branch || '').toUpperCase() === br && Number(c.year_of_passing || c.yop || defaultYear) === yr
+          );
+          if (!exists) {
+            await supabase.from('cohorts').insert({
+              id: `coh-${collegeId}-${br.toLowerCase()}-${yr}`,
+              college_id: collegeId,
+              name: `${defaultCourse} ${br} (${yr})`,
+              degree: defaultCourse,
+              branch: br,
+              year_of_passing: yr,
+              yop: yr,
+              is_active: true,
+            });
+          }
+        }
+      }
+    }
+
+    if (selectedSections.length > 0) {
+      const { data: existingSecs } = await supabase
+        .from('sections')
+        .select('id, name, section_name')
+        .eq('college_id', collegeId);
+      const existingSecSet = new Set(
+        (existingSecs || []).map((s: any) => String(s.section_name || s.name || '').trim().toUpperCase())
+      );
+      for (const secRaw of selectedSections) {
+        const sec = String(secRaw || '').trim();
+        if (!sec || existingSecSet.has(sec.toUpperCase())) continue;
+        await supabase.from('sections').insert({
+          id: `sec-${collegeId}-${sec.toLowerCase().replace(/[^a-z0-9]/g, '-')}`,
+          college_id: collegeId,
+          name: sec,
+          section_name: sec,
+          is_active: true,
+        });
+      }
+    }
+  } catch (err: any) {
+    console.warn('[CollegeAcademicSync] Non-fatal notice:', err?.message);
+  }
+}
+
 /**
  * POST /api/admin/colleges
  */
@@ -934,6 +1023,7 @@ export async function createCollege(req: Request, res: Response): Promise<void> 
     }
     return;
   }
+  await syncCollegeAcademicScope(data?.id, req.body);
   invalidateCache('colleges_breakdown');
   invalidateCache('colleges_list');
   res.status(201).json({ success: true, college: data });
@@ -971,6 +1061,7 @@ export async function updateCollege(req: Request, res: Response): Promise<void> 
     .single();
 
   if (error) { res.status(500).json({ success: false, error: error.message }); return; }
+  await syncCollegeAcademicScope(id, req.body);
   invalidateCache('colleges_breakdown');
   invalidateCache('colleges_list');
   res.json({ success: true, college: data });

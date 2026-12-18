@@ -669,13 +669,17 @@ export async function studentLogin(req: Request, res: Response): Promise<void> {
 
     if (rosterEntries && rosterEntries.length > 0) {
       const rosterStudent = rosterEntries[0];
-      const isRosterPassValid =
-        password.trim().toLowerCase() === (rosterStudent.roll_number || '').trim().toLowerCase() ||
-        password === 'Student@123' ||
-        password === 'Welcome@123';
+      let isRosterPassValid = false;
+      if (rosterStudent.password_hash) {
+        try {
+          isRosterPassValid = await bcrypt.compare(password, rosterStudent.password_hash);
+        } catch {
+          isRosterPassValid = false;
+        }
+      }
 
       if (isRosterPassValid) {
-        const newPasswordHash = await bcrypt.hash(password, BCRYPT_ROUNDS);
+        const newPasswordHash = rosterStudent.password_hash;
         try {
           const { data: provisionedStudent } = await supabase
             .from('students')
@@ -786,32 +790,30 @@ export async function studentLogin(req: Request, res: Response): Promise<void> {
     }
   }
 
-  let passwordValid = false;
-  if (student.password_hash) {
-    try {
-      passwordValid = await bcrypt.compare(password, student.password_hash);
-    } catch {
-      passwordValid = false;
-    }
+  if (!student.password_hash) {
+    const clientIp = req.ip || req.socket?.remoteAddress || '127.0.0.1';
+    const userAgent = req.headers['user-agent']?.toString();
+    systemAlertAgent.recordAuthFailure({
+      user: student.email || rawLogin,
+      role: 'student',
+      ip: clientIp,
+      userAgent,
+      reason: 'Student login rejected: no password_hash provisioned',
+      path: req.originalUrl || req.path,
+    }).catch(() => {});
+    res.status(401).json({
+      success: false,
+      password_setup_required: true,
+      error: 'Your account password has not been set yet. Please use your admin-issued password or Forgot Password reset email.',
+    });
+    return;
   }
 
-  // Institutional first-time onboarding fallback ONLY when no custom password_hash has been set yet
-  if (!passwordValid && !student.password_hash) {
-    const rawPassTrim = password.trim().toLowerCase();
-    const studentRollTrim = (student.roll_number || '').trim().toLowerCase();
-    const studentHallTrim = (student.hall_ticket || '').trim().toLowerCase();
-    if (
-      (studentRollTrim && rawPassTrim === studentRollTrim) ||
-      (studentHallTrim && rawPassTrim === studentHallTrim) ||
-      password === 'Student@123' ||
-      password === 'Welcome@123'
-    ) {
-      passwordValid = true;
-      student.must_change_password = true;
-      bcrypt.hash(password, BCRYPT_ROUNDS).then(hash => {
-        supabase.from('students').update({ password_hash: hash, must_change_password: true }).eq('id', student.id).then(() => {});
-      }).catch(() => {});
-    }
+  let passwordValid = false;
+  try {
+    passwordValid = await bcrypt.compare(password, student.password_hash);
+  } catch {
+    passwordValid = false;
   }
 
   if (!passwordValid) {
