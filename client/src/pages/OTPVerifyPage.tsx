@@ -9,7 +9,16 @@ export default function OTPVerifyPage() {
   const { examId } = useParams<{ examId: string }>();
   const location = useLocation();
   const navigate = useNavigate();
-  const state = location.state as { participant_id: string; email: string; demo_otp?: string } | null;
+  const stateFromRouter = location.state as { participant_id: string; email: string; demo_otp?: string } | null;
+  const cachedState = (() => {
+    try {
+      const raw = sessionStorage.getItem(`lw_pending_otp_${examId}`);
+      return raw ? (JSON.parse(raw) as { participant_id: string; email: string }) : null;
+    } catch {
+      return null;
+    }
+  })();
+  const state = stateFromRouter?.participant_id ? stateFromRouter : cachedState;
 
   const [otp, setOtp] = useState(['', '', '', '', '', '']);
   const [loading, setLoading] = useState(false);
@@ -19,10 +28,17 @@ export default function OTPVerifyPage() {
 
   useEffect(() => {
     if (!state?.participant_id) {
-      navigate(`/enroll/${examId}`);
+      navigate(`/enroll/${examId}`, { replace: true });
+      return;
     }
+    try {
+      sessionStorage.setItem(
+        `lw_pending_otp_${examId}`,
+        JSON.stringify({ participant_id: state.participant_id, email: state.email || '' })
+      );
+    } catch { /* ignore */ }
     inputRefs.current[0]?.focus();
-  }, []);
+  }, [examId, navigate, state?.participant_id, state?.email]);
 
   function handleOtpChange(index: number, value: string) {
     if (!/^\d?$/.test(value)) return; // digits only
@@ -67,6 +83,7 @@ export default function OTPVerifyPage() {
       if (res.data?.token) {
         localStorage.setItem('session_token', res.data.token);
       }
+      try { sessionStorage.removeItem(`lw_pending_otp_${examId}`); } catch { /* ignore */ }
       setSuccess(true);
       setTimeout(() => {
         navigate('/exam', { state: { session_id: res.data.session_id, participant_name: res.data.participant_name } });
@@ -168,6 +185,7 @@ export default function OTPVerifyPage() {
                 Didn't receive the code?{' '}
                 <button
                   id="otp-back-btn"
+                  type="button"
                   className="btn btn-ghost btn-sm"
                   onClick={() => navigate(`/enroll/${examId}`)}
                 >

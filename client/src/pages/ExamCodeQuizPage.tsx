@@ -198,6 +198,33 @@ export default function QuizPage() {
   const sessionStartedAtRef = useRef<number>(0)
   const debounceSyncTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   const currentQRef = useRef<number>(0)
+  const [hasExitedExam, setHasExitedExam] = useState(false)
+  const lastEscapeAtRef = useRef<number>(0)
+
+  const stopAllMediaStreams = useCallback(() => {
+    setHasExitedExam(true)
+    if (screenStreamRef.current) {
+      try { screenStreamRef.current.getTracks().forEach(t => t.stop()) } catch { }
+      screenStreamRef.current = null
+    }
+    try {
+      document.querySelectorAll('video').forEach((v) => {
+        const mediaStream = (v as HTMLVideoElement).srcObject as MediaStream | null
+        if (mediaStream && typeof mediaStream.getTracks === 'function') {
+          mediaStream.getTracks().forEach((t) => {
+            try { t.stop() } catch { }
+          })
+          ;(v as HTMLVideoElement).srcObject = null
+        }
+      })
+    } catch { }
+  }, [])
+
+  useEffect(() => {
+    return () => {
+      stopAllMediaStreams()
+    }
+  }, [stopAllMediaStreams])
 
   /* ── Inspector Remote Actions & Integrity State ── */
   const [broadcastBanner, setBroadcastBanner] = useState('')
@@ -656,8 +683,12 @@ export default function QuizPage() {
         return
       }
 
-      const apiErr = (e as any)?.response?.data?.error || (e as any)?.response?.data?.message
-      setError(apiErr || (e instanceof Error ? e.message : 'Failed to load exam'))
+      const rawApiErr = String((e as any)?.response?.data?.error || (e as any)?.response?.data?.message || (e instanceof Error ? e.message : ''))
+      const sanitizedErr =
+        /(\b141\b|ECONN|ETIMEDOUT|ENOTFOUND|Network Error|timeout|PGRST|status code 5\d\d)/i.test(rawApiErr)
+          ? 'Connection hiccup while syncing your exam session. Your local buffer is active — click Retry below.'
+          : rawApiErr || 'Unable to load your exam session. Please retry or inform the invigilator.'
+      setError(sanitizedErr)
     } finally {
       setLoading(false)
     }
@@ -842,10 +873,7 @@ export default function QuizPage() {
         }
       }
 
-      if (screenStreamRef.current) {
-        try { screenStreamRef.current.getTracks().forEach(t => t.stop()) } catch { }
-        screenStreamRef.current = null
-      }
+      stopAllMediaStreams()
 
       if (examCode && hallTicket) {
         await clearAnswerBuffer(examCode, hallTicket).catch(() => { })
@@ -901,10 +929,7 @@ export default function QuizPage() {
     setTerminationReason(reason)
 
     if (timerRef.current) clearInterval(timerRef.current)
-    if (screenStreamRef.current) {
-      try { screenStreamRef.current.getTracks().forEach(t => t.stop()) } catch { }
-      screenStreamRef.current = null
-    }
+    stopAllMediaStreams()
     soundFx.playSecurityAlertTone()
 
     // 1. Send immediate Realtime broadcast for invigilator alert
@@ -1134,21 +1159,26 @@ export default function QuizPage() {
       const target = e.target as HTMLElement | null
       const isInput = target && (target.tagName === 'TEXTAREA' || target.tagName === 'INPUT' || target.isContentEditable || target.closest('.monaco-editor'))
 
-      // Detect Escape key — prevent default and let fullscreen enforcement overlay manage return
+      // Detect Escape key — block default and record violation within admin-set strike limit
       if (e.key === 'Escape' || e.code === 'Escape') {
         e.preventDefault()
         e.stopPropagation()
+        const nowEsc = Date.now()
+        if (nowEsc - lastEscapeAtRef.current > 1500 && !document.fullscreenElement) {
+          lastEscapeAtRef.current = nowEsc
+          logViolation('escape_key', 'Escape key was pressed during the examination', { isSevere: false })
+        }
         return
       }
 
-      // Detect F12 and DevTools shortcuts
+      // Detect F12 and DevTools shortcuts (counts against admin-configured violation limit)
       const isFKey = e.key.startsWith('F') && e.key.length <= 3 && !isNaN(Number(e.key.slice(1)))
       const isDevToolsCombo = (e.ctrlKey || e.metaKey) && e.shiftKey && ['I', 'J', 'C', 'K', 'i', 'j', 'c', 'k'].includes(e.key)
       const isViewSource = (e.ctrlKey || e.metaKey) && ['u', 'U', 's', 'S'].includes(e.key)
       if (isFKey || isDevToolsCombo || isViewSource) {
         e.preventDefault()
         e.stopPropagation()
-        logViolation('devtools_shortcut', `Restricted developer tool shortcut (${e.key}) was pressed`, { isSevere: true })
+        logViolation('devtools_shortcut', `Restricted developer tool shortcut (${e.key}) was pressed`, { isSevere: false })
         return
       }
 
@@ -2751,7 +2781,7 @@ export default function QuizPage() {
           </motion.div>
 
           {/* Clean full-frame camera preview (green border when 1 face, red/amber + strike when 0/2+ faces) */}
-          <ExamFaceMonitor onStatusChange={handleFaceStatus} shape="card" width={142} height={70} active={!isTerminated && !submitting} />
+          <ExamFaceMonitor onStatusChange={handleFaceStatus} shape="card" width={142} height={70} active={!isTerminated && !submitting && !hasExitedExam} />
 
           {/* Unified Compact Status Box: Strikes + Auto-Save + Active Section Timer */}
           <div
@@ -3052,26 +3082,33 @@ export default function QuizPage() {
         </div>
       )}
 
-      {/* ─── PROCTORING ALERT ─── */}
+      {/* ─── PROCTORING ALERT (WITH FACE MESSAGE + WARNING COUNTER) ─── */}
       <AnimatePresence>
-        {showProctoringAlert && (
+        {(showProctoringAlert || faceStatus === 'no_face' || faceStatus === 'multiple') && !isTerminated && !submitting && !hasExitedExam && (
           <motion.div
             initial={{ opacity: 0, x: 24 }}
             animate={{ opacity: 1, x: 0 }}
             exit={{ opacity: 0, x: 24 }}
             style={{
               position: 'fixed', top: 120, right: 24, zIndex: 200,
-              background: faceStatus === 'multiple' ? 'rgba(239,68,68,0.9)' : 'rgba(245,158,11,0.9)',
+              background: faceStatus === 'multiple' ? 'rgba(239,68,68,0.92)' : 'rgba(245,158,11,0.94)',
               borderRadius: 'var(--radius-md)', padding: '10px 16px',
-              fontSize: '0.85rem', fontWeight: 600, color: '#fff',
-              boxShadow: '0 0 20px rgba(239,68,68,0.3)',
+              fontSize: '0.84rem', fontWeight: 700, color: '#fff',
+              boxShadow: '0 4px 20px rgba(239,68,68,0.32)',
               display: 'flex',
               alignItems: 'center',
-              gap: 8,
+              gap: 10,
+              maxWidth: 420,
             }}
           >
             <IconAlert size={16} color="#fff" />
-            <span>{faceStatus === 'multiple' ? 'Multiple faces detected' : 'Face not visible'}</span>
+            <span>
+              {faceStatus === 'multiple'
+                ? `Multiple faces detected (Warning ${violationCount}/${session?.violationThreshold || 5})`
+                : faceStatus === 'no_face'
+                  ? `Face not visible. Please open/adjust your camera (Warning ${violationCount}/${session?.violationThreshold || 5})`
+                  : `Look at screen (Warning ${violationCount}/${session?.violationThreshold || 5})`}
+            </span>
           </motion.div>
         )}
       </AnimatePresence>

@@ -52,7 +52,7 @@ export default function ExamFaceMonitor({
       case 'ok':
         return { color: '#10B981', label: '1 Face Verified', glow: 'rgba(16,185,129,0.35)' }
       case 'no_face':
-        return { color: '#F59E0B', label: 'No Face Detected', glow: 'rgba(245,158,11,0.35)' }
+        return { color: '#F59E0B', label: 'Face not visible. Please open/adjust your camera', glow: 'rgba(245,158,11,0.35)' }
       case 'multiple':
         return { color: '#EF4444', label: 'Multiple Faces', glow: 'rgba(239,68,68,0.45)' }
       case 'looking_away':
