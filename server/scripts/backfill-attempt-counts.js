@@ -110,7 +110,7 @@ async function main() {
     if (missingCodes.length > 0) {
       const { data: qRows, error: qErr } = await supabase
         .from('questions_ec')
-        .select('id, exam_code, question_type, correct_answer, correct_option, marks, negative_marks')
+        .select('id, exam_code, question_type, correct_answer, marks, negative_marks')
         .in('exam_code', missingCodes);
 
       if (qErr) {
@@ -168,7 +168,7 @@ async function main() {
             if (matched?.origKey) givenKey = String(matched.origKey);
           }
           const normGiven = normalizeLetterAnswer(givenKey);
-          const expected = normalizeLetterAnswer(q.correct_answer ?? q.correct_option ?? '');
+          const expected = normalizeLetterAnswer(q.correct_answer ?? '');
           const qMarks = Number(q.marks ?? 1);
           const qNeg = Number(q.negative_marks ?? 0);
           if (expected && normGiven === expected) {
@@ -215,7 +215,7 @@ async function main() {
           }
 
           const normGiven = normalizeLetterAnswer(givenKey);
-          const expected = normalizeLetterAnswer(q.correct_answer ?? q.correct_option ?? '');
+          const expected = normalizeLetterAnswer(q.correct_answer ?? '');
           if (expected && normGiven === expected) {
             c += 1;
           } else if (expected) {

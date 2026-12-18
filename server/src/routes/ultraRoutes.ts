@@ -1432,7 +1432,7 @@ router.get('/exam-code/:code/result', async (req: Request, res: Response) => {
         .maybeSingle(),
       supabase
         .from('questions_ec')
-        .select('id, question, question_text, section, topic, marks, option_a, option_b, option_c, option_d, correct_answer, correct_option, explanation, question_type')
+        .select('id, question, question_text, section, topic, marks, option_a, option_b, option_c, option_d, correct_answer, explanation, question_type')
         .eq('exam_code', String(code).toUpperCase()),
       supabase
         .from('platform_settings')
@@ -1510,7 +1510,7 @@ router.get('/exam-code/:code/result', async (req: Request, res: Response) => {
           c: q.option_c || '',
           d: q.option_d || '',
         };
-        const expectedKey = normalizeCorrectAnswer(q.correct_answer ?? q.correct_option ?? '', 'mcq');
+        const expectedKey = normalizeCorrectAnswer(q.correct_answer ?? '', 'mcq');
         const givenRaw = rawAnswers[q.id];
         let resolvedKey = givenRaw !== undefined && givenRaw !== null ? String(givenRaw).trim() : '';
         const optOrder = optOrdersMap?.[q.id];

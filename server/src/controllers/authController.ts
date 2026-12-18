@@ -67,7 +67,7 @@ async function resolveRealAttemptCounts(ecAttempts: any[]): Promise<Map<string, 
     if (codes.length > 0) {
       const { data: qRows } = await supabase
         .from('questions_ec')
-        .select('id, exam_code, question_type, option_a, option_b, option_c, option_d, correct_answer, correct_option')
+        .select('id, exam_code, question_type, option_a, option_b, option_c, option_d, correct_answer')
         .in('exam_code', codes);
       for (const q of qRows || []) {
         const key = String(q.exam_code || '').toUpperCase();
@@ -109,7 +109,7 @@ async function resolveRealAttemptCounts(ecAttempts: any[]): Promise<Map<string, 
           const matched = optOrder.find((o: any) => String(o.option_id || '') === givenKey);
           if (matched?.origKey) givenKey = String(matched.origKey);
         }
-        const expected = normalizeCorrectAnswer(q.correct_answer ?? q.correct_option ?? '', 'mcq');
+        const expected = normalizeCorrectAnswer(q.correct_answer ?? '', 'mcq');
         if (expected && givenKey.toUpperCase() === expected.toUpperCase()) {
           c += 1;
         } else if (expected) {

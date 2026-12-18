@@ -507,11 +507,11 @@ router.post('/:sectorId/evaluate', async (req: Request, res: Response) => {
     try {
       const { data: dbQs } = await supabase
         .from('questions_ec')
-        .select('id, option_a, option_b, option_c, option_d, options, correct_answer, correct_option, explanation')
+        .select('id, option_a, option_b, option_c, option_d, options, correct_answer, explanation')
         .in('id', qIds);
 
       for (const q of dbQs || []) {
-        const expected = normalizeCorrectAnswer(q.correct_answer ?? q.correct_option ?? '', 'mcq');
+        const expected = normalizeCorrectAnswer(q.correct_answer ?? '', 'mcq');
         const given = String(ansMap[q.id] ?? '').trim().toUpperCase();
         if (!given) {
           review.push({ id: q.id, status: 'unanswered', given: '', correct_answer: expected });
