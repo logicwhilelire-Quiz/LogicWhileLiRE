@@ -285,7 +285,59 @@ function requestJson(serverUrl, method, urlPath, headers = {}, body = null) {
     await removeSampleDataPack();
     console.log('PASS Check 6: SAMPLE Infosys paper contains diagrams, pseudocode, 1 essay, and 3 coding problems (+ clean 1-click remove)');
 
-    console.log('\nALL FOLLOW-UP & BATCH 4 ADDITION CHECKS PASSED (6/6)');
+    // 7. Bulk student import with archived record + registration + hardened migrations + runbook + zero option-salt literal
+    await supabase.from('students').insert({
+      id: 'stu-arch-bulk-1',
+      name: 'Archived Bulk Student',
+      email: 'bulk.arch@lwit-campus.org',
+      hall_ticket: 'BULKARCH01',
+      roll_number: 'BULKARCH01',
+      college_id: 1,
+      branch_code: 'CSE',
+      section: 'A',
+      is_archived: true,
+      is_active: false,
+      is_verified: true,
+    });
+
+    const bulkImportRes = await requestJson(baseUrl, 'POST', '/api/admin/students/bulk-import', authHdr, {
+      college_id: '1',
+      rows: [
+        {
+          name: 'Reimported Active Student',
+          email: 'bulk.arch@lwit-campus.org',
+          roll_number: 'BULKARCH01',
+          hall_ticket: 'BULKARCH01',
+          branch: 'CSE',
+          section: 'A',
+          year_of_passing: 2027,
+        },
+      ],
+    });
+    assert.strictEqual(bulkImportRes.status, 200);
+    assert.strictEqual(bulkImportRes.body.inserted_count, 1, 'Bulk import must create fresh active row when old row is archived');
+
+    const rootDir = path.resolve(__dirname, '..');
+    const mig2 = fs.readFileSync(path.join(rootDir, 'supabase', 'migrations', '20261218000001_batch4_exam_engine_varchar_and_papers.sql'), 'utf8');
+    const mig3 = fs.readFileSync(path.join(rootDir, 'supabase', 'migrations', '20261218000002_batch6_indexes_and_missing_columns.sql'), 'utf8');
+    const mig4 = fs.readFileSync(path.join(rootDir, 'supabase', 'migrations', '20261218000003_followups_partial_unique_archived_and_varchar.sql'), 'utf8');
+    assert.ok(mig2.includes('view_column_usage') && mig2.includes('SKIPPED view-dependent column'));
+    assert.ok(mig2.includes('existing_types := array_append'));
+    assert.ok(mig3.includes("table_name = 'proctor_logs'") && mig3.includes("column_name = 'session_token'"));
+    assert.ok(mig4.includes('ADD COLUMN IF NOT EXISTS is_archived BOOLEAN DEFAULT false'));
+    assert.ok(mig4.includes('PREFLIGHT ABORT'));
+
+    const ecCtrlSrc = fs.readFileSync(path.join(__dirname, 'src', 'controllers', 'examCodeController.ts'), 'utf8');
+    const shufSrc = fs.readFileSync(path.join(__dirname, 'src', 'utils', 'sectionShuffleAndTimers.ts'), 'utf8');
+    const indexSrc = fs.readFileSync(path.join(__dirname, 'src', 'index.ts'), 'utf8');
+    assert.ok(!ecCtrlSrc.includes('logicwhilelire-option-salt') && !shufSrc.includes('logicwhilelire-option-salt'));
+    assert.ok(!indexSrc.includes('loadSampleDataPack') && !indexSrc.includes('seed-demo'));
+
+    assert.ok(fs.existsSync(path.join(rootDir, 'STAGING_RUNBOOK.md')));
+    assert.ok(fs.existsSync(path.join(__dirname, 'scripts', 'staging-load-1000.js')));
+    console.log('PASS Check 7: Bulk import ignores archived rows, hardened SQL migrations verified, zero option-salt fallback, and STAGING_RUNBOOK/load script present');
+
+    console.log('\nALL FOLLOW-UP & HARDENING CHECKS PASSED (7/7)');
   } catch (err) {
     console.error('FOLLOW-UP TEST FAILED:', err);
     server.close();

@@ -208,7 +208,17 @@ export function buildStableOptionId(
   questionId: string,
   masterKey: string,
 ): string {
-  const secret = process.env.JWT_SECRET || 'logicwhilelire-option-salt';
+  const secret = process.env.JWT_SECRET;
+  if (!secret) {
+    if (process.env.NODE_ENV === 'production') {
+      throw new Error('[FATAL] JWT_SECRET is required to build deterministic Option IDs');
+    }
+    return `opt_${crypto
+      .createHmac('sha256', `test-only-${process.pid}`)
+      .update(`${String(examCode || '').toUpperCase()}:${String(candidateKey || '').toUpperCase()}:${questionId}:${String(masterKey || 'A').toUpperCase()}`)
+      .digest('hex')
+      .slice(0, 12)}`;
+  }
   const normExam = String(examCode || '').trim().toUpperCase();
   const normCand = String(candidateKey || 'GUEST').trim().toUpperCase();
   const normKey = String(masterKey || 'A').trim().toUpperCase();
