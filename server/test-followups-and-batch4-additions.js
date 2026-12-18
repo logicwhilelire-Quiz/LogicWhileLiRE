@@ -412,7 +412,27 @@ function requestJson(serverUrl, method, urlPath, headers = {}, body = null) {
 
     assert.ok(fs.existsSync(path.join(rootDir, 'STAGING_RUNBOOK.md')));
     assert.ok(fs.existsSync(path.join(__dirname, 'scripts', 'staging-load-1000.js')));
-    console.log('PASS Check 7: Bulk import ignores archived rows, hardened SQL migrations verified, zero option-salt fallback, and STAGING_RUNBOOK/load script present');
+
+    // 7d. Verify runProductionBootGuard throws fatal error at boot if required env vars are missing in production
+    const { runProductionBootGuard } = require('./dist/middleware/productionBootGuard');
+    const savedNodeEnv = process.env.NODE_ENV;
+    const savedJwt = process.env.JWT_SECRET;
+    try {
+      process.env.NODE_ENV = 'production';
+      delete process.env.JWT_SECRET;
+      let bootThrew = false;
+      try {
+        runProductionBootGuard();
+      } catch (bootErr) {
+        bootThrew = String(bootErr?.message || '').includes('Production environment validation failed');
+      }
+      assert.strictEqual(bootThrew, true, 'runProductionBootGuard must throw fatal error when production secrets are missing');
+    } finally {
+      process.env.NODE_ENV = savedNodeEnv;
+      process.env.JWT_SECRET = savedJwt;
+    }
+
+    console.log('PASS Check 7: Bulk import/register/enroll ignore archived rows, hardened SQL migrations verified, zero option-salt fallback, boot guard fails loudly in prod, and STAGING_RUNBOOK/load script present');
 
     console.log('\nALL FOLLOW-UP & HARDENING CHECKS PASSED (7/7)');
   } catch (err) {

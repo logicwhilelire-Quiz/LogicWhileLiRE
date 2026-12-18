@@ -2438,9 +2438,17 @@ export async function getExamCodeQuestions(req: Request, res: Response): Promise
     const shuffledOpts = shouldShuffleOptions
       ? shuffleOptionsWithPinning(opts, q.pinned_options, studentSeed)
       : opts;
+    const persistedQMap = activeAttemptRecord?.section_timers?.__meta?.option_orders?.[String(q.id)];
+    const reversePersistedKeyToOptId: Record<string, string> = {};
+    if (persistedQMap && typeof persistedQMap === 'object') {
+      for (const [optId, masterKey] of Object.entries(persistedQMap)) {
+        reversePersistedKeyToOptId[String(masterKey)] = String(optId);
+      }
+    }
     const qOptMap: Record<string, string> = {};
     for (const o of shuffledOpts) {
-      qOptMap[makeOptionId(effectiveCode, canonicalCandidate, String(q.id), o.key)] = o.key;
+      const optId = reversePersistedKeyToOptId[o.key] || makeOptionId(effectiveCode, canonicalCandidate, String(q.id), o.key);
+      qOptMap[optId] = o.key;
     }
     optionOrdersMap[String(q.id)] = qOptMap;
     const { correct_answer, correct_option, explanation, ...safeQ } = q;
@@ -2478,9 +2486,9 @@ export async function getExamCodeQuestions(req: Request, res: Response): Promise
       type: rawType,
       test_cases: candidateTestCases,
       options: (rawType === 'code' || rawType === 'essay') ? [] : shuffledOpts.map((o) => o.text),
-      option_ids: (rawType === 'code' || rawType === 'essay') ? [] : shuffledOpts.map((o) => makeOptionId(effectiveCode, canonicalCandidate, String(q.id), o.key)),
+      option_ids: (rawType === 'code' || rawType === 'essay') ? [] : shuffledOpts.map((o) => reversePersistedKeyToOptId[o.key] || makeOptionId(effectiveCode, canonicalCandidate, String(q.id), o.key)),
       option_items: (rawType === 'code' || rawType === 'essay') ? [] : shuffledOpts.map((o) => ({
-        id: makeOptionId(effectiveCode, canonicalCandidate, String(q.id), o.key),
+        id: reversePersistedKeyToOptId[o.key] || makeOptionId(effectiveCode, canonicalCandidate, String(q.id), o.key),
         text: o.text,
       })),
       option_a: (rawType === 'code' || rawType === 'essay') ? null : (shuffledOpts[0]?.text ?? null),

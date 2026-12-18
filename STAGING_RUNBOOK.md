@@ -15,16 +15,18 @@
 | `SUPABASE_URL` | Staging Supabase Project URL |
 | `SUPABASE_SERVICE_ROLE_KEY` | Staging Supabase `service_role` key (server-only) |
 | `SUPABASE_ANON_KEY` | Staging Supabase `anon` key |
-| `JWT_SECRET` | 64+ hex random string (`openssl rand -hex 64`) |
-| `ADMIN_JWT_SECRET` | Distinct 64+ hex random string (`openssl rand -hex 64`) |
+| `JWT_SECRET` | **BOOT-REQUIRED**: 64+ hex random string (`openssl rand -hex 64`) — signs student/participant JWTs and option-ID HMACs (never rotate during a live exam) |
+| `ADMIN_JWT_SECRET` | **BOOT-REQUIRED**: Distinct 64+ hex random string (`openssl rand -hex 64`) |
 | `SESSION_SECRET` | 64+ hex random string |
-| `TOTP_ENCRYPTION_KEY` | 32+ char hex key for AES-256-GCM 2FA secrets (`openssl rand -hex 32`) |
+| `TOTP_ENCRYPTION_KEY` | **BOOT-REQUIRED**: 32+ char hex key for AES-256-GCM 2FA secrets (`openssl rand -hex 32`) |
 | `ADMIN_USERNAME` | Initial Super Admin username |
-| `ADMIN_PASSWORD_HASH` | Bcrypt hash (`$2b$12$...`) — **never** use default `admin123` |
+| `ADMIN_PASSWORD_HASH` | **BOOT-REQUIRED**: Bcrypt hash (`$2b$12$...`) — default `admin123` hash is rejected at boot |
 | `INITIAL_ADMIN_EMAIL` | Admin alert/login email |
-| `CLIENT_ORIGIN` / `CLIENT_URL` / `FRONTEND_URL` | Exact staging Netlify URL (`https://staging--<site>.netlify.app`) |
+| `CLIENT_ORIGIN` / `FRONTEND_URL` | **BOOT-REQUIRED**: Exact staging Netlify `https://` origin (non-placeholder) |
+| `MAIL_DOMAIN` | **BOOT-REQUIRED**: Platform domain (must match custom `FRONTEND_URL` root domain) |
+| `EMAIL_FROM` / `SUPPORT_EMAIL` / `ADMIN_EMAIL` | **BOOT-REQUIRED**: Non-placeholder sender, support, and admin alert emails |
 | `RESEND_API_KEY` | Email transport API key |
-| `MAIL_FROM_NOREPLY` / `OTP_FROM_EMAIL` / `ADMIN_ALERT_EMAIL` | Verified domain sender and alert email addresses |
+| `MAIL_FROM_NOREPLY` / `OTP_FROM_EMAIL` / `ADMIN_ALERT_EMAIL` | Verified domain sender and alert email aliases |
 | `BACKUP_DIR` | Absolute server path outside repo (e.g. `/var/backups/logicwhilelire`) |
 | `GOOGLE_OAUTH_CLIENT_ID`, `GOOGLE_OAUTH_CLIENT_SECRET`, `GOOGLE_OAUTH_REDIRECT_URI` | Staging Google Drive backup OAuth credentials |
 

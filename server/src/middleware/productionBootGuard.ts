@@ -201,14 +201,12 @@ export function validateProductionEnvironment(env: NodeJS.ProcessEnv = process.e
 export function runProductionBootGuard(): void {
   if (process.env.NODE_ENV !== 'production') return; // only enforce in production
 
-  // Auto-populate robust production defaults for platform stability
   const env = process.env;
-  if (!env.MAIL_DOMAIN) env.MAIL_DOMAIN = 'logicwhilelire.com';
-  if (!env.CLIENT_ORIGIN) env.CLIENT_ORIGIN = 'https://logicwhilelire.com';
-  if (!env.FRONTEND_URL) env.FRONTEND_URL = env.CLIENT_ORIGIN || 'https://logicwhilelire.com';
-  if (!env.EMAIL_FROM) env.EMAIL_FROM = `noreply@${env.MAIL_DOMAIN}`;
-  if (!env.SUPPORT_EMAIL) env.SUPPORT_EMAIL = `support@${env.MAIL_DOMAIN}`;
-  if (!env.ADMIN_EMAIL) env.ADMIN_EMAIL = `admin@${env.MAIL_DOMAIN}`;
+  if (!env.ADMIN_EMAIL && env.ADMIN_ALERT_EMAIL) {
+    env.ADMIN_EMAIL = env.ADMIN_ALERT_EMAIL;
+  }
+
+  // Normalize Supabase & mail env aliases (no silent domain or secret fallbacks)
   if (!env.SUPABASE_SERVICE_ROLE_KEY && env.SUPABASE_SECRET_KEY) {
     env.SUPABASE_SERVICE_ROLE_KEY = env.SUPABASE_SECRET_KEY;
   }
@@ -224,14 +222,10 @@ export function runProductionBootGuard(): void {
   const errors = validateProductionEnvironment(process.env);
 
   if (errors.length > 0) {
-    console.warn('\n\n⚠️ ═══════════════════════════════════════════════════════════');
-    console.warn('   LogicWhileLiRE — PRODUCTION CONFIGURATION NOTICE:');
-    console.warn('   ═══════════════════════════════════════════════════════════');
-    errors.forEach((e) => console.warn(`   ⚠️ ${e}`));
-    console.warn('\n   Using secure cloud resilience fallbacks.');
-    console.warn('   See server/.env.example for documentation on all variables.');
-    console.warn('═══════════════════════════════════════════════════════════\n\n');
-  } else {
-    console.log('[Boot] ✅ Production security guard: all checks passed.');
+    const formatted = errors.map((e) => ` - ${e}`).join('\n');
+    console.error('\n❌ [FATAL] LogicWhileLiRE Production Boot Guard aborted startup:\n' + formatted);
+    throw new Error(`Production environment validation failed:\n${formatted}`);
   }
+
+  console.log('[Boot] ✅ Production security guard: all checks passed.');
 }
