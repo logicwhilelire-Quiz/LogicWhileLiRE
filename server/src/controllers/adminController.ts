@@ -19,6 +19,7 @@ import { getCache, setCache, invalidateCache } from '../services/cacheService';
 import { invalidateExamCaches } from './examCodeController';
 import { normalizeDifficulty, normalizeQuestionType } from '../utils/questionNormalize';
 import { getPrimaryClientOrigin } from '../utils/url';
+import { verifyOptionalAdmin } from '../utils/requestAuth';
 import { extractLoginTelemetry } from '../utils/loginTelemetry';
 import {
   getExamQuestionAnalytics,
@@ -1173,7 +1174,28 @@ export function getBulkEnrollTemplate(_req: Request, res: Response): void {
  */
 export async function getLeaderboard(req: Request, res: Response): Promise<void> {
   const { examId } = req.params;
-  const cacheKey = `leaderboard:${examId}`;
+  const isStaff = Boolean(verifyOptionalAdmin(req));
+
+  if (!isStaff) {
+    const isUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(String(examId || ''));
+    const [{ data: exMeta }, { data: ecMeta }] = await Promise.all([
+      isUuid
+        ? supabase.from('exams').select('is_leaderboard_public').eq('id', examId).maybeSingle()
+        : supabase.from('exams').select('is_leaderboard_public').eq('exam_code', String(examId).toUpperCase()).maybeSingle(),
+      supabase.from('exam_codes').select('is_leaderboard_public').eq('exam_code', String(examId).toUpperCase()).maybeSingle(),
+    ]);
+    const meta = exMeta || ecMeta;
+    if (meta && meta.is_leaderboard_public === false) {
+      res.status(403).json({
+        success: false,
+        published: false,
+        error: 'Leaderboard is not published yet. Please check back after Admin or Inspector publishes it.',
+      });
+      return;
+    }
+  }
+
+  const cacheKey = `leaderboard:${examId}:${isStaff ? 'staff' : 'public'}`;
 
   const cached = getCache<unknown[]>(cacheKey);
   if (cached) {
@@ -2440,7 +2462,7 @@ export async function updateExamSettings(req: Request, res: Response): Promise<v
   if (updated?.exam_code) {
     const code = String(updated.exam_code).toUpperCase();
     const ecMirror: Record<string, any> = { updated_at: new Date().toISOString() };
-    for (const k of ['duration_minutes', 'passing_percentage', 'proctoring_enabled', 'negative_marking', 'results_published', 'is_active', 'is_launched', 'max_violations', 'shuffle_questions', 'shuffle_options', 'allow_reentry']) {
+    for (const k of ['duration_minutes', 'passing_percentage', 'proctoring_enabled', 'negative_marking', 'results_published', 'is_leaderboard_public', 'is_active', 'is_launched', 'max_violations', 'shuffle_questions', 'shuffle_options', 'allow_reentry']) {
       if (settings[k] !== undefined) ecMirror[k] = settings[k];
     }
     if (settings.title !== undefined) ecMirror.exam_name = settings.title;
@@ -2455,7 +2477,7 @@ export async function updateExamSettings(req: Request, res: Response): Promise<v
   } else {
     // Fallback: exam originated directly in exam_codes table
     const ecPayload: Record<string, any> = { updated_at: new Date().toISOString() };
-    for (const k of ['duration_minutes', 'passing_percentage', 'proctoring_enabled', 'negative_marking', 'results_published', 'is_active', 'is_launched', 'max_violations', 'shuffle_questions', 'shuffle_options', 'allow_reentry']) {
+    for (const k of ['duration_minutes', 'passing_percentage', 'proctoring_enabled', 'negative_marking', 'results_published', 'is_leaderboard_public', 'is_active', 'is_launched', 'max_violations', 'shuffle_questions', 'shuffle_options', 'allow_reentry']) {
       if (settings[k] !== undefined) ecPayload[k] = settings[k];
     }
     if (settings.title !== undefined) ecPayload.exam_name = settings.title;

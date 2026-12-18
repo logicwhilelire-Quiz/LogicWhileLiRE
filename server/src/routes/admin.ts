@@ -556,7 +556,7 @@ router.get('/results', requireRole('super_admin', 'admin', 'inspector', 'faculty
     // 1. Fetch available exams for selector (scoped for inspector/faculty)
     let examsQuery = supabase
       .from('exam_codes')
-      .select('id, college_id, exam_code, exam_name, branch, passout_year, section_id, section_ids, assigned_faculty_id, created_by_staff_id, duration_minutes, total_questions, total_marks, is_active, results_published, created_at, college:college_id ( college_name, college_code )')
+      .select('id, college_id, exam_code, exam_name, branch, passout_year, section_id, section_ids, assigned_faculty_id, created_by_staff_id, duration_minutes, total_questions, total_marks, is_active, results_published, is_leaderboard_public, created_at, college:college_id ( college_name, college_code )')
       .order('created_at', { ascending: false });
 
     if (callerRole === 'faculty' && facultyCollegeId) {
@@ -775,6 +775,7 @@ router.get('/results', requireRole('super_admin', 'admin', 'inspector', 'faculty
         total_questions: e.total_questions,
         total_marks: e.total_marks,
         results_published: Boolean(e.results_published),
+        is_leaderboard_public: e.is_leaderboard_public !== false,
       })),
       results: filteredFormattedResults,
       count: totalCount,
@@ -784,6 +785,7 @@ router.get('/results', requireRole('super_admin', 'admin', 'inspector', 'faculty
         pass_rate: passRate,
         total_violations: totalViolations,
         results_published: Boolean(selectedExamData?.results_published),
+        is_leaderboard_public: selectedExamData ? selectedExamData.is_leaderboard_public !== false : true,
         total_candidates: totalCount,
       },
     });

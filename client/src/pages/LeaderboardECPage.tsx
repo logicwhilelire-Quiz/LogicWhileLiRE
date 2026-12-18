@@ -1,8 +1,10 @@
-import { useState, useEffect, useRef, useMemo } from 'react';
+import { useState, useEffect, useRef, useMemo, useCallback } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import { motion, AnimatePresence } from 'framer-motion';
 import axios from 'axios';
-import { API_BASE_URL } from '../lib/config';
+import { io as connectSocket, type Socket } from 'socket.io-client';
+import { API_BASE_URL, SOCKET_URL } from '../lib/config';
+import { getStaffSessionUser, hasStaffToken } from '../lib/staffSession';
 import BrandLogo from '../components/BrandLogo';
 import ThemeToggle from '../components/ui/ThemeToggle';
 import SiteFooter from '../components/SiteFooter';
@@ -11,7 +13,7 @@ import PageTransition from '../components/3d/PageTransition';
 import FlightPathLines from '../components/3d/FlightPathLines';
 import LogicWhileLiRELoader from '../components/LogicWhileLiRELoader';
 import { supabase } from '../lib/supabaseClient';
-import { IconTrophy, IconAward } from '../components/icons/HumanIcons';
+import { IconTrophy, IconAward, IconLock, IconShield } from '../components/icons/HumanIcons';
 import PortalTableToolbar from '../components/ui/PortalTableToolbar';
 import PaginationBar from '../components/ui/PaginationBar';
 
@@ -46,8 +48,24 @@ const MEDAL: Record<number, { bg: string; text: string; label: string }> = {
 };
 
 export default function LeaderboardECPage() {
-  const { examCode } = useParams<{ examCode: string }>();
-  const activeCode = useMemo(() => {
+  const { examCode } = useParams<{ examCode?: string }>();
+  const navigate = useNavigate();
+
+  const staffUser = getStaffSessionUser();
+  const staffToken =
+    typeof window !== 'undefined'
+      ? localStorage.getItem('inspector_token') ||
+        localStorage.getItem('admin_token') ||
+        localStorage.getItem('faculty_token') ||
+        ''
+      : '';
+  const isStaff = hasStaffToken() && staffUser.role !== 'unauthenticated';
+  const canTogglePublish =
+    isStaff &&
+    ['super_admin', 'admin', 'inspector', 'college_admin'].includes(String(staffUser.role || '').toLowerCase());
+
+  const [examList, setExamList] = useState<Array<{ exam_code: string; exam_name: string; is_leaderboard_public?: boolean }>>([]);
+  const [selectedCode, setSelectedCode] = useState<string>(() => {
     if (examCode) return examCode.toUpperCase();
     try {
       const saved = JSON.parse(localStorage.getItem('logicwhilelire_attempt') || '{}');
@@ -55,10 +73,21 @@ export default function LeaderboardECPage() {
     } catch {
       return '';
     }
+  });
+
+  useEffect(() => {
+    if (examCode) {
+      setSelectedCode(examCode.toUpperCase());
+    }
   }, [examCode]);
-  const navigate = useNavigate();
+
+  const activeCode = selectedCode;
 
   const [rows, setRows] = useState<LeaderboardRow[]>([]);
+  const [isPublished, setIsPublished] = useState<boolean>(true);
+  const [unpublishedBlocked, setUnpublishedBlocked] = useState<boolean>(false);
+  const [togglingPublish, setTogglingPublish] = useState<boolean>(false);
+  const [publishNotice, setPublishNotice] = useState<string>('');
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [lastUpdated, setLastUpdated] = useState<Date>(new Date());
@@ -70,9 +99,34 @@ export default function LeaderboardECPage() {
   const [liveEventLog, setLiveEventLog] = useState<string | null>(null);
 
   const channelRef = useRef<ReturnType<typeof supabase.channel> | null>(null);
+  const socketRef = useRef<Socket | null>(null);
+
+  // Fetch available exam selector list for the standalone Leaderboard Portal
+  const loadExamOptions = useCallback(async () => {
+    try {
+      const res = await axios.get(`${BASE_URL}/api/live-leaderboard${activeCode ? `?examCode=${encodeURIComponent(activeCode)}` : ''}`, {
+        withCredentials: true,
+        headers: staffToken ? { Authorization: `Bearer ${staffToken}` } : undefined,
+      });
+      if (res.data?.success && Array.isArray(res.data.exams)) {
+        setExamList(res.data.exams);
+        if (!activeCode && res.data.selected_exam?.exam_code) {
+          setSelectedCode(String(res.data.selected_exam.exam_code).toUpperCase());
+        } else if (!activeCode && res.data.exams.length === 0) {
+          setLoading(false);
+        }
+      }
+    } catch {
+      if (!activeCode) setLoading(false);
+    }
+  }, [activeCode, staffToken]);
+
+  useEffect(() => {
+    loadExamOptions();
+  }, [loadExamOptions]);
 
   // Load Leaderboard data
-  async function load(silent = false) {
+  const load = useCallback(async (silent = false) => {
     if (!activeCode) {
       setRows([]);
       setLoading(false);
@@ -86,19 +140,58 @@ export default function LeaderboardECPage() {
     }
 
     try {
-      const res = await axios.get(`${BASE_URL}/api/exam-code/${activeCode}/leaderboard`);
+      const res = await axios.get(`${BASE_URL}/api/exam-code/${encodeURIComponent(activeCode)}/leaderboard`, {
+        withCredentials: true,
+        headers: staffToken ? { Authorization: `Bearer ${staffToken}` } : undefined,
+      });
       const rawRows: LeaderboardRow[] = res.data.leaderboard || res.data.data || [];
       setRows(rawRows);
+      setIsPublished(res.data?.is_leaderboard_public !== false);
+      setUnpublishedBlocked(false);
       setLastUpdated(new Date());
-    } catch {
-      setRows([]);
+    } catch (err: any) {
+      if (err?.response?.status === 403) {
+        setIsPublished(false);
+        setUnpublishedBlocked(true);
+        setRows([]);
+      } else {
+        setRows([]);
+      }
     } finally {
       setLoading(false);
       setRefreshing(false);
     }
-  }
+  }, [activeCode, staffToken]);
 
-  // Supabase Realtime Subscription
+  const handleTogglePublish = async () => {
+    if (!activeCode || !canTogglePublish) return;
+    setTogglingPublish(true);
+    setPublishNotice('');
+    try {
+      const nextState = !isPublished;
+      const res = await axios.patch(
+        `${BASE_URL}/api/admin/exam-codes/${encodeURIComponent(activeCode)}/leaderboard-publish`,
+        { publish: nextState },
+        {
+          withCredentials: true,
+          headers: staffToken ? { Authorization: `Bearer ${staffToken}` } : undefined,
+        }
+      );
+      if (res.data?.success) {
+        setIsPublished(Boolean(res.data.is_leaderboard_public));
+        setPublishNotice(res.data.message || (nextState ? 'Leaderboard published to students.' : 'Leaderboard unpublished (hidden from students).'));
+        setExamList((prev) =>
+          prev.map((ex) => (ex.exam_code === activeCode ? { ...ex, is_leaderboard_public: Boolean(res.data.is_leaderboard_public) } : ex))
+        );
+      }
+    } catch (err: any) {
+      setPublishNotice(err?.response?.data?.error || 'Failed to update leaderboard visibility.');
+    } finally {
+      setTogglingPublish(false);
+    }
+  };
+
+  // Supabase Realtime + Socket.IO Live Subscription
   useEffect(() => {
     load();
     if (!activeCode) return;
@@ -129,6 +222,30 @@ export default function LeaderboardECPage() {
 
     channelRef.current = channel;
 
+    const sock = connectSocket(SOCKET_URL, {
+      transports: ['websocket', 'polling'],
+      reconnection: true,
+    });
+    socketRef.current = sock;
+    sock.on('connect', () => {
+      setRealtimeConnected(true);
+      sock.emit('leaderboard:join', { examCode: activeCode });
+    });
+    sock.on('LEADERBOARD_SNAPSHOT', (snap: any) => {
+      if (String(snap?.exam_code || '').toUpperCase() === activeCode && Array.isArray(snap?.top_ranks)) {
+        load(true);
+      }
+    });
+    sock.on('LEADERBOARD_PUBLISH_CHANGED', (evt: any) => {
+      if (String(evt?.exam_code || '').toUpperCase() === activeCode) {
+        const nextPub = Boolean(evt?.is_leaderboard_public);
+        setIsPublished(nextPub);
+        setLiveEventLog(nextPub ? 'Leaderboard published live!' : 'Leaderboard set to staff-only.');
+        setTimeout(() => setLiveEventLog(null), 4000);
+        load(true);
+      }
+    });
+
     // Polling fallback every 20s
     const timer = setInterval(() => load(true), 20000);
 
@@ -137,8 +254,12 @@ export default function LeaderboardECPage() {
       if (channelRef.current) {
         supabase.removeChannel(channelRef.current);
       }
+      if (socketRef.current) {
+        socketRef.current.disconnect();
+        socketRef.current = null;
+      }
     };
-  }, [activeCode]);
+  }, [activeCode, load]);
 
 
 
@@ -213,7 +334,36 @@ export default function LeaderboardECPage() {
           <BrandLogo size="sm" />
         </div>
 
-        <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+          {/* Exam Selector for Standalone Leaderboard Portal */}
+          {examList.length > 0 && (
+            <select
+              aria-label="Select examination leaderboard"
+              value={activeCode}
+              onChange={(e) => {
+                const next = e.target.value;
+                setSelectedCode(next);
+                navigate(`/leaderboard/${encodeURIComponent(next)}`);
+              }}
+              style={{
+                background: 'rgba(15, 23, 42, 0.9)',
+                border: '1px solid rgba(255, 180, 0, 0.35)',
+                color: '#F8FAFC',
+                borderRadius: 8,
+                padding: '6px 10px',
+                fontSize: '0.78rem',
+                fontWeight: 700,
+                maxWidth: 220,
+              }}
+            >
+              {examList.map((ex) => (
+                <option key={ex.exam_code} value={ex.exam_code} style={{ background: '#050B22', color: '#F8FAFC' }}>
+                  {ex.exam_code} — {ex.exam_name}{ex.is_leaderboard_public === false ? ' (Hidden)' : ''}
+                </option>
+              ))}
+            </select>
+          )}
+
           {/* Realtime Status Indicator */}
           <div style={{
             display: 'inline-flex',
@@ -238,18 +388,45 @@ export default function LeaderboardECPage() {
             {realtimeConnected ? 'REALTIME LIVE' : 'SYNC CONNECTED'}
           </div>
 
-          <div style={{
-            fontFamily: 'monospace',
-            fontSize: '0.8rem',
-            background: 'rgba(43, 127, 255, 0.15)',
-            color: '#93C5FD',
-            border: '1px solid rgba(43, 127, 255, 0.3)',
-            padding: '4px 12px',
-            borderRadius: 6,
-            fontWeight: 700,
-          }}>
-            {activeCode}
-          </div>
+          {activeCode && (
+            <div style={{
+              fontFamily: 'monospace',
+              fontSize: '0.8rem',
+              background: 'rgba(43, 127, 255, 0.15)',
+              color: '#93C5FD',
+              border: '1px solid rgba(43, 127, 255, 0.3)',
+              padding: '4px 12px',
+              borderRadius: 6,
+              fontWeight: 700,
+            }}>
+              {activeCode}
+            </div>
+          )}
+
+          {canTogglePublish && activeCode && (
+            <button
+              type="button"
+              id="leaderboard-publish-toggle-btn"
+              onClick={handleTogglePublish}
+              disabled={togglingPublish}
+              style={{
+                background: isPublished ? 'rgba(16, 185, 129, 0.18)' : 'rgba(245, 158, 11, 0.18)',
+                border: `1px solid ${isPublished ? 'rgba(16, 185, 129, 0.45)' : 'rgba(245, 158, 11, 0.45)'}`,
+                color: isPublished ? '#34D399' : '#FBBF24',
+                borderRadius: 8,
+                padding: '6px 12px',
+                fontSize: '0.78rem',
+                fontWeight: 800,
+                cursor: togglingPublish ? 'wait' : 'pointer',
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: 6,
+              }}
+            >
+              <IconShield size={13} color={isPublished ? '#34D399' : '#FBBF24'} />
+              <span>{togglingPublish ? 'Updating...' : isPublished ? 'Published (Click to Unpublish)' : 'Hidden (Click to Publish)'}</span>
+            </button>
+          )}
 
           <ThemeToggle />
           <button
@@ -366,17 +543,45 @@ export default function LeaderboardECPage() {
           refreshing={refreshing}
         />
 
-        {/* Full Table */}
+        {publishNotice && (
+          <div style={{
+            background: 'rgba(56, 189, 248, 0.12)',
+            border: '1px solid rgba(56, 189, 248, 0.35)',
+            borderRadius: 10,
+            padding: '10px 16px',
+            marginBottom: 18,
+            textAlign: 'center',
+            color: '#7DD3FC',
+            fontSize: '0.84rem',
+            fontWeight: 700,
+          }}>
+            {publishNotice}
+          </div>
+        )}
+
+        {/* Full Table or Unpublished Notice */}
         {loading ? (
           <div style={{ padding: '60px 0', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-            <LogicWhileLiRELoader size="md" message="Synchronizing live LogicWhileLiRE leaderboard standings..." />
+            <LogicWhileLiRELoader size="md" message="Synchronizing live LogicWhile LiRE leaderboard standings..." />
+          </div>
+        ) : unpublishedBlocked ? (
+          <div style={{ textAlign: 'center', padding: '56px 24px', background: 'rgba(15, 23, 42, 0.72)', border: '1px solid rgba(245, 158, 11, 0.35)', borderRadius: 16 }}>
+            <div style={{ display: 'inline-flex', padding: 14, borderRadius: 12, background: 'rgba(245, 158, 11, 0.14)', marginBottom: 14 }}>
+              <IconLock size={34} color="#FBBF24" />
+            </div>
+            <h3 style={{ margin: '0 0 8px', fontSize: '1.25rem', fontWeight: 800, color: '#FDE68A' }}>
+              Leaderboard Not Published Yet
+            </h3>
+            <p style={{ margin: 0, color: '#94A3B8', fontSize: '0.9rem' }}>
+              Standings for <strong style={{ color: '#FFFFFF' }}>{activeCode}</strong> are currently hidden and will appear live once published by Admin or Inspector.
+            </p>
           </div>
         ) : displayRows.length === 0 ? (
           <div style={{ textAlign: 'center', padding: '64px 24px', color: 'rgba(255,255,255,0.4)' }}>
             <div style={{ display: 'inline-flex', padding: 14, borderRadius: 12, background: 'rgba(255,255,255,0.03)', marginBottom: 12 }}>
               <IconTrophy size={36} color="#64748B" />
             </div>
-            <p>{rows.length === 0 ? 'Awaiting candidate submissions for this examination.' : 'No results match your search filter.'}</p>
+            <p>{!activeCode ? 'No published leaderboards available yet.' : rows.length === 0 ? 'Awaiting candidate submissions for this examination.' : 'No results match your search filter.'}</p>
           </div>
         ) : (
           <>

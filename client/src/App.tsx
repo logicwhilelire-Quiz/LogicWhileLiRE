@@ -63,6 +63,7 @@ const StaffManagementPage = lazyWithRetry(() => import('./pages/admin/StaffManag
 // ── NEW: Exam Code System (No OTP) ──────────────────────────────
 const InspectorLoginPage = lazyWithRetry(() => import('./pages/InspectorLoginPage'));
 const FacultyLoginPage = lazyWithRetry(() => import('./pages/FacultyLoginPage'));
+const StaffLoginPage = lazyWithRetry(() => import('./pages/StaffLoginPage'));
 const LandingPage = lazyWithRetry(() => import('./pages/LandingPage'));
 const EnterExamPage = lazyWithRetry(() => import('./pages/EnterExamPage'));
 const InstructionsPage = lazyWithRetry(() => import('./pages/InstructionsPage'));
@@ -96,8 +97,10 @@ function AppRoutes() {
   return (
     <div style={{ width: '100%', minHeight: '100%', display: 'flex', flexDirection: 'column', flex: 1 }}>
       <Routes>
-        {/* ── PUBLIC LANDING (Marketing page — default route) ── */}
+        {/* ── PUBLIC LANDING & UNIFIED STAFF PORTAL ── */}
         <Route path="/" element={<LandingPage />} />
+        <Route path="/staff" element={<StaffLoginPage />} />
+        <Route path="/staff/login" element={<StaffLoginPage />} />
         <Route path="/faculty" element={<FacultyLoginPage />} />
         <Route path="/faculty/login" element={<FacultyLoginPage />} />
         <Route path="/faculty-login" element={<FacultyLoginPage />} />
@@ -116,6 +119,7 @@ function AppRoutes() {
         <Route path="/instructions/:examCode" element={<InstructionsPage />} />
         <Route path="/quiz/:examCode" element={<ExamCodeQuizPage />} />
         <Route path="/result-ec/:examCode" element={<ResultECPage />} />
+        <Route path="/leaderboard" element={<LeaderboardECPage />} />
         <Route path="/leaderboard-ec/:examCode" element={<LeaderboardECPage />} />
         <Route path="/leaderboard/:examCode" element={<LeaderboardECPage />} />
         <Route path="/practice" element={<PracticeArenaPage />} />

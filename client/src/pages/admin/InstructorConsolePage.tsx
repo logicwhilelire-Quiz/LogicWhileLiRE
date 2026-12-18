@@ -134,6 +134,8 @@ export default function InstructorConsolePage() {
   const [waitingStudents, setWaitingStudents] = useState<WaitingStudent[]>([]);
   const [enrolledStudents, setEnrolledStudents] = useState<any[]>([]);
   const [leaderboard, setLeaderboard] = useState<RankEntry[]>([]);
+  const [leaderboardPublished, setLeaderboardPublished] = useState<boolean>(true);
+  const [togglingLeaderboardPub, setTogglingLeaderboardPub] = useState<boolean>(false);
   const [violationsList, setViolationsList] = useState<ViolationEvent[]>([]);
   const [studentIssuesList, setStudentIssuesList] = useState<Array<{ id: string; hallTicket: string; studentName: string; issueType: string; severity: string; status?: 'open' | 'resolved'; details: string; timestamp: string }>>([]);
   const [attemptsByRoll, setAttemptsByRoll] = useState<Record<string, { id: string; status: string; active_section?: string | null; completed_sections?: number; total_sections?: number; answered_count?: number }>>({});
@@ -324,6 +326,13 @@ export default function InstructorConsolePage() {
     socket.on("LEADERBOARD_SNAPSHOT", (data: any) => {
       if (Array.isArray(data.top_ranks)) {
         setLeaderboard(data.top_ranks);
+      }
+    });
+
+    socket.on("LEADERBOARD_PUBLISH_CHANGED", (evt: any) => {
+      if (String(evt?.exam_code || "").toUpperCase() === currentCode) {
+        setLeaderboardPublished(Boolean(evt?.is_leaderboard_public));
+        addLog(`[LEADERBOARD] Visibility updated: ${evt?.is_leaderboard_public ? "Published to students" : "Hidden (staff-only)"}`);
       }
     });
 
@@ -762,7 +771,7 @@ export default function InstructorConsolePage() {
                   <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
                     <button
                       type="button"
-                      onClick={() => navigate('/#live-leaderboard')}
+                      onClick={() => navigate(selectedExamCode ? `/leaderboard/${encodeURIComponent(selectedExamCode)}` : '/leaderboard')}
                       style={{
                         background: 'rgba(255,180,0,0.14)',
                         border: '1px solid rgba(255,180,0,0.35)',
@@ -778,8 +787,47 @@ export default function InstructorConsolePage() {
                       }}
                     >
                       <IconTrophy size={14} color="#FFB400" />
-                      <span>Homepage Leaderboard</span>
+                      <span>Leaderboard Portal</span>
                     </button>
+                    {selectedExamCode && (
+                      <button
+                        type="button"
+                        disabled={togglingLeaderboardPub}
+                        onClick={async () => {
+                          setTogglingLeaderboardPub(true);
+                          try {
+                            const nextState = !leaderboardPublished;
+                            const res = await axios.patch(
+                              `${BASE}/api/admin/exam-codes/${encodeURIComponent(selectedExamCode)}/leaderboard-publish`,
+                              { publish: nextState },
+                              { headers: adminToken ? { Authorization: `Bearer ${adminToken}` } : undefined, withCredentials: true }
+                            );
+                            if (res.data?.success) {
+                              setLeaderboardPublished(Boolean(res.data.is_leaderboard_public));
+                              addLog(`[LEADERBOARD] ${selectedExamCode} ${res.data.is_leaderboard_public ? 'published' : 'unpublished'}`);
+                            }
+                          } catch {} finally {
+                            setTogglingLeaderboardPub(false);
+                          }
+                        }}
+                        style={{
+                          background: leaderboardPublished ? 'rgba(16,185,129,0.16)' : 'rgba(245,158,11,0.16)',
+                          border: `1px solid ${leaderboardPublished ? 'rgba(16,185,129,0.4)' : 'rgba(245,158,11,0.4)'}`,
+                          color: leaderboardPublished ? '#34D399' : '#FBBF24',
+                          padding: '8px 14px',
+                          borderRadius: 8,
+                          fontSize: '0.82rem',
+                          fontWeight: 700,
+                          cursor: 'pointer',
+                          display: 'inline-flex',
+                          alignItems: 'center',
+                          gap: 6,
+                        }}
+                      >
+                        <IconShield size={14} color={leaderboardPublished ? '#34D399' : '#FBBF24'} />
+                        <span>{togglingLeaderboardPub ? 'Saving...' : leaderboardPublished ? 'Leaderboard Published' : 'Leaderboard Hidden (Publish)'}</span>
+                      </button>
+                    )}
                     {selectedExamCode && (
                       <button
                         type="button"

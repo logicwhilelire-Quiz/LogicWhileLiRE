@@ -2075,7 +2075,7 @@ export default function AdminMonitorPage() {
                 </h4>
                 <button
                   type="button"
-                  onClick={() => navigate('/#live-leaderboard')}
+                  onClick={() => navigate(examCode ? `/leaderboard/${encodeURIComponent(examCode)}` : '/leaderboard')}
                   style={{
                     background: 'rgba(255,180,0,0.14)',
                     border: '1px solid rgba(255,180,0,0.3)',
@@ -2087,7 +2087,7 @@ export default function AdminMonitorPage() {
                     cursor: 'pointer',
                   }}
                 >
-                  Homepage View →
+                  Open Leaderboard Portal →
                 </button>
               </div>
               <div style={{ display: 'flex', flexDirection: 'column', gap: 6, maxHeight: 200, overflowY: 'auto' }}>

@@ -6,6 +6,7 @@ import { supabase } from '../db/supabase';
 import { sanitizePostgrestValue } from '../utils/sanitizeFilter';
 import { isStudentEligibleForExam, deriveStudyYear, hydrateStudentTargeting } from '../utils/academicYear';
 import { getPrimaryClientOrigin } from '../utils/url';
+import { verifyOptionalAdmin } from '../utils/requestAuth';
 import { recordAuditLog } from '../middleware/auditLog';
 import { getCache, setCache, invalidateCache } from '../services/cacheService';
 import {
@@ -3707,8 +3708,28 @@ const LEADERBOARD_CACHE_TTL_MS = 5000;
 export async function getExamCodeLeaderboard(req: Request, res: Response): Promise<void> {
   const { code } = req.params;
   const cacheKey = String(code).toUpperCase();
+  const staffUser = verifyOptionalAdmin(req);
+  const isStaff = Boolean(staffUser);
 
-  const cached = leaderboardCache.get(cacheKey);
+  const [{ data: ecMeta }, { data: exMeta }] = await Promise.all([
+    supabase.from('exam_codes').select('is_leaderboard_public').eq('exam_code', cacheKey).maybeSingle(),
+    supabase.from('exams').select('is_leaderboard_public').eq('exam_code', cacheKey).maybeSingle(),
+  ]);
+  const meta = ecMeta || exMeta;
+  const isPublished = meta ? meta.is_leaderboard_public !== false : true;
+
+  if (!isStaff && !isPublished) {
+    res.status(403).json({
+      success: false,
+      published: false,
+      is_leaderboard_public: false,
+      error: 'Leaderboard is not published yet. Students can view rankings once Admin or Inspector publishes it.',
+    });
+    return;
+  }
+
+  const scopedCacheKey = `${cacheKey}:${isStaff ? 'staff' : 'public'}`;
+  const cached = leaderboardCache.get(scopedCacheKey);
   if (cached && Date.now() - cached.timestamp < LEADERBOARD_CACHE_TTL_MS) {
     res.json(cached.payload);
     return;
@@ -3742,10 +3763,98 @@ export async function getExamCodeLeaderboard(req: Request, res: Response): Promi
     status: row.status,
   }));
 
-  const payload = { success: true, leaderboard, total: leaderboard.length };
-  leaderboardCache.set(cacheKey, { timestamp: Date.now(), payload });
+  const payload = {
+    success: true,
+    published: isPublished,
+    is_leaderboard_public: isPublished,
+    leaderboard,
+    total: leaderboard.length,
+  };
+  leaderboardCache.set(scopedCacheKey, { timestamp: Date.now(), payload });
 
   res.json(payload);
+}
+
+/**
+ * PATCH / POST /api/admin/exam-codes/:code/leaderboard-publish
+ * Allows Admin and Inspector to publish or unpublish the live leaderboard for an exam code.
+ */
+export async function toggleExamLeaderboardPublish(req: Request, res: Response): Promise<void> {
+  const code = String(req.params.code || req.body?.examCode || req.body?.exam_code || '').toUpperCase().trim();
+  if (!code) {
+    res.status(400).json({ success: false, error: 'examCode is required' });
+    return;
+  }
+
+  const { data: existing, error: fetchErr } = await supabase
+    .from('exam_codes')
+    .select('id, exam_code, exam_name, is_leaderboard_public')
+    .eq('exam_code', code)
+    .maybeSingle();
+
+  if (fetchErr) {
+    res.status(500).json({ success: false, error: fetchErr.message });
+    return;
+  }
+  if (!existing) {
+    res.status(404).json({ success: false, error: `Exam code ${code} not found` });
+    return;
+  }
+
+  const requestedState = req.body?.publish ?? req.body?.is_leaderboard_public;
+  const nextPublished =
+    typeof requestedState === 'boolean'
+      ? requestedState
+      : !(existing.is_leaderboard_public !== false);
+
+  const nowIso = new Date().toISOString();
+  const { error: updErr } = await supabase
+    .from('exam_codes')
+    .update({ is_leaderboard_public: nextPublished, updated_at: nowIso })
+    .eq('exam_code', code);
+
+  if (updErr) {
+    res.status(500).json({ success: false, error: updErr.message });
+    return;
+  }
+
+  try {
+    await supabase
+      .from('exams')
+      .update({ is_leaderboard_public: nextPublished })
+      .eq('exam_code', code);
+  } catch { }
+
+  leaderboardCache.delete(code);
+  leaderboardCache.delete(`${code}:staff`);
+  leaderboardCache.delete(`${code}:public`);
+  invalidateExamCaches(code);
+  invalidateCache(`leaderboard:${code}`);
+
+  try {
+    const { io } = await import('../services/socketService');
+    if (io) {
+      const evt = {
+        exam_code: code,
+        is_leaderboard_public: nextPublished,
+        published: nextPublished,
+        updated_at: nowIso,
+      };
+      io.to(`leaderboard:${code}`).emit('LEADERBOARD_PUBLISH_CHANGED', evt);
+      io.to(`monitor:${code}`).emit('LEADERBOARD_PUBLISH_CHANGED', evt);
+      io.emit('LEADERBOARD_PUBLISH_CHANGED', evt);
+    }
+  } catch { }
+
+  res.json({
+    success: true,
+    exam_code: code,
+    is_leaderboard_public: nextPublished,
+    published: nextPublished,
+    message: nextPublished
+      ? `Live leaderboard for ${code} is now published to students.`
+      : `Live leaderboard for ${code} is now unpublished (staff-only).`,
+  });
 }
 
 /**

@@ -89,6 +89,8 @@ export default function ResultControl() {
     total_candidates: 0,
   });
   const [resultsPublished, setResultsPublished] = useState(false);
+  const [leaderboardPublished, setLeaderboardPublished] = useState(true);
+  const [togglingLeaderboardPub, setTogglingLeaderboardPub] = useState(false);
   const [leaderboardFrozen, setLeaderboardFrozen] = useState(false);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -236,6 +238,7 @@ export default function ResultControl() {
         if (res.data.stats) {
           setStats(res.data.stats);
           setResultsPublished(Boolean(res.data.stats.results_published));
+          setLeaderboardPublished(res.data.stats.is_leaderboard_public !== false);
         }
       }
     } catch (err: any) {
@@ -254,6 +257,30 @@ export default function ResultControl() {
     setSelectedExam(newCode);
     setActionMsg('');
     fetchResults(newCode);
+  };
+
+  const handleToggleLeaderboardPublish = async () => {
+    if (!selectedExam || selectedExam === 'ALL') {
+      setActionMsg('Please select a specific exam code to publish or unpublish the leaderboard.');
+      return;
+    }
+    setTogglingLeaderboardPub(true);
+    try {
+      const nextState = !leaderboardPublished;
+      const res = await axios.patch(
+        `${API_BASE_URL}/api/admin/exam-codes/${encodeURIComponent(selectedExam)}/leaderboard-publish`,
+        { publish: nextState },
+        { headers: getAuthHeaders(), withCredentials: true }
+      );
+      if (res.data?.success) {
+        setLeaderboardPublished(Boolean(res.data.is_leaderboard_public));
+        setActionMsg(res.data.message);
+      }
+    } catch (err: any) {
+      setActionMsg(`Failed to update leaderboard visibility: ${err?.response?.data?.error || err.message}`);
+    } finally {
+      setTogglingLeaderboardPub(false);
+    }
   };
 
   const handleTogglePublish = async () => {
@@ -542,6 +569,26 @@ export default function ResultControl() {
                 style={{ padding: '10px 18px', fontWeight: 700, borderRadius: 8, display: 'flex', alignItems: 'center', gap: 8 }}
               >
                 <IconRefresh size={14} /> {recalculating ? 'Recalculating...' : 'Recalculate All'}
+              </button>
+
+              <button
+                onClick={handleToggleLeaderboardPublish}
+                disabled={togglingLeaderboardPub || loading || !selectedExam || selectedExam === 'ALL'}
+                className="btn"
+                style={{
+                  padding: '10px 18px',
+                  fontWeight: 700,
+                  borderRadius: 8,
+                  background: leaderboardPublished ? 'rgba(255, 180, 0, 0.16)' : 'rgba(148, 163, 184, 0.15)',
+                  color: leaderboardPublished ? '#FFB400' : '#CBD5E1',
+                  border: `1px solid ${leaderboardPublished ? 'rgba(255, 180, 0, 0.45)' : 'rgba(148, 163, 184, 0.3)'}`,
+                  display: 'flex',
+                  alignItems: 'center',
+                  gap: 8,
+                  cursor: 'pointer',
+                }}
+              >
+                {leaderboardPublished ? 'Leaderboard Published (Click to Hide)' : 'Leaderboard Hidden (Click to Publish)'}
               </button>
 
               <button

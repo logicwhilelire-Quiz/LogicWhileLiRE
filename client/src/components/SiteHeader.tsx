@@ -52,21 +52,20 @@ export default function SiteHeader() {
 
   const isLoggedIn = !!studentUser;
 
-  // Clean, Uncluttered Institutional Navigation Links: Student, Inspector & Admin Portals
+  // Clean, Uncluttered Institutional Navigation Links: Home, Candidate Portal, Staff Portal & Leaderboard
   const navLinks = isLoggedIn
     ? [
         { label: 'Home', to: '/' },
-        { label: 'Enter Exam', to: '/enter-exam' },
-        { label: 'Student', to: '/student/dashboard' },
-        { label: 'Inspector', to: '/inspector' },
-        { label: 'Admin', to: '/admin' },
+        { label: 'Candidate Portal', to: '/student/dashboard' },
+        { label: 'Gate Pass', to: '/enter-exam' },
+        { label: 'Staff Portal', to: '/staff' },
+        { label: 'Leaderboard', to: '/leaderboard' },
       ]
     : [
         { label: 'Home', to: '/' },
-        { label: 'Enter Exam', to: '/enter-exam' },
-        { label: 'Student', to: '/login' },
-        { label: 'Inspector', to: '/inspector' },
-        { label: 'Admin', to: '/admin' },
+        { label: 'Candidate Portal', to: '/login' },
+        { label: 'Staff Portal', to: '/staff' },
+        { label: 'Leaderboard', to: '/leaderboard' },
       ];
 
   return (
@@ -123,7 +122,7 @@ export default function SiteHeader() {
             </span>
             <span style={{ color: '#64748B' }}>›</span>
             <span style={{ color: '#FFB400', fontWeight: 500, fontSize: '12px' }}>
-              LIRE Assessment Sub-Branch
+              LogicWhile LiRE · Live Rank Engine
             </span>
           </div>
 
