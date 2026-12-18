@@ -2179,32 +2179,61 @@ export default function AdminMonitorPage() {
                           </span>
                         </div>
                         <div style={{ color: '#CBD5E1', lineHeight: 1.4, marginBottom: 6 }}>{iss.details}</div>
-                        <button
-                          type="button"
-                          onClick={async () => {
-                            const nextStatus = isResolved ? 'open' : 'resolved'
-                            try {
-                              await axios.patch(
-                                `${BASE_URL}/api/v1/inspector/issues/${encodeURIComponent(iss.id)}/resolve`,
-                                { status: nextStatus },
-                                { headers: adminHeaders() }
-                              )
-                              setStudentIssues(prev => prev.map(x => x.id === iss.id ? { ...x, status: nextStatus } : x))
-                            } catch { }
-                          }}
-                          style={{
-                            padding: '2px 8px',
-                            borderRadius: 5,
-                            fontSize: '0.66rem',
-                            fontWeight: 700,
-                            cursor: 'pointer',
-                            background: isResolved ? 'rgba(255,255,255,0.06)' : 'rgba(16,185,129,0.18)',
-                            border: `1px solid ${isResolved ? 'rgba(255,255,255,0.15)' : 'rgba(16,185,129,0.4)'}`,
-                            color: isResolved ? '#CBD5E1' : '#34D399',
-                          }}
-                        >
-                          {isResolved ? 'Reopen Issue' : 'Mark Resolved'}
-                        </button>
+                        <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                          <button
+                            type="button"
+                            onClick={async () => {
+                              const nextStatus = isResolved ? 'open' : 'resolved'
+                              try {
+                                await axios.patch(
+                                  `${BASE_URL}/api/v1/inspector/issues/${encodeURIComponent(iss.id)}/resolve`,
+                                  { status: nextStatus },
+                                  { headers: adminHeaders() }
+                                )
+                                setStudentIssues(prev => prev.map(x => x.id === iss.id ? { ...x, status: nextStatus } : x))
+                              } catch { }
+                            }}
+                            style={{
+                              padding: '2px 8px',
+                              borderRadius: 5,
+                              fontSize: '0.66rem',
+                              fontWeight: 700,
+                              cursor: 'pointer',
+                              background: isResolved ? 'rgba(255,255,255,0.06)' : 'rgba(16,185,129,0.18)',
+                              border: `1px solid ${isResolved ? 'rgba(255,255,255,0.15)' : 'rgba(16,185,129,0.4)'}`,
+                              color: isResolved ? '#CBD5E1' : '#34D399',
+                            }}
+                          >
+                            {isResolved ? 'Reopen Issue' : 'Mark Resolved'}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={async () => {
+                              const replyMsg = window.prompt(`Send private reply to ${iss.hall_ticket}:`)
+                              if (!replyMsg || !replyMsg.trim()) return
+                              try {
+                                await axios.post(
+                                  `${BASE_URL}/api/v1/inspector/issues/${encodeURIComponent(iss.id)}/reply`,
+                                  { message: replyMsg.trim(), status: 'resolved' },
+                                  { headers: adminHeaders() }
+                                )
+                                setStudentIssues(prev => prev.map(x => x.id === iss.id ? { ...x, status: 'resolved' } : x))
+                              } catch { }
+                            }}
+                            style={{
+                              padding: '2px 8px',
+                              borderRadius: 5,
+                              fontSize: '0.66rem',
+                              fontWeight: 700,
+                              cursor: 'pointer',
+                              background: 'rgba(56,189,248,0.16)',
+                              border: '1px solid rgba(56,189,248,0.35)',
+                              color: '#38BDF8',
+                            }}
+                          >
+                            Reply
+                          </button>
+                        </div>
                       </div>
                     )
                   })

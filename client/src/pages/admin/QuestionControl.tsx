@@ -118,6 +118,7 @@ export default function QuestionControl() {
 
   // Questions and Colleges
   const [questions, setQuestions] = useState<QuestionItem[]>(INITIAL_FALLBACK_QUESTIONS);
+  const [sectorOptions, setSectorOptions] = useState<string[]>(SECTOR_OPTIONS);
   const [colleges, setColleges] = useState<Array<{ id: number; college_name: string; college_code: string }>>([]);
   const [examCodesList, setExamCodesList] = useState<Array<{ exam_code: string; exam_name?: string; branch?: string }>>([]);
   const [loading, setLoading] = useState(false);
@@ -180,9 +181,16 @@ export default function QuestionControl() {
       .catch(() => {});
   };
 
-  // Fetch colleges, saved papers, and live exam codes once
+  // Fetch colleges, saved papers, live sectors, and live exam codes once
   useEffect(() => {
     loadSavedPapers();
+    axios.get(`${API_BASE_URL}/api/sectors`).then((res) => {
+      if (res.data?.success && Array.isArray(res.data.sectors) && res.data.sectors.length > 0) {
+        const names = res.data.sectors.map((s: any) => String(s.name || s.shortName || s.id));
+        setSectorOptions(names);
+        setForm((prev) => ({ ...prev, sector: names[0] || prev.sector }));
+      }
+    }).catch(() => {});
     listColleges()
       .then((res) => {
         if (res.data?.colleges && Array.isArray(res.data.colleges)) {
@@ -258,7 +266,7 @@ export default function QuestionControl() {
       penalty: 0,
       difficulty: 'Medium',
       topic: 'Algorithms & Core CS',
-      sector: SECTOR_OPTIONS[0],
+      sector: sectorOptions[0] || SECTOR_OPTIONS[0],
       diagram_url: '',
       tags: '',
       pinned_options: [],

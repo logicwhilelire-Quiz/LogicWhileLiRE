@@ -2922,6 +2922,102 @@ export async function submitExamCodeAttempt(req: Request, res: Response): Promis
 
   const pctValue = maxScore > 0 ? Math.round((totalScore / maxScore) * 100) : 0;
 
+  // Build per-section time summary & answer-reveal-gated question review
+  const sectionTimesSummary: Record<string, { elapsed_seconds: number; allocated_seconds: number; status: string }> = {};
+  const rawSecTimers = (attempt.section_timers && (attempt.section_timers as any).sections)
+    || (topicBreakdown as any)?.__section_timers?.sections;
+  if (rawSecTimers && typeof rawSecTimers === 'object') {
+    for (const [secName, info] of Object.entries(rawSecTimers) as Array<[string, any]>) {
+      const totalS = Number(info?.total_seconds ?? info?.total ?? 0);
+      const remS = Number(info?.remaining_seconds ?? info?.remaining ?? 0);
+      const elapsedS = Number(info?.elapsed_seconds ?? Math.max(0, totalS - remS));
+      sectionTimesSummary[secName] = {
+        elapsed_seconds: Math.max(0, Math.round(elapsedS)),
+        allocated_seconds: Math.max(0, Math.round(totalS)),
+        status: String(info?.status || 'completed'),
+      };
+    }
+  }
+
+  let answerRevealEnabled = Boolean((exam as any).show_answers_in_review);
+  if ((exam as any).show_answers_in_review === undefined) {
+    try {
+      const { data: flagRow } = await supabase
+        .from('platform_settings')
+        .select('setting_value')
+        .eq('setting_key', `exam_review_flags_${effectiveCode}`)
+        .maybeSingle();
+      if (flagRow?.setting_value && typeof flagRow.setting_value === 'object') {
+        answerRevealEnabled = Boolean((flagRow.setting_value as any).show_answers_in_review);
+      }
+    } catch { }
+  }
+
+  const optOrdersForReview = (attempt.option_orders && typeof attempt.option_orders === 'object')
+    ? attempt.option_orders
+    : (attempt.section_timers?.__meta?.option_orders || {});
+
+  const questionReview = (questions || []).map((q: any, idx: number) => {
+    const { dbType, semanticType } = normalizeQuestionType(q.question_type || 'mcq');
+    const secName = String(q.section || q.topic || 'General');
+    const opts = {
+      a: q.option_a || '',
+      b: q.option_b || '',
+      c: q.option_c || '',
+      d: q.option_d || '',
+    };
+    const expectedKey = normalizeCorrectAnswer(q.correct_answer ?? q.correct_option ?? '', dbType);
+    let givenRaw = finalAnswers[q.id];
+    if (dbType === 'coding' || dbType === 'essay') {
+      const textAns = String((codeAnswers || {})[q.id] ?? givenRaw ?? '').trim();
+      const reviewItem: any = {
+        id: q.id,
+        index: idx + 1,
+        section: secName,
+        question_type: semanticType,
+        question_text: q.question_text || q.question || '',
+        marks: Number(q.marks || 1),
+        student_answer: textAns || null,
+        status: textAns ? 'evaluated' : 'unanswered',
+      };
+      if (answerRevealEnabled && q.explanation) {
+        reviewItem.explanation = q.explanation;
+      }
+      return reviewItem;
+    }
+
+    let resolvedKey = givenRaw !== undefined && givenRaw !== null ? String(givenRaw).trim() : '';
+    const optOrder = optOrdersForReview?.[q.id];
+    if (resolvedKey && Array.isArray(optOrder) && resolvedKey.startsWith('opt_')) {
+      const matched = optOrder.find((o: any) => String(o.option_id || '') === resolvedKey);
+      if (matched?.origKey) resolvedKey = String(matched.origKey);
+    }
+    const keyUpper = resolvedKey.toUpperCase();
+    const isUnanswered = !keyUpper;
+    const isCorrect = !isUnanswered && Boolean(expectedKey) && keyUpper === expectedKey.toUpperCase();
+    const status = isUnanswered ? 'unanswered' : isCorrect ? 'correct' : 'wrong';
+    const optTextMap: Record<string, string> = { A: opts.a, B: opts.b, C: opts.c, D: opts.d };
+
+    const reviewItem: any = {
+      id: q.id,
+      index: idx + 1,
+      section: secName,
+      question_type: semanticType,
+      question_text: q.question_text || q.question || '',
+      options: opts,
+      marks: Number(q.marks || 1),
+      student_answer: isUnanswered ? null : `${keyUpper}${optTextMap[keyUpper] ? ` — ${optTextMap[keyUpper]}` : ''}`,
+      student_answer_key: isUnanswered ? null : keyUpper,
+      status,
+    };
+    if (answerRevealEnabled) {
+      reviewItem.correct_answer = expectedKey ? `${expectedKey}${optTextMap[expectedKey] ? ` — ${optTextMap[expectedKey]}` : ''}` : null;
+      reviewItem.correct_answer_key = expectedKey || null;
+      if (q.explanation) reviewItem.explanation = q.explanation;
+    }
+    return reviewItem;
+  });
+
   return {
     statusCode: 200,
     body: {
@@ -2937,6 +3033,9 @@ export async function submitExamCodeAttempt(req: Request, res: Response): Promis
         unanswered: unansweredCount,
         timeTaken: computedTimeTaken,
         time_taken_seconds: computedTimeTaken,
+        section_times: sectionTimesSummary,
+        answer_reveal_enabled: answerRevealEnabled,
+        question_review: questionReview,
         percentage: pctValue,
         rank: computedRank,
         totalCandidates: totalRankedCandidates,
@@ -6482,6 +6581,8 @@ export async function updateExamCodeSettings(req: Request, res: Response): Promi
     'shuffle_questions',
     'shuffle_options',
     'allow_reentry',
+    'show_answers_in_review',
+    'is_leaderboard_public',
     'results_published',
     'is_active',
     'is_launched',
@@ -6550,6 +6651,7 @@ export async function updateExamCodeSettings(req: Request, res: Response): Promi
     delete fallbackUpdates.shuffle_questions;
     delete fallbackUpdates.shuffle_options;
     delete fallbackUpdates.allow_reentry;
+    delete fallbackUpdates.show_answers_in_review;
     const retry = await supabase
       .from('exam_codes')
       .update(fallbackUpdates)
@@ -6558,6 +6660,16 @@ export async function updateExamCodeSettings(req: Request, res: Response): Promi
       .maybeSingle();
     updated = retry.data;
     updErr = retry.error;
+  }
+
+  if (body.show_answers_in_review !== undefined) {
+    try {
+      await supabase.from('platform_settings').upsert({
+        setting_key: `exam_review_flags_${String(existing.exam_code).toUpperCase()}`,
+        setting_value: { show_answers_in_review: Boolean(body.show_answers_in_review) },
+        updated_at: new Date().toISOString(),
+      }, { onConflict: 'setting_key' });
+    } catch { }
   }
 
   if (updErr) {

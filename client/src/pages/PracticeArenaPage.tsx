@@ -1,6 +1,8 @@
 import { useState, useEffect, lazy, Suspense } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { useNavigate, useLocation } from 'react-router-dom';
+import axios from 'axios';
+import { API_BASE_URL } from '../lib/config';
 import BrandLogo from '../components/BrandLogo';
 import SiteHeader from '../components/SiteHeader';
 import SiteFooter from '../components/SiteFooter';
@@ -721,6 +723,41 @@ export default function PracticeArenaPage() {
   const [installPrompt, setInstallPrompt] = useState<any>(null);
   const [activeTab, setActiveTab] = useState<'coding' | 'blitz' | 'sectors'>('coding');
   const [xpBanner, setXpBanner] = useState<string | null>(null);
+  const [sectorTabs, setSectorTabs] = useState(SECTOR_CATEGORIES);
+  const [sectorQuestions, setSectorQuestions] = useState<any[]>([]);
+  const [sectorAnswers, setSectorAnswers] = useState<Record<string, string>>({});
+  const [sectorEvalResult, setSectorEvalResult] = useState<any>(null);
+
+  useEffect(() => {
+    axios.get(`${API_BASE_URL}/api/sectors`).then((res) => {
+      if (res.data?.success && Array.isArray(res.data.sectors) && res.data.sectors.length > 0) {
+        setSectorTabs([
+          { id: 'all', label: 'All 5 Sectors', code: 'ALL' },
+          ...res.data.sectors.map((s: any) => ({
+            id: s.id,
+            label: s.name || s.shortName,
+            code: s.code || `S${s.sectorNumber}`,
+            color: s.color || '#38BDF8',
+          })),
+        ]);
+      }
+    }).catch(() => {});
+  }, []);
+
+  useEffect(() => {
+    const targetSector = sectorFilter === 'all' ? 'sector-quant' : sectorFilter;
+    setSectorEvalResult(null);
+    setSectorAnswers({});
+    axios.get(`${API_BASE_URL}/api/sectors/${encodeURIComponent(targetSector)}/questions`)
+      .then((res) => {
+        if (res.data?.success && Array.isArray(res.data.questions)) {
+          setSectorQuestions(res.data.questions);
+        } else {
+          setSectorQuestions([]);
+        }
+      })
+      .catch(() => setSectorQuestions([]));
+  }, [sectorFilter]);
 
   const [studentUser, setStudentUser] = useState<any>(null);
 
@@ -1134,7 +1171,7 @@ export default function PracticeArenaPage() {
           <div>
             {/* Sector Quick Filter Toolbar */}
             <div style={{ display: 'flex', gap: 8, overflowX: 'auto', paddingBottom: 12, marginBottom: 16 }}>
-              {SECTOR_CATEGORIES.map((sec) => {
+              {sectorTabs.map((sec) => {
                 const isActive = sectorFilter === sec.id;
                 return (
                   <button
@@ -1365,6 +1402,82 @@ export default function PracticeArenaPage() {
                 />
               </div>
             </div>
+            {/* Admin-Uploaded Sector Questions Bank */}
+            {sectorQuestions.length > 0 && (
+              <div style={{ marginTop: 28, background: 'rgba(15, 23, 42, 0.78)', border: '1px solid rgba(56, 189, 248, 0.28)', borderRadius: 16, padding: '20px 22px' }}>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 10, marginBottom: 14 }}>
+                  <div>
+                    <h3 style={{ margin: 0, fontSize: '1.1rem', fontWeight: 800, color: '#F8FAFC' }}>
+                      Admin-Uploaded Sector Practice Questions ({sectorQuestions.length})
+                    </h3>
+                    <p style={{ margin: '4px 0 0', fontSize: '0.8rem', color: '#94A3B8' }}>
+                      Questions uploaded by Admin for {sectorTabs.find((t) => t.id === (sectorFilter === 'all' ? 'sector-quant' : sectorFilter))?.label || 'this sector'}
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      const targetSector = sectorFilter === 'all' ? 'sector-quant' : sectorFilter;
+                      try {
+                        const res = await axios.post(`${API_BASE_URL}/api/sectors/${encodeURIComponent(targetSector)}/evaluate`, {
+                          answers: sectorAnswers,
+                        });
+                        if (res.data?.success) setSectorEvalResult(res.data);
+                      } catch {}
+                    }}
+                    className="btn btn-primary text-xs"
+                    style={{ padding: '8px 16px', fontWeight: 700 }}
+                  >
+                    Check Answers
+                  </button>
+                </div>
+
+                {sectorEvalResult && (
+                  <div style={{ marginBottom: 14, padding: '10px 14px', borderRadius: 10, background: 'rgba(16,185,129,0.14)', border: '1px solid rgba(16,185,129,0.35)', color: '#6EE7B7', fontSize: '0.84rem', fontWeight: 700 }}>
+                    Score: {sectorEvalResult.correct_count ?? sectorEvalResult.score}/{sectorEvalResult.total} ({sectorEvalResult.percentage}%) — {sectorEvalResult.recommendation}
+                  </div>
+                )}
+
+                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(290px, 1fr))', gap: 12 }}>
+                  {sectorQuestions.slice(0, 12).map((q: any, idx: number) => (
+                    <div key={q.id} style={{ background: 'rgba(5, 11, 34, 0.72)', border: '1px solid rgba(255,255,255,0.08)', borderRadius: 10, padding: '12px 14px' }}>
+                      <div style={{ fontSize: '0.72rem', fontWeight: 700, color: '#38BDF8', marginBottom: 4 }}>
+                        Q{idx + 1} · {q.difficulty || 'Medium'} · {q.marks || 1} mark
+                      </div>
+                      <div style={{ fontSize: '0.86rem', color: '#F8FAFC', fontWeight: 600, marginBottom: 8 }}>{q.question}</div>
+                      {q.options && (
+                        <div style={{ display: 'flex', flexDirection: 'column', gap: 5 }}>
+                          {(['a', 'b', 'c', 'd'] as const).map((k) => {
+                            const txt = q.options[k];
+                            if (!txt) return null;
+                            const chosen = sectorAnswers[q.id] === k.toUpperCase();
+                            return (
+                              <button
+                                key={k}
+                                type="button"
+                                onClick={() => setSectorAnswers((prev) => ({ ...prev, [q.id]: k.toUpperCase() }))}
+                                style={{
+                                  textAlign: 'left',
+                                  padding: '6px 10px',
+                                  borderRadius: 6,
+                                  border: chosen ? '1px solid #38BDF8' : '1px solid rgba(255,255,255,0.1)',
+                                  background: chosen ? 'rgba(56,189,248,0.18)' : 'rgba(255,255,255,0.03)',
+                                  color: chosen ? '#7DD3FC' : '#CBD5E1',
+                                  fontSize: '0.78rem',
+                                  cursor: 'pointer',
+                                }}
+                              >
+                                <strong>{k.toUpperCase()}.</strong> {txt}
+                              </button>
+                            );
+                          })}
+                        </div>
+                      )}
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
           </div>
         )}
 

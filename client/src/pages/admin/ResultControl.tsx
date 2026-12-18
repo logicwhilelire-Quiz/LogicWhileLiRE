@@ -91,6 +91,8 @@ export default function ResultControl() {
   const [resultsPublished, setResultsPublished] = useState(false);
   const [leaderboardPublished, setLeaderboardPublished] = useState(true);
   const [togglingLeaderboardPub, setTogglingLeaderboardPub] = useState(false);
+  const [answerRevealEnabled, setAnswerRevealEnabled] = useState(false);
+  const [togglingAnswerReveal, setTogglingAnswerReveal] = useState(false);
   const [leaderboardFrozen, setLeaderboardFrozen] = useState(false);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -239,6 +241,7 @@ export default function ResultControl() {
           setStats(res.data.stats);
           setResultsPublished(Boolean(res.data.stats.results_published));
           setLeaderboardPublished(res.data.stats.is_leaderboard_public !== false);
+          setAnswerRevealEnabled(Boolean(res.data.stats.show_answers_in_review));
         }
       }
     } catch (err: any) {
@@ -257,6 +260,30 @@ export default function ResultControl() {
     setSelectedExam(newCode);
     setActionMsg('');
     fetchResults(newCode);
+  };
+
+  const handleToggleAnswerReveal = async () => {
+    if (!selectedExam || selectedExam === 'ALL') {
+      setActionMsg('Please select a specific exam code to toggle student answer reveal.');
+      return;
+    }
+    setTogglingAnswerReveal(true);
+    try {
+      const nextState = !answerRevealEnabled;
+      const res = await axios.patch(
+        `${API_BASE_URL}/api/admin/exam-codes/${encodeURIComponent(selectedExam)}/settings`,
+        { show_answers_in_review: nextState },
+        { headers: getAuthHeaders(), withCredentials: true }
+      );
+      if (res.data?.success) {
+        setAnswerRevealEnabled(nextState);
+        setActionMsg(nextState ? `Answer reveal enabled in student review for ${selectedExam}.` : `Answer reveal hidden in student review for ${selectedExam}.`);
+      }
+    } catch (err: any) {
+      setActionMsg(`Failed to toggle answer reveal: ${err?.response?.data?.error || err.message}`);
+    } finally {
+      setTogglingAnswerReveal(false);
+    }
   };
 
   const handleToggleLeaderboardPublish = async () => {
@@ -569,6 +596,26 @@ export default function ResultControl() {
                 style={{ padding: '10px 18px', fontWeight: 700, borderRadius: 8, display: 'flex', alignItems: 'center', gap: 8 }}
               >
                 <IconRefresh size={14} /> {recalculating ? 'Recalculating...' : 'Recalculate All'}
+              </button>
+
+              <button
+                onClick={handleToggleAnswerReveal}
+                disabled={togglingAnswerReveal || loading || !selectedExam || selectedExam === 'ALL'}
+                className="btn"
+                style={{
+                  padding: '10px 18px',
+                  fontWeight: 700,
+                  borderRadius: 8,
+                  background: answerRevealEnabled ? 'rgba(56, 189, 248, 0.18)' : 'rgba(148, 163, 184, 0.14)',
+                  color: answerRevealEnabled ? '#38BDF8' : '#CBD5E1',
+                  border: `1px solid ${answerRevealEnabled ? 'rgba(56, 189, 248, 0.45)' : 'rgba(148, 163, 184, 0.3)'}`,
+                  display: 'flex',
+                  alignItems: 'center',
+                  gap: 8,
+                  cursor: 'pointer',
+                }}
+              >
+                {answerRevealEnabled ? 'Answer Reveal: ON' : 'Answer Reveal: OFF'}
               </button>
 
               <button

@@ -71,6 +71,34 @@ interface ResultData {
   coding_questions?: CodingQuestionItem[]
   hasCodingQuestions?: boolean
   has_coding_questions?: boolean
+  section_times?: Record<string, { elapsed_seconds: number; allocated_seconds: number; status: string }>
+  answer_reveal_enabled?: boolean
+  question_review?: Array<{
+    id: string
+    index: number
+    section: string
+    question_type: string
+    question_text: string
+    options?: { a: string; b: string; c: string; d: string }
+    marks: number
+    student_answer: string | null
+    student_answer_key?: string | null
+    correct_answer?: string | null
+    correct_answer_key?: string | null
+    explanation?: string
+    status: 'correct' | 'wrong' | 'unanswered' | 'evaluated' | 'pending'
+  }>
+  history?: Array<{
+    id: string
+    exam_code: string
+    score: number
+    max_score: number
+    percentage: number
+    correct_count: number
+    wrong_count: number
+    time_taken_seconds: number
+    submitted_at: string
+  }>
 }
 
 interface LeaderboardEntry {
@@ -151,6 +179,7 @@ export default function ResultECPage() {
   const [leaderboard, setLeaderboard] = useState<LeaderboardEntry[]>([])
   const [loading, setLoading] = useState(!result)
   const [mousePos, setMousePos] = useState({ x: 0, y: 0 })
+  const [reviewFilter, setReviewFilter] = useState<'all' | 'correct' | 'wrong' | 'unanswered'>('all')
 
   useEffect(() => {
     if (!result && examCode) {
@@ -1013,6 +1042,207 @@ export default function ResultECPage() {
             </div>
           </div>
         </div>
+
+        {/* ─── PER-SECTION TIME BREAKDOWN ─── */}
+        {activeResult.section_times && Object.keys(activeResult.section_times).length > 0 && (
+          <div style={{
+            background: 'var(--color-surface)',
+            border: '1px solid var(--color-border)',
+            borderRadius: 'var(--radius-lg)',
+            padding: 24,
+            marginBottom: 32,
+            boxShadow: '0 1px 4px rgba(0,0,0,0.06)',
+          }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 16, flexWrap: 'wrap', gap: 10 }}>
+              <h3 style={{ fontFamily: 'var(--font-display)', fontSize: '1.1rem', fontWeight: 700, margin: 0 }}>
+                Per-Section Time Taken
+              </h3>
+              <span style={{ fontSize: '0.78rem', color: 'var(--color-text-muted)', fontWeight: 600 }}>
+                Total Time: {resolvedTimeTaken >= 60 ? `${Math.floor(resolvedTimeTaken / 60)}m ${resolvedTimeTaken % 60}s` : `${resolvedTimeTaken}s`}
+              </span>
+            </div>
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(210px, 1fr))', gap: 12 }}>
+              {Object.entries(activeResult.section_times).map(([secName, info]) => {
+                const elapsed = Number(info?.elapsed_seconds || 0);
+                const alloc = Number(info?.allocated_seconds || 0);
+                return (
+                  <div key={secName} style={{ background: 'var(--color-bg)', border: '1px solid var(--color-border)', borderRadius: 10, padding: '12px 14px' }}>
+                    <div style={{ fontSize: '0.82rem', fontWeight: 700, color: 'var(--color-text)', marginBottom: 4 }}>{secName}</div>
+                    <div style={{ fontSize: '1.15rem', fontWeight: 800, color: '#38BDF8', fontFamily: 'monospace' }}>
+                      {Math.floor(elapsed / 60)}m {elapsed % 60}s
+                      {alloc > 0 && <span style={{ fontSize: '0.74rem', color: 'var(--color-text-muted)', fontWeight: 600 }}> / {Math.round(alloc / 60)}m</span>}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        )}
+
+        {/* ─── QUESTION-WISE REVIEW (Admin-Controlled Answer Reveal) ─── */}
+        {Array.isArray(activeResult.question_review) && activeResult.question_review.length > 0 && (
+          <div style={{
+            background: 'var(--color-surface)',
+            border: '1px solid var(--color-border)',
+            borderRadius: 'var(--radius-lg)',
+            padding: 24,
+            marginBottom: 32,
+            boxShadow: '0 1px 4px rgba(0,0,0,0.06)',
+          }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 12, marginBottom: 16 }}>
+              <div>
+                <h3 style={{ fontFamily: 'var(--font-display)', fontSize: '1.15rem', fontWeight: 700, margin: 0 }}>
+                  Question-Wise Review
+                </h3>
+                <p style={{ margin: '4px 0 0', fontSize: '0.78rem', color: 'var(--color-text-muted)' }}>
+                  {activeResult.answer_reveal_enabled
+                    ? 'Admin enabled answer reveal — correct answers and explanations are shown below.'
+                    : 'Shows answered, missed, and correct vs wrong status. Correct answer reveal is currently disabled by Admin.'}
+                </p>
+              </div>
+              <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                {(['all', 'correct', 'wrong', 'unanswered'] as const).map((f) => (
+                  <button
+                    key={f}
+                    type="button"
+                    onClick={() => setReviewFilter(f)}
+                    style={{
+                      padding: '5px 12px',
+                      borderRadius: 999,
+                      border: reviewFilter === f ? '1px solid #38BDF8' : '1px solid var(--color-border)',
+                      background: reviewFilter === f ? 'rgba(56, 189, 248, 0.16)' : 'transparent',
+                      color: reviewFilter === f ? '#38BDF8' : 'var(--color-text-muted)',
+                      fontSize: '0.75rem',
+                      fontWeight: 700,
+                      cursor: 'pointer',
+                      textTransform: 'capitalize',
+                    }}
+                  >
+                    {f}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+              {activeResult.question_review
+                .filter((item) => reviewFilter === 'all' || item.status === reviewFilter)
+                .map((item) => {
+                  const statusColor =
+                    item.status === 'correct' || item.status === 'evaluated' ? '#10B981'
+                    : item.status === 'wrong' ? '#EF4444'
+                    : '#F59E0B';
+                  const statusLabel =
+                    item.status === 'correct' ? 'Correct'
+                    : item.status === 'wrong' ? 'Wrong'
+                    : item.status === 'unanswered' ? 'Missed / Unanswered'
+                    : 'Submitted';
+                  return (
+                    <div
+                      key={item.id}
+                      style={{
+                        background: 'var(--color-bg)',
+                        border: `1px solid ${statusColor}40`,
+                        borderLeft: `4px solid ${statusColor}`,
+                        borderRadius: 10,
+                        padding: '14px 16px',
+                      }}
+                    >
+                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, marginBottom: 6, flexWrap: 'wrap' }}>
+                        <span style={{ fontSize: '0.75rem', fontWeight: 700, color: 'var(--color-text-muted)' }}>
+                          Q{item.index} · {item.section} · {item.marks} mark{item.marks === 1 ? '' : 's'}
+                        </span>
+                        <span style={{ fontSize: '0.72rem', fontWeight: 800, padding: '2px 9px', borderRadius: 999, background: `${statusColor}1A`, color: statusColor }}>
+                          {statusLabel}
+                        </span>
+                      </div>
+                      <div style={{ fontSize: '0.9rem', fontWeight: 600, color: 'var(--color-text)', marginBottom: 8, whiteSpace: 'pre-wrap' }}>
+                        {item.question_text}
+                      </div>
+                      <div style={{ fontSize: '0.82rem', color: 'var(--color-text-muted)', display: 'flex', flexDirection: 'column', gap: 4 }}>
+                        <div>
+                          <strong>Your Answer:</strong>{' '}
+                          <span style={{ color: item.student_answer ? statusColor : '#F59E0B', fontWeight: 700 }}>
+                            {item.student_answer || 'Not answered'}
+                          </span>
+                        </div>
+                        {activeResult.answer_reveal_enabled && item.correct_answer && (
+                          <div>
+                            <strong>Correct Answer:</strong>{' '}
+                            <span style={{ color: '#10B981', fontWeight: 700 }}>{item.correct_answer}</span>
+                          </div>
+                        )}
+                        {activeResult.answer_reveal_enabled && item.explanation && (
+                          <div style={{ marginTop: 4, fontSize: '0.78rem', color: '#94A3B8' }}>
+                            <strong>Explanation:</strong> {item.explanation}
+                          </div>
+                        )}
+                      </div>
+                    </div>
+                  );
+                })}
+            </div>
+          </div>
+        )}
+
+        {/* ─── PREVIOUS EXAM HISTORY ─── */}
+        {Array.isArray(activeResult.history) && activeResult.history.length > 0 && (
+          <div style={{
+            background: 'var(--color-surface)',
+            border: '1px solid var(--color-border)',
+            borderRadius: 'var(--radius-lg)',
+            padding: 24,
+            marginBottom: 32,
+            boxShadow: '0 1px 4px rgba(0,0,0,0.06)',
+          }}>
+            <h3 style={{ fontFamily: 'var(--font-display)', fontSize: '1.1rem', fontWeight: 700, marginBottom: 14 }}>
+              Previous Exam History
+            </h3>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+              {activeResult.history.map((h) => (
+                <div
+                  key={h.id}
+                  style={{
+                    display: 'flex',
+                    justifyContent: 'space-between',
+                    alignItems: 'center',
+                    flexWrap: 'wrap',
+                    gap: 10,
+                    padding: '10px 14px',
+                    borderRadius: 8,
+                    background: 'var(--color-bg)',
+                    border: '1px solid var(--color-border)',
+                    fontSize: '0.82rem',
+                  }}
+                >
+                  <div>
+                    <strong style={{ fontFamily: 'monospace', color: '#38BDF8' }}>{h.exam_code}</strong>
+                    <span style={{ color: 'var(--color-text-muted)', marginLeft: 10 }}>
+                      {h.submitted_at ? new Date(h.submitted_at).toLocaleDateString() : ''}
+                    </span>
+                    <span style={{ marginLeft: 12, color: '#10B981' }}>Correct: {h.correct_count}</span>
+                    <span style={{ marginLeft: 10, color: '#EF4444' }}>Wrong: {h.wrong_count}</span>
+                  </div>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
+                    <strong style={{ color: 'var(--color-text)' }}>
+                      {h.score}/{h.max_score} ({h.percentage}%)
+                    </strong>
+                    {h.exam_code !== examCode && (
+                      <Link
+                        to={`/result-ec/${encodeURIComponent(h.exam_code)}`}
+                        state={{ hallTicket }}
+                        className="btn btn-outline text-xs"
+                        style={{ padding: '4px 10px' }}
+                      >
+                        Open
+                      </Link>
+                    )}
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
 
         {/* ─── LEADERBOARD PODIUM (Solid Surface) ─── */}
         {leaderboard.length >= 3 && (

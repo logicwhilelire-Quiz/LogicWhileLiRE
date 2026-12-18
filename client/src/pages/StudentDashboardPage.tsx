@@ -37,8 +37,12 @@ interface StudentProfile {
   hall_ticket?: string;
   college_id: number | string;
   college_name?: string;
+  course?: string;
+  branch?: string;
   section?: string;
   batch?: string;
+  passing_year?: string | number | null;
+  year_of_passing?: string | number | null;
   must_change_password?: boolean;
 }
 
@@ -59,14 +63,26 @@ interface UpcomingExam {
 interface PastResult {
   id: string;
   exam_id: string;
+  exam_code?: string;
   exam_title: string;
   total_score: number;
   max_score: number;
   percentage: number;
   correct_count: number;
   wrong_count: number;
+  unanswered?: number;
   time_taken_seconds: number;
   graded_at: string;
+}
+
+interface StudentIssueItem {
+  id: string;
+  exam_code?: string;
+  issue_type?: string;
+  status: 'open' | 'resolved';
+  details: string;
+  created_at?: string;
+  replies?: Array<{ id: string; sender: string; sender_role?: string; message: string; created_at?: string }>;
 }
 
 interface StudentRank {
@@ -139,6 +155,74 @@ export default function StudentDashboardPage() {
   const [launchError, setLaunchError] = useState('');
   const [sectorViewMode, setSectorViewMode] = useState<'galaxy' | 'matrix'>('galaxy');
   const [refreshTrigger, setRefreshTrigger] = useState(0);
+  const [liveSectors, setLiveSectors] = useState(SECTOR_BENCHMARKS);
+  const [myIssues, setMyIssues] = useState<StudentIssueItem[]>([]);
+  const [issueExamCode, setIssueExamCode] = useState('');
+  const [issueType, setIssueType] = useState('general_support');
+  const [issueMessage, setIssueMessage] = useState('');
+  const [sendingIssue, setSendingIssue] = useState(false);
+  const [issueFeedback, setIssueFeedback] = useState<{ text: string; ok: boolean } | null>(null);
+
+  const loadSectorsAndIssues = async () => {
+    try {
+      const secRes = await axios.get(`${API_BASE_URL}/api/sectors`);
+      if (secRes.data?.success && Array.isArray(secRes.data.sectors) && secRes.data.sectors.length > 0) {
+        setLiveSectors(
+          secRes.data.sectors.map((s: any, idx: number) => ({
+            id: s.id || SECTOR_BENCHMARKS[idx]?.id || `sector-${idx + 1}`,
+            name: s.name || SECTOR_BENCHMARKS[idx]?.name || `Sector ${idx + 1}`,
+            short: s.shortName || s.short || SECTOR_BENCHMARKS[idx]?.short || `S${idx + 1}`,
+            badge: s.badge || SECTOR_BENCHMARKS[idx]?.badge || `Sector ${idx + 1}`,
+            color: s.color || SECTOR_BENCHMARKS[idx]?.color || '#38BDF8',
+            benchmark: SECTOR_BENCHMARKS[idx]?.benchmark || 70,
+            desc: s.description || SECTOR_BENCHMARKS[idx]?.desc || '',
+          }))
+        );
+      }
+    } catch { }
+
+    try {
+      const tok = localStorage.getItem('student_token');
+      if (tok) {
+        const issRes = await axios.get(`${API_BASE_URL}/api/v1/inspector/my-issues`, {
+          withCredentials: true,
+          headers: { Authorization: `Bearer ${tok}` },
+        });
+        if (issRes.data?.success && Array.isArray(issRes.data.issues)) {
+          setMyIssues(issRes.data.issues);
+        }
+      }
+    } catch { }
+  };
+
+  useEffect(() => {
+    loadSectorsAndIssues();
+  }, [refreshTrigger]);
+
+  const handleSubmitIssue = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!issueMessage.trim() || !student) return;
+    setSendingIssue(true);
+    setIssueFeedback(null);
+    try {
+      const ht = student.hall_ticket || student.roll_number;
+      await axios.post(`${API_BASE_URL}/api/v1/inspector/report-issue`, {
+        examCode: (issueExamCode || upcomingExams[0]?.exam_code || upcomingExams[0]?.code || 'PORTAL').toUpperCase(),
+        hallTicket: ht,
+        studentName: student.name,
+        issueType,
+        details: issueMessage.trim(),
+        severity: 'warning',
+      });
+      setIssueMessage('');
+      setIssueFeedback({ text: 'Message sent privately to Admin & Inspector.', ok: true });
+      loadSectorsAndIssues();
+    } catch (err: any) {
+      setIssueFeedback({ text: err?.response?.data?.error || 'Unable to send message right now.', ok: false });
+    } finally {
+      setSendingIssue(false);
+    }
+  };
 
   useEffect(() => {
     // Read cached student from localStorage first for zero-latency instant rendering
@@ -309,7 +393,7 @@ export default function StudentDashboardPage() {
 
   const hasAttempts = pastResults.length > 0;
 
-  const sectorMetrics = SECTOR_BENCHMARKS.map((sec) => {
+  const sectorMetrics = liveSectors.map((sec) => {
     if (!hasAttempts) {
       return {
         ...sec,
@@ -539,32 +623,29 @@ export default function StudentDashboardPage() {
                   </h1>
                 </div>
 
-                <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 12, marginTop: 8, fontSize: '0.88rem', color: '#94a3b8' }}>
-                  <span style={{ fontFamily: 'monospace', fontWeight: 700, color: '#FFBE00', background: 'rgba(255, 190, 0, 0.1)', border: '1px solid rgba(255, 190, 0, 0.3)', padding: '2px 8px', borderRadius: 4 }}>
-                    Roll: {student.roll_number}
+                <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 10, marginTop: 10, fontSize: '0.86rem', color: '#CBD5E1' }}>
+                  <span style={{ fontFamily: 'monospace', fontWeight: 800, color: '#FFBE00', background: 'rgba(255, 190, 0, 0.14)', border: '1px solid rgba(255, 190, 0, 0.38)', padding: '4px 10px', borderRadius: 6 }}>
+                    Hall Ticket: {student.hall_ticket || student.roll_number}
                   </span>
-                  <span>•</span>
-                  <span>{student.email}</span>
-                  {student.college_name && (
-                    <>
-                      <span>•</span>
-                      <span style={{ color: '#cbd5e1', display: 'inline-flex', alignItems: 'center', gap: 4 }}>
-                        <IconBuilding size={14} color="#cbd5e1" /> {student.college_name}
-                      </span>
-                    </>
+                  <span style={{ background: 'rgba(56, 189, 248, 0.12)', border: '1px solid rgba(56, 189, 248, 0.3)', color: '#7DD3FC', padding: '4px 10px', borderRadius: 6, fontWeight: 700, display: 'inline-flex', alignItems: 'center', gap: 5 }}>
+                    <IconBuilding size={13} color="#7DD3FC" /> {student.college_name || 'Institution'}
+                  </span>
+                  {(student.course || student.branch) && (
+                    <span style={{ background: 'rgba(139, 92, 246, 0.14)', border: '1px solid rgba(167, 139, 250, 0.3)', color: '#DDD6FE', padding: '4px 10px', borderRadius: 6, fontWeight: 700 }}>
+                      Course: {[student.course, student.branch].filter(Boolean).join(' · ')}
+                    </span>
                   )}
                   {student.section && (
-                    <>
-                      <span>•</span>
-                      <span>Section: <strong style={{ color: '#f1f5f9' }}>{student.section}</strong></span>
-                    </>
+                    <span style={{ background: 'rgba(16, 185, 129, 0.12)', border: '1px solid rgba(16, 185, 129, 0.3)', color: '#6EE7B7', padding: '4px 10px', borderRadius: 6, fontWeight: 700 }}>
+                      Section: {student.section}
+                    </span>
                   )}
-                  {student.batch && (
-                    <>
-                      <span>•</span>
-                      <span>Batch: <strong style={{ color: '#f1f5f9' }}>{student.batch}</strong></span>
-                    </>
+                  {(student.passing_year || student.year_of_passing || student.batch) && (
+                    <span style={{ background: 'rgba(245, 158, 11, 0.12)', border: '1px solid rgba(245, 158, 11, 0.3)', color: '#FDE047', padding: '4px 10px', borderRadius: 6, fontWeight: 700 }}>
+                      Passing Year: {student.passing_year || student.year_of_passing || student.batch}
+                    </span>
                   )}
+                  <span style={{ color: '#94A3B8', fontSize: '0.82rem' }}>{student.email}</span>
                 </div>
               </div>
 
@@ -858,205 +939,11 @@ export default function StudentDashboardPage() {
             </div>
           </section>
 
-          {/* 5-Sector Competency Matrix & Holographic Radar */}
-          <section style={{ marginBottom: 36 }}>
-            <div style={{ display: 'flex', flexWrap: 'wrap', justifyContent: 'space-between', alignItems: 'center', gap: 12, marginBottom: 16 }}>
-              <div>
-                <h2 style={{ fontSize: '1.25rem', fontWeight: 800, margin: 0, color: '#f8fafc' }}>
-                  5-Sector Competency Matrix &amp; 3D Interactive Universe
-                </h2>
-                <p style={{ margin: '4px 0 0 0', fontSize: '0.84rem', color: '#94a3b8' }}>
-                  Live candidate mastery across the 5 technical sectors of <strong style={{ color: '#FF7A00' }}>LogicWhile</strong> <span style={{ color: '#FFD000' }}>› LIRE</span>.
-                </p>
-              </div>
-              <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
-                <button
-                  type="button"
-                  onClick={() => setSectorViewMode('galaxy')}
-                  style={{
-                    padding: '6px 14px',
-                    borderRadius: 6,
-                    fontSize: '0.8rem',
-                    fontWeight: 700,
-                    cursor: 'pointer',
-                    border: sectorViewMode === 'galaxy' ? '1px solid #38BDF8' : '1px solid rgba(255,255,255,0.1)',
-                    background: sectorViewMode === 'galaxy' ? 'rgba(56, 189, 248, 0.15)' : 'rgba(15, 23, 42, 0.6)',
-                    color: sectorViewMode === 'galaxy' ? '#38BDF8' : '#94a3b8',
-                    display: 'inline-flex',
-                    alignItems: 'center',
-                    gap: 6,
-                  }}
-                >
-                  <IconRadar size={14} /> 3D Sectors Galaxy
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setSectorViewMode('matrix')}
-                  style={{
-                    padding: '6px 14px',
-                    borderRadius: 6,
-                    fontSize: '0.8rem',
-                    fontWeight: 700,
-                    cursor: 'pointer',
-                    border: sectorViewMode === 'matrix' ? '1px solid #FFBE00' : '1px solid rgba(255,255,255,0.1)',
-                    background: sectorViewMode === 'matrix' ? 'rgba(255, 190, 0, 0.15)' : 'rgba(15, 23, 42, 0.6)',
-                    color: sectorViewMode === 'matrix' ? '#FFBE00' : '#94a3b8',
-                    display: 'inline-flex',
-                    alignItems: 'center',
-                    gap: 6,
-                  }}
-                >
-                  <IconAnalytics size={14} /> Radar &amp; Breakdown
-                </button>
-                <Link
-                  to="/practice"
-                  className="btn btn-outline text-xs"
-                  style={{ padding: '6px 14px', borderRadius: 6, borderColor: 'rgba(56, 189, 248, 0.4)', color: '#38BDF8', display: 'inline-flex', alignItems: 'center', gap: 6 }}
-                >
-                  <IconFlash size={14} /> Open Sector Arena
-                </Link>
-              </div>
-            </div>
-
-            {sectorViewMode === 'galaxy' ? (
-              <div style={{ borderRadius: 16, overflow: 'hidden', border: '1px solid rgba(56, 189, 248, 0.25)', background: 'rgba(5, 8, 20, 0.85)', padding: 12 }}>
-                <Suspense
-                  fallback={
-                    <div style={{ height: 480, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-                      <div className="btn-spinner" style={{ width: 32, height: 32 }} />
-                    </div>
-                  }
-                >
-                  <SectorsUniverse3D
-                    onSelectSector={(sec) => {
-                      navigate('/practice', { state: { selectedSectorId: sec.id } });
-                    }}
-                  />
-                </Suspense>
-              </div>
-            ) : (
-              <div style={{ display: 'grid', gridTemplateColumns: 'minmax(300px, 380px) 1fr', gap: 24, alignItems: 'center' }}>
-              {/* 3D Holographic Radar */}
-              <div
-                style={{
-                  background: 'rgba(15, 23, 42, 0.75)',
-                  border: '1px solid rgba(56, 189, 248, 0.25)',
-                  borderRadius: 14,
-                  padding: '16px',
-                  display: 'flex',
-                  flexDirection: 'column',
-                  alignItems: 'center',
-                  justifyContent: 'center',
-                  boxShadow: '0 8px 24px rgba(0,0,0,0.3)',
-                }}
-              >
-                <div style={{ fontSize: '0.75rem', fontWeight: 700, color: '#38BDF8', textTransform: 'uppercase', letterSpacing: '0.1em', marginBottom: 6 }}>
-                  Holographic 5-Axis Radar
-                </div>
-                <SectorRadar3D scores={radarScores} width={340} height={300} showBenchmark={true} isBaseline={!hasAttempts} />
-                <div style={{ display: 'flex', gap: 16, fontSize: '0.75rem', color: '#94a3b8', marginTop: 8 }}>
-                  <span style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-                    <span style={{ width: 10, height: 10, background: '#38BDF8', borderRadius: 2, opacity: hasAttempts ? 1 : 0.5 }} />
-                    {hasAttempts ? 'Candidate Mastery' : 'Candidate (Baseline)'}
-                  </span>
-                  <span style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-                    <span style={{ width: 10, height: 10, background: '#94A3B8', borderRadius: 2, opacity: 0.5 }} />
-                    Cohort Benchmark
-                  </span>
-                </div>
-              </div>
-
-              {/* 5-Sector Breakdown List */}
-              <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
-                {sectorMetrics.map((sec) => (
-                  <div
-                    key={sec.id}
-                    style={{
-                      background: 'rgba(15, 23, 42, 0.65)',
-                      border: `1px solid ${sec.color}35`,
-                      borderLeft: `4px solid ${sec.color}`,
-                      borderRadius: 10,
-                      padding: '14px 18px',
-                      display: 'flex',
-                      flexWrap: 'wrap',
-                      alignItems: 'center',
-                      justifyContent: 'space-between',
-                      gap: 14,
-                    }}
-                  >
-                    <div style={{ flex: '1 1 240px' }}>
-                      <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 4 }}>
-                        <span style={{ fontSize: '0.98rem', fontWeight: 800, color: '#f8fafc' }}>
-                          {sec.name}
-                        </span>
-                        <span
-                          style={{
-                            fontSize: '0.7rem',
-                            fontWeight: 700,
-                            padding: '1px 6px',
-                            borderRadius: 4,
-                            background: `${sec.color}15`,
-                            color: sec.color,
-                            border: `1px solid ${sec.color}30`,
-                          }}
-                        >
-                          {sec.badge}
-                        </span>
-                        {!hasAttempts && (
-                          <span
-                            style={{
-                              fontSize: '0.65rem',
-                              fontWeight: 700,
-                              padding: '1px 6px',
-                              borderRadius: 4,
-                              background: 'rgba(148, 163, 184, 0.15)',
-                              color: '#94a3b8',
-                              border: '1px solid rgba(148, 163, 184, 0.25)',
-                            }}
-                          >
-                            Baseline
-                          </span>
-                        )}
-                      </div>
-                      <p style={{ margin: 0, fontSize: '0.78rem', color: '#94a3b8' }}>
-                        {sec.desc}
-                      </p>
-                    </div>
-
-                    <div style={{ display: 'flex', alignItems: 'center', gap: 18 }}>
-                      <div style={{ textAlign: 'right' }}>
-                        <div style={{ fontSize: '1.25rem', fontWeight: 900, color: hasAttempts ? sec.color : '#94a3b8' }}>
-                          {sec.scoreDisplay}
-                        </div>
-                        <div style={{ fontSize: '0.72rem', color: '#64748b' }}>
-                          {hasAttempts ? `Accuracy: ${sec.accuracy}` : `Target: ${sec.accuracyTarget}`}
-                        </div>
-                      </div>
-
-                      <button
-                        type="button"
-                        onClick={() => {
-                          sound.playClick();
-                          navigate('/practice', { state: { selectedSectorId: sec.id } });
-                        }}
-                        className="btn btn-outline text-xs"
-                        style={{ padding: '6px 12px', borderColor: `${sec.color}50`, color: sec.color, cursor: 'pointer', display: 'inline-flex', alignItems: 'center', gap: 6 }}
-                      >
-                        <IconLaunch size={12} color={sec.color} /> Launch Sprint
-                      </button>
-                    </div>
-                  </div>
-                ))}
-              </div>
-            </div>
-            )}
-          </section>
-
-          {/* Upcoming & Available Examinations */}
+          {/* Upcoming & Available Examinations (Shown First) */}
           <section style={{ marginBottom: 36 }}>
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 16, gap: 12, flexWrap: 'wrap' }}>
               <h2 style={{ fontSize: '1.15rem', fontWeight: 700, margin: 0, color: '#e2e8f0' }}>
-                Upcoming &amp; Available Examinations
+                Upcoming &amp; Live Examinations
               </h2>
               <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
                 <span className="text-muted text-xs">
@@ -1159,11 +1046,321 @@ export default function StudentDashboardPage() {
             )}
           </section>
 
+          {/* 5-Sector Competency Matrix & Holographic Radar */}
+          <section style={{ marginBottom: 36 }}>
+            <div style={{ display: 'flex', flexWrap: 'wrap', justifyContent: 'space-between', alignItems: 'center', gap: 12, marginBottom: 16 }}>
+              <div>
+                <h2 style={{ fontSize: '1.25rem', fontWeight: 800, margin: 0, color: '#f8fafc' }}>
+                  5 Sectors — Pre-Exam, Practice &amp; Technical Matrix
+                </h2>
+                <p style={{ margin: '4px 0 0 0', fontSize: '0.84rem', color: '#94a3b8' }}>
+                  Live candidate mastery across the 5 admin-managed sectors of <strong style={{ color: '#FF7A00' }}>LogicWhile</strong> <span style={{ color: '#FFD000' }}>LiRE</span>.
+                </p>
+              </div>
+              <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
+                <button
+                  type="button"
+                  onClick={() => setSectorViewMode('galaxy')}
+                  style={{
+                    padding: '6px 14px',
+                    borderRadius: 6,
+                    fontSize: '0.8rem',
+                    fontWeight: 700,
+                    cursor: 'pointer',
+                    border: sectorViewMode === 'galaxy' ? '1px solid #38BDF8' : '1px solid rgba(255,255,255,0.1)',
+                    background: sectorViewMode === 'galaxy' ? 'rgba(56, 189, 248, 0.15)' : 'rgba(15, 23, 42, 0.6)',
+                    color: sectorViewMode === 'galaxy' ? '#38BDF8' : '#94a3b8',
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    gap: 6,
+                  }}
+                >
+                  <IconRadar size={14} /> 3D Sectors Galaxy
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setSectorViewMode('matrix')}
+                  style={{
+                    padding: '6px 14px',
+                    borderRadius: 6,
+                    fontSize: '0.8rem',
+                    fontWeight: 700,
+                    cursor: 'pointer',
+                    border: sectorViewMode === 'matrix' ? '1px solid #FFBE00' : '1px solid rgba(255,255,255,0.1)',
+                    background: sectorViewMode === 'matrix' ? 'rgba(255, 190, 0, 0.15)' : 'rgba(15, 23, 42, 0.6)',
+                    color: sectorViewMode === 'matrix' ? '#FFBE00' : '#94a3b8',
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    gap: 6,
+                  }}
+                >
+                  <IconAnalytics size={14} /> Radar &amp; Breakdown
+                </button>
+                <Link
+                  to="/practice"
+                  className="btn btn-outline text-xs"
+                  style={{ padding: '6px 14px', borderRadius: 6, borderColor: 'rgba(56, 189, 248, 0.4)', color: '#38BDF8', display: 'inline-flex', alignItems: 'center', gap: 6 }}
+                >
+                  <IconFlash size={14} /> Open Sector Arena
+                </Link>
+              </div>
+            </div>
+
+            {sectorViewMode === 'galaxy' ? (
+              <div style={{ borderRadius: 16, overflow: 'hidden', border: '1px solid rgba(56, 189, 248, 0.25)', background: 'rgba(5, 8, 20, 0.85)', padding: 12 }}>
+                <Suspense
+                  fallback={
+                    <div style={{ height: 480, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+                      <div className="btn-spinner" style={{ width: 32, height: 32 }} />
+                    </div>
+                  }
+                >
+                  <SectorsUniverse3D
+                    onSelectSector={(sec) => {
+                      navigate('/practice', { state: { selectedSectorId: sec.id } });
+                    }}
+                  />
+                </Suspense>
+              </div>
+            ) : (
+              <div style={{ display: 'grid', gridTemplateColumns: 'minmax(300px, 380px) 1fr', gap: 24, alignItems: 'center' }}>
+              <div
+                style={{
+                  background: 'rgba(15, 23, 42, 0.75)',
+                  border: '1px solid rgba(56, 189, 248, 0.25)',
+                  borderRadius: 14,
+                  padding: '16px',
+                  display: 'flex',
+                  flexDirection: 'column',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  boxShadow: '0 8px 24px rgba(0,0,0,0.3)',
+                }}
+              >
+                <div style={{ fontSize: '0.75rem', fontWeight: 700, color: '#38BDF8', textTransform: 'uppercase', letterSpacing: '0.1em', marginBottom: 6 }}>
+                  Holographic 5-Axis Radar
+                </div>
+                <SectorRadar3D scores={radarScores} width={340} height={300} showBenchmark={true} isBaseline={!hasAttempts} />
+                <div style={{ display: 'flex', gap: 16, fontSize: '0.75rem', color: '#94a3b8', marginTop: 8 }}>
+                  <span style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                    <span style={{ width: 10, height: 10, background: '#38BDF8', borderRadius: 2, opacity: hasAttempts ? 1 : 0.5 }} />
+                    {hasAttempts ? 'Candidate Mastery' : 'Candidate (Baseline)'}
+                  </span>
+                  <span style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                    <span style={{ width: 10, height: 10, background: '#94A3B8', borderRadius: 2, opacity: 0.5 }} />
+                    Cohort Benchmark
+                  </span>
+                </div>
+              </div>
+
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+                {sectorMetrics.map((sec) => (
+                  <div
+                    key={sec.id}
+                    style={{
+                      background: 'rgba(15, 23, 42, 0.65)',
+                      border: `1px solid ${sec.color}35`,
+                      borderLeft: `4px solid ${sec.color}`,
+                      borderRadius: 10,
+                      padding: '14px 18px',
+                      display: 'flex',
+                      flexWrap: 'wrap',
+                      alignItems: 'center',
+                      justifyContent: 'space-between',
+                      gap: 14,
+                    }}
+                  >
+                    <div style={{ flex: '1 1 240px' }}>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 4 }}>
+                        <span style={{ fontSize: '0.98rem', fontWeight: 800, color: '#f8fafc' }}>
+                          {sec.name}
+                        </span>
+                        <span
+                          style={{
+                            fontSize: '0.7rem',
+                            fontWeight: 700,
+                            padding: '1px 6px',
+                            borderRadius: 4,
+                            background: `${sec.color}15`,
+                            color: sec.color,
+                            border: `1px solid ${sec.color}30`,
+                          }}
+                        >
+                          {sec.badge}
+                        </span>
+                      </div>
+                      <p style={{ margin: 0, fontSize: '0.78rem', color: '#94a3b8' }}>
+                        {sec.desc}
+                      </p>
+                    </div>
+
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 18 }}>
+                      <div style={{ textAlign: 'right' }}>
+                        <div style={{ fontSize: '1.25rem', fontWeight: 900, color: hasAttempts ? sec.color : '#94a3b8' }}>
+                          {sec.scoreDisplay}
+                        </div>
+                        <div style={{ fontSize: '0.72rem', color: '#64748b' }}>
+                          {hasAttempts ? `Accuracy: ${sec.accuracy}` : `Target: ${sec.accuracyTarget}`}
+                        </div>
+                      </div>
+
+                      <button
+                        type="button"
+                        onClick={() => {
+                          sound.playClick();
+                          navigate('/practice', { state: { selectedSectorId: sec.id } });
+                        }}
+                        className="btn btn-outline text-xs"
+                        style={{ padding: '6px 12px', borderColor: `${sec.color}50`, color: sec.color, cursor: 'pointer', display: 'inline-flex', alignItems: 'center', gap: 6 }}
+                      >
+                        <IconLaunch size={12} color={sec.color} /> Open Sector
+                      </button>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+            )}
+          </section>
+
+          {/* Report an Issue (Private to Admin & Inspector) */}
+          <section style={{ marginBottom: 36 }}>
+            <div
+              style={{
+                background: 'rgba(15, 23, 42, 0.72)',
+                border: '1px solid rgba(167, 139, 250, 0.3)',
+                borderRadius: 14,
+                padding: '20px 24px',
+              }}
+            >
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 10, marginBottom: 14 }}>
+                <div>
+                  <h2 style={{ fontSize: '1.12rem', fontWeight: 800, margin: 0, color: '#F8FAFC' }}>
+                    Report an Issue (Admin &amp; Inspector Support)
+                  </h2>
+                  <p style={{ margin: '4px 0 0', fontSize: '0.8rem', color: '#94A3B8' }}>
+                    Messages go privately to Admin and Inspector only. You can view your own messages and replies below.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={loadSectorsAndIssues}
+                  className="btn btn-outline text-xs"
+                  style={{ padding: '5px 12px', fontSize: '0.74rem' }}
+                >
+                  Refresh Replies
+                </button>
+              </div>
+
+              <form onSubmit={handleSubmitIssue} style={{ display: 'grid', gridTemplateColumns: 'minmax(160px, 220px) minmax(160px, 220px) 1fr auto', gap: 10, alignItems: 'center', marginBottom: 16 }}>
+                <input
+                  type="text"
+                  placeholder="Exam Code (optional)"
+                  value={issueExamCode}
+                  onChange={(e) => setIssueExamCode(e.target.value.toUpperCase())}
+                  style={{
+                    padding: '9px 12px',
+                    borderRadius: 8,
+                    background: 'rgba(5, 11, 34, 0.85)',
+                    border: '1px solid rgba(255,255,255,0.14)',
+                    color: '#F8FAFC',
+                    fontSize: '0.84rem',
+                    fontFamily: 'monospace',
+                  }}
+                />
+                <select
+                  aria-label="Issue category"
+                  value={issueType}
+                  onChange={(e) => setIssueType(e.target.value)}
+                  style={{
+                    padding: '9px 12px',
+                    borderRadius: 8,
+                    background: '#050B22',
+                    border: '1px solid rgba(255,255,255,0.14)',
+                    color: '#F8FAFC',
+                    fontSize: '0.84rem',
+                  }}
+                >
+                  <option value="general_support">General / Eligibility Issue</option>
+                  <option value="hall_ticket_mismatch">Hall Ticket / Profile Correction</option>
+                  <option value="camera_or_network">Camera / Network Help</option>
+                  <option value="question_clarification">Question / Exam Clarification</option>
+                </select>
+                <input
+                  id="student-issue-message-input"
+                  type="text"
+                  required
+                  placeholder="Describe your issue for Admin & Inspector..."
+                  value={issueMessage}
+                  onChange={(e) => setIssueMessage(e.target.value)}
+                  style={{
+                    padding: '9px 12px',
+                    borderRadius: 8,
+                    background: 'rgba(5, 11, 34, 0.85)',
+                    border: '1px solid rgba(255,255,255,0.14)',
+                    color: '#F8FAFC',
+                    fontSize: '0.84rem',
+                  }}
+                />
+                <button
+                  id="student-issue-submit-btn"
+                  type="submit"
+                  disabled={sendingIssue}
+                  className="btn btn-primary text-xs"
+                  style={{ padding: '9px 16px', fontWeight: 700, whiteSpace: 'nowrap' }}
+                >
+                  {sendingIssue ? 'Sending...' : 'Send to Admin & Inspector'}
+                </button>
+              </form>
+
+              {issueFeedback && (
+                <div style={{ marginBottom: 12, padding: '8px 12px', borderRadius: 8, fontSize: '0.8rem', fontWeight: 700, background: issueFeedback.ok ? 'rgba(16,185,129,0.14)' : 'rgba(239,68,68,0.14)', color: issueFeedback.ok ? '#34D399' : '#FCA5A5', border: `1px solid ${issueFeedback.ok ? 'rgba(16,185,129,0.35)' : 'rgba(239,68,68,0.35)'}` }}>
+                  {issueFeedback.text}
+                </div>
+              )}
+
+              {myIssues.length > 0 && (
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+                  {myIssues.map((iss) => (
+                    <div
+                      key={iss.id}
+                      style={{
+                        background: 'rgba(5, 11, 34, 0.65)',
+                        border: '1px solid rgba(255,255,255,0.08)',
+                        borderRadius: 10,
+                        padding: '12px 14px',
+                      }}
+                    >
+                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, marginBottom: 6 }}>
+                        <span style={{ fontSize: '0.74rem', fontWeight: 700, color: '#38BDF8', fontFamily: 'monospace' }}>
+                          {iss.exam_code || 'PORTAL'} · {String(iss.issue_type || 'issue').replace(/_/g, ' ')}
+                        </span>
+                        <span style={{ fontSize: '0.7rem', fontWeight: 800, padding: '2px 8px', borderRadius: 999, background: iss.status === 'resolved' ? 'rgba(16,185,129,0.16)' : 'rgba(245,158,11,0.16)', color: iss.status === 'resolved' ? '#34D399' : '#FBBF24' }}>
+                          {iss.status.toUpperCase()}
+                        </span>
+                      </div>
+                      <div style={{ fontSize: '0.84rem', color: '#E2E8F0' }}>{iss.details}</div>
+                      {Array.isArray(iss.replies) && iss.replies.length > 0 && (
+                        <div style={{ marginTop: 8, paddingTop: 8, borderTop: '1px dashed rgba(255,255,255,0.1)', display: 'flex', flexDirection: 'column', gap: 6 }}>
+                          {iss.replies.map((rep) => (
+                            <div key={rep.id} style={{ fontSize: '0.78rem', color: '#A7F3D0', background: 'rgba(16,185,129,0.08)', padding: '6px 10px', borderRadius: 6 }}>
+                              <strong>{rep.sender} ({rep.sender_role || 'Staff'}):</strong> {rep.message}
+                            </div>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          </section>
+
           {/* Past Assessment Results & Historical Records */}
           <section>
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 16 }}>
               <h2 style={{ fontSize: '1.15rem', fontWeight: 700, margin: 0, color: '#e2e8f0' }}>
-                Past Results & Submission History
+                Past Results &amp; Exam History
               </h2>
               <span className="text-muted text-xs">
                 {pastResults.length} completed attempt{pastResults.length !== 1 ? 's' : ''}
@@ -1205,22 +1402,28 @@ export default function StudentDashboardPage() {
                       <h4 style={{ fontSize: '0.98rem', fontWeight: 700, margin: '0 0 6px 0', color: '#f8fafc' }}>
                         {result.exam_title}
                       </h4>
-                      <div style={{ fontSize: '0.8rem', color: '#94a3b8', display: 'flex', gap: 14 }}>
+                      <div style={{ fontSize: '0.8rem', color: '#94a3b8', display: 'flex', gap: 12, flexWrap: 'wrap' }}>
                         <span>Completed on {new Date(result.graded_at).toLocaleDateString()}</span>
                         <span>•</span>
                         <span>Correct: <strong style={{ color: '#4ade80' }}>{result.correct_count}</strong></span>
                         <span>•</span>
                         <span>Wrong: <strong style={{ color: '#f87171' }}>{result.wrong_count}</strong></span>
-                        {result.time_taken_seconds && (
+                        {result.unanswered !== undefined && (
                           <>
                             <span>•</span>
-                            <span>Time: {Math.round(result.time_taken_seconds / 60)}m</span>
+                            <span>Unanswered: <strong style={{ color: '#fbbf24' }}>{result.unanswered}</strong></span>
+                          </>
+                        )}
+                        {result.time_taken_seconds > 0 && (
+                          <>
+                            <span>•</span>
+                            <span>Time: {Math.floor(result.time_taken_seconds / 60)}m {result.time_taken_seconds % 60}s</span>
                           </>
                         )}
                       </div>
                     </div>
 
-                    <div style={{ display: 'flex', alignItems: 'center', gap: 20 }}>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
                       <div style={{ textAlign: 'right' }}>
                         <div style={{ fontSize: '1.25rem', fontWeight: 800, color: result.percentage >= 70 ? '#4ade80' : result.percentage >= 50 ? '#facc15' : '#f87171' }}>
                           {result.percentage}%
@@ -1230,12 +1433,22 @@ export default function StudentDashboardPage() {
                         </div>
                       </div>
 
+                      {result.exam_code && (
+                        <Link
+                          to={`/result-ec/${encodeURIComponent(result.exam_code)}`}
+                          state={{ hallTicket: student.hall_ticket || student.roll_number }}
+                          className="btn btn-outline text-xs"
+                          style={{ padding: '6px 12px', borderColor: 'rgba(56,189,248,0.4)', color: '#38BDF8' }}
+                        >
+                          Result &amp; Review
+                        </Link>
+                      )}
                       <Link
                         to={`/reports/student/${encodeURIComponent(student.roll_number)}`}
                         className="btn btn-outline text-xs"
                         style={{ padding: '6px 12px' }}
                       >
-                        Details
+                        Report
                       </Link>
                     </div>
                   </div>

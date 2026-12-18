@@ -3052,6 +3052,7 @@ export async function createQuestion(req: Request, res: Response): Promise<void>
       penalty,
       topic,
       section,
+      sector,
       difficulty,
       diagram_url,
       test_cases,
@@ -3070,6 +3071,7 @@ export async function createQuestion(req: Request, res: Response): Promise<void>
 
     const tags: string[] = Array.isArray(req.body.tags) ? [...req.body.tags] : [];
     if (topic && !tags.includes(topic)) tags.push(topic);
+    if (sector && !tags.includes(String(sector))) tags.push(String(sector));
     if (rawType === 'diagram') {
       if (!tags.includes('type:diagram')) tags.push('type:diagram');
       if (diagram_url && String(diagram_url).trim() !== '') {
@@ -3127,8 +3129,9 @@ export async function createQuestion(req: Request, res: Response): Promise<void>
       marks: marks !== undefined ? Number(marks) : 1,
       penalty: penalty !== undefined ? Number(penalty) : 0,
       negative_marks: penalty !== undefined ? Number(penalty) : 0,
-      topic: topic || 'General',
+      topic: topic || sector || 'General',
       section: section || 'General',
+      sector: sector || topic || null,
       difficulty: (() => {
         const d = String(difficulty || 'Medium').trim().toLowerCase();
         return d === 'easy' ? 'Easy' : d === 'hard' ? 'Hard' : 'Medium';
@@ -3139,11 +3142,19 @@ export async function createQuestion(req: Request, res: Response): Promise<void>
       created_at: new Date().toISOString(),
     };
 
-    const { data, error } = await supabase
+    let { data, error } = await supabase
       .from('questions_ec')
       .insert(newQuestion)
       .select()
       .single();
+
+    if (error && (String(error.code || '') === '42703' || String(error.code || '') === 'PGRST204')) {
+      const fallbackQ = { ...newQuestion } as any;
+      delete fallbackQ.sector;
+      const retry = await supabase.from('questions_ec').insert(fallbackQ).select().single();
+      data = retry.data;
+      error = retry.error;
+    }
 
     if (error) {
       res.status(500).json({ success: false, error: error.message });

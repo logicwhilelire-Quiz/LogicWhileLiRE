@@ -19,6 +19,112 @@ import { sanitizePostgrestValue } from '../utils/sanitizeFilter';
 import { verifyOptionalAdmin, verifyOptionalStudent } from '../utils/requestAuth';
 import { getPrimaryClientOrigin } from '../utils/url';
 import { extractLoginTelemetry } from '../utils/loginTelemetry';
+import { normalizeCorrectAnswer } from '../utils/questionNormalize';
+
+function inferCourseLabel(branchRaw?: string | null): string {
+  const b = String(branchRaw || '').toUpperCase().trim();
+  if (!b) return 'B.Tech';
+  if (b.includes('MCA')) return 'MCA';
+  if (b.includes('MBA')) return 'MBA';
+  if (b.includes('M.TECH') || b.includes('MTECH')) return 'M.Tech';
+  if (b.includes('BCA')) return 'BCA';
+  if (b.includes('BBA')) return 'BBA';
+  if (b.includes('BSC') || b.includes('B.SC')) return 'B.Sc';
+  return 'B.Tech';
+}
+
+function extractPerSectionTimes(sectionTimersRaw: any): Record<string, { elapsed_seconds: number; allocated_seconds: number; status: string }> {
+  const out: Record<string, { elapsed_seconds: number; allocated_seconds: number; status: string }> = {};
+  const sectionsObj = sectionTimersRaw?.sections;
+  if (!sectionsObj || typeof sectionsObj !== 'object') return out;
+  for (const [secName, info] of Object.entries(sectionsObj) as Array<[string, any]>) {
+    const total = Number(info?.total_seconds || info?.total || 0);
+    const rem = Number(info?.remaining_seconds ?? info?.remaining ?? 0);
+    const elapsed = Number(info?.elapsed_seconds ?? Math.max(0, total - rem));
+    out[secName] = {
+      elapsed_seconds: Math.max(0, Math.round(elapsed)),
+      allocated_seconds: Math.max(0, Math.round(total)),
+      status: String(info?.status || 'completed'),
+    };
+  }
+  return out;
+}
+
+async function resolveRealAttemptCounts(ecAttempts: any[]): Promise<Map<string, { correct_count: number; wrong_count: number; unanswered: number }>> {
+  const map = new Map<string, { correct_count: number; wrong_count: number; unanswered: number }>();
+  if (!Array.isArray(ecAttempts) || ecAttempts.length === 0) return map;
+
+  const needCompute = ecAttempts.filter((a) => {
+    const c = Number(a.correct_count ?? a.correct_answers ?? 0);
+    const w = Number(a.wrong_count ?? a.wrong_answers ?? 0);
+    const ansObj = a.answers && typeof a.answers === 'object' ? a.answers : a.partial_answers;
+    return c === 0 && w === 0 && ansObj && typeof ansObj === 'object' && Object.keys(ansObj).length > 0;
+  });
+
+  const questionsByCode = new Map<string, any[]>();
+  if (needCompute.length > 0) {
+    const codes = Array.from(new Set(needCompute.map((a) => String(a.exam_code || '').toUpperCase()).filter(Boolean)));
+    if (codes.length > 0) {
+      const { data: qRows } = await supabase
+        .from('questions_ec')
+        .select('id, exam_code, question_type, option_a, option_b, option_c, option_d, correct_answer, correct_option')
+        .in('exam_code', codes);
+      for (const q of qRows || []) {
+        const key = String(q.exam_code || '').toUpperCase();
+        if (!questionsByCode.has(key)) questionsByCode.set(key, []);
+        questionsByCode.get(key)!.push(q);
+      }
+    }
+  }
+
+  for (const a of ecAttempts) {
+    let correct = Number(a.correct_count ?? a.correct_answers ?? 0);
+    let wrong = Number(a.wrong_count ?? a.wrong_answers ?? 0);
+    let unanswered = a.unanswered !== undefined && a.unanswered !== null ? Number(a.unanswered) : 0;
+
+    const code = String(a.exam_code || '').toUpperCase();
+    const qs = questionsByCode.get(code) || [];
+    const ansObj = (a.answers && typeof a.answers === 'object' && Object.keys(a.answers).length > 0)
+      ? a.answers
+      : (a.partial_answers && typeof a.partial_answers === 'object' ? a.partial_answers : {});
+    const optOrders = (a.option_orders && typeof a.option_orders === 'object')
+      ? a.option_orders
+      : (a.section_timers?.__meta?.option_orders || {});
+
+    if (correct === 0 && wrong === 0 && qs.length > 0 && Object.keys(ansObj).length > 0) {
+      let c = 0;
+      let w = 0;
+      let u = 0;
+      for (const q of qs) {
+        const qt = String(q.question_type || 'mcq').toLowerCase();
+        if (qt === 'code' || qt === 'coding' || qt === 'essay') continue;
+        const givenRaw = ansObj[q.id];
+        if (givenRaw === undefined || givenRaw === null || String(givenRaw).trim() === '') {
+          u += 1;
+          continue;
+        }
+        let givenKey = String(givenRaw).trim();
+        const optOrder = optOrders?.[q.id];
+        if (Array.isArray(optOrder) && givenKey.startsWith('opt_')) {
+          const matched = optOrder.find((o: any) => String(o.option_id || '') === givenKey);
+          if (matched?.origKey) givenKey = String(matched.origKey);
+        }
+        const expected = normalizeCorrectAnswer(q.correct_answer ?? q.correct_option ?? '', 'mcq');
+        if (expected && givenKey.toUpperCase() === expected.toUpperCase()) {
+          c += 1;
+        } else if (expected) {
+          w += 1;
+        }
+      }
+      correct = c;
+      wrong = w;
+      unanswered = u;
+    }
+
+    map.set(String(a.id), { correct_count: correct, wrong_count: wrong, unanswered });
+  }
+  return map;
+}
 
 const BCRYPT_ROUNDS = 12;
 const STUDENT_JWT_EXPIRY = (process.env.STUDENT_JWT_EXPIRY || '24h') as any;
@@ -1014,23 +1120,33 @@ export async function getStudentDashboard(req: Request, res: Response): Promise<
   const safeStudentId = sanitizePostgrestValue(student.id);
   const { data: ecAttempts } = await supabase
     .from('exam_code_attempts')
-    .select('id, exam_code, score, max_score, status, started_at, submitted_at, time_taken_seconds, exam_codes:exam_code(exam_code, exam_name, subject, duration_minutes)')
+    .select('id, exam_code, score, max_score, correct_count, wrong_count, unanswered, answers, partial_answers, topic_breakdown, section_timers, option_orders, status, started_at, submitted_at, time_taken_seconds, exam_codes:exam_code(exam_code, exam_name, subject, duration_minutes)')
     .or(`hall_ticket_no.ilike.${rollNumber},student_id.eq.${safeStudentId}`);
 
-  const completedEc = (ecAttempts || []).filter((a: any) => a.status === 'submitted' || a.status === 'completed' || Number(a.score) > 0);
+  const completedEc = (ecAttempts || []).filter((a: any) => a.status === 'submitted' || a.status === 'completed' || a.status === 'auto_submitted_expired' || Number(a.score) > 0);
+  const realCountsMap = await resolveRealAttemptCounts(completedEc);
   for (const ec of completedEc) {
     const scoreVal = Number(ec.score) || 0;
     const maxVal = Number(ec.max_score) || 100;
     const ecName = (ec.exam_codes as any)?.exam_name || ec.exam_code;
+    const counts = realCountsMap.get(String(ec.id)) || {
+      correct_count: Number(ec.correct_count ?? 0),
+      wrong_count: Number(ec.wrong_count ?? 0),
+      unanswered: Number(ec.unanswered ?? 0),
+    };
+    const secTimes = extractPerSectionTimes(ec.section_timers || ec.topic_breakdown?.__section_timers);
     pastResults.push({
       id: ec.id,
       exam_id: ec.exam_code,
+      exam_code: ec.exam_code,
       exam_title: ecName,
       total_score: scoreVal,
       max_score: maxVal,
       percentage: maxVal > 0 ? Math.round((scoreVal / maxVal) * 100) : 0,
-      correct_count: 0,
-      wrong_count: 0,
+      correct_count: counts.correct_count,
+      wrong_count: counts.wrong_count,
+      unanswered: counts.unanswered,
+      section_times: secTimes,
       time_taken_seconds: Number(ec.time_taken_seconds) || 0,
       graded_at: ec.submitted_at || ec.started_at,
     });
@@ -1057,6 +1173,21 @@ export async function getStudentDashboard(req: Request, res: Response): Promise<
     ? Math.max(10, Math.min(99, Math.round(((totalStudents - globalRank + 1) / totalStudents) * 100)))
     : 100;
 
+  let resolvedCollegeName = student.college_name || '';
+  if (!resolvedCollegeName && student.college_id) {
+    try {
+      const { data: colRow } = await supabase
+        .from('colleges')
+        .select('college_name')
+        .eq('id', student.college_id)
+        .maybeSingle();
+      if (colRow?.college_name) resolvedCollegeName = colRow.college_name;
+    } catch { }
+  }
+  const resolvedBranch = student.branch || student.department || '';
+  const resolvedCourse = student.course || inferCourseLabel(resolvedBranch);
+  const resolvedPassingYear = student.year_of_passing || student.passout_year || student.batch || '';
+
   res.json({
     success: true,
     student: {
@@ -1066,9 +1197,13 @@ export async function getStudentDashboard(req: Request, res: Response): Promise<
       roll_number: student.roll_number || student.hall_ticket,
       hall_ticket: student.roll_number || student.hall_ticket,
       college_id: student.college_id,
-      college_name: student.college_name,
+      college_name: resolvedCollegeName || 'Institution',
+      course: resolvedCourse,
+      branch: resolvedBranch,
       section: student.section,
       batch: student.batch,
+      passing_year: resolvedPassingYear,
+      year_of_passing: student.year_of_passing || student.passout_year || null,
     },
     upcoming_exams: upcomingExams,
     past_results: pastResults,
@@ -1225,7 +1360,7 @@ export async function getStudentInstitutionalReport(req: Request, res: Response)
     // 1. Fetch exam_code_attempts
     const { data: ecAttempts } = await supabase
       .from('exam_code_attempts')
-      .select('id, exam_code, score, max_score, status, started_at, submitted_at, time_taken_seconds, exam_codes:exam_code(exam_code, exam_name, subject, duration_minutes)')
+      .select('id, exam_code, score, max_score, correct_count, wrong_count, unanswered, answers, partial_answers, topic_breakdown, section_timers, option_orders, status, started_at, submitted_at, time_taken_seconds, exam_codes:exam_code(exam_code, exam_name, subject, duration_minutes)')
       .or(`hall_ticket_no.ilike.${hallTicket},student_id.eq.${safeReportStudentId}`);
 
     // 2. Fetch participants & results
@@ -1234,11 +1369,12 @@ export async function getStudentInstitutionalReport(req: Request, res: Response)
       .select('id, exam_id, enrolled_at, exams(id, title, duration_minutes), results(id, total_score, max_score, correct_count, wrong_count, time_taken_seconds, topic_breakdown, graded_at)')
       .or(`hall_ticket.ilike.${hallTicket},email.ilike.${safeReportEmail}`);
 
-    const completedEcAttempts = (ecAttempts || []).filter((a: any) => a.status === 'submitted' || a.status === 'completed' || Number(a.score) > 0);
+    const completedEcAttempts = (ecAttempts || []).filter((a: any) => a.status === 'submitted' || a.status === 'completed' || a.status === 'auto_submitted_expired' || Number(a.score) > 0);
     const participantResults = (participants || []).flatMap((p: any) => p.results || []);
 
     let allCompletedResults: any[] = [];
     const ecAttemptIds = completedEcAttempts.map((a: any) => a.id);
+    const reportCountsMap = await resolveRealAttemptCounts(completedEcAttempts);
     if (ecAttemptIds.length > 0) {
       const { data: rData } = await supabase
         .from('results')
@@ -1250,16 +1386,22 @@ export async function getStudentInstitutionalReport(req: Request, res: Response)
         for (const ec of completedEcAttempts) {
           const s = Number(ec.score) || 0;
           const m = Number(ec.max_score) || 100;
+          const counts = reportCountsMap.get(String(ec.id)) || {
+            correct_count: Number(ec.correct_count ?? 0),
+            wrong_count: Number(ec.wrong_count ?? 0),
+            unanswered: Number(ec.unanswered ?? 0),
+          };
           allCompletedResults.push({
             id: ec.id,
             attempt_id: ec.id,
             total_score: s,
             max_score: m,
             percentage: m > 0 ? Math.round((s / m) * 100) : 0,
-            correct_count: 0,
-            wrong_count: 0,
+            correct_count: counts.correct_count,
+            wrong_count: counts.wrong_count,
+            unanswered: counts.unanswered,
             time_taken_seconds: Number(ec.time_taken_seconds) || 0,
-            topic_breakdown: null,
+            topic_breakdown: ec.topic_breakdown || null,
             graded_at: ec.submitted_at || ec.started_at,
           });
         }

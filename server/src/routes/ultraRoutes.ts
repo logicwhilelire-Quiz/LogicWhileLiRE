@@ -1415,29 +1415,127 @@ router.get('/exam-code/:code/result', async (req: Request, res: Response) => {
       });
     }
 
-    // Inspect questions to identify coding vs MCQ questions
-    const { data: qList } = await supabase
-      .from('questions_ec')
-      .select('id, question, marks, topic, option_a, option_b, question_type')
-      .eq('exam_code', String(code).toUpperCase());
+    // Inspect exam metadata & questions for grading verification, answer reveal, and review
+    const [{ data: examMeta }, { data: qList }, { data: flagRow }] = await Promise.all([
+      supabase
+        .from('exam_codes')
+        .select('exam_code, exam_name, show_answers_in_review, duration_minutes, passing_percentage')
+        .eq('exam_code', code)
+        .maybeSingle(),
+      supabase
+        .from('questions_ec')
+        .select('id, question, question_text, section, topic, marks, option_a, option_b, option_c, option_d, correct_answer, correct_option, explanation, question_type')
+        .eq('exam_code', String(code).toUpperCase()),
+      supabase
+        .from('platform_settings')
+        .select('setting_value')
+        .eq('setting_key', `exam_review_flags_${code}`)
+        .maybeSingle(),
+    ]);
+
+    let answerRevealEnabled = Boolean((examMeta as any)?.show_answers_in_review);
+    if ((examMeta as any)?.show_answers_in_review === undefined && flagRow?.setting_value && typeof flagRow.setting_value === 'object') {
+      answerRevealEnabled = Boolean((flagRow.setting_value as any).show_answers_in_review);
+    }
+    const canRevealAnswers = answerRevealEnabled || Boolean(adminUser);
 
     const codingQList: Array<{ id: string; title: string; marks: number; submitted: boolean }> = [];
     let mcqMaxMarks = 0;
     const codeAns = attempt.code_answers || {};
+    const rawAnswers = (attempt.answers && typeof attempt.answers === 'object' && Object.keys(attempt.answers).length > 0)
+      ? attempt.answers
+      : (attempt.partial_answers && typeof attempt.partial_answers === 'object' ? attempt.partial_answers : {});
+    const optOrdersMap = (attempt.option_orders && typeof attempt.option_orders === 'object')
+      ? attempt.option_orders
+      : ((attempt.section_timers as any)?.__meta?.option_orders || {});
 
-    (qList || []).forEach((q: any) => {
-      const isCoding = q.question_type === 'code' || (!q.option_a && !q.option_b && (String(q.topic || '').toLowerCase().includes('algorithm') || String(q.topic || '').toLowerCase().includes('code')));
+    let recomputedCorrect = 0;
+    let recomputedWrong = 0;
+    let recomputedUnanswered = 0;
+
+    const questionReview: any[] = [];
+
+    (qList || []).forEach((q: any, idx: number) => {
+      const { dbType, semanticType } = normalizeQuestionType(q.question_type || 'mcq');
+      const isCoding = dbType === 'coding' || (!q.option_a && !q.option_b && (String(q.topic || '').toLowerCase().includes('algorithm') || String(q.topic || '').toLowerCase().includes('code')));
       const qMarks = Number(q.marks || 1);
+      const secName = String(q.section || q.topic || 'General');
       if (isCoding) {
         const isSub = Boolean(codeAns[q.id] && String(codeAns[q.id]).trim().length > 0);
         codingQList.push({
           id: q.id,
-          title: q.question || 'Coding Problem',
+          title: q.question || q.question_text || 'Coding Problem',
           marks: qMarks,
           submitted: isSub,
         });
+        if (!isSub) recomputedUnanswered += 1;
+        questionReview.push({
+          id: q.id,
+          index: idx + 1,
+          section: secName,
+          question_type: 'coding',
+          question_text: q.question_text || q.question || '',
+          marks: qMarks,
+          student_answer: isSub ? String(codeAns[q.id]) : null,
+          status: isSub ? 'evaluated' : 'unanswered',
+          ...(canRevealAnswers && q.explanation ? { explanation: q.explanation } : {}),
+        });
+      } else if (dbType === 'essay') {
+        const essayAns = String(codeAns[q.id] ?? rawAnswers[q.id] ?? '').trim();
+        if (!essayAns) recomputedUnanswered += 1;
+        questionReview.push({
+          id: q.id,
+          index: idx + 1,
+          section: secName,
+          question_type: 'essay',
+          question_text: q.question_text || q.question || '',
+          marks: qMarks,
+          student_answer: essayAns || null,
+          status: essayAns ? 'evaluated' : 'unanswered',
+          ...(canRevealAnswers && q.explanation ? { explanation: q.explanation } : {}),
+        });
       } else {
         mcqMaxMarks += qMarks;
+        const opts = {
+          a: q.option_a || '',
+          b: q.option_b || '',
+          c: q.option_c || '',
+          d: q.option_d || '',
+        };
+        const expectedKey = normalizeCorrectAnswer(q.correct_answer ?? q.correct_option ?? '', 'mcq');
+        const givenRaw = rawAnswers[q.id];
+        let resolvedKey = givenRaw !== undefined && givenRaw !== null ? String(givenRaw).trim() : '';
+        const optOrder = optOrdersMap?.[q.id];
+        if (resolvedKey && Array.isArray(optOrder) && resolvedKey.startsWith('opt_')) {
+          const matched = optOrder.find((o: any) => String(o.option_id || '') === resolvedKey);
+          if (matched?.origKey) resolvedKey = String(matched.origKey);
+        }
+        const keyUpper = resolvedKey.toUpperCase();
+        const isUnanswered = !keyUpper;
+        const isCorrect = !isUnanswered && Boolean(expectedKey) && keyUpper === expectedKey.toUpperCase();
+        if (isUnanswered) recomputedUnanswered += 1;
+        else if (isCorrect) recomputedCorrect += 1;
+        else if (expectedKey) recomputedWrong += 1;
+
+        const optTextMap: Record<string, string> = { A: opts.a, B: opts.b, C: opts.c, D: opts.d };
+        const item: any = {
+          id: q.id,
+          index: idx + 1,
+          section: secName,
+          question_type: semanticType,
+          question_text: q.question_text || q.question || '',
+          options: opts,
+          marks: qMarks,
+          student_answer: isUnanswered ? null : `${keyUpper}${optTextMap[keyUpper] ? ` — ${optTextMap[keyUpper]}` : ''}`,
+          student_answer_key: isUnanswered ? null : keyUpper,
+          status: isUnanswered ? 'unanswered' : isCorrect ? 'correct' : 'wrong',
+        };
+        if (canRevealAnswers) {
+          item.correct_answer = expectedKey ? `${expectedKey}${optTextMap[expectedKey] ? ` — ${optTextMap[expectedKey]}` : ''}` : null;
+          item.correct_answer_key = expectedKey || null;
+          if (q.explanation) item.explanation = q.explanation;
+        }
+        questionReview.push(item);
       }
     });
 
@@ -1450,12 +1548,56 @@ router.get('/exam-code/:code/result', async (req: Request, res: Response) => {
       : (totalMax > 0 ? Math.round((mcqScore / totalMax) * 100) : 0);
 
     const isTerminated = attempt.status === 'terminated_cheating' || attempt.status === 'terminated' || attempt.status === 'Terminated - violation';
-    const correctCnt = Number(attempt.correct_answers ?? attempt.correct_count ?? 0);
-    const wrongCnt = Number(attempt.wrong_answers ?? attempt.wrong_count ?? 0);
+    const storedCorrect = Number(attempt.correct_answers ?? attempt.correct_count ?? 0);
+    const storedWrong = Number(attempt.wrong_answers ?? attempt.wrong_count ?? 0);
+    const useRecomputed = storedCorrect === 0 && storedWrong === 0 && (recomputedCorrect > 0 || recomputedWrong > 0);
+    const correctCnt = useRecomputed ? recomputedCorrect : storedCorrect;
+    const wrongCnt = useRecomputed ? recomputedWrong : storedWrong;
     const totalQs = (qList || []).length;
-    const unansweredCnt = attempt.unanswered !== undefined && attempt.unanswered !== null
-      ? Number(attempt.unanswered)
-      : Math.max(0, totalQs - correctCnt - wrongCnt - codingQList.filter((c) => c.submitted).length);
+    const unansweredCnt = useRecomputed
+      ? recomputedUnanswered
+      : (attempt.unanswered !== undefined && attempt.unanswered !== null
+          ? Number(attempt.unanswered)
+          : Math.max(0, totalQs - correctCnt - wrongCnt - codingQList.filter((c) => c.submitted).length));
+
+    // Per-section time summary
+    const sectionTimes: Record<string, { elapsed_seconds: number; allocated_seconds: number; status: string }> = {};
+    const rawSecTimers = (attempt.section_timers as any)?.sections || (attempt.topic_breakdown as any)?.__section_timers?.sections;
+    if (rawSecTimers && typeof rawSecTimers === 'object') {
+      for (const [secName, info] of Object.entries(rawSecTimers) as Array<[string, any]>) {
+        const totalS = Number(info?.total_seconds ?? info?.total ?? 0);
+        const remS = Number(info?.remaining_seconds ?? info?.remaining ?? 0);
+        const elapsedS = Number(info?.elapsed_seconds ?? Math.max(0, totalS - remS));
+        sectionTimes[secName] = {
+          elapsed_seconds: Math.max(0, Math.round(elapsedS)),
+          allocated_seconds: Math.max(0, Math.round(totalS)),
+          status: String(info?.status || 'completed'),
+        };
+      }
+    }
+
+    // Fetch student's previous exam history
+    let examHistory: any[] = [];
+    try {
+      const { data: histRows } = await supabase
+        .from('exam_code_attempts')
+        .select('id, exam_code, score, max_score, correct_count, wrong_count, time_taken_seconds, status, submitted_at, created_at')
+        .or(`hall_ticket_no.ilike.${htRaw},hall_ticket.ilike.${htRaw}`)
+        .in('status', ['completed', 'submitted', 'auto_submitted_expired'])
+        .order('created_at', { ascending: false })
+        .limit(15);
+      examHistory = (histRows || []).map((h: any) => ({
+        id: h.id,
+        exam_code: h.exam_code,
+        score: Number(h.score || 0),
+        max_score: Number(h.max_score || 0),
+        percentage: Number(h.max_score || 0) > 0 ? Math.round((Number(h.score || 0) / Number(h.max_score)) * 100) : 0,
+        correct_count: Number(h.correct_count || 0),
+        wrong_count: Number(h.wrong_count || 0),
+        time_taken_seconds: Number(h.time_taken_seconds || 0),
+        submitted_at: h.submitted_at || h.created_at,
+      }));
+    } catch { }
 
     let rankNum = 0;
     let totalCands = 0;
@@ -1487,9 +1629,15 @@ router.get('/exam-code/:code/result', async (req: Request, res: Response) => {
         totalMarks: totalMax,
         percentage: isTerminated ? 0 : overallPct,
         correctAnswers: correctCnt,
+        correct_count: correctCnt,
         wrongAnswers: wrongCnt,
+        wrong_count: wrongCnt,
         unanswered: unansweredCnt,
         timeTaken: Number(attempt.time_taken || attempt.time_taken_seconds || 0),
+        section_times: sectionTimes,
+        answer_reveal_enabled: canRevealAnswers,
+        question_review: questionReview,
+        history: examHistory,
         rank: rankNum,
         totalCandidates: totalCands,
         topicBreakdown: attempt.topic_breakdown || {},

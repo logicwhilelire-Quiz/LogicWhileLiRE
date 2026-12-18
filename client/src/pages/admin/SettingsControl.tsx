@@ -83,6 +83,20 @@ export default function SettingsControl() {
   useEffect(() => {
     fetchBackupHistory();
     fetchHealthTelemetry();
+    axios.get(`${API_BASE_URL}/api/sectors`).then((r) => {
+      if (r.data?.success && Array.isArray(r.data.sectors) && r.data.sectors.length > 0) {
+        setSectors((prev) =>
+          r.data.sectors.map((srv: any, idx: number) => ({
+            id: srv.id || prev[idx]?.id || `sec-0${idx + 1}`,
+            name: srv.name || prev[idx]?.name || `Sector ${idx + 1}`,
+            color: srv.color || prev[idx]?.color || '#38BDF8',
+            weightPercent: prev[idx]?.weightPercent ?? 20,
+            passCutoff: prev[idx]?.passCutoff ?? 65,
+            active: prev[idx]?.active ?? true,
+          }))
+        );
+      }
+    }).catch(() => {});
     const params = new URLSearchParams(window.location.search);
     const gdriveStatus = params.get('gdrive');
     const gdriveErr = params.get('gdrive_error');
@@ -276,7 +290,7 @@ export default function SettingsControl() {
     { id: 'aud-4', admin: 'System Admin', action: 'PROCTOR_POLICY_UPDATE', target: 'Anti-Tab Switch Limit = 3', time: '2026-10-04 11:42:10' },
   ]);
 
-  const handleSave = (e: React.FormEvent) => {
+  const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
     try {
       localStorage.setItem('lw_platform_settings', JSON.stringify(platform));
@@ -284,6 +298,24 @@ export default function SettingsControl() {
       localStorage.setItem('lw_email_templates', JSON.stringify(emailTemplates));
       localStorage.setItem('lw_sectors_settings', JSON.stringify(sectors));
       localStorage.setItem('lw_engine_settings', JSON.stringify(engine));
+    } catch {}
+    try {
+      const token = localStorage.getItem('admin_token') || sessionStorage.getItem('admin_token') || localStorage.getItem('inspector_token') || '';
+      if (token) {
+        await axios.put(
+          `${API_BASE_URL}/api/sectors`,
+          {
+            sectors: sectors.map((s, idx) => ({
+              id: s.id.startsWith('sector-') ? s.id : ['sector-quant', 'sector-logic', 'sector-core-cs', 'sector-dsa', 'sector-fullstack'][idx] || s.id,
+              sectorNumber: idx + 1,
+              name: s.name,
+              shortName: s.name,
+              color: s.color,
+            })),
+          },
+          { withCredentials: true, headers: { Authorization: `Bearer ${token}` } }
+        );
+      }
     } catch {}
     setSavedMsg('All administrative platform options, OTP & login mail templates, 5-sector matrix, proctoring rules, and branding successfully persisted!');
     setTimeout(() => setSavedMsg(''), 4000);
