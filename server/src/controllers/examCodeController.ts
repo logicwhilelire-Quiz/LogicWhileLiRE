@@ -134,6 +134,8 @@ const RAW_QUESTIONS_CACHE_TTL_MS = 30000; // 30s TTL
 const rawQuestionsInFlight = new Map<string, Promise<any[]>>();
 
 const inFlightSubmissions = new Map<string, Promise<any>>();
+const studentEligibilityCache = new Map<string, { timestamp: number; eligible: boolean }>();
+const ELIGIBILITY_CACHE_TTL_MS = 30000; // 30s TTL per candidate/exam pair
 
 /**
  * Single-flight cached lookup for exam_codes by code (supports 5/S & 0/O tolerance).
@@ -304,6 +306,11 @@ export function invalidateExamCaches(examCode: string) {
   examMetadataCache.delete(ec);
   rawQuestionsCache.delete(ec);
   leaderboardCache.delete(ec);
+  for (const key of studentEligibilityCache.keys()) {
+    if (key.startsWith(`${ec}::`)) {
+      studentEligibilityCache.delete(key);
+    }
+  }
 }
 
 // ─────────────────────────────────────────────
@@ -1717,10 +1724,22 @@ export async function validateStudentEligibility(
   );
 
   const cleanHt = hallTicketOrRoll && typeof hallTicketOrRoll === 'string' ? hallTicketOrRoll.trim().toUpperCase() : null;
+  const examKey = String(exam.exam_code || exam.id || 'EXAM').trim().toUpperCase();
+  const eligCacheKey = `${examKey}::${cleanHt || 'ANON'}`;
+  const cachedElig = studentEligibilityCache.get(eligCacheKey);
+  if (cachedElig && Date.now() - cachedElig.timestamp < ELIGIBILITY_CACHE_TTL_MS) {
+    return cachedElig.eligible;
+  }
+
+  const rememberEligibility = (eligible: boolean): boolean => {
+    studentEligibilityCache.set(eligCacheKey, { timestamp: Date.now(), eligible });
+    return eligible;
+  };
+
   const roll = cleanHt ? extractCandidateRoll(cleanHt) : null;
 
   if (hasSectionTargeting) {
-    if (!cleanHt) return false;
+    if (!cleanHt) return rememberEligibility(false);
     let { data: students } = await supabase
       .from('students')
       .select('*')
@@ -1736,11 +1755,11 @@ export async function validateStudentEligibility(
       students = rosterStudents || [];
     }
 
-    if (!students || students.length === 0) return false;
+    if (!students || students.length === 0) return rememberEligibility(false);
     const hydratedStudents = await Promise.all(
       students.map((s: any) => hydrateStudentTargeting(s, supabase))
     );
-    return hydratedStudents.some((s: any) => isStudentEligibleForExam(s, exam));
+    return rememberEligibility(hydratedStudents.some((s: any) => isStudentEligibleForExam(s, exam)));
   }
 
   // Untargeted exam with optional college scope
@@ -1762,11 +1781,11 @@ export async function validateStudentEligibility(
 
     if (students && students.length > 0) {
       const anyCollegeMatch = students.some((s: any) => !s.college_id || String(s.college_id) === String(exam.college_id));
-      if (!anyCollegeMatch) return false;
+      if (!anyCollegeMatch) return rememberEligibility(false);
     }
   }
 
-  return true;
+  return rememberEligibility(true);
 }
 
 // ─────────────────────────────────────────────
