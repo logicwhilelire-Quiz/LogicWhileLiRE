@@ -121,8 +121,13 @@ async function run() {
     await getExamCodeLeaderboard(req, res);
     assert.strictEqual(res.statusCode, 200);
     assert.strictEqual(res.body.is_leaderboard_public, true);
-    assert.strictEqual(res.body.leaderboard[0].hall_ticket, '26CS001');
-    console.log('  ✅ [5] Student/public sees live leaderboard after publish');
+    assert.strictEqual(res.body.leaderboard[0].hall_ticket, '26C**01');
+    assert.strictEqual(res.body.leaderboard[0].hall_ticket_no, undefined);
+    assert.strictEqual(res.body.leaderboard[0].correct_count, undefined);
+    assert.strictEqual(res.body.leaderboard[0].wrong_count, undefined);
+    assert.strictEqual(res.body.leaderboard[0].time_taken_seconds, undefined);
+    assert.strictEqual(res.body.leaderboard[0].topic_breakdown, undefined);
+    console.log('  ✅ [5] Student/public sees masked minimal live leaderboard after publish');
   }
 
   // 6. Admin unpublishes the leaderboard -> students blocked again

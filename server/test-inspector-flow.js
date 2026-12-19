@@ -801,7 +801,9 @@ async function runTests() {
     // ── 8. LIVE LEADERBOARD TIE-BREAK FORMULA ─────────────────────
     console.log('\n--- 8. Live Leaderboard Verification ---');
 
-    const leaderboardRes = await request('GET', `/api/exam-code/${testExamCode}/leaderboard`);
+    const leaderboardRes = await request('GET', `/api/exam-code/${testExamCode}/leaderboard`, null, {
+      Authorization: `Bearer ${inspectorToken}`,
+    });
     assert.strictEqual(leaderboardRes.status, 200);
     assert.ok(Array.isArray(leaderboardRes.body?.leaderboard), 'Leaderboard must be an array');
     const student1Entry = leaderboardRes.body?.leaderboard?.find(

@@ -591,7 +591,7 @@ export default function LeaderboardECPage() {
               const medal = MEDAL[row.rank];
               return (
                 <motion.div
-                  key={row.hall_ticket}
+                  key={`${row.rank}-${row.hall_ticket}`}
                   layout
                   transition={{ type: 'spring', stiffness: 350, damping: 28 }}
                   initial={{ opacity: 0, y: 30 }}

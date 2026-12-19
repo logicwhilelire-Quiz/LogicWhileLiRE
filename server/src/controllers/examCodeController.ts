@@ -4190,21 +4190,22 @@ export async function getExamCodeLeaderboard(req: Request, res: Response): Promi
   const { code } = req.params;
   const cacheKey = String(code).toUpperCase();
   const staffUser = verifyOptionalAdmin(req);
-  const isStaff = Boolean(staffUser);
+  const staffRoles = new Set(['super_admin', 'admin', 'inspector', 'college_admin']);
+  const isStaff = Boolean(staffUser && staffRoles.has(String(staffUser.role || '').toLowerCase()));
 
   const [{ data: ecMeta }, { data: exMeta }] = await Promise.all([
     supabase.from('exam_codes').select('is_leaderboard_public').eq('exam_code', cacheKey).maybeSingle(),
     supabase.from('exams').select('is_leaderboard_public').eq('exam_code', cacheKey).maybeSingle(),
   ]);
   const meta = ecMeta || exMeta;
-  const isPublished = meta ? meta.is_leaderboard_public !== false : true;
+  const isPublished = Boolean(meta && meta.is_leaderboard_public === true);
 
   if (!isStaff && !isPublished) {
     res.status(403).json({
       success: false,
       published: false,
       is_leaderboard_public: false,
-      error: 'Leaderboard is not published yet. Students can view rankings once Admin or Inspector publishes it.',
+      error: 'Leaderboard is not published yet. Rankings are visible once Admin or Inspector publishes it.',
     });
     return;
   }
@@ -4227,22 +4228,42 @@ export async function getExamCodeLeaderboard(req: Request, res: Response): Promi
 
   if (error) { res.status(500).json({ success: false, error: error.message }); return; }
 
-  const leaderboard = (data || []).map((row, index) => ({
-    rank: index + 1,
-    hall_ticket: row.hall_ticket_no,
-    hall_ticket_no: row.hall_ticket_no,
-    student_id: row.hall_ticket_no,
-    name: row.student_name || row.hall_ticket_no,
-    student_name: row.student_name || row.hall_ticket_no,
-    score: row.score,
-    max_score: row.max_score,
-    percentage: row.max_score > 0 ? Math.round((Number(row.score) / Number(row.max_score)) * 100) : 0,
-    correct_count: row.correct_count,
-    wrong_count: row.wrong_count,
-    time_taken_seconds: row.time_taken_seconds,
-    topic_breakdown: row.topic_breakdown,
-    status: row.status,
-  }));
+  const maskHallTicket = (raw: unknown): string => {
+    const s = String(raw || '').trim();
+    if (s.length <= 4) return '****';
+    return `${s.slice(0, 3)}${'*'.repeat(Math.max(2, s.length - 5))}${s.slice(-2)}`;
+  };
+
+  const leaderboard = (data || []).map((row, index) => {
+    const percentage = row.max_score > 0 ? Math.round((Number(row.score) / Number(row.max_score)) * 100) : 0;
+    if (!isStaff) {
+      const maskedHt = maskHallTicket(row.hall_ticket_no);
+      return {
+        rank: index + 1,
+        hall_ticket: maskedHt,
+        name: row.student_name || maskedHt,
+        score: row.score,
+        max_score: row.max_score,
+        percentage,
+      };
+    }
+    return {
+      rank: index + 1,
+      hall_ticket: row.hall_ticket_no,
+      hall_ticket_no: row.hall_ticket_no,
+      student_id: row.hall_ticket_no,
+      name: row.student_name || row.hall_ticket_no,
+      student_name: row.student_name || row.hall_ticket_no,
+      score: row.score,
+      max_score: row.max_score,
+      percentage,
+      correct_count: row.correct_count,
+      wrong_count: row.wrong_count,
+      time_taken_seconds: row.time_taken_seconds,
+      topic_breakdown: row.topic_breakdown,
+      status: row.status,
+    };
+  });
 
   const payload = {
     success: true,

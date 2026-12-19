@@ -899,18 +899,32 @@ router.get('/leaderboard/:examCode', async (req: Request, res: Response) => {
   try {
     const examCode = String(req.params.examCode || '').toUpperCase().trim();
     const staffUser = verifyOptionalAdmin(req);
+    const staffRoles = new Set(['super_admin', 'admin', 'inspector', 'college_admin']);
+    const isStaff = Boolean(staffUser && staffRoles.has(String(staffUser.role || '').toLowerCase()));
 
-    // Respect private leaderboard flag unless caller is authenticated staff
-    if (!staffUser) {
-      const [{ data: ecMeta }, { data: exMeta }] = await Promise.all([
-        supabase.from('exam_codes').select('is_leaderboard_public').eq('exam_code', examCode).maybeSingle(),
-        supabase.from('exams').select('is_leaderboard_public').eq('exam_code', examCode).maybeSingle(),
-      ]);
-      const meta = ecMeta || exMeta;
-      if (meta && meta.is_leaderboard_public === false) {
-        return res.status(403).json({ success: false, error: 'Leaderboard is hidden for this assessment' });
-      }
+    const [{ data: ecMeta }, { data: exMeta }] = await Promise.all([
+      supabase.from('exam_codes').select('is_leaderboard_public').eq('exam_code', examCode).maybeSingle(),
+      supabase.from('exams').select('is_leaderboard_public').eq('exam_code', examCode).maybeSingle(),
+    ]);
+    const meta = ecMeta || exMeta;
+    const isPublished = Boolean(meta && meta.is_leaderboard_public === true);
+
+    // Strictly hide unpublished/unknown leaderboards from non-staff callers
+    if (!isStaff && !isPublished) {
+      return res.status(403).json({
+        success: false,
+        published: false,
+        is_leaderboard_public: false,
+        error: 'Leaderboard is not published yet. Rankings are visible once Admin or Inspector publishes it.',
+      });
     }
+
+    const maskHallTicket = (raw: unknown): string => {
+      const s = String(raw || '').trim();
+      if (s.length <= 4) return '****';
+      return `${s.slice(0, 3)}${'*'.repeat(Math.max(2, s.length - 5))}${s.slice(-2)}`;
+    };
+
     const { data: lbData } = await supabase
       .from('leaderboard')
       .select('rank, score, department, candidates(hall_ticket, name)')
@@ -921,15 +935,25 @@ router.get('/leaderboard/:examCode', async (req: Request, res: Response) => {
     if (lbData && lbData.length > 0) {
       const rows = lbData.map((row: Record<string, unknown>) => {
         const candidate = row.candidates as Record<string, string> | null;
+        const fullHt = candidate?.hall_ticket || '';
+        if (!isStaff) {
+          const maskedHt = maskHallTicket(fullHt);
+          return {
+            rank: row.rank as number,
+            score: row.score as number,
+            hall_ticket: maskedHt,
+            name: candidate?.name || maskedHt,
+          };
+        }
         return {
           rank: row.rank as number,
           score: row.score as number,
           department: row.department as string,
-          hall_ticket: candidate?.hall_ticket || '',
+          hall_ticket: fullHt,
           name: candidate?.name || '',
         };
       });
-      return res.json({ success: true, data: rows });
+      return res.json({ success: true, published: isPublished, is_leaderboard_public: isPublished, data: rows, leaderboard: rows });
     }
 
     // Fallback: compute from legitimate completed attempts using canonical score DESC, time_taken_seconds ASC
@@ -942,16 +966,29 @@ router.get('/leaderboard/:examCode', async (req: Request, res: Response) => {
       .order('time_taken_seconds', { ascending: true })
       .limit(50);
 
-    const rows = (attempts || []).map((a: Record<string, unknown>, i: number) => ({
-      rank: i + 1,
-      hall_ticket: (a.hall_ticket_no || a.student_name || '') as string,
-      name: (a.student_name || a.hall_ticket_no || '') as string,
-      score: Number(a.score || 0),
-      max_score: Number(a.max_score || 0),
-      time_taken_seconds: Number(a.time_taken_seconds || 0),
-    }));
+    const rows = (attempts || []).map((a: Record<string, unknown>, i: number) => {
+      const fullHt = (a.hall_ticket_no || a.student_name || '') as string;
+      if (!isStaff) {
+        const maskedHt = maskHallTicket(fullHt);
+        return {
+          rank: i + 1,
+          hall_ticket: maskedHt,
+          name: (a.student_name || maskedHt) as string,
+          score: Number(a.score || 0),
+          max_score: Number(a.max_score || 0),
+        };
+      }
+      return {
+        rank: i + 1,
+        hall_ticket: fullHt,
+        name: (a.student_name || a.hall_ticket_no || '') as string,
+        score: Number(a.score || 0),
+        max_score: Number(a.max_score || 0),
+        time_taken_seconds: Number(a.time_taken_seconds || 0),
+      };
+    });
 
-    res.json({ success: true, data: rows, leaderboard: rows });
+    res.json({ success: true, published: isPublished, is_leaderboard_public: isPublished, data: rows, leaderboard: rows });
   } catch (err) {
     res.status(500).json({ success: false, error: 'Leaderboard fetch failed' });
   }
