@@ -4190,14 +4190,23 @@ export async function getExamCodeLeaderboard(req: Request, res: Response): Promi
   const { code } = req.params;
   const cacheKey = String(code).toUpperCase();
   const staffUser = verifyOptionalAdmin(req);
-  const staffRoles = new Set(['super_admin', 'admin', 'inspector', 'college_admin']);
-  const isStaff = Boolean(staffUser && staffRoles.has(String(staffUser.role || '').toLowerCase()));
+  const role = String(staffUser?.role || '').toLowerCase();
+  const isGlobalStaff = Boolean(staffUser && ['super_admin', 'admin', 'inspector'].includes(role));
 
   const [{ data: ecMeta }, { data: exMeta }] = await Promise.all([
-    supabase.from('exam_codes').select('is_leaderboard_public').eq('exam_code', cacheKey).maybeSingle(),
-    supabase.from('exams').select('is_leaderboard_public').eq('exam_code', cacheKey).maybeSingle(),
+    supabase.from('exam_codes').select('is_leaderboard_public, college_id').eq('exam_code', cacheKey).maybeSingle(),
+    supabase.from('exams').select('is_leaderboard_public, college_id').eq('exam_code', cacheKey).maybeSingle(),
   ]);
   const meta = ecMeta || exMeta;
+  const examCollegeId = (ecMeta as any)?.college_id ?? (exMeta as any)?.college_id ?? null;
+  const isOwnCollegeAdmin = Boolean(
+    staffUser &&
+    role === 'college_admin' &&
+    staffUser.college_id != null &&
+    examCollegeId != null &&
+    String(examCollegeId) === String(staffUser.college_id)
+  );
+  const isStaff = isGlobalStaff || isOwnCollegeAdmin;
   const isPublished = Boolean(meta && meta.is_leaderboard_public === true);
 
   if (!isStaff && !isPublished) {

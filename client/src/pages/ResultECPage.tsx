@@ -3,6 +3,7 @@ import { useParams, useLocation, useNavigate, Link } from 'react-router-dom'
 import { motion } from 'framer-motion'
 import axios from 'axios'
 import { API_BASE_URL } from '../lib/config'
+import { getStaffSessionUser, hasStaffToken } from '../lib/staffSession'
 import SiteHeader from '../components/SiteHeader'
 import SiteFooter from '../components/SiteFooter'
 import GlowCard from '../components/3d/GlowCard'
@@ -177,9 +178,14 @@ export default function ResultECPage() {
 
   const [result, setResult] = useState<ResultData | null>(incomingResult)
   const [leaderboard, setLeaderboard] = useState<LeaderboardEntry[]>([])
+  const [lbPublished, setLbPublished] = useState<boolean>(false)
   const [loading, setLoading] = useState(!result)
   const [mousePos, setMousePos] = useState({ x: 0, y: 0 })
   const [reviewFilter, setReviewFilter] = useState<'all' | 'correct' | 'wrong' | 'unanswered'>('all')
+  const staffUser = getStaffSessionUser()
+  const isLeaderboardStaff = hasStaffToken() && ['super_admin', 'admin', 'inspector', 'college_admin'].includes(String(staffUser.role || '').toLowerCase())
+  const leaderboardRoute = examCode ? (isLeaderboardStaff ? `/leaderboard/${examCode}` : `/leaderboard-ec/${examCode}`) : '/leaderboard-ec'
+  const showLeaderboardBtn = Boolean(examCode && (isLeaderboardStaff || lbPublished))
 
   useEffect(() => {
     if (!result && examCode) {
@@ -197,18 +203,29 @@ export default function ResultECPage() {
 
     // Load leaderboard using canonical exam-code endpoint
     if (examCode) {
-      axios.get(`${BASE}/api/exam-code/${examCode}/leaderboard`)
+      const staffTok = isLeaderboardStaff
+        ? (localStorage.getItem('inspector_token') || localStorage.getItem('admin_token') || sessionStorage.getItem('inspector_token') || sessionStorage.getItem('admin_token') || '')
+        : ''
+      const reqHeaders = staffTok ? { Authorization: `Bearer ${staffTok}` } : undefined
+      axios.get(`${BASE}/api/exam-code/${examCode}/leaderboard`, { headers: reqHeaders })
         .then(r => {
           const list = r.data.leaderboard || r.data.data || r.data || [];
           setLeaderboard(list);
+          setLbPublished(r.data?.is_leaderboard_public === true || r.data?.published === true);
         })
         .catch(() => {
-          axios.get(`${BASE}/api/leaderboard/${examCode}`)
-            .then(r => setLeaderboard(r.data.data || r.data.leaderboard || r.data || []))
-            .catch(() => {});
+          axios.get(`${BASE}/api/leaderboard/${examCode}`, { headers: reqHeaders })
+            .then(r => {
+              setLeaderboard(r.data.data || r.data.leaderboard || r.data || []);
+              setLbPublished(r.data?.is_leaderboard_public === true || r.data?.published === true);
+            })
+            .catch(() => {
+              setLeaderboard([]);
+              setLbPublished(false);
+            });
         });
     }
-  }, [examCode, hallTicket, result])
+  }, [examCode, hallTicket, result, isLeaderboardStaff])
 
   const handleCertMouseMove = (e: React.MouseEvent<HTMLDivElement>) => {
     const rect = e.currentTarget.getBoundingClientRect()
@@ -237,15 +254,12 @@ export default function ResultECPage() {
   const resolvedTimeTaken = activeResult.timeTaken ?? activeResult.time_taken_seconds ?? 0
   const resolvedTopicBreakdown = activeResult.topicBreakdown ?? activeResult.topic_breakdown ?? {}
 
-  const lbIdx = hallTicket
-    ? leaderboard.findIndex((r) => String(r.hall_ticket || '').toUpperCase() === hallTicket.toUpperCase())
-    : -1
   const resolvedRank = (activeResult.rank && activeResult.rank > 0)
     ? activeResult.rank
-    : (lbIdx >= 0 ? lbIdx + 1 : 0)
+    : 0
   const resolvedTotalCandidates = (activeResult.totalCandidates && activeResult.totalCandidates > 0)
     ? activeResult.totalCandidates
-    : leaderboard.length
+    : 0
 
   const pct = activeResult.percentage ?? (resolvedTotalMarks > 0 ? Math.round(((activeResult.score ?? 0) / resolvedTotalMarks) * 100) : 0)
   const rankTarget = resolvedRank
@@ -341,10 +355,10 @@ export default function ResultECPage() {
                 : 'No examination identifier was provided.'}
             </p>
             <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-              {examCode && (
+              {showLeaderboardBtn && (
                 <button
                   type="button"
-                  onClick={() => navigate(`/leaderboard/${examCode}`)}
+                  onClick={() => navigate(leaderboardRoute)}
                   className="btn btn-secondary btn-full"
                 >
                   View Examination Leaderboard
@@ -561,15 +575,15 @@ export default function ResultECPage() {
                   fontSize: '0.82rem',
                 }}>
                   <span style={{ color: 'var(--color-text-faint)' }}>Cohort Standing</span>
-                  <motion.span
-                    animate={rankSettled ? { scale: [1, 1.15, 1] } : {}}
-                    transition={{ duration: 0.4 }}
-                    style={{ color: '#2563EB', fontWeight: 700 }}
-                  >
-                    {rankTarget > 0 && totalCandidates > 0
-                      ? `Rank #${animatedRank} of ${totalCandidates}`
-                      : 'Rank Pending'}
-                  </motion.span>
+                  {rankTarget > 0 && totalCandidates > 0 && (
+                    <motion.span
+                      animate={rankSettled ? { scale: [1, 1.15, 1] } : {}}
+                      transition={{ duration: 0.4 }}
+                      style={{ color: '#2563EB', fontWeight: 700 }}
+                    >
+                      {`Rank #${animatedRank} of ${totalCandidates}`}
+                    </motion.span>
+                  )}
                 </div>
               </div>
 
@@ -791,16 +805,18 @@ export default function ResultECPage() {
               }}
             >
               <span>Score: <strong>{Math.round(animatedScore)}</strong> / {resolvedTotalMarks} marks</span>
-              <span style={{ opacity: 0.35 }}>•</span>
-              <motion.span
-                animate={rankSettled ? { scale: [1, 1.18, 1] } : {}}
-                transition={{ duration: 0.45, ease: 'easeOut' }}
-                style={{ color: '#2563eb', fontWeight: 700, display: 'inline-flex', alignItems: 'center', gap: 5 }}
-              >
-                {rankTarget > 0 && totalCandidates > 0
-                  ? `Rank #${animatedRank} of ${totalCandidates}`
-                  : 'Rank Pending'}
-              </motion.span>
+              {rankTarget > 0 && totalCandidates > 0 && (
+                <>
+                  <span style={{ opacity: 0.35 }}>•</span>
+                  <motion.span
+                    animate={rankSettled ? { scale: [1, 1.18, 1] } : {}}
+                    transition={{ duration: 0.45, ease: 'easeOut' }}
+                    style={{ color: '#2563eb', fontWeight: 700, display: 'inline-flex', alignItems: 'center', gap: 5 }}
+                  >
+                    {`Rank #${animatedRank} of ${totalCandidates}`}
+                  </motion.span>
+                </>
+              )}
             </motion.div>
           </motion.div>
         )}
@@ -1362,20 +1378,22 @@ export default function ResultECPage() {
               <span>Institutional Performance Report</span>
             </MagneticButton>
           </Link>
-          <Link to={`/leaderboard-ec/${examCode}`} style={{ textDecoration: 'none' }}>
-            <MagneticButton
-              className="btn btn-secondary btn-lg"
-              style={{
-                background: 'var(--color-surface)',
-                border: '1.5px solid var(--color-border)',
-                color: 'var(--color-text)',
-                borderRadius: 12,
-                padding: '14px 28px',
-              }}
-            >
-              View Examination Leaderboard
-            </MagneticButton>
-          </Link>
+          {showLeaderboardBtn && (
+            <Link to={leaderboardRoute} style={{ textDecoration: 'none' }}>
+              <MagneticButton
+                className="btn btn-secondary btn-lg"
+                style={{
+                  background: 'var(--color-surface)',
+                  border: '1.5px solid var(--color-border)',
+                  color: 'var(--color-text)',
+                  borderRadius: 12,
+                  padding: '14px 28px',
+                }}
+              >
+                View Examination Leaderboard
+              </MagneticButton>
+            </Link>
+          )}
           <Link to="/enter-exam" style={{ textDecoration: 'none' }}>
             <MagneticButton
               className="btn btn-ghost btn-lg"
