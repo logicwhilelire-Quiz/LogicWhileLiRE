@@ -52,13 +52,12 @@ export default function SiteHeader() {
 
   const isLoggedIn = !!studentUser;
 
-  // Clean, Uncluttered Institutional Navigation Links: Student, Leaderboard (Admin/Inspector), Inspector & Admin Portals
+  // Clean, Uncluttered Institutional Navigation Links (Leaderboard is Inspector-only)
   const navLinks = isLoggedIn
     ? [
         { label: 'Home', to: '/' },
         { label: 'Enter Exam', to: '/enter-exam' },
         { label: 'Student', to: '/student/dashboard' },
-        { label: 'Leaderboard', to: '/leaderboard' },
         { label: 'Inspector', to: '/inspector' },
         { label: 'Admin', to: '/admin' },
       ]
@@ -66,7 +65,6 @@ export default function SiteHeader() {
         { label: 'Home', to: '/' },
         { label: 'Enter Exam', to: '/enter-exam' },
         { label: 'Student', to: '/login' },
-        { label: 'Leaderboard', to: '/leaderboard' },
         { label: 'Inspector', to: '/inspector' },
         { label: 'Admin', to: '/admin' },
       ];

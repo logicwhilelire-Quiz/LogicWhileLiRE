@@ -14,10 +14,7 @@ import {
   IconShield,
   IconTerminal,
   IconLaunch,
-  IconCheck,
   IconAlert,
-  IconFlash,
-  IconPulse,
 } from '../components/icons/HumanIcons';
 
 export default function InstructionsPage() {
@@ -36,10 +33,12 @@ export default function InstructionsPage() {
   })();
 
   const examDetails = stored.examDetails || routerState.examDetails || {};
+  void examDetails;
   const serverStartTime = routerState.serverStartTime;
   const [countdown, setCountdown] = useState(5);
   const [canProceed, setCanProceed] = useState(false);
   const [systemOk, setSystemOk] = useState(false);
+  void systemOk;
   const [isStarting, setIsStarting] = useState(false);
   const [startError, setStartError] = useState('');
   const durationSeconds = routerState.durationSeconds || stored.durationSeconds || 3600;
@@ -382,162 +381,47 @@ export default function InstructionsPage() {
                 marginBottom: 8,
               }}
             >
-              Institutional Examination Protocol
+              Exam Warnings &amp; Instructions
             </h1>
             <p style={{ color: 'var(--color-text-muted, #94a3b8)', fontSize: '0.92rem' }}>
-              {examDetails.exam_name || examCode} • {examDetails.duration_minutes || 60} Minutes • {examDetails.total_questions || 15} Assessment Items
+              Read all warnings and instructions carefully before starting.
             </p>
           </div>
 
-          {/* System Check */}
+          {/* Warnings */}
+          <div
+            style={{
+              background: 'rgba(239, 68, 68, 0.07)',
+              border: '1px solid rgba(239, 68, 68, 0.35)',
+              borderRadius: 14,
+              padding: '18px 22px',
+              marginBottom: 20,
+            }}
+          >
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: '0.86rem', fontWeight: 800, color: '#F87171', textTransform: 'uppercase', letterSpacing: '0.05em', marginBottom: 10 }}>
+              <IconAlert size={16} color="#F87171" />
+              <span>Important Warnings</span>
+            </div>
+            <ul style={{ margin: 0, paddingLeft: 18, color: '#FECACA', fontSize: '0.84rem', lineHeight: 1.7 }}>
+              <li>Switching tabs, opening other windows, or exiting fullscreen logs a strike.</li>
+              <li>Reaching <strong>{currentMaxViolations} violations</strong> automatically submits &amp; locks the exam.</li>
+              <li>Keep your face centered in the webcam; multiple faces or leaving camera view logs a strike.</li>
+              <li>Copy, paste, right-click, and screen capture shortcuts are disabled and tracked.</li>
+              <li>When the server timer reaches <strong>00:00</strong>, your exam submits automatically.</li>
+            </ul>
+          </div>
+
+          {/* Instructions */}
           <div
             style={{
               background: 'var(--color-surface, #0c1222)',
               border: '1px solid var(--color-border, rgba(255,255,255,0.08))',
               borderRadius: 14,
-              padding: '20px 24px',
-              marginBottom: 20,
-            }}
-          >
-            <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 14 }}>
-              <IconShield size={16} color="#38BDF8" />
-              <h2
-                style={{
-                  color: 'var(--color-text, #F0F4FC)',
-                  fontWeight: 700,
-                  fontSize: '0.88rem',
-                  textTransform: 'uppercase',
-                  letterSpacing: '0.06em',
-                  margin: 0,
-                }}
-              >
-                Hardware & System Clearance
-              </h2>
-            </div>
-            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(160px, 1fr))', gap: 10 }}>
-              {[
-                { label: 'Network Sync', ok: true, icon: <IconPulse size={16} color="#10B981" /> },
-                { label: 'Browser Mutex', ok: true, icon: <IconTerminal size={16} color="#10B981" /> },
-                { label: 'Screen Lock', ok: true, icon: <IconLock size={16} color="#10B981" /> },
-                { label: 'Webcam Stream', ok: systemOk, icon: <IconShield size={16} color={systemOk ? '#10B981' : '#F59E0B'} /> },
-              ].map((item) => (
-                <div
-                  key={item.label}
-                  style={{
-                    display: 'flex',
-                    alignItems: 'center',
-                    gap: 10,
-                    padding: '10px 14px',
-                    background: item.ok ? 'rgba(16,185,129,0.06)' : 'rgba(245,158,11,0.06)',
-                    border: `1px solid ${item.ok ? 'rgba(16,185,129,0.2)' : 'rgba(245,158,11,0.2)'}`,
-                    borderRadius: 8,
-                  }}
-                >
-                  {item.icon}
-                  <span
-                    style={{
-                      fontSize: '0.84rem',
-                      color: item.ok ? '#10B981' : '#F59E0B',
-                      fontWeight: 600,
-                      display: 'inline-flex',
-                      alignItems: 'center',
-                      gap: 6,
-                    }}
-                  >
-                    <span>{item.label}</span>
-                    {item.ok ? <IconCheck size={13} color="#10B981" /> : <span style={{ fontSize: '0.72rem', color: '#F59E0B' }}>• Pending</span>}
-                  </span>
-                </div>
-              ))}
-            </div>
-          </div>
-
-          {/* Live Dispatch Banner */}
-          {examLiveDispatched && (
-            <div
-              style={{
-                background: 'rgba(16,185,129,0.15)',
-                border: '1.5px solid rgba(16,185,129,0.45)',
-                borderRadius: 14,
-                padding: '16px 20px',
-                marginBottom: 20,
-                display: 'flex',
-                alignItems: 'center',
-                gap: 14,
-                boxShadow: '0 8px 24px rgba(16,185,129,0.15)',
-              }}
-            >
-              <span style={{ width: 12, height: 12, borderRadius: '50%', background: '#10B981', display: 'inline-block', boxShadow: '0 0 12px #10B981' }} />
-              <div style={{ flex: 1 }}>
-                <div style={{ color: '#34D399', fontWeight: 800, fontSize: '0.96rem', letterSpacing: '0.02em' }}>
-                  EXAMINATION IS LIVE ON SERVER
-                </div>
-                <div style={{ color: '#CBD5E1', fontSize: '0.82rem', marginTop: 2 }}>
-                  The supervisor has authorized live assessment start. All candidate clocks are synchronized. You may enter immediately.
-                </div>
-              </div>
-            </div>
-          )}
-
-          {/* Clear Candidate Action Guide: What You Can Do vs What Ends the Exam */}
-          <div
-            style={{
-              display: 'grid',
-              gridTemplateColumns: 'repeat(auto-fit, minmax(280px, 1fr))',
-              gap: 14,
-              marginBottom: 20,
-            }}
-          >
-            <div
-              style={{
-                background: 'rgba(16, 185, 129, 0.06)',
-                border: '1px solid rgba(16, 185, 129, 0.28)',
-                borderRadius: 14,
-                padding: '18px 20px',
-              }}
-            >
-              <div style={{ fontSize: '0.84rem', fontWeight: 800, color: '#34D399', textTransform: 'uppercase', letterSpacing: '0.05em', marginBottom: 10 }}>
-                What You Can Do During the Exam
-              </div>
-              <ul style={{ margin: 0, paddingLeft: 18, color: '#CBD5E1', fontSize: '0.82rem', lineHeight: 1.65 }}>
-                <li>Navigate freely between questions and exam sections using the checklist.</li>
-                <li>Flag questions for later review, clear choices, and adjust reading font size.</li>
-                <li>Every answer auto-saves continuously (even during brief network drops).</li>
-                <li>Run test cases in the coding editor or message the Proctor Desk for help.</li>
-              </ul>
-            </div>
-
-            <div
-              style={{
-                background: 'rgba(239, 68, 68, 0.06)',
-                border: '1px solid rgba(239, 68, 68, 0.3)',
-                borderRadius: 14,
-                padding: '18px 20px',
-              }}
-            >
-              <div style={{ fontSize: '0.84rem', fontWeight: 800, color: '#F87171', textTransform: 'uppercase', letterSpacing: '0.05em', marginBottom: 10 }}>
-                What Triggers Strikes or Ends the Exam
-              </div>
-              <ul style={{ margin: 0, paddingLeft: 18, color: '#FECACA', fontSize: '0.82rem', lineHeight: 1.65 }}>
-                <li>Switching tabs, opening other windows, or exiting fullscreen logs a strike.</li>
-                <li>Reaching <strong>{currentMaxViolations} violations</strong> automatically submits &amp; locks the exam.</li>
-                <li>Keep your face centered in the webcam; multiple faces or leaving camera logs a strike.</li>
-                <li>When the server deadline clock hits <strong>00:00</strong>, your exam submits automatically.</li>
-              </ul>
-            </div>
-          </div>
-
-          {/* Rules */}
-          <div
-            style={{
-              background: 'var(--color-surface, #0c1222)',
-              border: '1px solid var(--color-border, rgba(255,255,255,0.08))',
-              borderRadius: 14,
-              padding: '24px',
+              padding: '22px 24px',
               marginBottom: 24,
             }}
           >
-            <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 16 }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 14 }}>
               <IconLock size={18} color="#FFBE00" />
               <h2
                 style={{
@@ -548,10 +432,10 @@ export default function InstructionsPage() {
                   margin: 0,
                 }}
               >
-                Anti-Cheating Regulations & Security Invariants
+                Instructions
               </h2>
             </div>
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
               {rules.map((rule, i) => (
                 <div
                   key={i}
@@ -585,11 +469,11 @@ export default function InstructionsPage() {
             </div>
           </div>
 
-          {/* Countdown + Start */}
+          {/* Start */}
           <div
             style={{
               textAlign: 'center',
-              padding: '32px 24px',
+              padding: '28px 24px',
               background: 'rgba(43,127,255,0.06)',
               border: '1px solid rgba(43,127,255,0.2)',
               borderRadius: 14,
@@ -608,62 +492,22 @@ export default function InstructionsPage() {
                     fontWeight: 700,
                   }}
                 >
-                  Reviewing Mandatory Security Policy — Door Opens In
+                  {examLiveDispatched ? 'Review Instructions — Start Unlocks In' : 'Waiting for Supervisor to Start Exam'}
                 </div>
-                <div
-                  style={{
-                    fontSize: '3.6rem',
-                    fontWeight: 900,
-                    color: 'var(--color-primary, #2B7FFF)',
-                    fontFamily: 'var(--font-mono, monospace)',
-                    marginBottom: 16,
-                    lineHeight: 1,
-                  }}
-                >
-                  {countdown}s
-                </div>
-                <div
-                  style={{
-                    width: '100%',
-                    height: 4,
-                    background: 'rgba(255,255,255,0.08)',
-                    borderRadius: 999,
-                    overflow: 'hidden',
-                  }}
-                >
+                {examLiveDispatched && (
                   <div
                     style={{
-                      height: '100%',
-                      width: `${((40 - countdown) / 40) * 100}%`,
-                      background: 'linear-gradient(90deg, #2B7FFF, #10B981)',
-                      borderRadius: 999,
-                      transition: 'width 1s linear',
+                      fontSize: '3.2rem',
+                      fontWeight: 900,
+                      color: 'var(--color-primary, #2B7FFF)',
+                      fontFamily: 'var(--font-mono, monospace)',
+                      marginBottom: 12,
+                      lineHeight: 1,
                     }}
-                  />
-                </div>
-                <button
-                  type="button"
-                  id="skip-instruction-wait-btn"
-                  onClick={() => setCanProceed(true)}
-                  style={{
-                    marginTop: 18,
-                    background: 'rgba(43,127,255,0.08)',
-                    border: '1px solid rgba(43,127,255,0.3)',
-                    color: 'var(--color-primary, #2B7FFF)',
-                    padding: '8px 18px',
-                    borderRadius: 8,
-                    fontSize: '0.82rem',
-                    fontWeight: 600,
-                    cursor: 'pointer',
-                    transition: 'all 0.2s ease',
-                    display: 'inline-flex',
-                    alignItems: 'center',
-                    gap: 6,
-                  }}
-                >
-                  <IconFlash size={14} color="#2B7FFF" />
-                  <span>I understand the security rules • Enter Examination →</span>
-                </button>
+                  >
+                    {countdown}s
+                  </div>
+                )}
               </>
             ) : (
               <>
@@ -688,15 +532,6 @@ export default function InstructionsPage() {
                     <span>{startError}</span>
                   </div>
                 )}
-                <div
-                  style={{
-                    fontSize: '0.94rem',
-                    color: 'var(--color-text-muted, #94a3b8)',
-                    marginBottom: 20,
-                  }}
-                >
-                  Clearance confirmed. All proctoring telemetry is actively synchronized with the server clock.
-                </div>
                 <motion.button
                   id="start-exam-now-btn"
                   onClick={handleStart}
@@ -721,7 +556,7 @@ export default function InstructionsPage() {
                   }}
                 >
                   <IconLaunch size={20} color="#FFFFFF" />
-                  <span>{isStarting ? 'Authorizing Exam Clock...' : 'Enter Assessment Environment'}</span>
+                  <span>{isStarting ? 'Starting Exam...' : 'Start Exam'}</span>
                 </motion.button>
               </>
             )}

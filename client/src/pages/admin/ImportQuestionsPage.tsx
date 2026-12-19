@@ -664,6 +664,15 @@ export default function ImportQuestionsPage() {
                 >
                   Download 2-Sheet Excel Template (.xlsx)
                 </button>
+                <a
+                  id="btn-download-infosys-xlsx-template"
+                  href="/templates/Infosys_Question_Import_Template.xlsx"
+                  download="Infosys_Question_Import_Template.xlsx"
+                  className="btn btn-outline text-xs"
+                  style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontWeight: 700, textDecoration: 'none' }}
+                >
+                  Download Verified Question Template (.xlsx)
+                </a>
                 <button
                   type="button"
                   id="btn-download-csv-template"

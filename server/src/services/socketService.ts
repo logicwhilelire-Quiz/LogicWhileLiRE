@@ -343,7 +343,6 @@ export async function emitBatchRoomTelemetry(examCode: string): Promise<void> {
     timestamp: Date.now(),
   };
   io.to(`leaderboard:${code}`).emit('LEADERBOARD_SNAPSHOT', snapshot);
-  io.to(`lobby:${code}`).emit('LEADERBOARD_SNAPSHOT', snapshot);
 }
 
 // ─────────────────────────────────────────────
@@ -583,10 +582,32 @@ export function initSocketIO(httpServer: HttpServer): IOServer {
       scheduleThrottledRoomUpdate(code);
     });
 
-    // Leaderboard room
-    socket.on('leaderboard:join', async ({ examCode }: { examCode: string }) => {
-      if (!examCode) return;
-      const code = examCode.toUpperCase();
+    // Leaderboard room (strictly restricted to verified Inspector login)
+    socket.on('leaderboard:join', async (payload: { examCode: string; token?: string }) => {
+      if (!payload?.examCode) return;
+      try {
+        const jwt = await import('jsonwebtoken');
+        const { getAdminJwtSecret } = await import('../middleware/adminAuth');
+        const authTok =
+          payload.token ||
+          (socket.handshake.auth as any)?.token ||
+          (typeof socket.handshake.headers?.authorization === 'string'
+            ? socket.handshake.headers.authorization.replace(/^Bearer\s+/i, '')
+            : '');
+        if (!authTok) {
+          socket.emit('leaderboard:error', { error: 'Inspector authentication required.' });
+          return;
+        }
+        const decoded: any = jwt.default.verify(authTok, getAdminJwtSecret());
+        if (String(decoded?.role || '').toLowerCase() !== 'inspector') {
+          socket.emit('leaderboard:error', { error: 'Leaderboard is visible exclusively to the Inspector login.' });
+          return;
+        }
+      } catch {
+        socket.emit('leaderboard:error', { error: 'Invalid or expired Inspector token.' });
+        return;
+      }
+      const code = payload.examCode.toUpperCase();
       socket.join(`leaderboard:${code}`);
       scheduleThrottledRoomUpdate(code);
     });

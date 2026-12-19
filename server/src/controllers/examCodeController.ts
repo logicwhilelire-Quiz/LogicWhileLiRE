@@ -2081,7 +2081,7 @@ export async function verifyExamEntry(req: Request, res: Response): Promise<void
           is_active: true,
           is_launched: true,
           college_id: legacyExam?.college_id || 1,
-          total_questions: legacyExam?.total_questions || (qCheck?.length || 15),
+          total_questions: legacyExam?.total_questions || (qCheck?.length || 0),
         };
         await supabase.from('exam_codes').upsert(newEc, { onConflict: 'exam_code' });
         const { data: freshlyCreated } = await supabase
@@ -2726,8 +2726,9 @@ export async function getExamCodeQuestions(req: Request, res: Response): Promise
 
     res.json({
       success: true,
-      server_shuffled: true,
-      questions_shuffled: true,
+      server_shuffled: shouldShuffleQuestions || ((exam as any)?.shuffle_options !== false),
+      questions_shuffled: shouldShuffleQuestions,
+      options_shuffled: (exam as any)?.shuffle_options !== false,
       section_summary: sectionSummary,
       section_timers: syncedTimers,
       active_section: syncedTimers.active_section,
@@ -3342,27 +3343,56 @@ export async function submitExamCodeAttempt(req: Request, res: Response): Promis
         .filter((q: any) => q.status === 'unanswered')
         .map((q: any) => `Q${q.index} (${q.section})`);
 
+      const sectionBreakdown: Record<string, { score: number; maxScore: number; correct: number; wrong: number; unanswered: number }> = {};
+      for (const qr of questionReview) {
+        const secKey = String((qr as any).section || (qr as any).topic || 'General').trim() || 'General';
+        if (!sectionBreakdown[secKey]) {
+          sectionBreakdown[secKey] = { score: 0, maxScore: 0, correct: 0, wrong: 0, unanswered: 0 };
+        }
+        const entry = sectionBreakdown[secKey];
+        entry.maxScore += Number((qr as any).marks || 1);
+        if ((qr as any).status === 'correct') {
+          entry.correct += 1;
+          entry.score += Number((qr as any).earnedMarks ?? (qr as any).marks ?? 1);
+        } else if ((qr as any).status === 'wrong') {
+          entry.wrong += 1;
+        } else {
+          entry.unanswered += 1;
+        }
+      }
+
+      const { emailQueue } = await import('../services/emailQueue');
       const { sendResultReport } = await import('../services/mailService');
-      await sendResultReport({
-        toEmail: recipientEmail,
-        studentName: resolvedStudentName,
-        hallTicket: canonicalCandidate,
-        examTitle: String((exam as any).exam_name || (exam as any).title || effectiveCode),
-        examCode: effectiveCode,
-        score: totalScore,
-        maxScore,
-        percentage: pctValue,
-        rank: computedRank || null,
-        totalCandidates: totalRankedCandidates || undefined,
-        correctCount,
-        wrongCount,
-        unattemptedCount: unansweredCount,
-        attemptedCount: attemptedLabels.length,
-        totalQuestions: questionReview.length || questions.length,
-        timeTakenSeconds: computedTimeTaken,
-        leaderboardRows: topLeaderboardRows,
-        questionBreakdown: { attemptedLabels, unattemptedLabels },
-      });
+      const resultDedupeKey = `result_report:${effectiveCode}:${canonicalCandidate}`;
+      emailQueue.enqueue(
+        'result_report',
+        async () => {
+          await sendResultReport({
+            toEmail: recipientEmail,
+            studentName: resolvedStudentName,
+            hallTicket: canonicalCandidate,
+            examTitle: String((exam as any).exam_name || (exam as any).title || effectiveCode),
+            examCode: effectiveCode,
+            score: totalScore,
+            maxScore,
+            percentage: pctValue,
+            rank: null,
+            correctCount,
+            wrongCount,
+            unattemptedCount: unansweredCount,
+            attemptedCount: attemptedLabels.length,
+            totalQuestions: questionReview.length || questions.length,
+            timeTakenSeconds: computedTimeTaken,
+            leaderboardRows: [],
+            questionBreakdown: { attemptedLabels, unattemptedLabels },
+            sectionBreakdown,
+          });
+        },
+        { to: recipientEmail, examCode: effectiveCode, hallTicket: canonicalCandidate, dedupeKey: resultDedupeKey },
+        3,
+        undefined,
+        resultDedupeKey
+      );
     } catch (mailErr) {
       console.warn('[SubmitResultMail] Non-blocking dispatch warning:', mailErr);
     }
@@ -4116,11 +4146,13 @@ export async function advanceExamSection(req: Request, res: Response): Promise<v
 
   const questions = await getQuestionsForExamCached(code);
   const canonicalCandidate = String(attempt.hall_ticket_no || candidateId || 'GUEST').toUpperCase().trim();
+  const shouldShuffleAdvance = (exam as any)?.shuffle_questions !== false && (exam as any)?.is_randomized !== false;
   const orderedQuestions = shuffleQuestionsWithinSections(
     questions || [],
     exam?.section_meta,
     `${canonicalCandidate}_${code}_qorder`,
-    attempt?.section_timers?.__meta?.question_order
+    attempt?.section_timers?.__meta?.question_order,
+    shouldShuffleAdvance,
   );
   const sectionSummary = buildExamSectionSummary(orderedQuestions, exam?.section_meta);
   const totalDurSecs = Number(exam?.duration_minutes || exam?.duration || 60) * 60;
@@ -4190,34 +4222,29 @@ export async function getExamCodeLeaderboard(req: Request, res: Response): Promi
   const { code } = req.params;
   const cacheKey = String(code).toUpperCase();
   const staffUser = verifyOptionalAdmin(req);
-  const role = String(staffUser?.role || '').toLowerCase();
-  const isGlobalStaff = Boolean(staffUser && ['super_admin', 'admin', 'inspector'].includes(role));
-
-  const [{ data: ecMeta }, { data: exMeta }] = await Promise.all([
-    supabase.from('exam_codes').select('is_leaderboard_public, college_id').eq('exam_code', cacheKey).maybeSingle(),
-    supabase.from('exams').select('is_leaderboard_public, college_id').eq('exam_code', cacheKey).maybeSingle(),
-  ]);
-  const meta = ecMeta || exMeta;
-  const examCollegeId = (ecMeta as any)?.college_id ?? (exMeta as any)?.college_id ?? null;
-  const isOwnCollegeAdmin = Boolean(
-    staffUser &&
-    role === 'college_admin' &&
-    staffUser.college_id != null &&
-    examCollegeId != null &&
-    String(examCollegeId) === String(staffUser.college_id)
-  );
-  const isStaff = isGlobalStaff || isOwnCollegeAdmin;
-  const isPublished = Boolean(meta && meta.is_leaderboard_public === true);
-
-  if (!isStaff && !isPublished) {
+  if (!staffUser) {
+    res.status(401).json({
+      success: false,
+      published: false,
+      is_leaderboard_public: false,
+      error: 'Authentication required. Only Inspector login can access the leaderboard.',
+      code: 'LEADERBOARD_INSPECTOR_ONLY',
+    });
+    return;
+  }
+  const role = String(staffUser.role || '').toLowerCase();
+  if (role !== 'inspector') {
     res.status(403).json({
       success: false,
       published: false,
       is_leaderboard_public: false,
-      error: 'Leaderboard is not published yet. Rankings are visible once Admin or Inspector publishes it.',
+      error: 'Access denied. Leaderboard is visible exclusively to the Inspector login.',
+      code: 'LEADERBOARD_FORBIDDEN',
     });
     return;
   }
+  const isStaff = true;
+  const isPublished = false;
 
   const scopedCacheKey = `${cacheKey}:${isStaff ? 'staff' : 'public'}`;
   const cached = leaderboardCache.get(scopedCacheKey);

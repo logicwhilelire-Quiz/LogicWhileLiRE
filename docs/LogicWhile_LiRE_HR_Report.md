@@ -8,8 +8,8 @@
 
 ## 1. Platform Portals Overview (Plain English)
 
-1. **Admin Portal (`/admin`):** Master controller (equal operational rights with Inspector). Manages colleges, courses, branches, graduating batches (including `2026–2030`), sections, student rosters, direct-login settings, question banks, reusable papers, targeted exams, mail dispatch, nightly backups, and archives.
-2. **Inspector Portal (`/inspector`):** Live exam invigilation center. Monitors candidate states (`waiting`, `entering`, `writing`, `submitted`, `terminated`), starts/pauses/resumes/stops exams globally, views live leaderboards, sends warnings/broadcasts, reviews student issue reports, and restarts terminated students with mandatory logged reasons.
+1. **Admin Portal (`/admin`):** Master controller. Manages colleges, courses, branches, graduating batches (including `2026–2030`), sections, student rosters (fast chunked bulk import with per-field validation), direct-login settings, question banks, reusable papers, verified Excel templates (with `/question-images`), targeted exams, queued mail dispatch logs, nightly backups, and archives. Note: Live Leaderboard access is strictly restricted to the Inspector login.
+2. **Inspector Portal (`/inspector`):** Live exam invigilation center. Monitors candidate states (`waiting`, `entering`, `writing`, `submitted`, `terminated`), starts/pauses/resumes/stops exams globally, holds **exclusive access to the live leaderboard** (enforced on all backend REST APIs and WebSocket rooms), sends warnings/broadcasts, reviews student issue reports, and restarts terminated students with mandatory logged reasons.
 3. **Faculty Portal (`/faculty`):** Scoped academic workspace restricted strictly to allocated sections and assigned papers. Can review submissions, evaluate coding exercises, and override post-exam Essay ratings (`Average / Good / Very Good / Excellent`).
 4. **Student Portal (`/login`, `/register`, `/enter-exam`):** Supports self-registration (with OTP verification), direct college login or roster onboarding, live pre-exam Readiness Check (webcam, Chrome/Edge browser, internet ping), synchronous waiting lobby, one-screen proctored assessment, issue reporting, and instant post-exam scorecard + historical dossiers.
 
@@ -70,5 +70,15 @@
 ## 6. Honest Browser Security Limits & Exam-Day Plan
 
 - **What browsers CANNOT prevent:** A student photographing questions with a second phone out of webcam frame, external HDMI splitters/second monitors, OS-level virtual machines, or reading institutional Wi-Fi SSID names (browsers prohibit Wi-Fi SSID inspection by specification).
-- **What LogicWhile LiRE enforces:** Single active session eviction, fullscreen exit & tab-switch violation tracking, copy/paste blocking, webcam frame-occlusion & multi-face warnings, zero answer keys sent to the browser, shuffled question & Option-ID grading, and live Inspector termination/restart controls.
+- **What LogicWhile LiRE enforces:** Single active session eviction, fullscreen exit & tab-switch violation tracking, copy/paste blocking, webcam frame-occlusion & multi-face warnings, zero answer keys sent to the browser, warnings-and-instructions-only exam start screen, independent deterministic per-student question/option shuffling with Option-ID grading, Inspector-only leaderboard RBAC (REST + Socket.IO + UI), queued/deduped/retrying email worker with section-wise result scorecards, and live Inspector termination/restart controls.
+
+---
+
+## 7. Master Testing Audit Updates (Phases 1–9)
+
+- **Exam Start Screen:** Simplified `InstructionsPage.tsx` and `WaitingLobbyPage.tsx` to display warnings, instructions, and the Start button without extra section/hardware detail panels.
+- **Deterministic Shuffling:** Split exam settings into two distinct toggles (*Shuffle question order per student* and *Shuffle answer options per student*). Verified across `examCode.ts`, `examCodeController.ts`, and `ultraRoutes.ts` (`server/test-shuffling-integrity.js`).
+- **Inspector-Only Leaderboard:** Enforced `role === 'inspector'` on `GET /api/exam/:examId/leaderboard`, `GET /api/exam-code/:code/leaderboard`, `GET /api/leaderboard/:examCode`, `GET /api/live-leaderboard`, WebSocket `leaderboard:join`, and frontend routes/UI. Students receive no leaderboard snapshots or cohort standings.
+- **Queued Mail Worker:** Upgraded `EmailQueue` with configurable concurrency (default `10`), dedupe keys, retry backoff, permanent failure buffer + manual retry endpoint, non-blocking batch enqueue (verified with 550 unique + 25 duplicates queued in 5ms via `server/test-mail-queue-500.js`), cleaned Admin Alert email formatting, 60s login alert dedupe, and section-wise marks in result emails.
+- **Bulk Student Enrollment & Question Import:** Chunked bulk inserts (250 rows/batch) with college/branch/section/batch mapping and field-level error reporting (`server/test-bulk-enrollment-validation.js`). Extracted 5 embedded images from `Infosys_Completed_Test_Paper_1.docx` into `/question-images` & `/client/public/question-images`, generated verified `Infosys_Question_Import_Template.xlsx` (60 valid questions, 0 errors), and fixed silent coercion in `questionImportService.ts`.
 - **Exam-Day Plan:** (1) Deploy latest commits to Render & Netlify 48h prior; (2) Verify Render `NODE_ENV=production` & Resend quota; (3) Have students run the Student Dashboard Readiness Check 24h early; (4) Open waiting lobby 15 min prior; (5) Use Inspector Console for real-time warnings/restarts and Download Results + Google Drive backup post-exam.

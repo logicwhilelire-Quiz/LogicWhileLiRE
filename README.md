@@ -21,10 +21,16 @@
 - **Split Portal Home Page (`/`):**
   - **Staff Portal (`/staff/login`):** Unified login with role selector for **Admin**, **Inspector**, and **Faculty**.
   - **Candidate Portal:** Student login (`/login`), Gate Pass / Exam Entrance (`/enter-exam`), and Candidate Registration (`/gate`).
-  - **Standalone Live Leaderboard (`/leaderboard/:examCode`):** Publishable/unpublishable by both Admin and Inspector; visible to students only once published.
+  - **Standalone Live Leaderboard (`/leaderboard/:examCode`):** Restricted **exclusively to the Inspector login** (enforced on all backend REST APIs, Socket.IO `leaderboard:join`, and frontend routes/UI). Hidden from students and non-Inspector roles.
 - **Infosys-Style Multi-Section Exam Engine:**
   - Reusable **Exam Papers Library** (`/admin/exam-papers`) with auto-save on upload, clone, edit, and Student Exam View preview.
-  - Per-section server countdown timers & locking, per-student question/option shuffling, synchronous Admin/Inspector waiting lobby launch, and support for MCQ, Pseudocode, Diagram, Essay (live word count + AI rating), and Coding (custom stdin compiler).
+  - Per-section server countdown timers & locking, distinct per-student question/option shuffle toggles with deterministic seeding, warnings-and-instructions-only exam start screen, synchronous Admin/Inspector waiting lobby launch, and support for MCQ, Pseudocode, Diagram (including `/question-images`), Essay (live word count + AI rating), and Coding (custom stdin compiler).
+  - **Word-to-Excel Question Converter:** Run `node server/scripts/convert-docx-to-xlsx.js` to extract embedded images into `/question-images` and `/client/public/question-images`, link them to their questions, and generate a validated `.xlsx` template downloadable from the Admin Import page (`/templates/Infosys_Question_Import_Template.xlsx`).
+  - **Master Audit Verification Suite:**
+    - `node server/test-shuffling-integrity.js` (Phase 3 deterministic question/option shuffle + Option-ID grading)
+    - `node server/test-mail-queue-500.js` (Phase 5 queued, deduped, retrying 550-recipient batch mail worker)
+    - `node server/test-bulk-enrollment-validation.js` (Phase 6 chunked 600-row roster validation & field errors)
+    - `node server/test-question-import-validation.js` (Phase 7 Excel import & image-reference validation)
 - **Proctoring, Offline Resilience & Zero-Sample Production Policy:**
   - Camera occlusion/multi-face/no-face alerts with warning counters, configurable violation limits, equal Admin/Inspector live controls & re-entry approval, IndexedDB/localStorage offline buffering, and zero sound/mic tracking.
   - Production ships clean with no seeded demo data; Admins can optionally load and 1-click remove a marked **SAMPLE Data Pack** in Settings.
@@ -104,8 +110,8 @@ The **LogicWhileLiRE** ecosystem features dedicated portals for Candidates, Invi
   - Live synchronized countdown clock and participant roster.
 - **Candidate Scorecard & Result:** [http://localhost:5173/result-ec/DEMO123](http://localhost:5173/result-ec/DEMO123)
   - Full competency scorecards and automated verification hash.
-- **Real-Time 3D Leaderboard:** [http://localhost:5173/leaderboard-ec/DEMO123](http://localhost:5173/leaderboard-ec/DEMO123)
-  - Live 3D podium with sub-second rank updates.
+- **Inspector-Only Live Leaderboard:** [http://localhost:5173/leaderboard-ec/DEMO123](http://localhost:5173/leaderboard-ec/DEMO123)
+  - Restricted strictly to verified Inspector logins (backend REST + WebSocket enforced).
 - **Cryptographic Certificate Verification:** [http://localhost:5173/verify](http://localhost:5173/verify)
   - Instant tamper-proof credential validation.
 

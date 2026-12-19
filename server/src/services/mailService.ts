@@ -1582,6 +1582,7 @@ export function renderResultReportTemplate(data: {
   timeTakenSeconds: number;
   leaderboardRows?: Array<{ rank: number; name: string; hallTicket: string; score: number; maxScore: number }>;
   questionBreakdown?: { attemptedLabels: string[]; unattemptedLabels: string[] };
+  sectionBreakdown?: Record<string, { score: number; maxScore: number; correct: number; wrong: number; unanswered?: number }>;
   reportUrl?: string;
 }): { subject: string; html: string; text: string } {
   const {
@@ -1602,6 +1603,7 @@ export function renderResultReportTemplate(data: {
     timeTakenSeconds,
     leaderboardRows = [],
     questionBreakdown,
+    sectionBreakdown,
     reportUrl = `${FRONTEND_URL}/result-ec/${examCode}`,
   } = data;
   const subject = `🏆 Official Result & Performance Report: ${examTitle} — Score ${score}/${maxScore}`;
@@ -1681,8 +1683,8 @@ export function renderResultReportTemplate(data: {
           <span style="font-size:30px; font-weight:800; color:#a78bfa;">${percentage}%</span>
         </td>
         <td style="padding:20px; text-align:center;">
-          <span style="font-size:11px; text-transform:uppercase; color:#94a3b8; letter-spacing:1px; display:block; margin-bottom:4px;">Leaderboard Rank</span>
-          <span style="font-size:26px; font-weight:800; color:#f59e0b;">${rankDisplay}</span>
+          <span style="font-size:11px; text-transform:uppercase; color:#94a3b8; letter-spacing:1px; display:block; margin-bottom:4px;">Result</span>
+          <span style="font-size:24px; font-weight:800; color:#f59e0b;">${rank ? rankDisplay : (percentage >= 40 ? 'PASS' : 'COMPLETE')}</span>
         </td>
       </tr>
     </table>
@@ -1695,6 +1697,23 @@ export function renderResultReportTemplate(data: {
       ❌ <strong>Incorrect:</strong> ${wrongCount}
     </p>
 
+    ${sectionBreakdown && Object.keys(sectionBreakdown).length > 0 ? `
+    <div style="margin-bottom:20px;">
+      <div style="font-size:12px; font-weight:800; color:#7dd3fc; text-transform:uppercase; letter-spacing:0.6px; margin-bottom:8px;">
+        Section-Wise Marks Breakdown
+      </div>
+      <table role="presentation" width="100%" cellspacing="0" cellpadding="8" border="0" style="background:rgba(15,23,42,0.55); border:1px solid rgba(56,189,248,0.22); border-radius:8px; font-size:12px; color:#e2e8f0;">
+        <tr style="background:rgba(255,255,255,0.06); color:#94a3b8; text-align:left;">
+          <th>Section</th><th style="text-align:center;">Correct</th><th style="text-align:center;">Wrong</th><th style="text-align:right;">Marks</th>
+        </tr>
+        ${Object.entries(sectionBreakdown).map(([secName, stats]) => `<tr>
+          <td style="font-weight:700; color:#f8fafc;">${secName}</td>
+          <td style="text-align:center; color:#34d399;">${stats.correct}</td>
+          <td style="text-align:center; color:#f87171;">${stats.wrong}</td>
+          <td style="text-align:right; font-weight:700;">${stats.score} / ${stats.maxScore}</td>
+        </tr>`).join('')}
+      </table>
+    </div>` : ''}
     ${breakdownHtml}
     ${leaderboardHtml}
 
@@ -1750,14 +1769,28 @@ export function renderAdminAlertTemplate(data: {
       ? `✅ Nightly Database Backup Complete (${details.fileCount || 'Files'} artifacts archived)`
       : `⚠️ Admin Alert: ${title}`;
 
-  const detailRows = Object.entries(details).map(([key, val]) => {
-    const formattedKey = key.replace(/([A-Z])/g, ' $1').replace(/_/g, ' ');
-    const displayVal = typeof val === 'object' ? JSON.stringify(val) : String(val);
-    return `<tr>
-      <td style="padding:10px 14px; border-bottom:1px solid rgba(255,255,255,0.06); font-size:13px; color:#94a3b8; text-transform:capitalize;">${formattedKey}:</td>
-      <td style="padding:10px 14px; border-bottom:1px solid rgba(255,255,255,0.06); font-size:13px; font-weight:700; color:#f8fafc; font-family:monospace;">${displayVal}</td>
-    </tr>`;
-  }).join('');
+  const detailRows = Object.entries(details)
+    .filter(([key]) => key.toLowerCase() !== 'timestamp')
+    .map(([key, val]) => {
+      const lower = key.toLowerCase();
+      const formattedKey = lower === 'ip' ? 'IP Address' : key.replace(/([A-Z])/g, ' $1').replace(/_/g, ' ');
+      const displayVal = typeof val === 'object' ? JSON.stringify(val) : String(val);
+      const isEmail = lower.includes('email') && displayVal.includes('@');
+      const renderedVal = isEmail
+        ? `<a href="mailto:${displayVal}" style="color:#38bdf8; text-decoration:none;">${displayVal}</a>`
+        : displayVal;
+      return `<tr>
+        <td style="padding:10px 14px; border-bottom:1px solid rgba(255,255,255,0.06); font-size:13px; color:#94a3b8; text-transform:capitalize;">${formattedKey}:</td>
+        <td style="padding:10px 14px; border-bottom:1px solid rgba(255,255,255,0.06); font-size:13px; font-weight:700; color:#f8fafc; font-family:monospace;">${renderedVal}</td>
+      </tr>`;
+    }).join('');
+  const readableTimestamp = (() => {
+    try {
+      return new Date(timestamp).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata', dateStyle: 'medium', timeStyle: 'medium' }) + ' IST';
+    } catch {
+      return timestamp;
+    }
+  })();
 
   const contentHtml = `
     <div style="background:rgba(255,255,255,0.04); border:1px solid ${badgeColor}; border-radius:8px; padding:12px 16px; margin-bottom:20px;">
@@ -1774,8 +1807,8 @@ export function renderAdminAlertTemplate(data: {
     <table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" style="background:rgba(255,255,255,0.03); border:1px solid rgba(255,255,255,0.08); border-radius:12px; margin-bottom:24px;">
       ${detailRows}
       <tr>
-        <td style="padding:10px 14px; font-size:13px; color:#94a3b8;">Recorded Timestamp:</td>
-        <td style="padding:10px 14px; font-size:13px; font-weight:600; color:#94a3b8;">${timestamp}</td>
+        <td style="padding:10px 14px; font-size:13px; color:#94a3b8;">Timestamp:</td>
+        <td style="padding:10px 14px; font-size:13px; font-weight:600; color:#e2e8f0;">${readableTimestamp}</td>
       </tr>
     </table>
     <div style="text-align:center; margin:28px 0 12px;">
@@ -2088,6 +2121,7 @@ export async function sendResultReport(data: {
   timeTakenSeconds: number;
   leaderboardRows?: Array<{ rank: number; name: string; hallTicket: string; score: number; maxScore: number }>;
   questionBreakdown?: { attemptedLabels: string[]; unattemptedLabels: string[] };
+  sectionBreakdown?: Record<string, { score: number; maxScore: number; correct: number; wrong: number; unanswered?: number }>;
 }): Promise<SendMailResult> {
   const rendered = renderResultReportTemplate(data);
   return sendMail({
@@ -2207,41 +2241,46 @@ export async function dispatchExamScheduledToTargetedStudents(options: {
     return { totalTargeted: 0, dispatched: 0, skippedDuplicates: 0, failed: 0 };
   }
 
-  let dispatched = 0;
-  let skippedDuplicates = 0;
-  let failed = 0;
+  const { emailQueue } = await import('./emailQueue');
   const seenEmails = new Set<string>();
+  const batchJobs: Array<{ type: string; dedupeKey: string; payload: any; handler: () => Promise<void> }> = [];
 
   for (const student of eligibleStudents) {
     const emailClean = String(student.email || '').trim().toLowerCase();
-    if (!emailClean || seenEmails.has(emailClean)) continue;
+    if (!emailClean || !emailClean.includes('@') || seenEmails.has(emailClean)) continue;
     seenEmails.add(emailClean);
-    try {
-      const res = await sendExamScheduled({
-        toEmail: emailClean,
-        studentName: student.name || 'Candidate',
-        hallTicket: student.roll_number || student.hall_ticket || 'HALL_TICKET',
-        examTitle,
-        examCode,
-        durationMinutes,
-        scheduledAt,
-        targetedCriteria: {
-          collegeName,
-          branch: branchCode || undefined,
-          year: yearOfPassing || undefined,
-          section: student.section || section || undefined,
-        },
-      });
-      if (res.status === 'skipped_duplicate') skippedDuplicates++;
-      else if (res.success) dispatched++;
-      else failed++;
-    } catch {
-      failed++;
-    }
+    const ht = student.roll_number || student.hall_ticket || 'HALL_TICKET';
+    const dedupeKey = `exam_scheduled:${examCode.toUpperCase()}:${emailClean}`;
+    batchJobs.push({
+      type: 'exam_scheduled',
+      dedupeKey,
+      payload: { to: emailClean, examCode, studentName: student.name || 'Candidate', dedupeKey },
+      handler: async () => {
+        const res = await sendExamScheduled({
+          toEmail: emailClean,
+          studentName: student.name || 'Candidate',
+          hallTicket: ht,
+          examTitle,
+          examCode,
+          durationMinutes,
+          scheduledAt,
+          targetedCriteria: {
+            collegeName,
+            branch: branchCode || undefined,
+            year: yearOfPassing || undefined,
+            section: student.section || section || undefined,
+          },
+        });
+        if (!res.success && res.status !== 'skipped_duplicate') {
+          throw new Error(res.error || `Failed to send exam_scheduled to ${emailClean}`);
+        }
+      },
+    });
   }
 
-  console.log(`[TargetedExamDispatch] Dispatched ${dispatched}/${eligibleStudents.length} (skipped ${skippedDuplicates} dupes) for ${examCode}`);
-  return { totalTargeted: seenEmails.size, dispatched, skippedDuplicates, failed };
+  const batchResult = emailQueue.enqueueBatch(batchJobs);
+  console.log(`[TargetedExamDispatch] Queued ${batchResult.queued}/${seenEmails.size} (skipped ${batchResult.skippedDuplicates} dupes) for ${examCode}`);
+  return { totalTargeted: seenEmails.size, dispatched: batchResult.queued, skippedDuplicates: batchResult.skippedDuplicates, failed: 0 };
 }
 
 export async function dispatchExamDayReminderToTargetedStudents(options: {

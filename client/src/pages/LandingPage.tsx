@@ -161,7 +161,7 @@ export default function LandingPage() {
   const isStaffLoggedIn = hasStaffToken() && staffRole !== 'unauthenticated';
   const isLeaderboardStaff =
     isStaffLoggedIn &&
-    (staffRole === 'super_admin' || staffRole === 'admin' || staffRole === 'inspector' || staffRole === 'college_admin');
+    (staffRole === 'inspector');
 
   const fetchLiveLeaderboard = useCallback(async (examCodeOverride?: string) => {
     if (!isLeaderboardStaff) {
@@ -710,13 +710,13 @@ export default function LandingPage() {
                 }}
               >
                 <div style={{ fontSize: '0.74rem', fontWeight: 800, color: '#FFB400', textTransform: 'uppercase', letterSpacing: '0.08em', marginBottom: 6 }}>
-                  Restricted · Admin &amp; Inspector Access Only
+                  Restricted · Inspector Login Only
                 </div>
                 <div style={{ fontSize: '0.95rem', fontWeight: 700, color: '#F8FAFC', marginBottom: 6 }}>
                   Application Leaderboard is Protected
                 </div>
                 <p style={{ margin: '0 auto 16px', maxWidth: 560, fontSize: '0.82rem', color: '#94A3B8', lineHeight: 1.55 }}>
-                  Only authorized Administrators and Exam Inspectors can view the full application leaderboard or download complete exam-wise, college-wise, and section-wise standings.
+                  Only the authorized Exam Inspector login can view the leaderboard and download exam-wise standings.
                 </p>
                 <div style={{ display: 'flex', justifyContent: 'center', gap: 10, flexWrap: 'wrap' }}>
                   <Link
@@ -734,20 +734,7 @@ export default function LandingPage() {
                   >
                     Inspector Leaderboard Access →
                   </Link>
-                  <Link
-                    to="/admin?redirect=/leaderboard"
-                    style={{
-                      padding: '8px 16px',
-                      borderRadius: 8,
-                      background: 'linear-gradient(135deg, #FFB400 0%, #D97706 100%)',
-                      color: '#050B22',
-                      fontSize: '0.8rem',
-                      fontWeight: 800,
-                      textDecoration: 'none',
-                    }}
-                  >
-                    Admin Leaderboard Access →
-                  </Link>
+                  
                 </div>
               </div>
             ) : lbLoading ? (

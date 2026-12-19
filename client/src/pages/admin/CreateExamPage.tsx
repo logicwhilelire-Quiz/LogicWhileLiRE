@@ -1802,10 +1802,9 @@ function Step5QuestionPaper({
       <div style={{ display: 'flex', gap: 12, flexWrap: 'wrap' }}>
         {[
           { key: 'is_proctored', label: 'AI Face & Camera Proctoring' },
-          { key: 'is_randomized', label: 'Swap / Shuffle Questions Per Student' },
-          { key: 'shuffle_options', label: 'Swap / Shuffle Options Per Student' },
+          { key: 'is_randomized', label: 'Shuffle question order per student' },
+          { key: 'shuffle_options', label: 'Shuffle answer options per student' },
           { key: 'allow_reentry', label: 'Allow Terminated Student Re-Entry' },
-          { key: 'is_leaderboard_public', label: 'Live Real-Time Leaderboard' },
           { key: 'watermark_show_exam_code', label: 'Show Exam Code in Watermark' },
         ].map(t => (
           <label
@@ -1906,8 +1905,8 @@ function Step6Review({
     { ok: form.section_ids.length > 0, label: `Targeted Sections: ${form.section_ids.join(', ')}` },
     { ok: !!form.exam_name, label: `Exam Name: ${form.exam_name}` },
     { ok: !!form.code, label: `Exam Code: ${form.code}` },
-    { ok: form.is_randomized, label: `Question Swap: ${form.is_randomized ? 'ON (per student)' : 'Fixed order'}` },
-    { ok: form.shuffle_options, label: `Option Swap: ${form.shuffle_options ? 'ON (Option ID graded)' : 'Fixed A–D'}` },
+    { ok: form.is_randomized, label: `Question Order: ${form.is_randomized ? 'Shuffled per student (deterministic seed)' : 'Fixed order'}` },
+    { ok: form.shuffle_options, label: `Answer Options: ${form.shuffle_options ? 'Shuffled per student (Option ID graded)' : 'Fixed A–D order'}` },
     { ok: form.allow_reentry, label: `Terminated Re-Entry: ${form.allow_reentry ? 'Allowed (Admin/Inspector)' : 'Disabled'}` },
   ]
 
@@ -2109,7 +2108,7 @@ export default function CreateExamPage() {
     allow_reentry: true,
     watermark_show_exam_code: true,
     watermark_opacity: 0.1,
-    is_leaderboard_public: true,
+    is_leaderboard_public: false,
     max_violations: 5,
     section_meta: INFOSYS_SECTIONS.map((s) => ({
       name: s.name,

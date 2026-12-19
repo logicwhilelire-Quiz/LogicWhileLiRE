@@ -778,7 +778,7 @@ router.post('/send-receipt', mailDispatchRateLimit, async (req: Request, res: Re
     const answeredCount = req.body.answeredCount !== undefined
       ? Number(req.body.answeredCount)
       : (req.body.questionsAttempted !== undefined ? Number(req.body.questionsAttempted) : answeredFromDb);
-    const totalQuestions = Number(req.body.totalQuestions || 15);
+    const totalQuestions = Number(req.body.totalQuestions || 0);
     const hash = submissionHash || `LWL-SUB-${Date.now().toString(36).toUpperCase()}-${Math.random().toString(36).substring(2, 8).toUpperCase()}`;
 
     await sendCandidateSubmissionReceiptEmail(
@@ -873,7 +873,8 @@ router.post('/test-email', adminAuth, requireRole('super_admin', 'admin', 'inspe
       subject = `🎓 Official Examination Hall Ticket & Access Pass — ${examCode}`;
     } else if (type === 'submission_receipt') {
       const hash = `LWL-TEST-${Date.now().toString(36).toUpperCase()}`;
-      await sendCandidateSubmissionReceiptEmail(recipient, name, hallTicket, examTitle, 15, 15, hash);
+      const totalQ = Number(req.body.totalQuestions || 0);
+      await sendCandidateSubmissionReceiptEmail(recipient, name, hallTicket, examTitle, totalQ, totalQ, hash);
       subject = `✅ Exam Submission Confirmed: ${examTitle} (${hallTicket})`;
     } else if (type === 'inspector_issue_alert') {
       await sendInspectorIssueAlertEmail(

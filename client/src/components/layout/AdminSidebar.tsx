@@ -67,7 +67,7 @@ export default function AdminSidebar({ activeTab }: AdminSidebarProps) {
     // Telemetry & Invigilation
     { id: 'inspector', label: 'Inspector Live Console', path: '/admin/inspector', icon: <IconRadio size={16} />, roles: ['super_admin', 'admin', 'inspector', 'college_admin'] },
     { id: 'monitor', label: 'Live Monitor Console', path: '/admin/monitor', icon: <IconEye size={16} />, roles: ['super_admin', 'admin', 'inspector', 'college_admin'] },
-    { id: 'leaderboard', label: 'Application Leaderboard', path: '/leaderboard', icon: <IconTrophy size={16} />, roles: ['super_admin', 'admin', 'inspector', 'college_admin'] },
+    { id: 'leaderboard', label: 'Application Leaderboard', path: '/leaderboard', icon: <IconTrophy size={16} />, roles: ['inspector'] },
 
     // Results, Analytics & Audits
     { id: 'results', label: 'Results & Reports', path: '/admin/results', icon: <IconAnalytics size={16} />, roles: ['super_admin', 'admin', 'inspector', 'college_admin', 'faculty'] },

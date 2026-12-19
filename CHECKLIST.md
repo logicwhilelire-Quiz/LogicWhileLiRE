@@ -1,0 +1,76 @@
+# LogicWhile LiRE / GrowthRan Quiz — Full Audit Checklist
+
+Generated on branch `fix/master-audit-phases-1-9` (Testing Stage Master Audit, Phases 1–9).
+
+## Status Legend
+- **working** — Verified functioning as designed
+- **broken** — Confirmed defect or inconsistency found during audit
+- **missing** — Required capability absent or incomplete
+- **fixed** — Resolved and verified in this audit branch
+
+---
+
+## 1. Portals & Navigation
+
+| Area | Component / Endpoint | Status | Notes / Fix |
+|---|---|---|---|
+| Landing & Exam Entry | `LandingPage.tsx`, `EnterExamPage.tsx` | working | Students enter exam codes and authenticate |
+| Student Waiting Lobby | `WaitingLobbyPage.tsx`, `GET /api/exam-lobby/:code` | broken | Shows `Exam Format & Sections` panel with `47 SECTIONS` (grouped by `q.topic \|\| q.section` in `ultraRoutes.ts:2465`) and `1 Marks` grammar bug. Fix: simplify start flow (Phase 2) + group by `q.section` (Phase 8). |
+| Student Exam Start / Instructions | `InstructionsPage.tsx` | broken | Contains extra detail panels (System Readiness grid, Live Dispatch banner, "What You Can Do" panel, countdown skip bar). Fix (Phase 2): keep ONLY warnings, concise instructions, and the Start button. |
+| Student Exam Engine | `ExamCodeQuizPage.tsx`, `ExamPage.tsx` | working | Core quiz/coding/essay rendering, timer sync, auto-save, fullscreen proctoring |
+| Student Result Page | `ResultECPage.tsx` | broken | Exposes Leaderboard button/podium when `is_leaderboard_public` is set. Fix (Phase 4): hide leaderboard completely from students. |
+| Inspector Portal | `InstructorConsolePage.tsx`, `inspectorRoutes.ts` | broken | Submission receipt test endpoint hardcodes `15` questions (`inspectorRoutes.ts:781,876`). |
+| Admin Dashboard & Create Exam | `AdminDashboardPage.tsx`, `CreateExamPage.tsx` | broken | Two shuffle toggles labeled ambiguously (`Swap / Shuffle Questions Per Student` & `Swap / Shuffle Options Per Student`); backend route `routes/examCode.ts` ignores both flags and `ultraRoutes.ts` unconditionally shuffles. |
+| Admin Monitor & Mail Dispatch Hub | `AdminMonitorPage.tsx`, `MailLogsPage.tsx` | broken | Shows `0 Records` / no pending/failed queue visibility; dispatch input receives comma-separated emails; two competing mail services (`emailService.ts` vs `mailService.ts`). |
+| Admin Student Management & Bulk Import | `StudentControl.tsx`, `bulkEnrollmentService.ts`, `adminController.ts` | broken | `bulkEnrollmentService.ts` inserts all rows in a single DB call without chunking; lacks college/section/batch mapping and rich per-row error reporting; admin student table needs fast search & pagination verification. |
+| Admin Question Import | `ImportQuestionsPage.tsx`, `questionImportService.ts`, `docxQuestionParser.ts` | broken | Silently coerces invalid `correct_option` to `'a'` and missing options to `'Option A..D'`; ignores `section` column; Word `.docx` image extraction (`word/media/*`) not yet implemented for `Infosys_Completed_Test_Paper_1.docx`. |
+
+---
+
+## 2. Core Flows & Settings Audit
+
+| Feature | Location | Status | Notes / Fix |
+|---|---|---|---|
+| **Question Shuffling Flag** | `CreateExamPage.tsx:1805`, `examCode.ts:285`, `examCodeController.ts:2605`, `ultraRoutes.ts:1385` | broken | `examCode.ts` and `ultraRoutes.ts` ignore `shuffle_questions` / `shuffle_options`; `examCodeController.ts:2729` hardcodes `server_shuffled: true, questions_shuffled: true`. Fix (Phase 3): honor both flags independently with deterministic per-student seed and tests. |
+| **Option Shuffling Flag** | `CreateExamPage.tsx:1806`, `sectionShuffleAndTimers.ts` | broken | Duplicate "Swap / Shuffle" wording; `examCode.ts` always shuffles options regardless of flag. Fix (Phase 3): distinct labels + enforce flag + verify option-ID scoring. |
+| **Leaderboard RBAC** | `examCode.ts:524`, `ultraRoutes.ts:898,1007`, `App.tsx:128-132,171`, `ResultECPage.tsx`, `Admin` / `Inspector` | broken | Public endpoints `/api/exam-code/:code/leaderboard` and `/api/leaderboard/:examCode` expose rankings when `is_leaderboard_public === true`; `/api/live-leaderboard` allows admin + inspector; UI routes allow admins/public. Fix (Phase 4): restrict leaderboard strictly to Inspector role on BOTH backend APIs and frontend routes/UI. |
+| **Mail Queue & Retries** | `server/src/services/emailQueue.ts` | broken | No dedupe keys, concurrency fixed at 3, swallows DB queue failures, no pending/failed/sent admin summary API, not wired to `mailService.ts` bulk exam/submission sends. Fix (Phase 5). |
+| **Exam Scheduled / Started Emails** | `ultraRoutes.ts:2051`, `adminController.ts:3904`, `mailService.ts` | broken | Synchronous blocking loop when sending to cohorts; not queued with dedupe/retry; not reliably triggered on exam start/schedule. Fix (Phase 5). |
+| **Submission Result Email** | `mailService.ts:2682`, `inspectorRoutes.ts:781`, `examCodeController.ts:3345` | broken | Receipt email shows only `Questions Answered: 6 / 15` (hardcoded fallback `15`) without total score, marks, percentage, or section-wise breakdown. Fix (Phase 5). |
+| **Admin Alert Email Template** | `mailService.ts:1774`, `adminController.ts:655` | broken | Duplicates `Timestamp` + `Recorded Timestamp` in raw ISO, uses `Ip:` instead of `IP:`, unreadable dark-blue email link on dark navy background, duplicate login alerts sent seconds apart. Fix (Phase 5). |
+| **Hardcoded `|| 15` Question Fallbacks** | `examCode.ts:194,251`, `ultraRoutes.ts:1288,2541`, `inspectorRoutes.ts:781,876`, `examCodeController.ts:2084` | broken | Causes wrong total question counts (e.g. `6 / 15` on a 60-question paper). Fix (Phase 5 & 8). |
+| **Section Grouping in Lobby** | `ultraRoutes.ts:2465` | broken | Uses `q.topic \|\| q.section` instead of `q.section \|\| q.topic` → produced 47 sections for 60 questions. Fix (Phase 8). |
+| **Bulk Enrollment & Student Import** | `bulkEnrollmentService.ts`, `StudentControl.tsx`, `adminController.ts` | broken | Missing chunked inserts, college/branch/batch/section columns, detailed per-row error reporting, and fast pagination/search checks. Fix (Phase 6). |
+| **Word to Excel Template + Images** | `Infosys_Completed_Test_Paper_1.docx`, `docxQuestionParser.ts`, `questionImportService.ts`, `ImportQuestionsPage.tsx` | missing | No generated `.xlsx` template with extracted `/question-images` references, no downloadable template button supporting that format, weak row validation. Fix (Phase 7). |
+| **HR & Student Documentation** | `docs/LogicWhile_LiRE_HR_Report.md`, `README.md` | broken | Needs update reflecting current features, RBAC rules, mail pipeline, shuffle semantics, and Excel import format. Fix (Phase 8 & 9). |
+
+---
+
+## 3. Environment Variables Cross-Check
+
+### Server (`server/.env`)
+Present keys verified (values redacted):
+- Runtime: `NODE_ENV`, `DEMO_MODE`, `PORT`, `CLIENT_ORIGIN`, `FRONTEND_URL`, `BACKUP_DIR`, `VIOLATION_THRESHOLD`
+- Supabase: `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY`, `SUPABASE_ANON_KEY`, `SUPABASE_PUBLISHABLE_KEY`, `SUPABASE_SECRET_KEY`, `SUPABASE_JWKS_URL`
+- Auth / Security: `JWT_SECRET`, `ADMIN_JWT_SECRET`, `TOTP_ENCRYPTION_KEY`, `JWT_EXPIRY`, `SESSION_SECRET`
+- Staff bootstrap: `ADMIN_USERNAME`, `ADMIN_PASSWORD_HASH`, `INITIAL_ADMIN_EMAIL`, `ADMIN_EMAIL`, `ADMIN_PHONE`, `INSPECTOR_USERNAME`, `INSPECTOR_PASSWORD_HASH`, `INSPECTOR_EMAIL`, `INSPECTOR_PHONE`, `INSPECTOR_ALERT_EMAIL`, `FACULTY_USERNAME`, `FACULTY_PASSWORD_HASH`, `FACULTY_EMAIL`, `FACULTY_PHONE`, `FACULTY_ALERT_EMAIL`
+- Mail: `RESEND_API_KEY`, `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASS`, `MAIL_DOMAIN`, `EMAIL_FROM`, `ADMIN_EMAIL_FROM`, `INSPECTOR_EMAIL_FROM`, `OTP_FROM_EMAIL`, `ADMIN_ALERT_EMAIL`, `SUPPORT_EMAIL`, `OTP_EXPIRY_MINUTES`, `MAIL_FROM_NOREPLY`, `MAIL_REPLY_TO`
+
+### Client (`client/.env`)
+- `VITE_API_URL`, `VITE_API_BASE_URL`, `VITE_SOCKET_URL`, `VITE_SUPABASE_URL`, `VITE_SUPABASE_ANON_KEY`
+
+### Root `.env.example` Gaps (to update in Phase 8)
+- Missing documented keys: `JWT_EXPIRY`, `SESSION_SECRET`, `PORT`, `VIOLATION_THRESHOLD`, `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASS`, `ADMIN_EMAIL_FROM`, `INSPECTOR_EMAIL_FROM`, `OTP_FROM_EMAIL`, `ADMIN_ALERT_EMAIL`, `OTP_EXPIRY_MINUTES`, `MAIL_FROM_NOREPLY`, `MAIL_REPLY_TO`, `ADMIN_USERNAME`, `INSPECTOR_USERNAME`, `INSPECTOR_PASSWORD_HASH`, `INSPECTOR_EMAIL`, `FACULTY_USERNAME`, `FACULTY_PASSWORD_HASH`, `FACULTY_EMAIL`, `VITE_API_URL`, `VITE_API_BASE_URL`, `VITE_SOCKET_URL`.
+
+---
+
+## 4. Phase Progress Log
+- **Phase 1**: Fixed/Completed — Full audit & `CHECKLIST.md` created.
+- **Phase 2**: Fixed/Completed — Simplified `InstructionsPage.tsx` and `WaitingLobbyPage.tsx` to show warnings, instructions, and Start button only.
+- **Phase 3**: Fixed/Completed — Distinct question/option shuffle toggles, honored across all backend routes (`examCode.ts`, `examCodeController.ts`, `ultraRoutes.ts`), verified by `server/test-shuffling-integrity.js`.
+- **Phase 4**: Fixed/Completed — Leaderboard restricted strictly to `role === 'inspector'` across REST APIs, Socket.IO `leaderboard:join` / broadcast, routes, `AdminSidebar`, `LandingPage`, `SiteHeader`, and `ResultECPage`.
+- **Phase 5**: Fixed/Completed — Upgraded `EmailQueue` (concurrency 10, dedupe keys, retry backoff, failure buffer + retry API), fixed Admin Alert template & 60s login dedupe, removed `|| 15` hardcoded fallbacks, added section-wise marks to student result emails (omitting cohort leaderboard), verified 550+25 batch in `server/test-mail-queue-500.js`.
+- **Phase 6**: Fixed/Completed — Chunked 250-row bulk enrollment with college/branch/section/batch mapping and field-level error reporting, verified in `server/test-bulk-enrollment-validation.js`.
+- **Phase 7**: Fixed/Completed — Extracted 5 images from `Infosys_Completed_Test_Paper_1.docx` into `/question-images` & `/client/public/question-images`, generated `Infosys_Question_Import_Template.xlsx` (60 valid rows, 0 errors), added download button in `ImportQuestionsPage.tsx`, removed silent coercion in `questionImportService.ts`, verified in `server/test-question-import-validation.js`.
+- **Phase 8**: Fixed/Completed — Fixed lobby section grouping (`q.section || q.module_name || q.topic`), singular/plural marks label, updated `.env.example`, and updated `docs/LogicWhile_LiRE_HR_Report.md`.
+- **Phase 9**: Fixed/Completed — Full server/client builds green, Phases 3–7 tests + 300-user concurrency load test passed, README & docs updated, committed cleanly on branch `fix/master-audit-phases-1-9`. Note: Playwright browser console check requires live backend running and is noted in the final report as pending external staging verification.

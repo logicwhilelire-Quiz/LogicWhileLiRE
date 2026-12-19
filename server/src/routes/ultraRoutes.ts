@@ -900,7 +900,9 @@ router.get('/leaderboard/:examCode', async (req: Request, res: Response) => {
     const examCode = String(req.params.examCode || '').toUpperCase().trim();
     const staffUser = verifyOptionalAdmin(req);
     const role = String(staffUser?.role || '').toLowerCase();
-    const isGlobalStaff = Boolean(staffUser && ['super_admin', 'admin', 'inspector'].includes(role));
+    if (!staffUser) { return res.status(401).json({ success: false, published: false, is_leaderboard_public: false, error: 'Authentication required. Only Inspector login can access the leaderboard.', code: 'LEADERBOARD_INSPECTOR_ONLY' }); }
+    if (role !== 'inspector') { return res.status(403).json({ success: false, published: false, is_leaderboard_public: false, error: 'Access denied. Leaderboard is visible exclusively to the Inspector login.', code: 'LEADERBOARD_FORBIDDEN' }); }
+    const isGlobalStaff = true;
 
     const [{ data: ecMeta }, { data: exMeta }] = await Promise.all([
       supabase.from('exam_codes').select('is_leaderboard_public, college_id').eq('exam_code', examCode).maybeSingle(),
@@ -908,13 +910,7 @@ router.get('/leaderboard/:examCode', async (req: Request, res: Response) => {
     ]);
     const meta = ecMeta || exMeta;
     const examCollegeId = (ecMeta as any)?.college_id ?? (exMeta as any)?.college_id ?? null;
-    const isOwnCollegeAdmin = Boolean(
-      staffUser &&
-      role === 'college_admin' &&
-      staffUser.college_id != null &&
-      examCollegeId != null &&
-      String(examCollegeId) === String(staffUser.college_id)
-    );
+    const isOwnCollegeAdmin = false;
     const isStaff = isGlobalStaff || isOwnCollegeAdmin;
     const isPublished = Boolean(meta && meta.is_leaderboard_public === true);
 
@@ -1007,7 +1003,7 @@ router.get('/leaderboard/:examCode', async (req: Request, res: Response) => {
 router.get('/live-leaderboard', async (req: Request, res: Response) => {
   try {
     const staffUser = verifyOptionalAdmin(req);
-    const allowedRoles = new Set(['super_admin', 'admin', 'inspector', 'college_admin']);
+    const allowedRoles = new Set(['inspector']);
     if (!staffUser) {
       return res.status(401).json({
         success: false,
@@ -1285,7 +1281,7 @@ router.get('/exam-code/:code/start', async (req: Request, res: Response) => {
           waiting_list: true,
           exam_name: exam.exam_name || exam.name || code,
           duration_minutes: exam.duration_minutes || 60,
-          total_questions: exam.total_questions || 15,
+          total_questions: exam.total_questions || 0,
         });
       }
     }
@@ -1382,7 +1378,9 @@ router.get('/exam-code/:code/start', async (req: Request, res: Response) => {
     }
 
     const studentIdentifier = `${hallTicket}_${code}`;
-    const shuffledQuestions = deterministicShuffle(questions, studentIdentifier);
+    const shouldShuffleQuestions = (exam as any)?.shuffle_questions !== false && (exam as any)?.is_randomized !== false;
+    const shouldShuffleOptions = (exam as any)?.shuffle_options !== false;
+    const shuffledQuestions = shouldShuffleQuestions ? deterministicShuffle(questions, `${studentIdentifier}_qorder`) : questions;
 
     const formattedQuestions = shuffledQuestions.map((q: any) => {
       const studentSeed = `${studentIdentifier}_${q.id}`;
@@ -1395,7 +1393,7 @@ router.get('/exam-code/:code/start', async (req: Request, res: Response) => {
             { key: 'D', text: q.option_d },
           ].filter((o) => o.text !== undefined && o.text !== null && String(o.text).trim().length > 0);
 
-      const shuffledOpts = deterministicShuffle(rawOpts, studentSeed);
+      const shuffledOpts = shouldShuffleOptions ? deterministicShuffle(rawOpts, studentSeed) : rawOpts;
 
       return {
         id: q.id,
@@ -2462,7 +2460,7 @@ router.get('/v1/exams/:examCode/lobby-stats', async (req: Request, res: Response
         // Build actual per-section exam format summary from exam questions
         const secMap = new Map<string, { section: string; questions: number; marks: number; mcqCount: number; codeCount: number }>();
         for (const q of questionMetaRows.data || []) {
-          const label = String((q as any).topic || (q as any).section || 'General Assessment').trim() || 'General Assessment';
+          const label = String((q as any).section || (q as any).module_name || (q as any).topic || 'General Assessment').trim() || 'General Assessment';
           if (!secMap.has(label)) {
             secMap.set(label, { section: label, questions: 0, marks: 0, mcqCount: 0, codeCount: 0 });
           }
@@ -2538,7 +2536,7 @@ router.get('/v1/exams/:examCode/lobby-stats', async (req: Request, res: Response
       college_id: (examRowData as any)?.college_id || null,
       exam_name: (examRowData as any)?.exam_name || code,
       subject: (examRowData as any)?.subject || 'Core Curriculum',
-      total_questions: totalActualQ || (examRowData as any)?.total_questions || 15,
+      total_questions: totalActualQ || (examRowData as any)?.total_questions || 0,
       total_marks: totalActualMarks || (examRowData as any)?.total_marks || 100,
       passing_percentage: (examRowData as any)?.passing_percentage || 40,
       branch: (examRowData as any)?.branch || 'CSE',

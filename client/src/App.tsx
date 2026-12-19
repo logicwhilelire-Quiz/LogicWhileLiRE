@@ -125,11 +125,11 @@ function AppRoutes() {
         <Route path="/instructions/:examCode" element={<InstructionsPage />} />
         <Route path="/quiz/:examCode" element={<ExamCodeQuizPage />} />
         <Route path="/result-ec/:examCode" element={<ResultECPage />} />
-        <Route path="/leaderboard-ec/:examCode" element={<LeaderboardECPage />} />
-        <Route path="/leaderboard" element={<RequireStaffRoute allowedRoles={ADMIN_INSPECTOR_ROLES}><ApplicationLeaderboardPage /></RequireStaffRoute>} />
-        <Route path="/leaderboard/:examCode" element={<RequireStaffRoute allowedRoles={ADMIN_INSPECTOR_ROLES}><ApplicationLeaderboardPage /></RequireStaffRoute>} />
-        <Route path="/admin/leaderboard" element={<RequireStaffRoute allowedRoles={ADMIN_INSPECTOR_ROLES}><ApplicationLeaderboardPage /></RequireStaffRoute>} />
-        <Route path="/inspector/leaderboard" element={<RequireStaffRoute allowedRoles={ADMIN_INSPECTOR_ROLES}><ApplicationLeaderboardPage /></RequireStaffRoute>} />
+        <Route path="/leaderboard-ec/:examCode" element={<RequireStaffRoute allowedRoles={['inspector']}><LeaderboardECPage /></RequireStaffRoute>} />
+        <Route path="/leaderboard" element={<RequireStaffRoute allowedRoles={['inspector']}><ApplicationLeaderboardPage /></RequireStaffRoute>} />
+        <Route path="/leaderboard/:examCode" element={<RequireStaffRoute allowedRoles={['inspector']}><ApplicationLeaderboardPage /></RequireStaffRoute>} />
+        <Route path="/admin/leaderboard" element={<Navigate to="/admin/dashboard" replace />} />
+        <Route path="/inspector/leaderboard" element={<RequireStaffRoute allowedRoles={['inspector']}><ApplicationLeaderboardPage /></RequireStaffRoute>} />
         <Route path="/practice" element={<PracticeArenaPage />} />
         <Route path="/arena" element={<PracticeArenaPage />} />
         <Route path="/sectors" element={<PracticeArenaPage />} />
@@ -168,7 +168,7 @@ function AppRoutes() {
         <Route path="/enroll/:examId" element={<EnrollPage />} />
         <Route path="/enroll/:examId/verify" element={<OTPVerifyPage />} />
         <Route path="/exam" element={<ExamPage />} />
-        <Route path="/legacy-leaderboard/:examId" element={<LeaderboardPage />} />
+        <Route path="/legacy-leaderboard/:examId" element={<RequireStaffRoute allowedRoles={['inspector']}><LeaderboardPage /></RequireStaffRoute>} />
 
         {/* Admin Authentication & Control Center */}
         <Route path="/admin" element={<AdminLoginPage />} />

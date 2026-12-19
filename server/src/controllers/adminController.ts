@@ -650,23 +650,30 @@ export async function adminLogin(req: Request, res: Response): Promise<void> {
     })
     .then(() => { });
 
-  // Dispatch security alert on new login to linked email
+  // Dispatch security alert on new login to linked email (deduped within 60s per user+IP)
   if (staffRecord.email) {
-    sendAdminAlert({
-      alertType: 'system_alert',
-      title: `Security Alert: New Login for ${staffRecord.name || staffRecord.username || staffRecord.email}`,
-      message: `A new login to your LogicWhile LIRE account (${staffRecord.role}) was detected from IP ${successIp} at ${successNow}. If this was you, no action is required. If this was not you, please immediately contact your administrator or reset your password.`,
-      details: {
-        role: staffRecord.role,
-        username: staffRecord.username || normalizedUser,
-        email: staffRecord.email,
-        ip: successIp,
-        timestamp: successNow,
-      },
-      targetAdminEmail: process.env.ADMIN_ALERT_EMAIL || 'logicwhilelire@gmail.com',
-    }).catch((err) => {
-      console.warn('[AdminLogin] Notice: login security alert delivery:', err?.message);
-    });
+    const loginAlertKey = `${String(staffRecord.email).toLowerCase()}:${successIp}`;
+    const lastAlertMs = (globalThis as any).__lwLoginAlertDedupe?.get(loginAlertKey) || 0;
+    if (!(globalThis as any).__lwLoginAlertDedupe) {
+      (globalThis as any).__lwLoginAlertDedupe = new Map<string, number>();
+    }
+    if (Date.now() - lastAlertMs > 60_000) {
+      (globalThis as any).__lwLoginAlertDedupe.set(loginAlertKey, Date.now());
+      sendAdminAlert({
+        alertType: 'system_alert',
+        title: `Security Alert: New Login for ${staffRecord.name || staffRecord.username || staffRecord.email}`,
+        message: `A new login to your LogicWhile LIRE account (${staffRecord.role}) was detected from IP ${successIp}. If this was you, no action is required. If this was not you, please immediately contact your administrator or reset your password.`,
+        details: {
+          role: staffRecord.role,
+          username: staffRecord.username || normalizedUser,
+          email: staffRecord.email,
+          ip: successIp,
+        },
+        targetAdminEmail: process.env.ADMIN_ALERT_EMAIL || 'logicwhilelire@gmail.com',
+      }).catch((err) => {
+        console.warn('[AdminLogin] Notice: login security alert delivery:', err?.message);
+      });
+    }
   }
 
   res.json({
@@ -1174,26 +1181,25 @@ export function getBulkEnrollTemplate(_req: Request, res: Response): void {
  */
 export async function getLeaderboard(req: Request, res: Response): Promise<void> {
   const { examId } = req.params;
-  const isStaff = Boolean(verifyOptionalAdmin(req));
-
-  if (!isStaff) {
-    const isUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(String(examId || ''));
-    const [{ data: exMeta }, { data: ecMeta }] = await Promise.all([
-      isUuid
-        ? supabase.from('exams').select('is_leaderboard_public').eq('id', examId).maybeSingle()
-        : supabase.from('exams').select('is_leaderboard_public').eq('exam_code', String(examId).toUpperCase()).maybeSingle(),
-      supabase.from('exam_codes').select('is_leaderboard_public').eq('exam_code', String(examId).toUpperCase()).maybeSingle(),
-    ]);
-    const meta = exMeta || ecMeta;
-    if (meta && meta.is_leaderboard_public === false) {
-      res.status(403).json({
-        success: false,
-        published: false,
-        error: 'Leaderboard is not published yet. Please check back after Admin or Inspector publishes it.',
-      });
-      return;
-    }
+  const staffUser = verifyOptionalAdmin(req);
+  if (!staffUser) {
+    res.status(401).json({
+      success: false,
+      error: 'Authentication required. Only Inspector login can access the leaderboard.',
+      code: 'LEADERBOARD_INSPECTOR_ONLY',
+    });
+    return;
   }
+  const role = String(staffUser.role || '').toLowerCase();
+  if (role !== 'inspector') {
+    res.status(403).json({
+      success: false,
+      error: 'Access denied. Leaderboard is visible exclusively to the Inspector login.',
+      code: 'LEADERBOARD_FORBIDDEN',
+    });
+    return;
+  }
+  const isStaff = true;
 
   const cacheKey = `leaderboard:${examId}:${isStaff ? 'staff' : 'public'}`;
 
@@ -3590,6 +3596,7 @@ export async function deleteCurriculum(req: Request, res: Response): Promise<voi
 export async function listMailLogsController(req: Request, res: Response): Promise<void> {
   const { page, limit, status, template, search } = req.query;
   try {
+    const { emailQueue } = await import('../services/emailQueue');
     const result = await getMailLogsService({
       page: page ? parseInt(String(page), 10) : 1,
       limit: limit ? parseInt(String(limit), 10) : 20,
@@ -3597,9 +3604,37 @@ export async function listMailLogsController(req: Request, res: Response): Promi
       template: template ? String(template) : undefined,
       search: search ? String(search) : undefined,
     });
-    res.json({ success: true, ...result });
+    res.json({ success: true, queue: emailQueue.getSnapshot(), ...result });
   } catch (err: any) {
     res.status(500).json({ success: false, error: err?.message || 'Failed to fetch mail logs' });
+  }
+}
+
+export async function getMailQueueStatusController(_req: Request, res: Response): Promise<void> {
+  try {
+    const { emailQueue } = await import('../services/emailQueue');
+    res.json({ success: true, ...emailQueue.getSnapshot() });
+  } catch (err: any) {
+    res.status(500).json({ success: false, error: err?.message || 'Failed to fetch mail queue status' });
+  }
+}
+
+export async function retryMailQueueJobController(req: Request, res: Response): Promise<void> {
+  const { jobId } = req.params;
+  if (!jobId) {
+    res.status(400).json({ success: false, error: 'jobId is required' });
+    return;
+  }
+  try {
+    const { emailQueue } = await import('../services/emailQueue');
+    const ok = emailQueue.retryFailedJob(String(jobId));
+    if (!ok) {
+      res.status(404).json({ success: false, error: 'Failed job not found in active retry buffer' });
+      return;
+    }
+    res.json({ success: true, message: `Job ${jobId} re-queued for delivery`, queue: emailQueue.getStats() });
+  } catch (err: any) {
+    res.status(500).json({ success: false, error: err?.message || 'Failed to retry mail job' });
   }
 }
 

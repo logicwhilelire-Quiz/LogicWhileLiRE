@@ -80,6 +80,8 @@ import {
   deleteCurriculum,
   getAdminDashboardWidgets,
   listMailLogsController,
+  getMailQueueStatusController,
+  retryMailQueueJobController,
   resendMailLogController,
   dispatchAdminEmailController,
   bulkExamMailDispatchController,
@@ -603,6 +605,8 @@ router.get('/system-alerts', requireRole('super_admin'), (req, res) => {
 
 // ——— Outbound Email Logs, Forwarding & Automated Forwarder Rules (super_admin, admin, inspector) ———
 router.get('/mail-logs', requireRole('super_admin', 'admin', 'inspector'), listMailLogsController);
+router.get('/mail-logs/queue-status', requireRole('super_admin', 'admin', 'inspector'), getMailQueueStatusController);
+router.post('/mail-logs/queue/:jobId/retry', requireRole('super_admin', 'admin', 'inspector'), retryMailQueueJobController);
 router.get('/mail-templates', requireRole('super_admin', 'admin', 'inspector'), listMailTemplatesController);
 router.get('/mail-templates/overrides', requireRole('super_admin', 'admin', 'inspector'), getMailTemplateOverridesController);
 router.put('/mail-templates/:key', requireRole('super_admin', 'admin', 'inspector'), auditLog('UPDATE_MAIL_TEMPLATE', 'platform_settings'), saveMailTemplateOverrideController);
