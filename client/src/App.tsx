@@ -125,7 +125,6 @@ function AppRoutes() {
         <Route path="/instructions/:examCode" element={<InstructionsPage />} />
         <Route path="/quiz/:examCode" element={<ExamCodeQuizPage />} />
         <Route path="/result-ec/:examCode" element={<ResultECPage />} />
-        <Route path="/leaderboard" element={<LeaderboardECPage />} />
         <Route path="/leaderboard-ec/:examCode" element={<LeaderboardECPage />} />
         <Route path="/leaderboard" element={<RequireStaffRoute allowedRoles={ADMIN_INSPECTOR_ROLES}><ApplicationLeaderboardPage /></RequireStaffRoute>} />
         <Route path="/leaderboard/:examCode" element={<RequireStaffRoute allowedRoles={ADMIN_INSPECTOR_ROLES}><ApplicationLeaderboardPage /></RequireStaffRoute>} />
