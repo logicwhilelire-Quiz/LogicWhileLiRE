@@ -70,6 +70,7 @@ interface ExamStats {
 export default function ResultControl() {
   const navigate = useNavigate();
   const [selectedExam, setSelectedExam] = useState<string>('');
+  const [colleges, setColleges] = useState<Array<{ id: string | number; college_name: string }>>([]);
   const [collegeFilter, setCollegeFilter] = useState<string>('ALL');
   const [courseFilter, setCourseFilter] = useState<string>('ALL');
   const [branchFilter, setBranchFilter] = useState<string>('ALL');
@@ -160,7 +161,7 @@ export default function ResultControl() {
         headers: { Authorization: `Bearer ${token}` },
         params: {
           examCode: selectedExam || 'ALL',
-          college_id: 'ALL',
+          college_id: collegeFilter,
           course: courseFilter,
           branch: branchFilter,
           section: sectionFilter,

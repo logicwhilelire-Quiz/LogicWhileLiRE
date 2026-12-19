@@ -133,6 +133,11 @@ export default function AdminSidebar({ activeTab }: AdminSidebarProps) {
         <div style={{ fontSize: '0.88rem', fontWeight: 600, color: 'var(--color-text, #FFFFFF)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', marginTop: 2 }}>
           {currentUser.name || currentUser.email || (isInspector ? 'College Inspector' : 'Super Administrator')}
         </div>
+        {(currentUser.username || currentUser.email || currentUser.id) && (
+          <div style={{ fontSize: '0.7rem', fontFamily: 'monospace', color: '#94A3B8', marginTop: 2, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+            Login ID: <span style={{ color: '#E2E8F0', fontWeight: 600 }}>{currentUser.username || currentUser.email || currentUser.id}</span>
+          </div>
+        )}
         <div style={{ display: 'flex', alignItems: 'center', gap: 6, marginTop: 4 }}>
           <span style={{ display: 'inline-block', width: 6, height: 6, borderRadius: '50%', background: isSuperAdmin ? '#FFB400' : isInspector ? '#FF7A00' : '#3B82F6' }} />
           <span style={{ fontSize: '0.72rem', color: 'var(--color-text-muted, #94A3B8)', fontWeight: 500 }}>{roleTitle}</span>

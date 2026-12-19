@@ -21,6 +21,112 @@ import { getPrimaryClientOrigin } from '../utils/url';
 import { extractLoginTelemetry } from '../utils/loginTelemetry';
 import { getCollegeAccessOptions } from '../services/collegeAccessService';
 import { recomputeAttemptCountsFromSavedAnswers } from './examCodeController';
+import { normalizeCorrectAnswer } from '../utils/questionNormalize';
+
+function inferCourseLabel(branchRaw?: string | null): string {
+  const b = String(branchRaw || '').toUpperCase().trim();
+  if (!b) return 'B.Tech';
+  if (b.includes('MCA')) return 'MCA';
+  if (b.includes('MBA')) return 'MBA';
+  if (b.includes('M.TECH') || b.includes('MTECH')) return 'M.Tech';
+  if (b.includes('BCA')) return 'BCA';
+  if (b.includes('BBA')) return 'BBA';
+  if (b.includes('BSC') || b.includes('B.SC')) return 'B.Sc';
+  return 'B.Tech';
+}
+
+function extractPerSectionTimes(sectionTimersRaw: any): Record<string, { elapsed_seconds: number; allocated_seconds: number; status: string }> {
+  const out: Record<string, { elapsed_seconds: number; allocated_seconds: number; status: string }> = {};
+  const sectionsObj = sectionTimersRaw?.sections;
+  if (!sectionsObj || typeof sectionsObj !== 'object') return out;
+  for (const [secName, info] of Object.entries(sectionsObj) as Array<[string, any]>) {
+    const total = Number(info?.total_seconds || info?.total || 0);
+    const rem = Number(info?.remaining_seconds ?? info?.remaining ?? 0);
+    const elapsed = Number(info?.elapsed_seconds ?? Math.max(0, total - rem));
+    out[secName] = {
+      elapsed_seconds: Math.max(0, Math.round(elapsed)),
+      allocated_seconds: Math.max(0, Math.round(total)),
+      status: String(info?.status || 'completed'),
+    };
+  }
+  return out;
+}
+
+async function resolveRealAttemptCounts(ecAttempts: any[]): Promise<Map<string, { correct_count: number; wrong_count: number; unanswered: number }>> {
+  const map = new Map<string, { correct_count: number; wrong_count: number; unanswered: number }>();
+  if (!Array.isArray(ecAttempts) || ecAttempts.length === 0) return map;
+
+  const needCompute = ecAttempts.filter((a) => {
+    const c = Number(a.correct_count ?? a.correct_answers ?? 0);
+    const w = Number(a.wrong_count ?? a.wrong_answers ?? 0);
+    const ansObj = a.answers && typeof a.answers === 'object' ? a.answers : a.partial_answers;
+    return c === 0 && w === 0 && ansObj && typeof ansObj === 'object' && Object.keys(ansObj).length > 0;
+  });
+
+  const questionsByCode = new Map<string, any[]>();
+  if (needCompute.length > 0) {
+    const codes = Array.from(new Set(needCompute.map((a) => String(a.exam_code || '').toUpperCase()).filter(Boolean)));
+    if (codes.length > 0) {
+      const { data: qRows } = await supabase
+        .from('questions_ec')
+        .select('id, exam_code, question_type, option_a, option_b, option_c, option_d, correct_answer')
+        .in('exam_code', codes);
+      for (const q of qRows || []) {
+        const key = String(q.exam_code || '').toUpperCase();
+        if (!questionsByCode.has(key)) questionsByCode.set(key, []);
+        questionsByCode.get(key)!.push(q);
+      }
+    }
+  }
+
+  for (const a of ecAttempts) {
+    let correct = Number(a.correct_count ?? a.correct_answers ?? 0);
+    let wrong = Number(a.wrong_count ?? a.wrong_answers ?? 0);
+    let unanswered = a.unanswered !== undefined && a.unanswered !== null ? Number(a.unanswered) : 0;
+
+    const code = String(a.exam_code || '').toUpperCase();
+    const qs = questionsByCode.get(code) || [];
+    const ansObj = (a.answers && typeof a.answers === 'object' && Object.keys(a.answers).length > 0)
+      ? a.answers
+      : (a.partial_answers && typeof a.partial_answers === 'object' ? a.partial_answers : {});
+    const optOrders = (a.option_orders && typeof a.option_orders === 'object')
+      ? a.option_orders
+      : (a.section_timers?.__meta?.option_orders || {});
+
+    if (correct === 0 && wrong === 0 && qs.length > 0 && Object.keys(ansObj).length > 0) {
+      let c = 0;
+      let w = 0;
+      let u = 0;
+      for (const q of qs) {
+        const qt = String(q.question_type || 'mcq').toLowerCase();
+        if (qt === 'code' || qt === 'coding' || qt === 'essay') continue;
+        const givenRaw = ansObj[q.id];
+        if (givenRaw === undefined || givenRaw === null || String(givenRaw).trim() === '') {
+          u += 1;
+          continue;
+        }
+        let givenKey = String(givenRaw).trim();
+        const optOrder = optOrders?.[q.id];
+        if (Array.isArray(optOrder) && givenKey.startsWith('opt_')) {
+          const matched = optOrder.find((o: any) => String(o.option_id || '') === givenKey);
+          if (matched?.origKey) givenKey = String(matched.origKey);
+        }
+        const expected = normalizeCorrectAnswer(q.correct_answer ?? '', 'mcq');
+        if (expected && givenKey.toUpperCase() === expected.toUpperCase()) {
+          c += 1;
+        } else if (expected) {
+          w += 1;
+        }
+      }
+      correct = c;
+      wrong = w;
+      unanswered = u;
+    }
+
+    map.set(String(a.id), { correct_count: correct, wrong_count: wrong, unanswered });
+  }
+  return map;
+}
 
 const BCRYPT_ROUNDS = 12;
 const STUDENT_JWT_EXPIRY = (process.env.STUDENT_JWT_EXPIRY || '24h') as any;
@@ -59,8 +165,8 @@ export async function studentRegister(req: Request, res: Response): Promise<void
     email,
     phone,
     mobile,
-    password,
-  } = req.body;
+    address,
+    password,$5  } = req.body;
 
   const rawName = (name || full_name || '').trim();
   const rawRoll = (roll_number || hall_ticket || '').trim().toUpperCase();
@@ -210,9 +316,7 @@ export async function studentRegister(req: Request, res: Response): Promise<void
   const lastName = studentName.split(' ').slice(1).join(' ') || '';
 
   // 6. Insert new student as unverified & inactive until OTP/email link is completed
-  const { data: newStudent, error: insertError } = await supabase
-    .from('students')
-    .insert({
+  const studentInsertPayload: Record<string, any> = {
       name: studentName,
       first_name: firstName,
       last_name: lastName,
@@ -231,6 +335,7 @@ export async function studentRegister(req: Request, res: Response): Promise<void
       batch: rosterMatch.batch || null,
       mobile: contactPhone || rosterMatch.mobile || null,
       contact_number: contactPhone || rosterMatch.mobile || null,
+      ...(address ? { address: String(address).trim() } : {}),
       password_hash: passwordHash,
       failed_attempts: 0,
       locked_until: null,
@@ -240,9 +345,14 @@ export async function studentRegister(req: Request, res: Response): Promise<void
       verification_token: rawToken,
       verification_expires_at: expiresAt,
       must_change_password: false,
-    })
-    .select()
-    .single();
+    };
+  let { data: newStudent, error: insertError } = await supabase.from('students').insert(studentInsertPayload).select().single();
+  if (insertError && String(insertError.message || '').includes('address')) {
+    const { address: _ignoredAddress, ...compatPayload } = studentInsertPayload;
+    const retryRes = await supabase.from('students').insert(compatPayload).select().single();
+    newStudent = retryRes.data;
+    insertError = retryRes.error;
+  }
 
   if (insertError || !newStudent) {
     console.error('[Student Register] DB Insert Error:', insertError);
@@ -973,6 +1083,7 @@ export async function getStudentDashboard(req: Request, res: Response): Promise<
     .or(`hall_ticket_no.ilike.${rollNumber},student_id.eq.${safeStudentId}`);
 
   const completedEc = (ecAttempts || []).filter((a: any) => ['submitted', 'completed', 'auto_submitted_expired'].includes(String(a.status || '')) || Number(a.score) > 0);
+  const realCountsMap = await resolveRealAttemptCounts(completedEc);
   for (const ec of completedEc) {
     let scoreVal = Number(ec.score) || 0;
     let maxVal = Number(ec.max_score) || 100;
@@ -994,7 +1105,7 @@ export async function getStudentDashboard(req: Request, res: Response): Promise<
     const counts = realCountsMap.get(String(ec.id)) || {
       correct_count: Number(ec.correct_count ?? 0),
       wrong_count: Number(ec.wrong_count ?? 0),
-      unanswered: Number(ec.unanswered ?? 0),
+      unanswered: Number((ec as any).unanswered ?? 0),
     };
     const secTimes = extractPerSectionTimes(ec.section_timers || ec.topic_breakdown?.__section_timers);
     pastResults.push({
@@ -1064,6 +1175,7 @@ export async function getStudentDashboard(req: Request, res: Response): Promise<
       batch: student.batch,
       passing_year: resolvedPassingYear,
       year_of_passing: student.year_of_passing || student.passout_year || null,
+      address: student.address || null,
     },
     upcoming_exams: upcomingExams,
     past_results: pastResults,

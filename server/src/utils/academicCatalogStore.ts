@@ -18,26 +18,32 @@ export interface AcademicDropdownCatalog {
 const CATALOG_SETTINGS_KEY = 'academic_dropdown_catalog_v1';
 
 export const DEFAULT_ACADEMIC_CATALOG: AcademicDropdownCatalog = {
-  courses: ['B.Tech', 'M.Tech', 'MBA', 'MCA', 'B.Sc', 'BCA', 'BBA'],
+  courses: ['B.Tech', 'B.E.', 'M.Tech', 'MCA', 'BCA', 'B.Sc', 'M.Sc', 'MBA', 'BBA', 'B.Com', 'Diploma'],
   branches: [
     { code: 'CSE', label: 'Computer Science & Engineering (CSE)', course: 'B.Tech' },
     { code: 'CSM', label: 'CSE — Artificial Intelligence & Machine Learning (CSM / AIML)', course: 'B.Tech' },
     { code: 'CSD', label: 'CSE — Data Science & Analytics (CSD / DS)', course: 'B.Tech' },
+    { code: 'CSC', label: 'CSE — Cyber Security (CSC)', course: 'B.Tech' },
     { code: 'CSBS', label: 'Computer Science & Business Systems (CSBS)', course: 'B.Tech' },
     { code: 'IT', label: 'Information Technology (IT)', course: 'B.Tech' },
-    { code: 'AIDS', label: 'Artificial Intelligence & Data Science (AI & DS)', course: 'B.Tech' },
+    { code: 'AI&DS', label: 'Artificial Intelligence & Data Science (AI & DS)', course: 'B.Tech' },
+    { code: 'AI&ML', label: 'Artificial Intelligence & Machine Learning (AI & ML)', course: 'B.Tech' },
     { code: 'ECE', label: 'Electronics & Communication Engineering (ECE)', course: 'B.Tech' },
     { code: 'EEE', label: 'Electrical & Electronics Engineering (EEE)', course: 'B.Tech' },
     { code: 'MECH', label: 'Mechanical Engineering (MECH)', course: 'B.Tech' },
     { code: 'CIVIL', label: 'Civil Engineering (CIVIL)', course: 'B.Tech' },
-    { code: 'CSIT', label: 'Computer Science & Information Technology (CSIT)', course: 'B.Tech' },
     { code: 'MCA', label: 'Master of Computer Applications (MCA)', course: 'MCA' },
+    { code: 'BCA', label: 'Bachelor of Computer Applications (BCA)', course: 'BCA' },
     { code: 'MBA', label: 'Master of Business Administration (MBA)', course: 'MBA' },
+    { code: 'BBA', label: 'Bachelor of Business Administration (BBA)', course: 'BBA' },
+    { code: 'BSC-CS', label: 'B.Sc Computer Science', course: 'B.Sc' },
+    { code: 'MSC-CS', label: 'M.Sc Computer Science', course: 'M.Sc' },
+    { code: 'BCOM-CA', label: 'B.Com Computer Applications', course: 'B.Com' },
+    { code: 'DCSE', label: 'Diploma CSE', course: 'Diploma' },
     { code: 'M.TECH', label: 'Master of Technology (M.Tech)', course: 'M.Tech' },
-    { code: 'OTHER', label: 'Other Engineering Specialization', course: 'B.Tech' },
   ],
-  sections: ['A', 'B', 'C', 'D', 'E', 'F', 'CSE-A', 'CSE-B', 'CSM-A', 'CSD-A', 'ECE-A'],
-  passing_years: [2026, 2027, 2028, 2029, 2030],
+  sections: ['CSE-A', 'CSE-B', 'CSE-C', 'CSE-D', 'CSM-A', 'CSD-A', 'ECE-A'],
+  passing_years: [2026, 2027, 2028, 2029, 2030, 2031],
 };
 
 let memoryCatalog: AcademicDropdownCatalog | null = null;

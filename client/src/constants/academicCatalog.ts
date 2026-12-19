@@ -93,20 +93,50 @@ export const BRANCH_OPTIONS: BranchOption[] = [
   { code: 'EEE', label: 'EEE (Electrical & Electronics)', courses: ['B.Tech', 'B.E.'] },
   { code: 'MECH', label: 'MECH (Mechanical Engineering)', courses: ['B.Tech', 'B.E.'] },
   { code: 'CIVIL', label: 'CIVIL (Civil Engineering)', courses: ['B.Tech', 'B.E.'] },
+  { code: 'DS', label: 'DS (Data Science)', courses: ['M.Tech', 'MCA', 'B.Sc'] },
+  { code: 'VLSI', label: 'VLSI & Embedded Systems', courses: ['M.Tech'] },
+  { code: 'POWER', label: 'Power Electronics & Systems', courses: ['M.Tech'] },
+  { code: 'STRUCTURAL', label: 'Structural Engineering', courses: ['M.Tech'] },
   { code: 'MCA', label: 'MCA (Computer Applications)', courses: ['MCA'] },
+  { code: 'CLOUD', label: 'Cloud Computing & DevOps', courses: ['MCA', 'BCA'] },
   { code: 'BCA', label: 'BCA (Computer Applications)', courses: ['BCA'] },
+  { code: 'CS', label: 'Computer Science (BCA Track)', courses: ['BCA'] },
   { code: 'MBA', label: 'MBA (Business Administration)', courses: ['MBA'] },
+  { code: 'FINANCE', label: 'Finance & Accounting', courses: ['MBA', 'BBA'] },
+  { code: 'HR', label: 'Human Resource Management', courses: ['MBA'] },
+  { code: 'ANALYTICS', label: 'Business Analytics', courses: ['MBA', 'BBA'] },
+  { code: 'MARKETING', label: 'Marketing Management', courses: ['MBA'] },
   { code: 'BBA', label: 'BBA (Business Administration)', courses: ['BBA'] },
   { code: 'BSC-CS', label: 'B.Sc Computer Science', courses: ['B.Sc'] },
   { code: 'BSC-DS', label: 'B.Sc Data Science', courses: ['B.Sc'] },
+  { code: 'BSC-IT', label: 'B.Sc Information Technology', courses: ['B.Sc'] },
+  { code: 'BSC-MATH', label: 'B.Sc Mathematics', courses: ['B.Sc'] },
   { code: 'MSC-CS', label: 'M.Sc Computer Science', courses: ['M.Sc'] },
+  { code: 'MSC-DS', label: 'M.Sc Data Science', courses: ['M.Sc'] },
+  { code: 'MSC-IT', label: 'M.Sc Information Technology', courses: ['M.Sc'] },
+  { code: 'BCOM', label: 'B.Com (General)', courses: ['B.Com'] },
   { code: 'BCOM-CA', label: 'B.Com Computer Applications', courses: ['B.Com'] },
   { code: 'DCSE', label: 'Diploma CSE', courses: ['Diploma'] },
   { code: 'DECE', label: 'Diploma ECE', courses: ['Diploma'] },
   { code: 'DEEE', label: 'Diploma EEE', courses: ['Diploma'] },
+  { code: 'DMECH', label: 'Diploma Mechanical', courses: ['Diploma'] },
+  { code: 'DCIVIL', label: 'Diploma Civil', courses: ['Diploma'] },
 ];
 
 export const DEFAULT_SECTION_PRESETS = ['A', 'B', 'C', 'D', 'E', 'F', 'G', 'H', 'I', 'J'];
+
+export function getActivePassoutYears(currentDate: Date = new Date()): number[] {
+  const currentCalYear = currentDate.getFullYear();
+  const currentMonth = currentDate.getMonth();
+  const active4thYearPassout = currentMonth >= 6 ? currentCalYear + 1 : currentCalYear;
+  return [
+    active4thYearPassout,
+    active4thYearPassout + 1,
+    active4thYearPassout + 2,
+    active4thYearPassout + 3,
+    active4thYearPassout + 4,
+  ];
+}
 
 export function getCourseOption(courseCode?: string | null): CourseOption | undefined {
   if (!courseCode) return undefined;
@@ -145,25 +175,39 @@ export function buildSectionChoices(
 ): string[] {
   const seen = new Set<string>();
   const ordered: string[] = [];
+  const branchPrefix = branch && branch !== 'ALL' && branch !== 'ANY' ? branch.trim().toUpperCase() : '';
+
   const pushUnique = (val?: string | null) => {
-    const clean = (val || '').trim();
+    let clean = (val || '').trim().toUpperCase();
     if (!clean) return;
-    const key = clean.toUpperCase();
-    if (!seen.has(key)) {
-      seen.add(key);
+    // When a branch (e.g. CSE) is targeted, unify bare single-letter sections ("A") to "CSE-A"
+    // so standard A-J and branch CSE-A-F never duplicate side by side.
+    if (branchPrefix && /^[A-Z]$/.test(clean)) {
+      clean = `${branchPrefix}-${clean}`;
+    }
+    if (!seen.has(clean)) {
+      seen.add(clean);
       ordered.push(clean);
     }
   };
 
   for (const sec of liveSections) {
-    pushUnique(sec.section_name || sec.name);
+    const rawName = (sec.section_name || sec.name || '').trim();
+    if (!rawName) continue;
+    const upper = rawName.toUpperCase();
+    const secBranch = (sec.branch || '').trim().toUpperCase();
+    if (branchPrefix) {
+      if (secBranch && secBranch !== branchPrefix) continue;
+      if (upper.includes('-') && !upper.startsWith(`${branchPrefix}-`)) continue;
+    }
+    pushUnique(rawName);
   }
 
-  const branchPrefix = branch && branch !== 'ALL' ? branch.trim().toUpperCase() : '';
   if (branchPrefix) {
     ['A', 'B', 'C', 'D', 'E', 'F'].forEach((letter) => pushUnique(`${branchPrefix}-${letter}`));
+  } else {
+    DEFAULT_SECTION_PRESETS.forEach((letter) => pushUnique(letter));
   }
-  DEFAULT_SECTION_PRESETS.forEach((letter) => pushUnique(letter));
 
   return ordered;
 }

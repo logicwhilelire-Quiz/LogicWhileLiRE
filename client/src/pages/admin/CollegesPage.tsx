@@ -4,6 +4,7 @@ import { motion, AnimatePresence } from 'framer-motion';
 import axios from 'axios';
 import AdminSidebar from '../../components/layout/AdminSidebar';
 import { API_BASE_URL } from '../../lib/config';
+import { getAdminCatalog, saveAdminCatalog, type AcademicCatalogPayload } from '../../lib/api';
 import { updateAdminStudent } from '../../lib/api';
 import {
   COURSE_OPTIONS,
@@ -221,6 +222,10 @@ export default function CollegesPage() {
     contact_email: '',
     contact_phone: '',
     registration_enabled: true,
+    selected_courses: ['B.Tech'] as string[],
+    selected_branches: ['CSE', 'ECE'] as string[],
+    selected_sections: ['A', 'B'] as string[],
+    selected_years: [2026, 2027, 2028, 2029, 2030] as number[],
     direct_login_enabled: false,
     auto_verify_on_login: false,
     allow_roll_number_quick_login: false,
@@ -462,6 +467,10 @@ export default function CollegesPage() {
       contact_email: '',
       contact_phone: '',
       registration_enabled: true,
+      selected_courses: ['B.Tech'] as string[],
+      selected_branches: ['CSE', 'ECE'] as string[],
+      selected_sections: ['A', 'B'] as string[],
+      selected_years: [2026, 2027, 2028, 2029, 2030] as number[],
       direct_login_enabled: false,
       auto_verify_on_login: false,
       allow_roll_number_quick_login: false,
@@ -488,6 +497,10 @@ export default function CollegesPage() {
       contact_email: college.contact_email || '',
       contact_phone: college.contact_phone || '',
       registration_enabled: college.registration_enabled !== false,
+      selected_courses: catalog.courses.slice(0, 2),
+      selected_branches: existingBranches.length > 0 ? existingBranches : ['CSE'],
+      selected_sections: existingSections.length > 0 ? existingSections : ['A', 'B'],
+      selected_years: existingYears.length > 0 ? existingYears : [...catalog.passing_years],
       direct_login_enabled: false,
       auto_verify_on_login: false,
       allow_roll_number_quick_login: false,

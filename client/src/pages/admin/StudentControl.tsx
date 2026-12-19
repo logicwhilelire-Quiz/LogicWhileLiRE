@@ -132,7 +132,7 @@ export default function StudentControl() {
     courses: ['B.Tech', 'M.Tech', 'MBA', 'MCA'],
     branches: COURSE_OPTIONS.flatMap((c) => getBranchesForCourse(c.value).map((b) => ({ code: b.code, label: b.label, course: c.value }))),
     sections: ['A', 'B', 'C', 'D', 'E', 'F', 'CSE-A', 'CSE-B'],
-    passing_years: [2026, 2027, 2028, 2029, 2030],
+    passing_years: [2026, 2027, 2028, 2029, 2030, 2031],
   });
   const [catalogModalOpen, setCatalogModalOpen] = useState(false);
   const [catalogSaving, setCatalogSaving] = useState(false);
@@ -1348,6 +1348,7 @@ export default function StudentControl() {
                         try {
                           const token = localStorage.getItem('admin_token') || sessionStorage.getItem('admin_token') || localStorage.getItem('inspector_token') || '';
                           const selectedColObj = colleges.find((c) => c.college_name === collegeFilter);
+                          const selectedCol = selectedColObj;
                           const res = await axios.get(`${API_BASE_URL}/api/admin/students/export`, {
                             headers: { Authorization: `Bearer ${token}` },
                             params: {

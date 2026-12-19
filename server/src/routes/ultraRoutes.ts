@@ -1553,6 +1553,22 @@ router.get('/exam-code/:code/result', async (req: Request, res: Response) => {
         ? Number(attempt.unanswered)
         : Math.max(0, (qList || []).length - correctCnt - wrongCnt - codingQList.filter((c) => c.submitted).length));
 
+    const sectionTimes: Record<string, { elapsed_seconds: number; allocated_seconds: number; status: string }> = {};
+    const timerSections = (attempt.section_timers as any)?.sections || (attempt.topic_breakdown as any)?.__section_timers?.sections;
+    if (timerSections && typeof timerSections === 'object') {
+      for (const [section, timer] of Object.entries(timerSections) as Array<[string, any]>) {
+        const allocated = Number(timer?.total_seconds ?? timer?.total ?? 0);
+        const remaining = Number(timer?.remaining_seconds ?? timer?.remaining ?? 0);
+        sectionTimes[section] = { elapsed_seconds: Number(timer?.elapsed_seconds ?? Math.max(0, allocated - remaining)), allocated_seconds: allocated, status: String(timer?.status || 'completed') };
+      }
+    }
+    const canRevealAnswers = Boolean(adminUser);
+    const questionReview: any[] = [];
+    let examHistory: any[] = [];
+    try {
+      const { data: previous } = await supabase.from('exam_code_attempts').select('id, score, max_score, status, started_at, submitted_at, time_taken_seconds').eq('exam_code', code).eq('hall_ticket_no', htRaw).neq('id', attempt.id).order('created_at', { ascending: false }).limit(20);
+      examHistory = previous || [];
+    } catch { }
     let rankNum = 0;
     let totalCands = 0;
     try {
@@ -1798,7 +1814,9 @@ router.post(
       options: r.options.length > 0 ? r.options : [r.option_a, r.option_b, r.option_c, r.option_d],
       correct_option: r.correct_answer.toLowerCase(),
       correct_answer: r.correct_answer,
-      marks: r.marks,
+      // Legacy public.questions enforces CHECK (marks > 0) until 20261219000000 migration is applied;
+      // questions_ec and exam_codes.total_marks preserve 0 / NA for Essay questions.
+      marks: Number(r.marks) > 0 ? Number(r.marks) : 1,
       penalty: r.penalty,
       negative_marks: r.negative_marks,
       topic: r.topic,
@@ -1981,6 +1999,27 @@ router.post(
     } catch { /* non-blocking */ }
 
     const sectionSummary = buildExamSectionSummary(qRows, Array.isArray(section_meta) ? section_meta : []);
+
+    // Queue non-blocking Exam Scheduled emails to eligible students (college/branch/year/section matched)
+    setImmediate(async () => {
+      try {
+        const { dispatchExamScheduledToTargetedStudents } = await import('../services/mailService');
+        await dispatchExamScheduledToTargetedStudents({
+          examId: String(savedExamId || examCodeClean),
+          examTitle: String(exam_name || examCodeClean),
+          examCode: examCodeClean,
+          durationMinutes: Number(duration_minutes || 60),
+          scheduledAt: examRecord.start_time,
+          collegeId: college_id || null,
+          branchCode: branch || null,
+          yearOfPassing: passout_year || null,
+          section: targetedSections[0] || section_id || null,
+          sectionIds: targetedSections,
+        });
+      } catch (mailErr) {
+        console.warn('[CreateExamWizard] Scheduled mail dispatch warning:', mailErr);
+      }
+    });
 
     res.json({
       success: true,

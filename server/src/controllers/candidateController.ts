@@ -41,6 +41,7 @@ export async function registerCandidate(req: Request, res: Response): Promise<vo
     section,
     email,
     contact_number,
+    address,
     password,
     timestamp,
   } = req.body;
@@ -160,6 +161,7 @@ export async function registerCandidate(req: Request, res: Response): Promise<vo
     batch: req.body.batch || `Batch ${Number(year_of_passing)}`,
     contact_number: normalizedContact,
     mobile: formattedMobile,
+    ...(address ? { address: String(address).trim() } : {}),
     password_hash: passwordHash,
     failed_attempts: 0,
     locked_until: null,
@@ -178,9 +180,9 @@ export async function registerCandidate(req: Request, res: Response): Promise<vo
     .select('*')
     .single();
 
-  if (insertError && String(insertError.message || '').includes('course')) {
-    const { course: _ignored, ...withoutCourse } = candidateRecord;
-    const retryRes = await supabase.from('students').insert(withoutCourse).select('*').single();
+  if (insertError && (String(insertError.message || '').includes('course') || String(insertError.message || '').includes('address'))) {
+    const { course: _ignoredCourse, address: _ignoredAddress, ...compatRecord } = candidateRecord;
+    const retryRes = await supabase.from('students').insert(compatRecord).select('*').single();
     newCandidate = retryRes.data;
     insertError = retryRes.error;
   }

@@ -3197,7 +3197,7 @@ export async function createQuestion(req: Request, res: Response): Promise<void>
         question_set: 'A',
         set_number: 1,
         type: dbType === 'coding' ? 'code' : dbType,
-        marks: newQuestion.marks,
+        marks: Number(newQuestion.marks) > 0 ? Number(newQuestion.marks) : 1,
         penalty: newQuestion.penalty,
         negative_marks: newQuestion.penalty,
         topic: newQuestion.topic,

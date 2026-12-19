@@ -1796,7 +1796,7 @@ export async function replaceQuestionPaper(req: Request, res: Response): Promise
           options: r.options,
           correct_option: r.correct_answer.toLowerCase(),
           correct_answer: r.correct_answer,
-          marks: r.marks,
+          marks: Number(r.marks) > 0 ? Number(r.marks) : 1,
           penalty: r.penalty,
           negative_marks: r.negative_marks,
           topic: r.topic,
@@ -3190,13 +3190,14 @@ export async function submitExamCodeAttempt(req: Request, res: Response): Promis
     questions.length - correctCount - wrongCount - codingQuestionsList.filter((c) => c.submitted).length
   );
 
-  // Compute live cohort rank for this attempt
+  // Compute live cohort rank & top leaderboard snapshot for this attempt
   let computedRank = 0;
   let totalRankedCandidates = 0;
+  let topLeaderboardRows: Array<{ rank: number; name: string; hallTicket: string; score: number; maxScore: number }> = [];
   try {
     const { data: allAttempts } = await supabase
       .from('exam_code_attempts')
-      .select('id, hall_ticket_no, score, time_taken_seconds, status')
+      .select('id, hall_ticket_no, student_name, score, max_score, time_taken_seconds, status')
       .eq('exam_code', effectiveCode)
       .in('status', ['completed', 'submitted', 'auto_submitted_expired']);
 
@@ -3209,6 +3210,13 @@ export async function submitExamCodeAttempt(req: Request, res: Response): Promis
       totalRankedCandidates = sorted.length;
       const idx = sorted.findIndex((a: any) => a.id === attempt.id || String(a.hall_ticket_no || '').toUpperCase() === canonicalCandidate);
       computedRank = idx >= 0 ? idx + 1 : 0;
+      topLeaderboardRows = sorted.slice(0, 5).map((a: any, i: number) => ({
+        rank: i + 1,
+        name: String(a.student_name || a.hall_ticket_no || 'Candidate'),
+        hallTicket: String(a.hall_ticket_no || ''),
+        score: Number(a.score || 0),
+        maxScore: Number(a.max_score || maxScore || 100),
+      }));
     }
   } catch { }
 
@@ -3308,6 +3316,56 @@ export async function submitExamCodeAttempt(req: Request, res: Response): Promis
       if (q.explanation) reviewItem.explanation = q.explanation;
     }
     return reviewItem;
+  });
+
+  // Queue non-blocking result scorecard + leaderboard + attempted/unattempted question summary email
+  setImmediate(async () => {
+    try {
+      let recipientEmail = String((attempt as any)?.email || '').trim().toLowerCase();
+      let resolvedStudentName = String((attempt as any)?.student_name || canonicalCandidate || 'Candidate');
+      if (!recipientEmail && canonicalCandidate) {
+        const { data: stRow } = await supabase
+          .from('students')
+          .select('name, email')
+          .or(`roll_number.ilike.${canonicalCandidate},hall_ticket.ilike.${canonicalCandidate}`)
+          .limit(1)
+          .maybeSingle();
+        if (stRow?.email) recipientEmail = String(stRow.email).trim().toLowerCase();
+        if (stRow?.name) resolvedStudentName = String(stRow.name);
+      }
+      if (!recipientEmail || !recipientEmail.includes('@')) return;
+
+      const attemptedLabels = questionReview
+        .filter((q: any) => q.status !== 'unanswered')
+        .map((q: any) => `Q${q.index} (${q.section})`);
+      const unattemptedLabels = questionReview
+        .filter((q: any) => q.status === 'unanswered')
+        .map((q: any) => `Q${q.index} (${q.section})`);
+
+      const { sendResultReport } = await import('../services/mailService');
+      await sendResultReport({
+        toEmail: recipientEmail,
+        studentName: resolvedStudentName,
+        hallTicket: canonicalCandidate,
+        examTitle: String((exam as any).exam_name || (exam as any).title || effectiveCode),
+        examCode: effectiveCode,
+        score: totalScore,
+        maxScore,
+        percentage: pctValue,
+        rank: computedRank || null,
+        totalCandidates: totalRankedCandidates || undefined,
+        correctCount,
+        wrongCount,
+        unattemptedCount: unansweredCount,
+        attemptedCount: attemptedLabels.length,
+        totalQuestions: questionReview.length || questions.length,
+        timeTakenSeconds: computedTimeTaken,
+        leaderboardRows: topLeaderboardRows,
+        questionBreakdown: { attemptedLabels, unattemptedLabels },
+      });
+    } catch (mailErr) {
+      console.warn('[SubmitResultMail] Non-blocking dispatch warning:', mailErr);
+    }
   });
 
   return {
@@ -4528,7 +4586,7 @@ export async function importQuestionsForExamCode(req: Request, res: Response): P
         options: r.options,
         correct_option: String(r.correct_answer || '').toLowerCase(),
         correct_answer: r.correct_answer,
-        marks: r.marks,
+        marks: Number(r.marks) > 0 ? Number(r.marks) : 1,
         penalty: 0,
         negative_marks: 0,
         topic: r.topic,
@@ -5579,7 +5637,7 @@ export async function confirmImportQuestions(req: Request, res: Response): Promi
         options: r.options,
         correct_option: r.correct_answer.toLowerCase(),
         correct_answer: r.correct_answer,
-        marks: r.marks,
+        marks: Number(r.marks) > 0 ? Number(r.marks) : 1,
         penalty: r.penalty,
         negative_marks: r.negative_marks,
         topic: r.topic,

@@ -74,6 +74,7 @@ export default function CandidateRegisterGatePage() {
     section: 'A',
     email: '',
     contact_number: '',
+    address: '',
     password: '',
     confirm_password: '',
   });
@@ -324,6 +325,9 @@ export default function CandidateRegisterGatePage() {
     if (!form.contact_number || form.contact_number.length !== 10) {
       errs.contact_number = 'Valid 10-digit mobile contact number is required.';
     }
+    if (!form.address || form.address.trim().length < 4) {
+      errs.address = 'Student address / campus area is required (e.g. City, Block or Hostel).';
+    }
     if (!passwordChecks.length || !passwordChecks.uppercase || !passwordChecks.number || !passwordChecks.special) {
       errs.password = 'Password must meet all complexity requirements.';
     }
@@ -358,6 +362,7 @@ export default function CandidateRegisterGatePage() {
         batch: `Batch ${form.year_of_passing}`,
         email: form.email.toLowerCase().trim(),
         contact_number: form.contact_number.trim(),
+        address: form.address.trim(),
         password: form.password,
         confirm_password: form.confirm_password,
         timestamp: new Date().toISOString(),
@@ -1097,6 +1102,29 @@ export default function CandidateRegisterGatePage() {
                     />
                     {errors.contact_number && <span style={{ color: '#EF4444', fontSize: '0.74rem' }}>{errors.contact_number}</span>}
                   </div>
+                </div>
+
+                <div style={{ marginBottom: 16 }}>
+                  <label style={{ display: 'block', fontSize: '0.82rem', fontWeight: 700, color: '#334155', marginBottom: 6 }}>
+                    STUDENT ADDRESS / EXAM AREA <span style={{ color: '#EF4444' }}>*</span>
+                  </label>
+                  <input
+                    id="gate-address"
+                    type="text"
+                    required
+                    value={form.address}
+                    onChange={(e) => setForm((prev) => ({ ...prev, address: e.target.value }))}
+                    placeholder="e.g. Vijayawada · Campus Block B / City & Area"
+                    style={{
+                      width: '100%',
+                      padding: '10px 14px',
+                      borderRadius: 6,
+                      border: errors.address ? '1.5px solid #EF4444' : '1px solid #CBD5E1',
+                      fontSize: '0.92rem',
+                      boxSizing: 'border-box',
+                    }}
+                  />
+                  {errors.address && <span style={{ color: '#EF4444', fontSize: '0.74rem' }}>{errors.address}</span>}
                 </div>
 
                 <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(240px, 1fr))', gap: 16 }}>

@@ -534,8 +534,14 @@ function Step3PassoutYear({
   const currentCalYear = new Date().getFullYear()
   const currentMonth = new Date().getMonth()
   const active4thYearPassout = currentMonth >= 6 ? currentCalYear + 1 : currentCalYear
-  // Active undergrad cohorts (4th, 3rd, 2nd, 1st year)
-  const candidateYears = [active4thYearPassout, active4thYearPassout + 1, active4thYearPassout + 2, active4thYearPassout + 3]
+  // Active cohorts (4th, 3rd, 2nd, 1st year + upcoming incoming cohort)
+  const candidateYears = [
+    active4thYearPassout,
+    active4thYearPassout + 1,
+    active4thYearPassout + 2,
+    active4thYearPassout + 3,
+    active4thYearPassout + 4,
+  ]
   const derived = deriveStudyYearClient(passoutYear)
 
   return (
@@ -918,7 +924,10 @@ function Step5QuestionPaper({
     const totalMarksCalc = chosenQuestions.reduce((acc, q) => acc + (q.question_type === 'essay' ? 0 : (Number(q.marks) || 0)), 0)
     setForm((p) => ({
       ...p,
-      exam_name: p.exam_name || (includeCoding ? 'Infosys Paper 1 + Live Coding' : 'Infosys Completed Test Paper 1'),
+      exam_name:
+        includeCoding && (!p.exam_name || p.exam_name === 'Infosys Completed Test Paper 1')
+          ? 'Infosys Paper 1 + Live Coding'
+          : (p.exam_name || 'Infosys Completed Test Paper 1'),
       subject: includeCoding ? 'Aptitude, Verbal, Pseudocode, Essay & Coding' : 'Aptitude, Verbal, Pseudocode & Essay',
       duration_minutes: chosenSections.reduce((acc, s) => acc + (Number(s.duration_minutes) || 0), 0) || (includeCoding ? 150 : 120),
       total_marks: totalMarksCalc,
@@ -1264,6 +1273,37 @@ function Step5QuestionPaper({
               }}
             >
               + Add Optional Coding Section (63 Qs · 150m)
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setForm((p) => ({
+                  ...p,
+                  exam_name: '',
+                  subject: p.branch || 'Engineering',
+                  duration_minutes: 60,
+                  total_marks: 100,
+                  passing_marks: 40,
+                  instructions: 'Read all questions carefully. Do not switch tabs. Coding sandbox supports Python & Node.js.',
+                  section_meta: [
+                    { name: 'Section 1 · Technical MCQ', type: 'mcq', marks: 40, instructions: 'Multiple-choice core concepts and problem solving.' },
+                    { name: 'Section 2 · Coding Challenge', type: 'coding', marks: 60, instructions: 'Stdin/stdout coding challenges verified with runtime test cases.' },
+                  ],
+                }))
+                setQuestions([])
+              }}
+              style={{
+                background: 'rgba(239, 68, 68, 0.1)',
+                border: '1px solid rgba(239, 68, 68, 0.32)',
+                color: '#FCA5A5',
+                borderRadius: 7,
+                padding: '5px 10px',
+                fontSize: '0.72rem',
+                fontWeight: 700,
+                cursor: 'pointer',
+              }}
+            >
+              Blank Custom Paper
             </button>
             <span style={{ fontSize: '0.72rem', fontWeight: 700, color: '#38BDF8', background: 'rgba(56,189,248,0.12)', border: '1px solid rgba(56,189,248,0.3)', padding: '3px 9px', borderRadius: 999 }}>
               {(form.section_meta || []).length} Configured
@@ -2049,20 +2089,20 @@ export default function CreateExamPage() {
     })(),
     branch: 'CSE',
     passout_year: defaultPassoutYear,
-    section_ids: ['A'],
-    section_id: 'A',
+    section_ids: ['CSE-A'],
+    section_id: 'CSE-A',
     batch_id: '',
     assigned_faculty_id: '',
     assigned_inspector_id: '',
-    exam_name: '',
+    exam_name: 'Infosys Completed Test Paper 1',
     code: '',
-    subject: 'Computer Science & Engineering',
-    duration_minutes: 60,
-    total_marks: 100,
-    passing_marks: 40,
+    subject: 'Aptitude, Verbal, Pseudocode & Essay',
+    duration_minutes: 120,
+    total_marks: 75,
+    passing_marks: 30,
     start_time: '',
     end_time: '',
-    instructions: 'Read all questions carefully. Do not switch tabs. Coding sandbox supports Python & Node.js.',
+    instructions: 'Section-wise assessment matching Infosys 7-section template (60 questions, 75 marks + Essay NA rating, 120 mins).',
     is_proctored: true,
     is_randomized: true,
     shuffle_options: true,
@@ -2071,13 +2111,16 @@ export default function CreateExamPage() {
     watermark_opacity: 0.1,
     is_leaderboard_public: true,
     max_violations: 5,
-    section_meta: [
-      { name: 'Section 1 · Technical MCQ', type: 'mcq', marks: 40, instructions: 'Multiple-choice core concepts and problem solving.' },
-      { name: 'Section 2 · Coding Challenge', type: 'coding', marks: 60, instructions: 'Stdin/stdout coding challenges verified with runtime test cases.' },
-    ],
+    section_meta: INFOSYS_SECTIONS.map((s) => ({
+      name: s.name,
+      type: s.type,
+      marks: s.marks,
+      duration_minutes: s.duration_minutes,
+      instructions: s.instructions,
+    })),
   })
 
-  const [questions, setQuestions] = useState<ParsedQuestion[]>([])
+  const [questions, setQuestions] = useState<ParsedQuestion[]>(() => INFOSYS_PDF_60_QUESTIONS)
 
   // Load institutional colleges and staff on mount
   useEffect(() => {
@@ -2305,7 +2348,20 @@ export default function CreateExamPage() {
                 {step === 2 && (
                   <Step2Branch
                     selectedBranch={form.branch}
-                    onSelect={branch => setForm(p => ({ ...p, branch }))}
+                    onSelect={branch => {
+                      const cleanBranch = branch.trim().toUpperCase()
+                      setForm(p => {
+                        const remapped = cleanBranch && cleanBranch !== 'ALL'
+                          ? [`${cleanBranch}-A`]
+                          : ['A']
+                        return {
+                          ...p,
+                          branch,
+                          section_ids: remapped,
+                          section_id: remapped[0],
+                        }
+                      })
+                    }}
                   />
                 )}
                 {step === 3 && (

@@ -1573,9 +1573,15 @@ export function renderResultReportTemplate(data: {
   maxScore: number;
   percentage: number;
   rank?: number | string | null;
+  totalCandidates?: number;
   correctCount: number;
   wrongCount: number;
+  unattemptedCount?: number;
+  attemptedCount?: number;
+  totalQuestions?: number;
   timeTakenSeconds: number;
+  leaderboardRows?: Array<{ rank: number; name: string; hallTicket: string; score: number; maxScore: number }>;
+  questionBreakdown?: { attemptedLabels: string[]; unattemptedLabels: string[] };
   reportUrl?: string;
 }): { subject: string; html: string; text: string } {
   const {
@@ -1587,9 +1593,15 @@ export function renderResultReportTemplate(data: {
     maxScore,
     percentage,
     rank,
+    totalCandidates,
     correctCount,
     wrongCount,
+    unattemptedCount = 0,
+    attemptedCount,
+    totalQuestions,
     timeTakenSeconds,
+    leaderboardRows = [],
+    questionBreakdown,
     reportUrl = `${FRONTEND_URL}/result-ec/${examCode}`,
   } = data;
   const subject = `🏆 Official Result & Performance Report: ${examTitle} — Score ${score}/${maxScore}`;
@@ -1597,7 +1609,51 @@ export function renderResultReportTemplate(data: {
   const minutes = Math.floor(timeTakenSeconds / 60);
   const seconds = timeTakenSeconds % 60;
   const timeFormatted = `${minutes}m ${seconds}s`;
-  const rankDisplay = rank ? `#${rank}` : '—';
+  const rankDisplay = rank ? `#${rank}${totalCandidates ? ` / ${totalCandidates}` : ''}` : '—';
+  const resolvedAttempted = attemptedCount !== undefined ? attemptedCount : (correctCount + wrongCount);
+  const resolvedTotalQ = totalQuestions !== undefined ? totalQuestions : (resolvedAttempted + unattemptedCount);
+
+  const attemptedPreview = (questionBreakdown?.attemptedLabels || []).slice(0, 30);
+  const unattemptedPreview = (questionBreakdown?.unattemptedLabels || []).slice(0, 30);
+  const breakdownHtml = questionBreakdown
+    ? `
+    <div style="background:rgba(15,23,42,0.55); border:1px solid rgba(56,189,248,0.22); border-radius:10px; padding:14px 16px; margin-bottom:20px; font-size:12px; color:#cbd5e1;">
+      <div style="font-weight:800; color:#7dd3fc; margin-bottom:8px; text-transform:uppercase; letter-spacing:0.6px;">
+        Question Attempt Summary (${resolvedAttempted} Attempted / ${unattemptedCount} Not Attempted of ${resolvedTotalQ})
+      </div>
+      <div style="margin-bottom:6px;">
+        <strong style="color:#4ade80;">Attempted (${questionBreakdown.attemptedLabels.length}):</strong>
+        ${attemptedPreview.length > 0 ? attemptedPreview.join(', ') + (questionBreakdown.attemptedLabels.length > 30 ? ` ... (+${questionBreakdown.attemptedLabels.length - 30} more)` : '') : 'None'}
+      </div>
+      <div>
+        <strong style="color:#fbbf24;">Not Attempted (${questionBreakdown.unattemptedLabels.length}):</strong>
+        ${unattemptedPreview.length > 0 ? unattemptedPreview.join(', ') + (questionBreakdown.unattemptedLabels.length > 30 ? ` ... (+${questionBreakdown.unattemptedLabels.length - 30} more)` : '') : 'None — All Questions Attempted'}
+      </div>
+    </div>`
+    : '';
+
+  const leaderboardHtml = leaderboardRows.length > 0
+    ? `
+    <div style="margin-bottom:22px;">
+      <div style="font-size:12px; font-weight:800; color:#fbbf24; text-transform:uppercase; letter-spacing:0.8px; margin-bottom:8px;">
+        Live Cohort Leaderboard Snapshot
+      </div>
+      <table role="presentation" width="100%" cellspacing="0" cellpadding="6" border="0" style="background:rgba(255,255,255,0.03); border:1px solid rgba(255,255,255,0.08); border-radius:8px; font-size:12px; color:#e2e8f0;">
+        <tr style="background:rgba(255,255,255,0.06); color:#94a3b8; text-align:left;">
+          <th>Rank</th><th>Candidate</th><th>Hall Ticket</th><th style="text-align:right;">Score</th>
+        </tr>
+        ${leaderboardRows.map((row) => {
+          const isSelf = String(row.hallTicket || '').toUpperCase() === String(hallTicket || '').toUpperCase();
+          return `<tr style="${isSelf ? 'background:rgba(16,185,129,0.14); font-weight:700; color:#ffffff;' : ''}">
+            <td>#${row.rank}</td>
+            <td>${row.name || row.hallTicket}</td>
+            <td style="font-family:monospace;">${row.hallTicket}</td>
+            <td style="text-align:right;">${row.score} / ${row.maxScore}</td>
+          </tr>`;
+        }).join('')}
+      </table>
+    </div>`
+    : '';
 
   const contentHtml = `
     <div style="background:rgba(16,185,129,0.12); border:1px solid #10b981; border-radius:8px; padding:12px 16px; margin-bottom:20px;">
@@ -1625,21 +1681,26 @@ export function renderResultReportTemplate(data: {
           <span style="font-size:30px; font-weight:800; color:#a78bfa;">${percentage}%</span>
         </td>
         <td style="padding:20px; text-align:center;">
-          <span style="font-size:11px; text-transform:uppercase; color:#94a3b8; letter-spacing:1px; display:block; margin-bottom:4px;">Rank</span>
-          <span style="font-size:30px; font-weight:800; color:#f59e0b;">${rankDisplay}</span>
+          <span style="font-size:11px; text-transform:uppercase; color:#94a3b8; letter-spacing:1px; display:block; margin-bottom:4px;">Leaderboard Rank</span>
+          <span style="font-size:26px; font-weight:800; color:#f59e0b;">${rankDisplay}</span>
         </td>
       </tr>
     </table>
 
-    <p style="margin:0 0 20px; font-size:13px; color:#cbd5e1;">
-      ⏱️ <strong>Time Taken:</strong> ${timeFormatted} &nbsp;|&nbsp; 
-      ✅ <strong>Correct:</strong> ${correctCount} &nbsp;|&nbsp; 
+    <p style="margin:0 0 18px; font-size:13px; color:#cbd5e1;">
+      ⏱️ <strong>Time Taken:</strong> ${timeFormatted} &nbsp;|&nbsp;
+      📝 <strong>Attempted:</strong> ${resolvedAttempted} &nbsp;|&nbsp;
+      ⏭️ <strong>Not Attempted:</strong> ${unattemptedCount} &nbsp;|&nbsp;
+      ✅ <strong>Correct:</strong> ${correctCount} &nbsp;|&nbsp;
       ❌ <strong>Incorrect:</strong> ${wrongCount}
     </p>
 
+    ${breakdownHtml}
+    ${leaderboardHtml}
+
     <div style="text-align:center; margin:28px 0 12px;">
       <a href="${reportUrl}" style="display:inline-block; padding:14px 36px; background:linear-gradient(135deg, #1B5FB5 0%, #0A3F8F 100%); color:#ffffff; font-size:15px; font-weight:700; text-decoration:none; border-radius:8px; box-shadow:0 4px 16px rgba(27, 95, 181, 0.45);">
-        📊 View Full Forensic Breakdown
+        📊 View Full Report Card
       </a>
     </div>
   `;
@@ -1650,7 +1711,9 @@ export function renderResultReportTemplate(data: {
     contentHtml,
   });
 
-  const text = `Results for ${examTitle}\nCandidate: ${studentName} (${hallTicket})\nScore: ${score}/${maxScore} (${percentage}%)\nRank: ${rankDisplay}\nTime: ${timeFormatted}\nCorrect: ${correctCount}, Wrong: ${wrongCount}\nReport URL: ${reportUrl}\n\nSupport: ${MAIL_REPLY_TO}`;
+  const attemptedSummaryTxt = questionBreakdown ? `\nAttempted (${questionBreakdown.attemptedLabels.length}): ${questionBreakdown.attemptedLabels.join(', ') || 'None'}\nNot Attempted (${questionBreakdown.unattemptedLabels.length}): ${questionBreakdown.unattemptedLabels.join(', ') || 'None'}` : '';
+  const lbTxt = leaderboardRows.length > 0 ? `\n\nLeaderboard:\n${leaderboardRows.map((r) => `#${r.rank} ${r.name || r.hallTicket} (${r.hallTicket}): ${r.score}/${r.maxScore}`).join('\n')}` : '';
+  const text = `Results for ${examTitle}\nCandidate: ${studentName} (${hallTicket})\nScore: ${score}/${maxScore} (${percentage}%)\nLeaderboard Rank: ${rankDisplay}\nTime: ${timeFormatted}\nAttempted: ${resolvedAttempted}, Not Attempted: ${unattemptedCount}, Correct: ${correctCount}, Wrong: ${wrongCount}${attemptedSummaryTxt}${lbTxt}\nReport Card URL: ${reportUrl}\n\nSupport: ${MAIL_REPLY_TO}`;
   return { subject, html, text };
 }
 
@@ -2016,9 +2079,15 @@ export async function sendResultReport(data: {
   maxScore: number;
   percentage: number;
   rank?: number | string | null;
+  totalCandidates?: number;
   correctCount: number;
   wrongCount: number;
+  unattemptedCount?: number;
+  attemptedCount?: number;
+  totalQuestions?: number;
   timeTakenSeconds: number;
+  leaderboardRows?: Array<{ rank: number; name: string; hallTicket: string; score: number; maxScore: number }>;
+  questionBreakdown?: { attemptedLabels: string[]; unattemptedLabels: string[] };
 }): Promise<SendMailResult> {
   const rendered = renderResultReportTemplate(data);
   return sendMail({
@@ -2087,6 +2156,7 @@ export async function dispatchExamScheduledToTargetedStudents(options: {
   branchCode?: string | null;
   yearOfPassing?: number | string | null;
   section?: string | null;
+  sectionIds?: string[] | null;
 }): Promise<{ totalTargeted: number; dispatched: number; skippedDuplicates: number; failed: number }> {
   const {
     examTitle,
@@ -2098,23 +2168,42 @@ export async function dispatchExamScheduledToTargetedStudents(options: {
     branchCode,
     yearOfPassing,
     section,
+    sectionIds,
   } = options;
 
   let query = supabase
     .from('students')
-    .select('id, name, email, roll_number, hall_ticket, college_id, section, batch')
+    .select('id, name, email, roll_number, hall_ticket, college_id, section, section_id, batch, branch_code, branch, year_of_passing, passout_year, is_archived')
     .eq('is_verified', true);
 
   if (collegeId) {
     query = query.eq('college_id', collegeId);
   }
-  if (section && String(section).toUpperCase() !== 'ALL') {
-    query = query.eq('section', section);
+
+  const { data: candidatesRaw, error } = await query;
+  if (error || !candidatesRaw || candidatesRaw.length === 0) {
+    console.log(`[TargetedExamDispatch] No eligible enrolled students found for exam ${examCode}`);
+    return { totalTargeted: 0, dispatched: 0, skippedDuplicates: 0, failed: 0 };
   }
 
-  const { data: eligibleStudents, error } = await query;
-  if (error || !eligibleStudents || eligibleStudents.length === 0) {
-    console.log(`[TargetedExamDispatch] No eligible enrolled students found for exam ${examCode}`);
+  const { isStudentEligibleForExam } = await import('../utils/academicYear');
+  const resolvedSections = Array.isArray(sectionIds) && sectionIds.length > 0
+    ? sectionIds
+    : (section && String(section).toUpperCase() !== 'ALL' ? [section] : []);
+
+  const examScope = {
+    college_id: collegeId ?? null,
+    branch: branchCode || null,
+    passout_year: yearOfPassing ? Number(yearOfPassing) : null,
+    section_ids: resolvedSections,
+    section_id: resolvedSections[0] || section || null,
+  };
+
+  const eligibleStudents = candidatesRaw.filter(
+    (st: any) => st.is_archived !== true && isStudentEligibleForExam(st, examScope)
+  );
+  if (eligibleStudents.length === 0) {
+    console.log(`[TargetedExamDispatch] 0 verified students matched targeting scope for exam ${examCode}`);
     return { totalTargeted: 0, dispatched: 0, skippedDuplicates: 0, failed: 0 };
   }
 

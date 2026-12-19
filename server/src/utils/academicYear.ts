@@ -50,7 +50,7 @@ export function deriveStudyYear(passoutYear: number, currentDate: Date = new Dat
   if (isGraduated) {
     label = 'Alumni / Graduated';
   } else if (isUpcoming) {
-    label = 'Prospective Student';
+    label = 'Incoming / Next Batch';
   } else {
     label = clamped === 1 ? '1st Year' : clamped === 2 ? '2nd Year' : clamped === 3 ? '3rd Year' : '4th Year';
   }

@@ -41,6 +41,7 @@ interface StudentProfile {
   branch?: string;
   section?: string;
   batch?: string;
+  address?: string;
   passing_year?: string | number | null;
   year_of_passing?: string | number | null;
   must_change_password?: boolean;
@@ -162,6 +163,75 @@ export default function StudentDashboardPage() {
     internet: string;
     checkedAt: string;
   } | null>(null);
+
+  const [liveSectors, setLiveSectors] = useState(SECTOR_BENCHMARKS);
+  const [myIssues, setMyIssues] = useState<StudentIssueItem[]>([]);
+  const [issueExamCode, setIssueExamCode] = useState('');
+  const [issueType, setIssueType] = useState('general_support');
+  const [issueMessage, setIssueMessage] = useState('');
+  const [sendingIssue, setSendingIssue] = useState(false);
+  const [issueFeedback, setIssueFeedback] = useState<{ text: string; ok: boolean } | null>(null);
+
+  const loadSectorsAndIssues = async () => {
+    try {
+      const secRes = await axios.get(`${API_BASE_URL}/api/sectors`);
+      if (secRes.data?.success && Array.isArray(secRes.data.sectors) && secRes.data.sectors.length > 0) {
+        setLiveSectors(
+          secRes.data.sectors.map((s: any, idx: number) => ({
+            id: s.id || SECTOR_BENCHMARKS[idx]?.id || `sector-${idx + 1}`,
+            name: s.name || SECTOR_BENCHMARKS[idx]?.name || `Sector ${idx + 1}`,
+            short: s.shortName || s.short || SECTOR_BENCHMARKS[idx]?.short || `S${idx + 1}`,
+            badge: s.badge || SECTOR_BENCHMARKS[idx]?.badge || `Sector ${idx + 1}`,
+            color: s.color || SECTOR_BENCHMARKS[idx]?.color || '#38BDF8',
+            benchmark: SECTOR_BENCHMARKS[idx]?.benchmark || 70,
+            desc: s.description || SECTOR_BENCHMARKS[idx]?.desc || '',
+          }))
+        );
+      }
+    } catch { }
+
+    try {
+      const tok = localStorage.getItem('student_token');
+      if (tok) {
+        const issRes = await axios.get(`${API_BASE_URL}/api/v1/inspector/my-issues`, {
+          withCredentials: true,
+          headers: { Authorization: `Bearer ${tok}` },
+        });
+        if (issRes.data?.success && Array.isArray(issRes.data.issues)) {
+          setMyIssues(issRes.data.issues);
+        }
+      }
+    } catch { }
+  };
+
+  useEffect(() => {
+    loadSectorsAndIssues();
+  }, [refreshTrigger]);
+
+  const handleSubmitIssue = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!issueMessage.trim() || !student) return;
+    setSendingIssue(true);
+    setIssueFeedback(null);
+    try {
+      const ht = student.hall_ticket || student.roll_number;
+      await axios.post(`${API_BASE_URL}/api/v1/inspector/report-issue`, {
+        examCode: (issueExamCode || upcomingExams[0]?.exam_code || upcomingExams[0]?.code || 'PORTAL').toUpperCase(),
+        hallTicket: ht,
+        studentName: student.name,
+        issueType,
+        details: issueMessage.trim(),
+        severity: 'warning',
+      });
+      setIssueMessage('');
+      setIssueFeedback({ text: 'Message sent privately to Admin & Inspector.', ok: true });
+      loadSectorsAndIssues();
+    } catch (err: any) {
+      setIssueFeedback({ text: err?.response?.data?.error || 'Unable to send message right now.', ok: false });
+    } finally {
+      setSendingIssue(false);
+    }
+  };
 
   useEffect(() => {
     // Read cached student from localStorage first for zero-latency instant rendering
@@ -754,6 +824,11 @@ export default function StudentDashboardPage() {
                   {(student.passing_year || student.year_of_passing || student.batch) && (
                     <span style={{ background: 'rgba(245, 158, 11, 0.12)', border: '1px solid rgba(245, 158, 11, 0.3)', color: '#FDE047', padding: '4px 10px', borderRadius: 6, fontWeight: 700 }}>
                       Passing Year: {student.passing_year || student.year_of_passing || student.batch}
+                    </span>
+                  )}
+                  {student.address && (
+                    <span style={{ background: 'rgba(255, 255, 255, 0.06)', border: '1px solid rgba(255, 255, 255, 0.16)', color: '#E2E8F0', padding: '4px 10px', borderRadius: 6, fontWeight: 600 }}>
+                      Area / Address: {student.address}
                     </span>
                   )}
                   <span style={{ color: '#94A3B8', fontSize: '0.82rem' }}>{student.email}</span>
@@ -1414,6 +1489,117 @@ export default function StudentDashboardPage() {
                 </div>
               </div>
             </div>
+
+            {/* Area Presence Check-In & Student Message to Admin/Inspector */}
+            <form
+              onSubmit={handleSubmitIssue}
+              style={{
+                marginTop: 18,
+                padding: '16px 18px',
+                borderRadius: 12,
+                background: 'rgba(2, 6, 23, 0.6)',
+                border: '1px solid rgba(255, 180, 0, 0.28)',
+              }}
+            >
+              <div style={{ display: 'flex', flexWrap: 'wrap', justifyContent: 'space-between', alignItems: 'center', gap: 10, marginBottom: 10 }}>
+                <div>
+                  <div style={{ fontSize: '0.92rem', fontWeight: 800, color: '#FDE047' }}>
+                    Area Availability Check-In &amp; Message to Admin / Inspector
+                  </div>
+                  <div style={{ fontSize: '0.78rem', color: '#94A3B8' }}>
+                    Confirm who you are, confirm you are available in the exam area/campus, or message your Invigilator directly.
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const targetCode = upcomingExams[0]?.exam_code || upcomingExams[0]?.code || issueExamCode || 'PORTAL';
+                    setIssueType('area_presence');
+                    if (!issueExamCode && targetCode) setIssueExamCode(String(targetCode));
+                    setIssueMessage(
+                      `I (${student.name}, Hall Ticket ${student.hall_ticket || student.roll_number}) am available in the exam area (${student.address || student.college_name || 'Campus Hall'}) and ready for the exam.`
+                    );
+                  }}
+                  style={{
+                    background: 'rgba(16, 185, 129, 0.14)',
+                    border: '1px solid rgba(16, 185, 129, 0.4)',
+                    color: '#6EE7B7',
+                    borderRadius: 8,
+                    padding: '6px 12px',
+                    fontSize: '0.76rem',
+                    fontWeight: 700,
+                    cursor: 'pointer',
+                  }}
+                >
+                  Check-In: Available in Exam Area
+                </button>
+              </div>
+
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))', gap: 10, marginBottom: 10 }}>
+                <select
+                  value={issueType}
+                  onChange={(e) => setIssueType(e.target.value)}
+                  className="form-input"
+                  style={{ fontSize: '0.84rem' }}
+                >
+                  <option value="area_presence">Available in Exam Area / Check-In</option>
+                  <option value="general_support">General Support / Help Request</option>
+                  <option value="technical_issue">Technical / Login / System Issue</option>
+                </select>
+                <input
+                  type="text"
+                  value={issueExamCode}
+                  onChange={(e) => setIssueExamCode(e.target.value.toUpperCase())}
+                  placeholder={upcomingExams[0]?.exam_code || upcomingExams[0]?.code || 'Exam Code (optional)'}
+                  className="form-input"
+                  style={{ fontSize: '0.84rem', fontFamily: 'monospace' }}
+                />
+              </div>
+
+              <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>
+                <input
+                  type="text"
+                  value={issueMessage}
+                  onChange={(e) => setIssueMessage(e.target.value)}
+                  placeholder="Write your area availability or support message for Admin & Inspector..."
+                  className="form-input"
+                  style={{ flex: '1 1 280px', fontSize: '0.86rem' }}
+                />
+                <button
+                  type="submit"
+                  disabled={sendingIssue || !issueMessage.trim()}
+                  className="btn btn-primary btn-sm"
+                  style={{ fontWeight: 700, padding: '8px 16px' }}
+                >
+                  {sendingIssue ? 'Sending...' : 'Send Message'}
+                </button>
+              </div>
+
+              {issueFeedback && (
+                <div style={{ marginTop: 8, fontSize: '0.8rem', fontWeight: 600, color: issueFeedback.ok ? '#4ADE80' : '#F87171' }}>
+                  {issueFeedback.text}
+                </div>
+              )}
+
+              {myIssues.length > 0 && (
+                <div style={{ marginTop: 12, display: 'flex', flexDirection: 'column', gap: 6 }}>
+                  {myIssues.slice(0, 4).map((iss) => (
+                    <div key={iss.id} style={{ padding: '8px 10px', borderRadius: 8, background: 'rgba(15, 23, 42, 0.75)', border: '1px solid rgba(255,255,255,0.08)', fontSize: '0.78rem', color: '#CBD5E1' }}>
+                      <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8 }}>
+                        <strong style={{ color: '#38BDF8' }}>{iss.exam_code || 'PORTAL'} · {String(iss.issue_type || 'Message').replace(/_/g, ' ')}</strong>
+                        <span style={{ color: iss.status === 'resolved' ? '#4ADE80' : '#FBBF24' }}>{iss.status === 'resolved' ? 'Resolved' : 'Sent'}</span>
+                      </div>
+                      <div style={{ marginTop: 2 }}>{iss.details}</div>
+                      {Array.isArray(iss.replies) && iss.replies.length > 0 && (
+                        <div style={{ marginTop: 4, paddingLeft: 8, borderLeft: '2px solid #FFB400', color: '#FDE68A' }}>
+                          Staff Reply: {iss.replies[iss.replies.length - 1]?.message}
+                        </div>
+                      )}
+                    </div>
+                  ))}
+                </div>
+              )}
+            </form>
           </section>
         </main>
       </div>
