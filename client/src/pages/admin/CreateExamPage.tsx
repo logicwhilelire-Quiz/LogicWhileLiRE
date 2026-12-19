@@ -792,6 +792,10 @@ function Step5QuestionPaper({
     }).then((res) => {
       if (Array.isArray(res.data?.papers)) setSavedPapers(res.data.papers)
     }).catch(() => {})
+    const preselectedPaperId = new URLSearchParams(window.location.search).get('paperId')
+    if (preselectedPaperId) {
+      void handleLoadSavedPaper(preselectedPaperId)
+    }
   }, [])
 
   const handleLoadSavedPaper = async (paperId: string) => {
@@ -2035,7 +2039,14 @@ export default function CreateExamPage() {
   })()
 
   const [form, setForm] = useState<ExamMeta>({
-    college_id: 0,
+    college_id: (() => {
+      try {
+        const q = new URLSearchParams(window.location.search).get('college');
+        return q ? (Number(q) || q) : 0;
+      } catch {
+        return 0;
+      }
+    })(),
     branch: 'CSE',
     passout_year: defaultPassoutYear,
     section_ids: ['A'],

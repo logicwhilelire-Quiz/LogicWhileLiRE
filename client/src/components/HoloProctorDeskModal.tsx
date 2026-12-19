@@ -53,13 +53,40 @@ export default function HoloProctorDeskModal({
   const [issueDetails, setIssueDetails] = useState('')
   const [isSending, setIsSending] = useState(false)
   const [sentSuccess, setSentSuccess] = useState(false)
+  const [myIssues, setMyIssues] = useState<Array<{
+    id: string
+    issue_type?: string
+    status: 'open' | 'resolved'
+    details: string
+    created_at?: string
+    replies?: Array<{ id: string; sender: string; sender_role?: string; message: string; created_at?: string }>
+  }>>([])
+
+  const loadMyIssues = React.useCallback(async () => {
+    if (!hallTicket) return
+    try {
+      const stuTok = localStorage.getItem('student_token')
+      const tabTok = examCode ? sessionStorage.getItem(`lw_tab_token_${examCode.toUpperCase()}`) : null
+      const res = await axios.get(`${BASE}/api/v1/inspector/my-issues`, {
+        params: { hallTicket, ...(tabTok ? { session_token: tabTok } : {}) },
+        headers: stuTok ? { Authorization: `Bearer ${stuTok}` } : undefined,
+        withCredentials: true,
+      })
+      if (res.data?.success && Array.isArray(res.data.issues)) {
+        setMyIssues(res.data.issues)
+      }
+    } catch { }
+  }, [hallTicket, examCode])
 
   // Keep activeTab in sync when initialTab is passed upon opening modal
   React.useEffect(() => {
     if (isOpen && initialTab) {
       setActiveTab(initialTab)
     }
-  }, [isOpen, initialTab])
+    if (isOpen) {
+      loadMyIssues()
+    }
+  }, [isOpen, initialTab, loadMyIssues])
 
   if (!isOpen) return null
 
@@ -81,6 +108,7 @@ export default function HoloProctorDeskModal({
       setSentSuccess(true)
       onPingSent?.(issueDetails)
       setIssueDetails('')
+      loadMyIssues()
       setTimeout(() => setSentSuccess(false), 5000)
     } catch {
       // Still show dispatch acknowledgment in offline/mock mode
@@ -417,6 +445,28 @@ export default function HoloProctorDeskModal({
                   <IconLaunch size={14} color="#FFFFFF" />
                   <span>{isSending ? 'Transmitting...' : 'Transmit Signal to Invigilator'}</span>
                 </button>
+
+                {myIssues.length > 0 && (
+                  <div style={{ marginTop: 8, paddingTop: 12, borderTop: '1px solid rgba(255,255,255,0.08)', display: 'flex', flexDirection: 'column', gap: 8 }}>
+                    <div style={{ fontSize: '0.72rem', fontWeight: 700, color: '#94A3B8', textTransform: 'uppercase' }}>
+                      Your Private Messages &amp; Admin/Inspector Replies
+                    </div>
+                    {myIssues.slice(0, 5).map((iss) => (
+                      <div key={iss.id} style={{ background: 'rgba(255,255,255,0.03)', border: '1px solid rgba(255,255,255,0.08)', borderRadius: 8, padding: '8px 10px', fontSize: '0.76rem' }}>
+                        <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: 4 }}>
+                          <span style={{ color: '#38BDF8', fontWeight: 700 }}>{String(iss.issue_type || 'issue').replace(/_/g, ' ')}</span>
+                          <span style={{ color: iss.status === 'resolved' ? '#34D399' : '#FBBF24', fontWeight: 700 }}>{iss.status.toUpperCase()}</span>
+                        </div>
+                        <div style={{ color: '#E2E8F0' }}>{iss.details}</div>
+                        {Array.isArray(iss.replies) && iss.replies.map((rep) => (
+                          <div key={rep.id} style={{ marginTop: 6, background: 'rgba(16,185,129,0.1)', color: '#A7F3D0', padding: '5px 8px', borderRadius: 6 }}>
+                            <strong>{rep.sender}:</strong> {rep.message}
+                          </div>
+                        ))}
+                      </div>
+                    ))}
+                  </div>
+                )}
               </form>
             )}
 

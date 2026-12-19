@@ -33,6 +33,15 @@ export default function EnrollPage() {
 
     try {
       const res = await enrollParticipant(examId!, form);
+      try {
+        sessionStorage.setItem(
+          `lw_pending_otp_${examId}`,
+          JSON.stringify({
+            participant_id: res.data.participant_id,
+            email: form.email,
+          })
+        );
+      } catch { /* ignore storage restrictions */ }
       navigate(`/enroll/${examId}/verify`, {
         state: {
           participant_id: res.data.participant_id,

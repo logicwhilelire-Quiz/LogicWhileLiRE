@@ -225,11 +225,26 @@ async function seedEverything() {
     console.log(`✅ Seeded academic structure (AY, 3 Cohorts, 5 Sections, 10 Batches) for ${code}`);
   }
 
-  console.log(`🚀 [3/3] Upserting ${studentsToInsert.length} students across all sections...`);
+  console.log(`🚀 [3/3] Upserting ${studentsToInsert.length} active students across all sections...`);
   for (const st of studentsToInsert) {
-    const { error: sErr } = await supabase.from('students').upsert(st, { onConflict: 'college_id,roll_number' });
+    // Select non-archived student then update/insert (compatible with partial unique indexes where is_archived=false)
+    const { data: existingRows } = await supabase
+      .from('students')
+      .select('id, is_archived')
+      .eq('college_id', st.college_id)
+      .ilike('roll_number', st.roll_number);
+    const activeExisting = (existingRows || []).find((row: any) => row.is_archived !== true);
+
+    let sErr: any = null;
+    if (activeExisting) {
+      const upd = await supabase.from('students').update(st).eq('id', activeExisting.id);
+      sErr = upd.error;
+    } else {
+      const ins = await supabase.from('students').insert(st);
+      sErr = ins.error;
+    }
     if (sErr) {
-      console.warn(`Student upsert note (${st.roll_number}):`, sErr.message);
+      console.warn(`Student sync note (${st.roll_number}):`, sErr.message);
     }
   }
 

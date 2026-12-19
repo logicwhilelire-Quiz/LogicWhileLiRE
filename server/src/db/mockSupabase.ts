@@ -796,6 +796,7 @@ class MockQueryBuilder {
           const roll = (item.roll_number || item.hall_ticket || '').toUpperCase();
           const exists = table.find(
             (s: any) =>
+              s.is_archived !== true &&
               String(s.college_id) === String(item.college_id) &&
               (s.roll_number || s.hall_ticket || '').toUpperCase() === roll &&
               s.is_verified !== false

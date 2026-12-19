@@ -331,6 +331,11 @@ export async function sendWithRetry(payload: EmailPayload, maxAttempts: number =
     return true;
   }
 
+  if (process.env.DISABLE_OUTBOUND_MAIL === 'true') {
+    console.info(`[EmailService] 🚫 Outbound email suppressed cleanly (DISABLE_OUTBOUND_MAIL=true) for [${payload.emailType}]`);
+    return true;
+  }
+
   const mapCatalogTemplate = (emailType: string): string => {
     if (emailType === 'result_published' || emailType === 'result') return 'result_report';
     if (emailType === 'email_verification_otp' || emailType === 'otp' || emailType === 'verification') return 'student_otp';

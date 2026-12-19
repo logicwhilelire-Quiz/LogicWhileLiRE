@@ -1,5 +1,8 @@
 import { Router, Request, Response } from 'express';
 import { supabase } from '../db/supabase';
+import { adminAuth, requireRole } from '../middleware/adminAuth';
+import { auditLog } from '../middleware/auditLog';
+import { normalizeCorrectAnswer, extractQuestionOptions, normalizeQuestionType } from '../utils/questionNormalize';
 
 export interface SectorItem {
   id: string;
@@ -185,14 +188,76 @@ export const SECTORS_CATALOG: SectorItem[] = [
 ];
 
 const router = Router();
+const CUSTOM_SECTORS_SETTING_KEY = 'custom_sectors_v1';
+
+async function loadResolvedSectors(): Promise<SectorItem[]> {
+  try {
+    const { data } = await supabase
+      .from('platform_settings')
+      .select('setting_value')
+      .eq('setting_key', CUSTOM_SECTORS_SETTING_KEY)
+      .maybeSingle();
+    const overrides = Array.isArray(data?.setting_value) ? data.setting_value : [];
+    if (overrides.length === 0) return SECTORS_CATALOG;
+
+    return SECTORS_CATALOG.map((base) => {
+      const match = overrides.find(
+        (o: any) =>
+          String(o?.id || '').toLowerCase() === base.id.toLowerCase() ||
+          Number(o?.sectorNumber) === base.sectorNumber ||
+          String(o?.code || '').toUpperCase() === base.code
+      );
+      if (!match) return base;
+      return {
+        ...base,
+        name: String(match.name || base.name).trim() || base.name,
+        shortName: String(match.shortName || match.name || base.shortName).trim() || base.shortName,
+        tagline: match.tagline !== undefined ? String(match.tagline) : base.tagline,
+        description: match.description !== undefined ? String(match.description) : base.description,
+        badge: match.badge !== undefined ? String(match.badge) : base.badge,
+        color: match.color !== undefined ? String(match.color) : base.color,
+      };
+    });
+  } catch {
+    return SECTORS_CATALOG;
+  }
+}
+
+function questionMatchesSector(q: any, sector: SectorItem): boolean {
+  const haystack = [
+    q.sector,
+    q.topic,
+    q.section,
+    q.category,
+    ...(Array.isArray(q.tags) ? q.tags : []),
+  ]
+    .filter(Boolean)
+    .map((v) => String(v).toLowerCase())
+    .join(' | ');
+
+  if (!haystack) return false;
+  if (haystack.includes(sector.id.toLowerCase())) return true;
+  if (haystack.includes(sector.code.toLowerCase())) return true;
+  if (haystack.includes(`sector ${sector.sectorNumber}`) || haystack.includes(`sector_${sector.sectorNumber}`)) return true;
+  if (haystack.includes(sector.name.toLowerCase()) || haystack.includes(sector.shortName.toLowerCase())) return true;
+
+  // Semantic keyword fallback for standard 5 sectors
+  if (sector.sectorNumber === 1 && (haystack.includes('quant') || haystack.includes('aptitude') || haystack.includes('pre-exam'))) return true;
+  if (sector.sectorNumber === 2 && (haystack.includes('logic') || haystack.includes('reason') || haystack.includes('practice'))) return true;
+  if (sector.sectorNumber === 3 && (haystack.includes('core cs') || haystack.includes('computer science') || haystack.includes('systems'))) return true;
+  if (sector.sectorNumber === 4 && (haystack.includes('dsa') || haystack.includes('algorithm') || haystack.includes('data structure'))) return true;
+  if (sector.sectorNumber === 5 && (haystack.includes('full-stack') || haystack.includes('fullstack') || haystack.includes('cloud'))) return true;
+  return false;
+}
 
 /**
  * GET /api/v1/sectors or /api/sectors
- * Returns complete metadata for all 5 sectors with real DB-derived cohort benchmarks
+ * Returns complete metadata for all 5 sectors (with admin-edited names) and real DB-derived cohort benchmarks
  */
 router.get('/', async (_req: Request, res: Response) => {
-  res.set('Cache-Control', 'public, max-age=60, stale-while-revalidate=120');
+  res.set('Cache-Control', 'no-cache, must-revalidate');
 
+  const resolvedSectors = await loadResolvedSectors();
   let totalEvaluated = 0;
   let globalAvg = 0;
   const sectorTotals: Record<string, { sum: number; count: number }> = {
@@ -270,9 +335,9 @@ router.get('/', async (_req: Request, res: Response) => {
 
   res.json({
     success: true,
-    platform: 'LogicWhileLiRE',
-    total_sectors: SECTORS_CATALOG.length,
-    sectors: SECTORS_CATALOG,
+    platform: 'LogicWhile LiRE',
+    total_sectors: resolvedSectors.length,
+    sectors: resolvedSectors,
     cohort_benchmarks: {
       total_candidates_evaluated: totalEvaluated,
       global_average_score: globalAvg,
@@ -284,12 +349,120 @@ router.get('/', async (_req: Request, res: Response) => {
 });
 
 /**
+ * PUT /api/v1/sectors or /api/sectors
+ * Allows Admin or Inspector to rename and configure the 5 sectors (persisted in platform_settings)
+ */
+router.put('/', adminAuth, requireRole('super_admin', 'admin', 'inspector'), auditLog('UPDATE_SECTORS', 'platform_settings'), async (req: Request, res: Response) => {
+  try {
+    const incoming = Array.isArray(req.body?.sectors) ? req.body.sectors : [];
+    if (incoming.length === 0) {
+      return res.status(400).json({ success: false, error: 'sectors array is required' });
+    }
+
+    const sanitized = SECTORS_CATALOG.map((base, idx) => {
+      const match = incoming.find(
+        (s: any) =>
+          String(s?.id || '').toLowerCase() === base.id.toLowerCase() ||
+          Number(s?.sectorNumber) === base.sectorNumber ||
+          String(s?.code || '').toUpperCase() === base.code
+      ) || incoming[idx];
+
+      if (!match) return base;
+      const cleanName = String(match.name || base.name).trim().slice(0, 120) || base.name;
+      return {
+        id: base.id,
+        sectorNumber: base.sectorNumber,
+        code: base.code,
+        name: cleanName,
+        shortName: String(match.shortName || cleanName).trim().slice(0, 60) || base.shortName,
+        badge: String(match.badge ?? base.badge).trim().slice(0, 60),
+        tagline: String(match.tagline ?? base.tagline).trim().slice(0, 160),
+        description: String(match.description ?? base.description).trim().slice(0, 500),
+        color: String(match.color || base.color).trim(),
+      };
+    });
+
+    const { error } = await supabase
+      .from('platform_settings')
+      .upsert({
+        setting_key: CUSTOM_SECTORS_SETTING_KEY,
+        setting_value: sanitized,
+        updated_at: new Date().toISOString(),
+      }, { onConflict: 'setting_key' });
+
+    if (error) {
+      return res.status(500).json({ success: false, error: error.message });
+    }
+
+    const resolved = await loadResolvedSectors();
+    res.json({ success: true, message: '5 Sectors updated successfully', sectors: resolved });
+  } catch (err: any) {
+    res.status(500).json({ success: false, error: err?.message || 'Failed to update sectors' });
+  }
+});
+
+/**
+ * GET /api/v1/sectors/:sectorId/questions
+ * Returns admin-uploaded questions belonging to a specific sector (safe student view without answer keys)
+ */
+router.get('/:sectorId/questions', async (req: Request, res: Response) => {
+  try {
+    const sectorIdParam = String(req.params.sectorId || '').toLowerCase();
+    const resolved = await loadResolvedSectors();
+    const sector = resolved.find(
+      (s) => s.id.toLowerCase() === sectorIdParam || s.code.toLowerCase() === sectorIdParam || String(s.sectorNumber) === sectorIdParam
+    );
+    if (!sector) {
+      return res.status(404).json({ success: false, error: `Sector "${req.params.sectorId}" not found` });
+    }
+
+    const { data: qEcRows } = await supabase
+      .from('questions_ec')
+      .select('id, exam_code, question, question_text, question_type, option_a, option_b, option_c, option_d, options, marks, difficulty, topic, section, sector, tags, starter_code, test_cases, diagram_url, is_archived')
+      .order('created_at', { ascending: false })
+      .limit(300);
+
+    const matched = (qEcRows || [])
+      .filter((q: any) => q.is_archived !== true && questionMatchesSector(q, sector))
+      .slice(0, 50)
+      .map((q: any) => {
+        const { dbType, semanticType } = normalizeQuestionType(q.question_type || 'mcq');
+        const opts = extractQuestionOptions(q, dbType);
+        return {
+          id: q.id,
+          exam_code: q.exam_code,
+          question: q.question_text || q.question || '',
+          question_type: semanticType,
+          options: { a: opts.option_a, b: opts.option_b, c: opts.option_c, d: opts.option_d },
+          marks: Number(q.marks || 1),
+          difficulty: q.difficulty || 'Medium',
+          topic: q.topic || sector.name,
+          sector: q.sector || sector.id,
+          diagram_url: q.diagram_url || null,
+          starter_code: q.starter_code || null,
+          test_cases: Array.isArray(q.test_cases) ? q.test_cases.filter((tc: any) => !tc?.is_hidden) : [],
+        };
+      });
+
+    res.json({
+      success: true,
+      sector,
+      count: matched.length,
+      questions: matched,
+    });
+  } catch (err: any) {
+    res.status(500).json({ success: false, error: err?.message || 'Failed to load sector questions' });
+  }
+});
+
+/**
  * GET /api/v1/sectors/:sectorId
  * Returns detail for a specific sector
  */
-router.get('/:sectorId', (req: Request, res: Response) => {
+router.get('/:sectorId', async (req: Request, res: Response) => {
   const sectorIdParam = String(req.params.sectorId || '').toLowerCase();
-  const sector = SECTORS_CATALOG.find(
+  const resolved = await loadResolvedSectors();
+  const sector = resolved.find(
     (s) => s.id.toLowerCase() === sectorIdParam || s.code.toLowerCase() === sectorIdParam || String(s.sectorNumber) === sectorIdParam
   );
 
@@ -308,13 +481,14 @@ router.get('/:sectorId', (req: Request, res: Response) => {
 
 /**
  * POST /api/v1/sectors/:sectorId/evaluate
- * Evaluates sector practice responses and provides real-time 3D competency feedback
+ * Evaluates sector practice responses against real DB questions (with sample-question fallback)
  */
-router.post('/:sectorId/evaluate', (req: Request, res: Response) => {
+router.post('/:sectorId/evaluate', async (req: Request, res: Response) => {
   const sectorIdParam = String(req.params.sectorId || '').toLowerCase();
-  const { answers } = req.body; // e.g. { 'q-1': 1, 'q-2': 0 }
+  const { answers } = req.body;
+  const resolved = await loadResolvedSectors();
 
-  const sector = SECTORS_CATALOG.find(
+  const sector = resolved.find(
     (s) => s.id.toLowerCase() === sectorIdParam || s.code.toLowerCase() === sectorIdParam || String(s.sectorNumber) === sectorIdParam
   );
 
@@ -322,25 +496,65 @@ router.post('/:sectorId/evaluate', (req: Request, res: Response) => {
     return res.status(404).json({ success: false, error: 'Sector not found' });
   }
 
-  const answeredCount = answers ? Object.keys(answers).length : 0;
-  // Deterministic mock scoring based on inputs
-  const correctCount = answeredCount > 0 ? Math.ceil(answeredCount * 0.8) : 1;
-  const percentage = answeredCount > 0 ? Math.round((correctCount / answeredCount) * 100) : 80;
+  const ansMap = answers && typeof answers === 'object' ? answers as Record<string, any> : {};
+  const qIds = Object.keys(ansMap);
+  let correctCount = 0;
+  let wrongCount = 0;
+  let totalEvaluated = 0;
+  const review: Array<{ id: string; status: 'correct' | 'wrong' | 'unanswered'; given: string; correct_answer?: string }> = [];
+
+  if (qIds.length > 0) {
+    try {
+      const { data: dbQs } = await supabase
+        .from('questions_ec')
+        .select('id, option_a, option_b, option_c, option_d, options, correct_answer, explanation')
+        .in('id', qIds);
+
+      for (const q of dbQs || []) {
+        const expected = normalizeCorrectAnswer(q.correct_answer ?? '', 'mcq');
+        const given = String(ansMap[q.id] ?? '').trim().toUpperCase();
+        if (!given) {
+          review.push({ id: q.id, status: 'unanswered', given: '', correct_answer: expected });
+        } else if (expected && given === expected.toUpperCase()) {
+          correctCount += 1;
+          review.push({ id: q.id, status: 'correct', given, correct_answer: expected });
+        } else {
+          wrongCount += 1;
+          review.push({ id: q.id, status: 'wrong', given, correct_answer: expected });
+        }
+        totalEvaluated += 1;
+      }
+    } catch { }
+  }
+
+  if (totalEvaluated === 0 && qIds.length > 0) {
+    // Evaluate sample question if practicing built-in sector preview
+    for (const qid of qIds) {
+      const given = ansMap[qid];
+      totalEvaluated += 1;
+      if (Number(given) === sector.sampleQuestion.correctIndex || String(given).toUpperCase() === ['A', 'B', 'C', 'D'][sector.sampleQuestion.correctIndex]) {
+        correctCount += 1;
+      } else {
+        wrongCount += 1;
+      }
+    }
+  }
+
+  const percentage = totalEvaluated > 0 ? Math.round((correctCount / totalEvaluated) * 100) : 0;
 
   res.json({
     success: true,
     sector_id: sector.id,
     sector_name: sector.name,
     score: correctCount,
-    total: answeredCount || 1,
+    correct_count: correctCount,
+    wrong_count: wrongCount,
+    unanswered: Math.max(0, totalEvaluated - correctCount - wrongCount),
+    total: totalEvaluated,
     percentage,
+    review,
     competency_tier: percentage >= 85 ? 'Mastery' : percentage >= 70 ? 'Proficient' : 'Developing',
-    radar_delta: {
-      analytical_velocity: 82,
-      deductive_precision: 78,
-      systems_architecture: 88,
-    },
-    recommendation: `Exceptional reasoning displayed in ${sector.shortName}. Recommended next milestone: Advance to Sector ${((sector.sectorNumber % 5) + 1)} challenges.`,
+    recommendation: `Scored ${correctCount}/${totalEvaluated} (${percentage}%) in ${sector.shortName}.`,
   });
 });
 

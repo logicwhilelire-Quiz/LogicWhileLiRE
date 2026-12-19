@@ -217,6 +217,7 @@ export default function ActivityLogPage() {
                   style={{ width: 'auto', minWidth: 155 }}
                 >
                   <option value="all">All Roles</option>
+                  <option value="student">Students (Device &amp; Network Log)</option>
                   <option value="faculty">Faculty Trainers</option>
                   <option value="inspector">College Inspectors</option>
                   <option value="super_admin">Super Administrators</option>
@@ -231,6 +232,8 @@ export default function ActivityLogPage() {
                 >
                   <option value="all">All Action Types</option>
                   <option value="LOGIN">LOGIN</option>
+                  <option value="STUDENT_LOGIN">STUDENT_LOGIN (Device Telemetry)</option>
+                  <option value="STUDENT_SECOND_DEVICE_LOGIN">STUDENT_SECOND_DEVICE_LOGIN</option>
                   <option value="FAILED_LOGIN">FAILED_LOGIN</option>
                   <option value="START_EXAM">START_EXAM</option>
                   <option value="END_EXAM">END_EXAM</option>

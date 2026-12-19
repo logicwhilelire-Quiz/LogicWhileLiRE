@@ -1,17 +1,14 @@
-import { useEffect, useState, useCallback, useRef } from 'react';
+import { useEffect, useState, useCallback } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { motion } from 'framer-motion';
-import { io as connectSocket, type Socket } from 'socket.io-client';
 import SiteHeader from '../components/SiteHeader';
 import SiteFooter from '../components/SiteFooter';
 import BrandLogo from '../components/BrandLogo';
-import { API_BASE_URL, SOCKET_URL } from '../lib/config';
+import { API_BASE_URL } from '../lib/config';
 import { getStaffSessionUser, hasStaffToken } from '../lib/staffSession';
 import {
   IconLaunch,
   IconGraduation,
-  IconBuilding,
-  IconRadar,
   IconHierarchy,
   IconFlash,
   IconShield,
@@ -19,7 +16,6 @@ import {
   IconAnalytics,
   IconTrophy,
   IconChat,
-  IconRefresh,
 } from '../components/icons/HumanIcons';
 
 function InstitutionalGridBackdrop() {
@@ -51,111 +47,16 @@ function InstitutionalGridBackdrop() {
   );
 }
 
-interface PortalCardProps {
-  icon: React.ReactNode;
-  badge: string;
-  badgeColor: string;
-  badgeBg: string;
-  title: string;
-  desc: string;
-  href: string;
-  btnId: string;
-  btnLabel: string;
-  glowColor: string;
-  delay?: number;
-}
-
-function PortalCard({
-  icon,
-  badge,
-  badgeColor,
-  badgeBg,
-  title,
-  desc,
-  href,
-  btnId,
-  btnLabel,
-  glowColor,
-  delay = 0,
-}: PortalCardProps) {
-  const [hovered, setHovered] = useState(false);
-  return (
-    <motion.div
-      initial={{ opacity: 0, y: 12 }}
-      animate={{ opacity: 1, y: 0 }}
-      transition={{ delay, duration: 0.3, ease: [0.22, 1, 0.36, 1] }}
-      onMouseEnter={() => setHovered(true)}
-      onMouseLeave={() => setHovered(false)}
-      style={{
-        background: hovered ? '#0D1942' : '#081232',
-        border: `1px solid ${hovered ? `${glowColor}66` : 'rgba(255,255,255,0.09)'}`,
-        borderRadius: 14,
-        padding: '20px 18px',
-        display: 'flex',
-        flexDirection: 'column',
-        justifyContent: 'space-between',
-        transition: 'background-color 160ms ease, border-color 160ms ease, transform 160ms ease',
-        transform: hovered ? 'translateY(-2px)' : 'translateY(0)',
-        minHeight: 220,
-      }}
-    >
-      <div>
-        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 14 }}>
-          <span style={{ display: 'inline-flex', alignItems: 'center', justifyContent: 'center' }}>{icon}</span>
-          <span
-            style={{
-              background: badgeBg,
-              color: badgeColor,
-              fontSize: '0.72rem',
-              fontWeight: 600,
-              padding: '4px 10px',
-              borderRadius: 6,
-              border: `1px solid ${badgeColor}33`,
-            }}
-          >
-            {badge}
-          </span>
-        </div>
-        <h3 style={{ fontSize: '1.2rem', fontWeight: 600, color: '#FFFFFF', margin: '0 0 8px', fontFamily: "'Rajdhani',sans-serif" }}>
-          {title}
-        </h3>
-        <p style={{ color: '#A1A9BC', fontSize: '0.84rem', lineHeight: 1.55, margin: '0 0 16px' }}>{desc}</p>
-      </div>
-      <Link
-        to={href}
-        id={btnId}
-        style={{
-          textAlign: 'center',
-          background: hovered ? '#FFB400' : 'rgba(255,255,255,0.06)',
-          color: hovered ? '#050B22' : '#E2E8F0',
-          fontWeight: 600,
-          fontSize: '0.86rem',
-          padding: '10px 16px',
-          borderRadius: 8,
-          textDecoration: 'none',
-          border: `1px solid ${hovered ? '#FFB400' : 'rgba(255,255,255,0.1)'}`,
-          display: 'block',
-        }}
-      >
-        {btnLabel} →
-      </Link>
-    </motion.div>
-  );
-}
-
 export default function LandingPage() {
   const navigate = useNavigate();
   const [quickExamCode, setQuickExamCode] = useState('');
   const [quickHallTicket, setQuickHallTicket] = useState('');
   const [engineHealth, setEngineHealth] = useState<'checking' | 'online' | 'standby'>('checking');
 
-  // Real-data Homepage Live Leaderboard + Inspector Staff View
-  const [lbExams, setLbExams] = useState<Array<{ exam_code: string; exam_name: string; branch?: string; passout_year?: number | null; total_marks?: number; is_launched?: boolean }>>([]);
+  // Lightweight check for published leaderboard count & staff open issues summary
+  const [lbExams, setLbExams] = useState<Array<{ exam_code: string; exam_name: string }>>([]);
   const [selectedLbCode, setSelectedLbCode] = useState<string>('');
-  const [lbEntries, setLbEntries] = useState<Array<{ rank: number; hall_ticket: string; name: string; score: number; max_score: number; percentage: number; time_taken_seconds: number; status: string }>>([]);
   const [openIssues, setOpenIssues] = useState<Array<{ id: string; exam_code?: string; hall_ticket?: string; details?: string; status?: string; created_at?: string }>>([]);
-  const [lbLoading, setLbLoading] = useState(true);
-  const socketRef = useRef<Socket | null>(null);
   const staffUser = getStaffSessionUser();
   const staffRole = String(staffUser.role || 'unauthenticated').toLowerCase();
   const isStaffLoggedIn = hasStaffToken() && staffRole !== 'unauthenticated';
@@ -169,8 +70,7 @@ export default function LandingPage() {
       return;
     }
     try {
-      const codeParam = examCodeOverride !== undefined ? examCodeOverride : selectedLbCode;
-      const url = `${API_BASE_URL}/api/live-leaderboard${codeParam ? `?examCode=${encodeURIComponent(codeParam)}` : ''}`;
+      const url = `${API_BASE_URL}/api/live-leaderboard`;
       const staffTok =
         localStorage.getItem('inspector_token') ||
         localStorage.getItem('admin_token') ||
@@ -183,18 +83,15 @@ export default function LandingPage() {
       const json = await res.json();
       if (json?.success) {
         if (Array.isArray(json.exams)) setLbExams(json.exams);
-        if (json.selected_exam?.exam_code && !codeParam) {
+        if (json.selected_exam?.exam_code) {
           setSelectedLbCode(json.selected_exam.exam_code);
         }
-        setLbEntries(Array.isArray(json.leaderboard) ? json.leaderboard : []);
         if (Array.isArray(json.open_issues)) {
           setOpenIssues(json.open_issues);
         }
       }
     } catch {
       // Non-fatal homepage fetch failure
-    } finally {
-      setLbLoading(false);
     }
   }, [isLeaderboardStaff, selectedLbCode]);
 
@@ -561,21 +458,18 @@ export default function LandingPage() {
         </div>
       </motion.section>
 
-      {/* ── LIVE ASSESSMENT LEADERBOARD & INSPECTOR OVERVIEW (Real Supabase Data) ── */}
+      {/* ── STANDALONE LEADERBOARD PORTAL BANNER (Live Ranks & Staff Bridge) ── */}
       <motion.section
-        id="live-leaderboard"
-        initial={{ opacity: 0, y: 18 }}
+        initial={{ opacity: 0, y: 14 }}
         whileInView={{ opacity: 1, y: 0 }}
         viewport={{ once: true, amount: 0.1 }}
-        transition={{ duration: 0.4, ease: [0.22, 1, 0.36, 1] }}
-        style={{ position: 'relative', zIndex: 1, padding: '24px 20px 18px' }}
+        transition={{ duration: 0.35, ease: [0.22, 1, 0.36, 1] }}
+        style={{ position: 'relative', zIndex: 1, padding: '22px 20px 10px' }}
       >
-        <div style={{ maxWidth: 980, margin: '0 auto' }}>
-          {/* Authenticated Inspector / Admin Homepage Bar + Student Messages Summary */}
+        <div style={{ maxWidth: 980, margin: '0 auto', display: 'flex', flexDirection: 'column', gap: 14 }}>
           {isStaffLoggedIn && (
             <div
               style={{
-                marginBottom: 16,
                 padding: '14px 18px',
                 borderRadius: 12,
                 background: 'linear-gradient(135deg, rgba(139, 92, 246, 0.16) 0%, rgba(15, 23, 42, 0.92) 100%)',
@@ -621,28 +515,23 @@ export default function LandingPage() {
             </div>
           )}
 
-          {/* Live Leaderboard Card */}
+          {/* Dedicated Leaderboard Portal Card */}
           <div
             style={{
               background: 'rgba(8, 18, 50, 0.92)',
               border: '1px solid rgba(255, 180, 0, 0.28)',
               borderRadius: 14,
-              padding: '18px 20px',
+              padding: '16px 20px',
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              flexWrap: 'wrap',
+              gap: 14,
             }}
           >
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 12, marginBottom: 14 }}>
-              <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-                <div style={{ padding: 8, borderRadius: 10, background: 'rgba(255, 180, 0, 0.14)', border: '1px solid rgba(255, 180, 0, 0.32)' }}>
-                  <IconTrophy size={20} color="#FFB400" />
-                </div>
-                <div>
-                  <h2 style={{ margin: 0, fontSize: '1.15rem', fontWeight: 700, color: '#FFFFFF', fontFamily: "'Rajdhani',sans-serif" }}>
-                    Live Assessment Leaderboard
-                  </h2>
-                  <div style={{ fontSize: '0.76rem', color: '#94A3B8' }}>
-                    Real-time verified candidate standings · Auto-updates live
-                  </div>
-                </div>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
+              <div style={{ padding: 10, borderRadius: 10, background: 'rgba(255, 180, 0, 0.14)', border: '1px solid rgba(255, 180, 0, 0.32)' }}>
+                <IconTrophy size={22} color="#FFB400" />
               </div>
 
               <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
@@ -814,13 +703,13 @@ export default function LandingPage() {
         </div>
       </motion.section>
 
-      {/* ── PORTAL LOGINS (Scroll-Reveal — Student, Inspector & Admin Entries) ── */}
+      {/* ── TWO PORTAL LOGINS: CANDIDATE PORTAL & STAFF PORTAL ── */}
       <motion.section
         initial={{ opacity: 0, y: 18 }}
         whileInView={{ opacity: 1, y: 0 }}
         viewport={{ once: true, amount: 0.15 }}
         transition={{ duration: 0.4, ease: [0.22, 1, 0.36, 1] }}
-        style={{ position: 'relative', zIndex: 1, padding: '12px 20px 56px', flex: 1 }}
+        style={{ position: 'relative', zIndex: 1, padding: '14px 20px 56px', flex: 1 }}
       >
         <div style={{ maxWidth: 980, margin: '0 auto' }}>
           <div style={{ textAlign: 'center', marginBottom: 24 }}>
@@ -828,7 +717,7 @@ export default function LandingPage() {
               Select Portal
             </h2>
             <p style={{ color: '#94A3B8', fontSize: '0.88rem', margin: 0 }}>
-              Student Assessment Portal, Inspector Console, or Admin Control Center
+              Choose Candidate Portal or Staff Portal to sign in to LogicWhile LiRE
             </p>
           </div>
 

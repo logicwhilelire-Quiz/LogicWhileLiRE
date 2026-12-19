@@ -25,6 +25,8 @@ import {
   IconCode,
 } from '../../components/icons/HumanIcons';
 import StudentPreviewModal from '../../components/exam/StudentPreviewModal';
+import ExamQuestionCard from '../../components/exam/ExamQuestionCard';
+import ExamCodeEditor from '../../components/exam/ExamCodeEditor';
 
 
 interface PreviewItem {
@@ -199,6 +201,7 @@ export default function ImportQuestionsPage() {
 
   const [importSuccess, setImportSuccess] = useState<string | null>(null);
   const [generalError, setGeneralError] = useState<string | null>(null);
+  const [uploadStudentViewIdx, setUploadStudentViewIdx] = useState<number | null>(null);
 
   const fileInputRef = useRef<HTMLInputElement>(null);
 
@@ -854,25 +857,36 @@ export default function ImportQuestionsPage() {
                   </div>
                 </div>
 
-                <button
-                  type="button"
-                  id="btn-confirm-import"
-                  onClick={handleConfirmImport}
-                  disabled={importing || previewData.valid_count === 0}
-                  className="btn btn-primary"
-                  style={{ padding: '10px 22px', fontWeight: 600, fontSize: '0.9rem' }}
-                >
-                  {importing ? (
-                    <>
-                      <div className="btn-spinner" />
-                      Importing to Database...
-                    </>
-                  ) : (
-                    <>
-                      Confirm and Save ({previewData.valid_count} Valid Questions) &rarr;
-                    </>
-                  )}
-                </button>
+                <div style={{ display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap' }}>
+                  <button
+                    type="button"
+                    onClick={() => setUploadStudentViewIdx(0)}
+                    disabled={!previewData.preview || previewData.preview.length === 0}
+                    className="btn btn-secondary"
+                    style={{ padding: '10px 16px', fontWeight: 700, fontSize: '0.86rem', border: '1px solid rgba(56, 189, 248, 0.45)', color: '#38BDF8', display: 'inline-flex', alignItems: 'center', gap: 6 }}
+                  >
+                    <IconEye size={14} color="#38BDF8" /> Student Exam View Preview
+                  </button>
+                  <button
+                    type="button"
+                    id="btn-confirm-import"
+                    onClick={handleConfirmImport}
+                    disabled={importing || previewData.valid_count === 0}
+                    className="btn btn-primary"
+                    style={{ padding: '10px 22px', fontWeight: 600, fontSize: '0.9rem' }}
+                  >
+                    {importing ? (
+                      <>
+                        <div className="btn-spinner" />
+                        Importing to Database...
+                      </>
+                    ) : (
+                      <>
+                        Confirm and Save ({previewData.valid_count} Valid Questions) &rarr;
+                      </>
+                    )}
+                  </button>
+                </div>
               </div>
 
               {/* Preview Filter Tabs */}
@@ -1233,7 +1247,17 @@ export default function ImportQuestionsPage() {
                                   </button>
                                 </div>
                               ) : (
-                                <div style={{ display: 'flex', gap: 6, justifyContent: 'center' }}>
+                                <div style={{ display: 'flex', gap: 6, justifyContent: 'center', flexWrap: 'wrap' }}>
+                                  <button
+                                    type="button"
+                                    onClick={() => setUploadStudentViewIdx(rawIdx)}
+                                    className="btn btn-outline btn-sm"
+                                    title="Preview exactly as student sees this question"
+                                    style={{ padding: '4px 8px', color: '#38BDF8', borderColor: 'rgba(56,189,248,0.4)', display: 'inline-flex', alignItems: 'center', gap: 4, fontSize: '0.72rem' }}
+                                  >
+                                    <IconEye size={12} color="#38BDF8" />
+                                    Student View
+                                  </button>
                                   <button
                                     type="button"
                                     onClick={() => handleStartEditRow(rawIdx, q)}
@@ -1273,6 +1297,60 @@ export default function ImportQuestionsPage() {
           examCode={previewStudentCode}
           onClose={() => setPreviewStudentCode(null)}
         />
+      )}
+
+      {/* Exact Student Exam View Preview BEFORE upload confirmation */}
+      {uploadStudentViewIdx !== null && previewData?.preview && previewData.preview[uploadStudentViewIdx] && (
+        <div
+          className="modal-overlay"
+          onClick={() => setUploadStudentViewIdx(null)}
+          style={{ position: 'fixed', inset: 0, zIndex: 9999, background: 'rgba(2, 6, 23, 0.88)', backdropFilter: 'blur(8px)', display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 16 }}
+        >
+          <div
+            style={{ maxWidth: 960, width: '100%', maxHeight: '90vh', overflowY: 'auto', background: '#070D1E', border: '1px solid rgba(56, 189, 248, 0.45)', borderRadius: 16, padding: 20 }}
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12, paddingBottom: 10, borderBottom: '1px solid rgba(255,255,255,0.1)' }}>
+              <div>
+                <div style={{ fontSize: '0.72rem', fontWeight: 800, color: '#38BDF8', textTransform: 'uppercase' }}>Exact Student Exam View Preview</div>
+                <div style={{ fontSize: '0.96rem', fontWeight: 700, color: '#F8FAFC' }}>
+                  Question {uploadStudentViewIdx + 1} of {previewData.preview.length} ({previewData.preview[uploadStudentViewIdx].section || previewData.preview[uploadStudentViewIdx].topic || 'General'})
+                </div>
+              </div>
+              <div style={{ display: 'flex', gap: 8 }}>
+                <button type="button" className="btn btn-outline btn-sm" disabled={uploadStudentViewIdx === 0} onClick={() => setUploadStudentViewIdx((i) => Math.max(0, (i ?? 0) - 1))}>← Prev</button>
+                <button type="button" className="btn btn-outline btn-sm" disabled={uploadStudentViewIdx >= previewData.preview.length - 1} onClick={() => setUploadStudentViewIdx((i) => Math.min(previewData.preview.length - 1, (i ?? 0) + 1))}>Next →</button>
+                <button type="button" className="btn btn-primary btn-sm" onClick={() => setUploadStudentViewIdx(null)}>Close Preview</button>
+              </div>
+            </div>
+
+            {(() => {
+              const pq = previewData.preview[uploadStudentViewIdx];
+              const pt = String(pq.type || 'mcq').toLowerCase();
+              const normT = pt === 'coding' || pt === 'code' ? 'code' : pt === 'essay' ? 'essay' : pt === 'diagram' ? 'diagram' : pt === 'aptitude' ? 'aptitude' : 'mcq';
+              return (
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+                  <ExamQuestionCard
+                    questionIndex={uploadStudentViewIdx}
+                    question={{
+                      id: `preview-${uploadStudentViewIdx}`,
+                      text: pq.question,
+                      type: normT as any,
+                      options: normT === 'code' || normT === 'essay' ? [] : [pq.option_a, pq.option_b, pq.option_c, pq.option_d].filter(Boolean) as string[],
+                      topic: pq.topic || 'General',
+                      diagram_url: pq.diagram_url || null,
+                      starter_code: pq.starter_code || undefined,
+                    }}
+                    sector={{ name: pq.section || pq.topic || 'Preview', color: '#38BDF8' }}
+                  />
+                  {normT === 'code' && (
+                    <ExamCodeEditor value={pq.starter_code || ''} onChange={() => {}} readOnly height={220} showRunButton={false} />
+                  )}
+                </div>
+              );
+            })()}
+          </div>
+        </div>
       )}
     </AnimatedPage>
   );

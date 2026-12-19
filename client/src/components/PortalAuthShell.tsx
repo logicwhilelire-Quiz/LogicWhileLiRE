@@ -6,7 +6,7 @@ import BrandLogo from './BrandLogo';
 import ThemeToggle from './ui/ThemeToggle';
 import { IconUsers, IconAward, IconShield, IconRadio, IconLaunch } from './icons/HumanIcons';
 
-export type PortalKey = 'Student' | 'ExamGate' | 'Faculty' | 'Inspector' | 'Admin';
+export type PortalKey = 'Student' | 'ExamGate' | 'Register' | 'Staff' | 'Faculty' | 'Inspector' | 'Admin';
 
 interface PortalConfig {
   key: PortalKey;
@@ -30,7 +30,7 @@ const PORTALS: PortalConfig[] = [
   },
   {
     key: 'ExamGate',
-    label: 'Exam Code',
+    label: 'Gate Pass',
     to: '/enter-exam',
     accent: '#34D399',
     glow: 'rgba(16, 185, 129, 0.30)',
@@ -38,27 +38,18 @@ const PORTALS: PortalConfig[] = [
     border: 'rgba(52, 211, 153, 0.50)',
   },
   {
-    key: 'Faculty',
-    label: 'Faculty',
-    to: '/faculty/login',
-    accent: '#FB923C',
-    glow: 'rgba(255, 122, 0, 0.34)',
-    bg: 'rgba(255, 122, 0, 0.20)',
-    border: 'rgba(255, 122, 0, 0.55)',
+    key: 'Register',
+    label: 'Register',
+    to: '/register',
+    accent: '#38BDF8',
+    glow: 'rgba(56, 189, 248, 0.30)',
+    bg: 'rgba(56, 189, 248, 0.18)',
+    border: 'rgba(56, 189, 248, 0.50)',
   },
   {
-    key: 'Inspector',
-    label: 'Inspector',
-    to: '/inspector',
-    accent: '#A78BFA',
-    glow: 'rgba(139, 92, 246, 0.32)',
-    bg: 'rgba(139, 92, 246, 0.20)',
-    border: 'rgba(167, 139, 250, 0.55)',
-  },
-  {
-    key: 'Admin',
-    label: 'Admin',
-    to: '/admin',
+    key: 'Staff',
+    label: 'Staff Portal',
+    to: '/staff',
     accent: '#FFD000',
     glow: 'rgba(255, 180, 0, 0.36)',
     bg: 'rgba(255, 180, 0, 0.20)',
@@ -69,6 +60,7 @@ const PORTALS: PortalConfig[] = [
 function PortalIcon({ portal, color }: { portal: PortalKey; color: string }) {
   switch (portal) {
     case 'Student':
+    case 'Register':
       return <IconUsers size={13} color={color} />;
     case 'ExamGate':
       return <IconLaunch size={13} color={color} />;
@@ -76,6 +68,7 @@ function PortalIcon({ portal, color }: { portal: PortalKey; color: string }) {
       return <IconAward size={13} color={color} />;
     case 'Inspector':
       return <IconRadio size={13} color={color} />;
+    case 'Staff':
     case 'Admin':
       return <IconShield size={13} color={color} />;
   }
@@ -431,11 +424,11 @@ export default function PortalAuthShell({
             <p style={{ color: '#94A3B8', fontSize: '0.83rem', margin: 0 }}>{subtitle}</p>
           </div>
 
-          {/* Unified 5-Portal Switcher */}
+          {/* Unified Portal Switcher (Candidate & Staff) */}
           <div
             style={{
               display: 'grid',
-              gridTemplateColumns: 'repeat(5, minmax(0, 1fr))',
+              gridTemplateColumns: 'repeat(4, minmax(0, 1fr))',
               background: 'rgba(7, 19, 75, 0.72)',
               padding: 4,
               borderRadius: 12,
@@ -446,7 +439,8 @@ export default function PortalAuthShell({
             }}
           >
             {PORTALS.map((portal) => {
-              const isActive = portal.key === activePortal;
+              const isStaffTab = portal.key === 'Staff' && (activePortal === 'Staff' || activePortal === 'Admin' || activePortal === 'Inspector' || activePortal === 'Faculty');
+              const isActive = portal.key === activePortal || isStaffTab;
               const isHover = hoveredTab === portal.key;
               return (
                 <Link
@@ -605,8 +599,8 @@ export default function PortalAuthShell({
           {/* Corporate Hierarchy Footer */}
           <div style={{ marginTop: 18, textAlign: 'center', fontSize: '0.75rem', color: '#94A3B8', lineHeight: 1.5 }}>
             <strong style={{ color: '#FF7A00' }}>Logic</strong>
-            <strong style={{ color: '#FFFFFF' }}>While</strong> (Parent Company) &bull;{' '}
-            <span style={{ color: '#FFD000', fontWeight: 700 }}>LIRE Assessment Sub-Branch</span>
+            <strong style={{ color: '#FFFFFF' }}>While</strong> <span style={{ color: '#FFD000', fontWeight: 700 }}>LiRE</span> &bull;{' '}
+            <span>Live Rank Engine</span>
           </div>
         </motion.div>
       </div>

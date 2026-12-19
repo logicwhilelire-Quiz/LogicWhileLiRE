@@ -19,6 +19,7 @@ import { getCache, setCache, invalidateCache } from '../services/cacheService';
 import { invalidateExamCaches } from './examCodeController';
 import { normalizeDifficulty, normalizeQuestionType } from '../utils/questionNormalize';
 import { getPrimaryClientOrigin } from '../utils/url';
+import { verifyOptionalAdmin } from '../utils/requestAuth';
 import { extractLoginTelemetry } from '../utils/loginTelemetry';
 import {
   getExamQuestionAnalytics,
@@ -1173,7 +1174,28 @@ export function getBulkEnrollTemplate(_req: Request, res: Response): void {
  */
 export async function getLeaderboard(req: Request, res: Response): Promise<void> {
   const { examId } = req.params;
-  const cacheKey = `leaderboard:${examId}`;
+  const isStaff = Boolean(verifyOptionalAdmin(req));
+
+  if (!isStaff) {
+    const isUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(String(examId || ''));
+    const [{ data: exMeta }, { data: ecMeta }] = await Promise.all([
+      isUuid
+        ? supabase.from('exams').select('is_leaderboard_public').eq('id', examId).maybeSingle()
+        : supabase.from('exams').select('is_leaderboard_public').eq('exam_code', String(examId).toUpperCase()).maybeSingle(),
+      supabase.from('exam_codes').select('is_leaderboard_public').eq('exam_code', String(examId).toUpperCase()).maybeSingle(),
+    ]);
+    const meta = exMeta || ecMeta;
+    if (meta && meta.is_leaderboard_public === false) {
+      res.status(403).json({
+        success: false,
+        published: false,
+        error: 'Leaderboard is not published yet. Please check back after Admin or Inspector publishes it.',
+      });
+      return;
+    }
+  }
+
+  const cacheKey = `leaderboard:${examId}:${isStaff ? 'staff' : 'public'}`;
 
   const cached = getCache<unknown[]>(cacheKey);
   if (cached) {
@@ -2479,7 +2501,7 @@ export async function updateExamSettings(req: Request, res: Response): Promise<v
   } else {
     // Fallback: exam originated directly in exam_codes table
     const ecPayload: Record<string, any> = { updated_at: new Date().toISOString() };
-    for (const k of ['duration_minutes', 'passing_percentage', 'proctoring_enabled', 'negative_marking', 'results_published', 'is_active', 'is_launched', 'max_violations', 'shuffle_questions', 'shuffle_options', 'allow_reentry']) {
+    for (const k of ['duration_minutes', 'passing_percentage', 'proctoring_enabled', 'negative_marking', 'results_published', 'is_leaderboard_public', 'is_active', 'is_launched', 'max_violations', 'shuffle_questions', 'shuffle_options', 'allow_reentry']) {
       if (settings[k] !== undefined) ecPayload[k] = settings[k];
     }
     if (settings.title !== undefined) ecPayload.exam_name = settings.title;
@@ -3054,6 +3076,7 @@ export async function createQuestion(req: Request, res: Response): Promise<void>
       penalty,
       topic,
       section,
+      sector,
       difficulty,
       diagram_url,
       test_cases,
@@ -3072,6 +3095,7 @@ export async function createQuestion(req: Request, res: Response): Promise<void>
 
     const tags: string[] = Array.isArray(req.body.tags) ? [...req.body.tags] : [];
     if (topic && !tags.includes(topic)) tags.push(topic);
+    if (sector && !tags.includes(String(sector))) tags.push(String(sector));
     if (rawType === 'diagram') {
       if (!tags.includes('type:diagram')) tags.push('type:diagram');
       if (diagram_url && String(diagram_url).trim() !== '') {
@@ -3129,8 +3153,9 @@ export async function createQuestion(req: Request, res: Response): Promise<void>
       marks: marks !== undefined ? Number(marks) : 1,
       penalty: penalty !== undefined ? Number(penalty) : 0,
       negative_marks: penalty !== undefined ? Number(penalty) : 0,
-      topic: topic || 'General',
+      topic: topic || sector || 'General',
       section: section || 'General',
+      sector: sector || topic || null,
       difficulty: (() => {
         const d = String(difficulty || 'Medium').trim().toLowerCase();
         return d === 'easy' ? 'Easy' : d === 'hard' ? 'Hard' : 'Medium';
@@ -3141,11 +3166,19 @@ export async function createQuestion(req: Request, res: Response): Promise<void>
       created_at: new Date().toISOString(),
     };
 
-    const { data, error } = await supabase
+    let { data, error } = await supabase
       .from('questions_ec')
       .insert(newQuestion)
       .select()
       .single();
+
+    if (error && (String(error.code || '') === '42703' || String(error.code || '') === 'PGRST204')) {
+      const fallbackQ = { ...newQuestion } as any;
+      delete fallbackQ.sector;
+      const retry = await supabase.from('questions_ec').insert(fallbackQ).select().single();
+      data = retry.data;
+      error = retry.error;
+    }
 
     if (error) {
       res.status(500).json({ success: false, error: error.message });
@@ -3711,7 +3744,17 @@ export async function dispatchAdminEmailController(req: Request, res: Response):
       metadata: finalMetadata,
       sentBy: (req as any).admin?.username || 'admin',
     });
-    res.json({ success: result.success, message: 'Email dispatched successfully', result });
+    if (!result.success) {
+      res.status(400).json({ success: false, error: result.error || 'Email validation or delivery failed', result });
+      return;
+    }
+    res.json({
+      success: true,
+      message: result.status === 'skipped_duplicate'
+        ? 'Duplicate email blocked within anti-spam window.'
+        : 'Email dispatched successfully',
+      result,
+    });
   } catch (err: any) {
     res.status(500).json({ success: false, error: err?.message || 'Failed to dispatch email' });
   }

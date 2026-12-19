@@ -51,11 +51,13 @@ router.get('/lobby-status', getLobbyStatus);
 router.get('/metadata', async (_req, res) => {
   try {
     const { supabase } = await import('../db/supabase');
-    
+    const { getAcademicDropdownCatalog } = await import('../utils/academicCatalogStore');
+    const catalog = await getAcademicDropdownCatalog();
+
     // Fetch active colleges where registration is enabled
     const { data: colleges } = await supabase
       .from('colleges')
-      .select('id, college_name, college_code, city, state, is_active, registration_enabled')
+      .select('id, college_name, college_code, city, state, is_active, registration_enabled, is_archived')
       .eq('is_active', true)
       .eq('registration_enabled', true);
 
@@ -74,28 +76,20 @@ router.get('/metadata', async (_req, res) => {
       .from('sections')
       .select('id, college_id, cohort_id, name, section_name');
 
-    const formattedColleges = (colleges || []).map((c: any) => ({
-      id: String(c.id),
-      name: c.college_name,
-      code: c.college_code,
-    }));
+    const formattedColleges = (colleges || [])
+      .filter((c: any) => !c.is_archived)
+      .map((c: any) => ({
+        id: String(c.id),
+        name: c.college_name,
+        code: c.college_code,
+      }));
 
-    const standardBranches = [
-      { id: 'branch-cse', code: 'CSE', label: 'Computer Science & Engineering (CSE)' },
-      { id: 'branch-csm', code: 'CSM', label: 'CSE — Artificial Intelligence & Machine Learning (CSM / AIML)' },
-      { id: 'branch-csd', code: 'CSD', label: 'CSE — Data Science & Analytics (CSD / DS)' },
-      { id: 'branch-csbs', code: 'CSBS', label: 'Computer Science & Business Systems (CSBS)' },
-      { id: 'branch-it', code: 'IT', label: 'Information Technology (IT)' },
-      { id: 'branch-aids', code: 'AIDS', label: 'Artificial Intelligence & Data Science (AI & DS)' },
-      { id: 'branch-ece', code: 'ECE', label: 'Electronics & Communication Engineering (ECE)' },
-      { id: 'branch-eee', code: 'EEE', label: 'Electrical & Electronics Engineering (EEE)' },
-      { id: 'branch-mech', code: 'MECH', label: 'Mechanical Engineering (MECH)' },
-      { id: 'branch-civil', code: 'CIVIL', label: 'Civil Engineering (CIVIL)' },
-      { id: 'branch-csit', code: 'CSIT', label: 'Computer Science & Information Technology (CSIT)' },
-      { id: 'branch-mca', code: 'MCA', label: 'Master of Computer Applications (MCA)' },
-      { id: 'branch-mba', code: 'MBA', label: 'Master of Business Administration (MBA)' },
-      { id: 'branch-other', code: 'OTHER', label: 'Other Engineering Specialization' },
-    ];
+    const standardBranches = (catalog.branches || []).map((b) => ({
+      id: `branch-${b.code.toLowerCase()}`,
+      code: b.code,
+      label: b.label,
+      degree: b.course,
+    }));
 
     const cohortBranches = (cohorts || []).map((ch: any) => ({
       id: String(ch.id),
@@ -108,7 +102,7 @@ router.get('/metadata', async (_req, res) => {
       year_of_passing: ch.year_of_passing || ch.yop,
     }));
 
-    // Return college-specific cohorts followed by standard branches
+    // Return college-specific cohorts followed by admin-configured catalog branches
     const formattedBranches: any[] = [];
     const seen = new Set<string>();
     for (const b of cohortBranches) {
@@ -119,39 +113,56 @@ router.get('/metadata', async (_req, res) => {
       }
     }
     for (const b of standardBranches) {
-      formattedBranches.push(b);
+      const key = `all-${b.code}`;
+      if (!seen.has(key)) {
+        seen.add(key);
+        formattedBranches.push(b);
+      }
     }
 
     const formattedYears = Array.from(
       new Set(
-        (cohorts || [])
-          .map((ch: any) => ch.year_of_passing || ch.yop)
-          .filter(Boolean)
+        (catalog.passing_years || [])
+          .concat((cohorts || []).map((ch: any) => Number(ch.year_of_passing || ch.yop)).filter(Boolean))
           .concat((academicYears || []).map((ay: any) => parseInt(ay.year || ay.year_name, 10)).filter(Boolean))
       )
     ).sort((a: number, b: number) => a - b);
 
-    const formattedSections = (sections || []).map((s: any) => ({
+    const dbSections = (sections || []).map((s: any) => ({
       id: s.id,
       college_id: s.college_id ? String(s.college_id) : undefined,
       cohort_id: s.cohort_id,
       name: s.section_name || s.name || 'Section A',
     }));
+    const existingSecNames = new Set(dbSections.map((s: any) => String(s.name || '').toUpperCase()));
+    for (const secName of catalog.sections || []) {
+      if (!existingSecNames.has(secName.toUpperCase())) {
+        dbSections.push({
+          id: `cat-sec-${secName}`,
+          college_id: undefined,
+          cohort_id: undefined,
+          name: secName,
+        });
+      }
+    }
 
     res.json({
       success: true,
       colleges: formattedColleges,
       all_colleges: formattedColleges,
       top_campuses: formattedColleges.slice(0, 4),
+      courses: catalog.courses,
       branches: formattedBranches,
       batches: formattedYears,
-      sections: formattedSections,
+      sections: dbSections,
+      catalog,
     });
   } catch (err: any) {
     res.status(500).json({
       success: false,
       error: 'Failed to load dynamic hierarchy metadata',
       colleges: [],
+      courses: [],
       branches: [],
       batches: [],
       sections: [],

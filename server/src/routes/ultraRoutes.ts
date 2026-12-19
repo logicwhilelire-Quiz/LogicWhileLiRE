@@ -1366,19 +1366,27 @@ router.get('/exam-code/:code/start', async (req: Request, res: Response) => {
       };
     });
 
-    // Record or update attempt in exam_code_attempts
-    try {
-      await supabase.from('exam_code_attempts').upsert({
-        id: `att_${code}_${hallTicket}`,
-        exam_code: code,
-        hall_ticket: hallTicket,
-        hall_ticket_no: hallTicket,
-        student_name: hallTicket,
-        started_at: new Date().toISOString(),
-        start_time: new Date().toISOString(),
-        status: 'in_progress',
-      }, { onConflict: 'exam_code,hall_ticket' });
-    } catch {}
+    // Record or update attempt in exam_code_attempts using schema constraint uq_hall_ticket_exam_code (hall_ticket_no, exam_code)
+    const nowIso = new Date().toISOString();
+    const { error: attUpsertErr } = await supabase
+      .from('exam_code_attempts')
+      .upsert(
+        {
+          exam_code: code,
+          hall_ticket_no: hallTicket,
+          hall_ticket: hallTicket,
+          student_name: hallTicket,
+          start_time: nowIso,
+          status: 'in_progress',
+        },
+        { onConflict: 'hall_ticket_no,exam_code' }
+      );
+
+    if (attUpsertErr) {
+      console.error('[ExamStart] Failed to upsert exam_code_attempts:', attUpsertErr.message);
+      res.status(500).json({ success: false, error: 'Failed to initialize exam attempt record.' });
+      return;
+    }
 
     const { getAuthoritativeExamClock } = await import('../services/socketService');
     const serverClock = getAuthoritativeExamClock(
@@ -1575,9 +1583,15 @@ router.get('/exam-code/:code/result', async (req: Request, res: Response) => {
         totalMarks: totalMax,
         percentage: isTerminated ? 0 : overallPct,
         correctAnswers: correctCnt,
+        correct_count: correctCnt,
         wrongAnswers: wrongCnt,
+        wrong_count: wrongCnt,
         unanswered: unansweredCnt,
         timeTaken: Number(attempt.time_taken || attempt.time_taken_seconds || 0),
+        section_times: sectionTimes,
+        answer_reveal_enabled: canRevealAnswers,
+        question_review: questionReview,
+        history: examHistory,
         rank: rankNum,
         totalCandidates: totalCands,
         topicBreakdown: (needsRecompute && Object.keys(recomputed.topicBreakdown).length > 0) ? recomputed.topicBreakdown : (attempt.topic_breakdown || {}),
@@ -1949,6 +1963,22 @@ router.post(
     }
 
     invalidateExamCaches(examCodeClean);
+
+    // Auto-save created exam paper into reusable Exam Paper Library
+    try {
+      const { autoSaveExamPaperSnapshot } = await import('../controllers/questionPaperController');
+      await autoSaveExamPaperSnapshot({
+        sourceExamCode: examCodeClean,
+        title: String(exam_name || examCodeClean),
+        collegeId: college_id || null,
+        department: branch || null,
+        category: subject || 'Exam Paper',
+        sectionMeta: Array.isArray(section_meta) ? section_meta : [],
+        durationMinutes: Number(duration_minutes || 60),
+        questions: qRows,
+        createdBy: (req as any).admin?.username || (req as any).admin?.email || 'admin',
+      });
+    } catch { /* non-blocking */ }
 
     const sectionSummary = buildExamSectionSummary(qRows, Array.isArray(section_meta) ? section_meta : []);
 

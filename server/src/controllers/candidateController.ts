@@ -88,12 +88,12 @@ export async function registerCandidate(req: Request, res: Response): Promise<vo
     }
   }
 
-  // 1. Check duplicate email across candidate base
-  const { data: existingEmail } = await supabase
+  // 1. Check duplicate email across non-archived candidates
+  const { data: emailMatches } = await supabase
     .from('students')
-    .select('id, email')
-    .eq('email', normalizedEmail)
-    .maybeSingle();
+    .select('id, email, is_archived')
+    .eq('email', normalizedEmail);
+  const existingEmail = (emailMatches || []).find((s: any) => s.is_archived !== true);
 
   if (existingEmail) {
     res.status(409).json({
@@ -103,13 +103,13 @@ export async function registerCandidate(req: Request, res: Response): Promise<vo
     return;
   }
 
-  // 2. Check composite uniqueness on (college_id, roll_number)
-  const { data: existingCandidate } = await supabase
+  // 2. Check composite uniqueness on (college_id, roll_number) for non-archived rows
+  const { data: candidateMatches } = await supabase
     .from('students')
-    .select('id, college_id, roll_number, hall_ticket')
+    .select('id, college_id, roll_number, hall_ticket, is_archived')
     .eq('college_id', normalizedCollegeId)
-    .eq('roll_number', normalizedRoll)
-    .maybeSingle();
+    .eq('roll_number', normalizedRoll);
+  const existingCandidate = (candidateMatches || []).find((s: any) => s.is_archived !== true);
 
   if (existingCandidate) {
     res.status(409).json({
@@ -119,13 +119,13 @@ export async function registerCandidate(req: Request, res: Response): Promise<vo
     return;
   }
 
-  // Also check if roll_number matches hall_ticket in same college
-  const { data: existingHallTicket } = await supabase
+  // Also check if roll_number matches hall_ticket in same college (non-archived)
+  const { data: htMatches } = await supabase
     .from('students')
-    .select('id, college_id, roll_number, hall_ticket')
+    .select('id, college_id, roll_number, hall_ticket, is_archived')
     .eq('college_id', normalizedCollegeId)
-    .eq('hall_ticket', normalizedRoll)
-    .maybeSingle();
+    .eq('hall_ticket', normalizedRoll);
+  const existingHallTicket = (htMatches || []).find((s: any) => s.is_archived !== true);
 
   if (existingHallTicket) {
     res.status(409).json({
@@ -144,7 +144,7 @@ export async function registerCandidate(req: Request, res: Response): Promise<vo
   const expiresAt = new Date(Date.now() + 15 * 60 * 1000).toISOString();
 
   // 5. Relational persistence
-  const candidateRecord = {
+  const candidateRecord: Record<string, any> = {
     first_name: first_name.trim(),
     last_name: last_name.trim(),
     name: fullName,
@@ -154,6 +154,7 @@ export async function registerCandidate(req: Request, res: Response): Promise<vo
     year_of_passing: Number(year_of_passing),
     roll_number: normalizedRoll,
     hall_ticket: normalizedRoll,
+    course: String(req.body.course || '').trim() || undefined,
     branch_code: branch_code.toUpperCase().trim(),
     section: section.trim(),
     batch: req.body.batch || `Batch ${Number(year_of_passing)}`,
@@ -171,11 +172,18 @@ export async function registerCandidate(req: Request, res: Response): Promise<vo
     updated_at: new Date().toISOString(),
   };
 
-  const { data: newCandidate, error: insertError } = await supabase
+  let { data: newCandidate, error: insertError } = await supabase
     .from('students')
     .insert(candidateRecord)
     .select('*')
     .single();
+
+  if (insertError && String(insertError.message || '').includes('course')) {
+    const { course: _ignored, ...withoutCourse } = candidateRecord;
+    const retryRes = await supabase.from('students').insert(withoutCourse).select('*').single();
+    newCandidate = retryRes.data;
+    insertError = retryRes.error;
+  }
 
   if (insertError || !newCandidate) {
     console.error('[Candidate Register] DB Error:', insertError);

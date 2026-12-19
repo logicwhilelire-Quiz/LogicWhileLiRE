@@ -121,7 +121,7 @@ export async function studentRegister(req: Request, res: Response): Promise<void
       .eq('college_id', collegeId);
 
     const matchedPre = (preStudents || []).find(
-      (s: any) => (s.roll_number || s.hall_ticket || '').trim().toUpperCase() === rawRoll
+      (s: any) => s.is_archived !== true && (s.roll_number || s.hall_ticket || '').trim().toUpperCase() === rawRoll
     );
     if (matchedPre) {
       rosterMatch = matchedPre;
@@ -155,14 +155,15 @@ export async function studentRegister(req: Request, res: Response): Promise<void
     }
   }
 
-  // 2. Composite unique check: (college_id, roll_number)
+  // 2. Composite unique check: (college_id, roll_number) — ignores soft-archived students
   const { data: existingRollStudents } = await supabase
     .from('students')
-    .select('id, email, roll_number, hall_ticket, is_verified, is_active')
+    .select('id, email, roll_number, hall_ticket, is_verified, is_active, is_archived')
     .eq('college_id', collegeId);
 
   const duplicateRollStudent = (existingRollStudents || []).find(
     (s: any) =>
+      s.is_archived !== true &&
       (s.roll_number || s.hall_ticket || '').trim().toUpperCase() === rawRoll &&
       s.is_verified !== false
   );
@@ -176,14 +177,15 @@ export async function studentRegister(req: Request, res: Response): Promise<void
     return;
   }
 
-  // 3. Email uniqueness check
-  const { data: existingEmail } = await supabase
+  // 3. Email uniqueness check — ignores soft-archived students
+  const { data: existingEmailList } = await supabase
     .from('students')
-    .select('id, email, is_verified')
-    .eq('email', normalizedEmail)
-    .maybeSingle();
+    .select('id, email, is_verified, is_archived')
+    .eq('email', normalizedEmail);
 
-  if (existingEmail && existingEmail.is_verified !== false) {
+  const activeEmailMatch = (existingEmailList || []).find((s: any) => s.is_archived !== true);
+
+  if (activeEmailMatch && activeEmailMatch.is_verified !== false) {
     res.status(409).json({
       success: false,
       error: 'An account with this email address already exists. Please log in or reset your password.',
@@ -193,8 +195,8 @@ export async function studentRegister(req: Request, res: Response): Promise<void
   }
 
   // 4. Clean up any prior unverified registration attempt for this email to allow fresh registration
-  if (existingEmail && existingEmail.is_verified === false) {
-    await supabase.from('students').delete().eq('id', existingEmail.id);
+  if (activeEmailMatch && activeEmailMatch.is_verified === false) {
+    await supabase.from('students').delete().eq('id', activeEmailMatch.id);
   }
 
   // 5. Generate 6-digit OTP and 32-byte direct verification token (10-min expiry, max 3 attempts)
@@ -989,9 +991,16 @@ export async function getStudentDashboard(req: Request, res: Response): Promise<
       }
     }
     const ecName = (ec.exam_codes as any)?.exam_name || ec.exam_code;
+    const counts = realCountsMap.get(String(ec.id)) || {
+      correct_count: Number(ec.correct_count ?? 0),
+      wrong_count: Number(ec.wrong_count ?? 0),
+      unanswered: Number(ec.unanswered ?? 0),
+    };
+    const secTimes = extractPerSectionTimes(ec.section_timers || ec.topic_breakdown?.__section_timers);
     pastResults.push({
       id: ec.id,
       exam_id: ec.exam_code,
+      exam_code: ec.exam_code,
       exam_title: ecName,
       total_score: scoreVal,
       max_score: maxVal,
@@ -1024,6 +1033,21 @@ export async function getStudentDashboard(req: Request, res: Response): Promise<
     ? Math.max(10, Math.min(99, Math.round(((totalStudents - globalRank + 1) / totalStudents) * 100)))
     : 100;
 
+  let resolvedCollegeName = student.college_name || '';
+  if (!resolvedCollegeName && student.college_id) {
+    try {
+      const { data: colRow } = await supabase
+        .from('colleges')
+        .select('college_name')
+        .eq('id', student.college_id)
+        .maybeSingle();
+      if (colRow?.college_name) resolvedCollegeName = colRow.college_name;
+    } catch { }
+  }
+  const resolvedBranch = student.branch || student.department || '';
+  const resolvedCourse = student.course || inferCourseLabel(resolvedBranch);
+  const resolvedPassingYear = student.year_of_passing || student.passout_year || student.batch || '';
+
   res.json({
     success: true,
     student: {
@@ -1033,9 +1057,13 @@ export async function getStudentDashboard(req: Request, res: Response): Promise<
       roll_number: student.roll_number || student.hall_ticket,
       hall_ticket: student.roll_number || student.hall_ticket,
       college_id: student.college_id,
-      college_name: student.college_name,
+      college_name: resolvedCollegeName || 'Institution',
+      course: resolvedCourse,
+      branch: resolvedBranch,
       section: student.section,
       batch: student.batch,
+      passing_year: resolvedPassingYear,
+      year_of_passing: student.year_of_passing || student.passout_year || null,
     },
     upcoming_exams: upcomingExams,
     past_results: pastResults,
@@ -1206,6 +1234,7 @@ export async function getStudentInstitutionalReport(req: Request, res: Response)
 
     let allCompletedResults: any[] = [];
     const ecAttemptIds = completedEcAttempts.map((a: any) => a.id);
+    const reportCountsMap = await resolveRealAttemptCounts(completedEcAttempts);
     if (ecAttemptIds.length > 0) {
       const { data: rData } = await supabase
         .from('results')

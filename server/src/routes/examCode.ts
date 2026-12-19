@@ -39,6 +39,7 @@ import {
   invalidateExamCaches,
   getAdminStudentPreview,
   updateExamCodeSettings,
+  toggleExamLeaderboardPublish,
 } from '../controllers/examCodeController';
 import { extractQuestionOptions, normalizeQuestionType } from '../utils/questionNormalize';
 import { buildExamSectionSummary } from '../utils/examSections';
@@ -553,6 +554,8 @@ router.get('/admin/exam-codes', adminAuth, listExamCodes);
 router.post('/admin/exam-codes', adminAuth, requireRole('super_admin'), auditLog('CREATE_EXAM_CODE', 'exam_codes'), createExamCode);
 router.patch('/admin/exam-codes/:id/toggle', adminAuth, requireRole('super_admin', 'inspector'), auditLog('TOGGLE_EXAM_CODE', 'exam_codes'), toggleExamCode);
 router.patch('/admin/exam-codes/:code/settings', adminAuth, requireRole('super_admin', 'inspector'), auditLog('UPDATE_EXAM_SETTINGS', 'exam_codes'), updateExamCodeSettings);
+router.patch('/admin/exam-codes/:code/leaderboard-publish', adminAuth, requireRole('super_admin', 'admin', 'inspector'), auditLog('TOGGLE_LEADERBOARD_PUBLISH', 'exam_codes'), toggleExamLeaderboardPublish);
+router.post('/admin/exam-codes/:code/leaderboard-publish', adminAuth, requireRole('super_admin', 'admin', 'inspector'), auditLog('TOGGLE_LEADERBOARD_PUBLISH', 'exam_codes'), toggleExamLeaderboardPublish);
 router.get('/admin/exam-codes/:id/qr', adminAuth, getExamCodeQR);
 router.get('/admin/exam-codes/:id/report', adminAuth, getExamCodeReport);
 router.post('/admin/exam-codes/:id/allocate', adminAuth, requireRole('super_admin', 'inspector'), auditLog('ALLOCATE_PAPER', 'exam_codes'), allocateQuestionPaper);

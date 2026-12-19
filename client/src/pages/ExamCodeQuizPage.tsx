@@ -123,6 +123,9 @@ function shuffleForStudent<T>(array: T[], seed: string): T[] {
     const j = s % (i + 1)
       ;[result[i], result[j]] = [result[j], result[i]]
   }
+  if (result.length >= 2 && result.every((item, idx) => item === array[idx])) {
+    return [...result.slice(1), result[0]]
+  }
   return result
 }
 
@@ -156,6 +159,7 @@ export default function QuizPage() {
   }>({})
   const [waitingLaunchStarting, setWaitingLaunchStarting] = useState(false)
   const [currentQ, setCurrentQ] = useState(0)
+  const hasManualNavRef = useRef(false)
   const [answers, setAnswers] = useState<Record<string, number | string>>({})
   const [codeAnswers, setCodeAnswers] = useState<Record<string, string>>({})
   const [flagged, setFlagged] = useState<Set<string>>(new Set())
@@ -194,6 +198,33 @@ export default function QuizPage() {
   const sessionStartedAtRef = useRef<number>(0)
   const debounceSyncTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   const currentQRef = useRef<number>(0)
+  const [hasExitedExam, setHasExitedExam] = useState(false)
+  const lastEscapeAtRef = useRef<number>(0)
+
+  const stopAllMediaStreams = useCallback(() => {
+    setHasExitedExam(true)
+    if (screenStreamRef.current) {
+      try { screenStreamRef.current.getTracks().forEach(t => t.stop()) } catch { }
+      screenStreamRef.current = null
+    }
+    try {
+      document.querySelectorAll('video').forEach((v) => {
+        const mediaStream = (v as HTMLVideoElement).srcObject as MediaStream | null
+        if (mediaStream && typeof mediaStream.getTracks === 'function') {
+          mediaStream.getTracks().forEach((t) => {
+            try { t.stop() } catch { }
+          })
+          ;(v as HTMLVideoElement).srcObject = null
+        }
+      })
+    } catch { }
+  }, [])
+
+  useEffect(() => {
+    return () => {
+      stopAllMediaStreams()
+    }
+  }, [stopAllMediaStreams])
 
   /* ── Inspector Remote Actions & Integrity State ── */
   const [broadcastBanner, setBroadcastBanner] = useState('')
@@ -375,7 +406,16 @@ export default function QuizPage() {
       const fsActiveNow = Boolean(document.fullscreenElement)
       setIsFullscreen(fsActiveNow)
       if (!fsActiveNow) {
-        setShowFullscreenOverlay(true)
+        try {
+          if (document.documentElement.requestFullscreen) {
+            await document.documentElement.requestFullscreen()
+            setIsFullscreen(true)
+          } else {
+            setShowFullscreenOverlay(true)
+          }
+        } catch {
+          setShowFullscreenOverlay(true)
+        }
       }
       const proctoringMode: 'webcam' | 'screen' | 'dual' = exam?.proctoring_mode || 'webcam'
       const fullDuration = (exam?.duration_minutes || 60) * 60
@@ -593,6 +633,7 @@ export default function QuizPage() {
         } catch { }
 
         if (
+          !hasManualNavRef.current &&
           resumedQuestionIdx !== null &&
           resumedQuestionIdx >= 0 &&
           resumedQuestionIdx < randomizedQuestions.length
@@ -647,8 +688,12 @@ export default function QuizPage() {
         return
       }
 
-      const apiErr = (e as any)?.response?.data?.error || (e as any)?.response?.data?.message
-      setError(apiErr || (e instanceof Error ? e.message : 'Failed to load exam'))
+      const rawApiErr = String((e as any)?.response?.data?.error || (e as any)?.response?.data?.message || (e instanceof Error ? e.message : ''))
+      const sanitizedErr =
+        /(\b141\b|ECONN|ETIMEDOUT|ENOTFOUND|Network Error|timeout|PGRST|status code 5\d\d)/i.test(rawApiErr)
+          ? 'Connection hiccup while syncing your exam session. Your local buffer is active — click Retry below.'
+          : rawApiErr || 'Unable to load your exam session. Please retry or inform the invigilator.'
+      setError(sanitizedErr)
     } finally {
       setLoading(false)
     }
@@ -833,10 +878,7 @@ export default function QuizPage() {
         }
       }
 
-      if (screenStreamRef.current) {
-        try { screenStreamRef.current.getTracks().forEach(t => t.stop()) } catch { }
-        screenStreamRef.current = null
-      }
+      stopAllMediaStreams()
 
       if (examCode && hallTicket) {
         await clearAnswerBuffer(examCode, hallTicket).catch(() => { })
@@ -892,10 +934,7 @@ export default function QuizPage() {
     setTerminationReason(reason)
 
     if (timerRef.current) clearInterval(timerRef.current)
-    if (screenStreamRef.current) {
-      try { screenStreamRef.current.getTracks().forEach(t => t.stop()) } catch { }
-      screenStreamRef.current = null
-    }
+    stopAllMediaStreams()
     soundFx.playSecurityAlertTone()
 
     // 1. Send immediate Realtime broadcast for invigilator alert
@@ -1125,21 +1164,26 @@ export default function QuizPage() {
       const target = e.target as HTMLElement | null
       const isInput = target && (target.tagName === 'TEXTAREA' || target.tagName === 'INPUT' || target.isContentEditable || target.closest('.monaco-editor'))
 
-      // Detect Escape key — prevent default and let fullscreen enforcement overlay manage return
+      // Detect Escape key — block default and record violation within admin-set strike limit
       if (e.key === 'Escape' || e.code === 'Escape') {
         e.preventDefault()
         e.stopPropagation()
+        const nowEsc = Date.now()
+        if (nowEsc - lastEscapeAtRef.current > 1500 && !document.fullscreenElement) {
+          lastEscapeAtRef.current = nowEsc
+          logViolation('escape_key', 'Escape key was pressed during the examination', { isSevere: false })
+        }
         return
       }
 
-      // Detect F12 and DevTools shortcuts
+      // Detect F12 and DevTools shortcuts (counts against admin-configured violation limit)
       const isFKey = e.key.startsWith('F') && e.key.length <= 3 && !isNaN(Number(e.key.slice(1)))
       const isDevToolsCombo = (e.ctrlKey || e.metaKey) && e.shiftKey && ['I', 'J', 'C', 'K', 'i', 'j', 'c', 'k'].includes(e.key)
       const isViewSource = (e.ctrlKey || e.metaKey) && ['u', 'U', 's', 'S'].includes(e.key)
       if (isFKey || isDevToolsCombo || isViewSource) {
         e.preventDefault()
         e.stopPropagation()
-        logViolation('devtools_shortcut', `Restricted developer tool shortcut (${e.key}) was pressed`, { isSevere: true })
+        logViolation('devtools_shortcut', `Restricted developer tool shortcut (${e.key}) was pressed`, { isSevere: false })
         return
       }
 
@@ -1598,7 +1642,8 @@ export default function QuizPage() {
       })
 
       // Tick ONLY the currently active section's countdown & lock on server at 0
-      const currQObj = session.questions[currentQ]
+      const activeIdxNow = currentQRef.current
+      const currQObj = session.questions[activeIdxNow]
       if (currQObj) {
         const curSec = (currQObj.section || currQObj.module_name || currQObj.topic || 'General').trim() || 'General'
         const prevMap = sectionTimersRef.current
@@ -1689,7 +1734,7 @@ export default function QuizPage() {
       }
     }, 1000)
     return () => clearInterval(timerRef.current)
-  }, [session, isInWaitingList, handleSubmit, currentQ, examCode, hallTicket])
+  }, [session, isInWaitingList, handleSubmit, examCode, hallTicket])
 
   /* ── Essay & Code 10-Second Continuous Autosave Interval ── */
   useEffect(() => {
@@ -1952,9 +1997,16 @@ export default function QuizPage() {
       setTimeout(() => setSectionLockNotice(''), 4000)
       return
     }
+    hasManualNavRef.current = true
     currentQRef.current = targetIdx
     setCurrentQ(targetIdx)
     syncPendingAnswers().catch(() => { })
+  }
+
+  const navigateToQuestionById = (qId: string) => {
+    if (!session) return
+    const exactIdx = session.questions.findIndex((item) => String(item.id) === String(qId))
+    if (exactIdx >= 0) navigateToQuestion(exactIdx)
   }
 
   const handleCompleteAndNextSection = () => {
@@ -2820,7 +2872,7 @@ export default function QuizPage() {
           </motion.div>
 
           {/* Clean full-frame camera preview (green border when 1 face, red/amber + strike when 0/2+ faces) */}
-          <ExamFaceMonitor onStatusChange={handleFaceStatus} shape="card" width={142} height={70} active={!isTerminated && !submitting} />
+          <ExamFaceMonitor onStatusChange={handleFaceStatus} shape="card" width={142} height={70} active={!isTerminated && !submitting && !hasExitedExam} />
 
           {/* Unified Compact Status Box: Strikes + Auto-Save + Active Section Timer */}
           <div
@@ -3121,26 +3173,33 @@ export default function QuizPage() {
         </div>
       )}
 
-      {/* ─── PROCTORING ALERT ─── */}
+      {/* ─── PROCTORING ALERT (WITH FACE MESSAGE + WARNING COUNTER) ─── */}
       <AnimatePresence>
-        {showProctoringAlert && (
+        {(showProctoringAlert || faceStatus === 'no_face' || faceStatus === 'multiple') && !isTerminated && !submitting && !hasExitedExam && (
           <motion.div
             initial={{ opacity: 0, x: 24 }}
             animate={{ opacity: 1, x: 0 }}
             exit={{ opacity: 0, x: 24 }}
             style={{
               position: 'fixed', top: 120, right: 24, zIndex: 200,
-              background: faceStatus === 'multiple' ? 'rgba(239,68,68,0.9)' : 'rgba(245,158,11,0.9)',
+              background: faceStatus === 'multiple' ? 'rgba(239,68,68,0.92)' : 'rgba(245,158,11,0.94)',
               borderRadius: 'var(--radius-md)', padding: '10px 16px',
-              fontSize: '0.85rem', fontWeight: 600, color: '#fff',
-              boxShadow: '0 0 20px rgba(239,68,68,0.3)',
+              fontSize: '0.84rem', fontWeight: 700, color: '#fff',
+              boxShadow: '0 4px 20px rgba(239,68,68,0.32)',
               display: 'flex',
               alignItems: 'center',
-              gap: 8,
+              gap: 10,
+              maxWidth: 420,
             }}
           >
             <IconAlert size={16} color="#fff" />
-            <span>{faceStatus === 'multiple' ? 'Multiple faces detected' : 'Face not visible'}</span>
+            <span>
+              {faceStatus === 'multiple'
+                ? `Multiple faces detected (Warning ${violationCount}/${session?.violationThreshold || 5})`
+                : faceStatus === 'no_face'
+                  ? `Face not visible. Please open/adjust your camera (Warning ${violationCount}/${session?.violationThreshold || 5})`
+                  : `Look at screen (Warning ${violationCount}/${session?.violationThreshold || 5})`}
+            </span>
           </motion.div>
         )}
       </AnimatePresence>
@@ -3464,15 +3523,17 @@ export default function QuizPage() {
                         if (secName !== sectionGroups.activeSec) return null
                         const isAns = isQuestionAnswered(q)
                         const isFlag = flagged.has(q.id)
-                        const isCurr = i === currentQ
+                        const isCurr = String(currentQuestion?.id) === String(q.id)
                         return (
                           <button
                             key={q.id}
                             className={`q-nav-btn ${isCurr ? 'current' : isAns ? 'answered' : isFlag ? 'flagged' : ''}`}
-                            onClick={() => navigateToQuestion(i)}
-                            style={{ width: 28, height: 28, fontSize: '0.72rem' }}
+                            onClick={() => navigateToQuestionById(String(q.id))}
+                            style={{ width: 28, height: 28, fontSize: '0.72rem', position: 'relative' }}
+                            title={`Q${i + 1}${isFlag ? ' (Flagged)' : ''}`}
                           >
-                            {isFlag ? '•' : i + 1}
+                            {i + 1}
+                            {isFlag && <span style={{ position: 'absolute', top: 2, right: 2, width: 5, height: 5, borderRadius: '50%', background: '#F59E0B' }} />}
                           </button>
                         )
                       })}
@@ -3653,7 +3714,7 @@ export default function QuizPage() {
                       const isSecExpired = Boolean(sectionTimers[secLabel]?.expired)
                       const isAns = isQuestionAnswered(q)
                       const isFlag = flagged.has(q.id)
-                      const isCurr = i === currentQ
+                      const isCurr = String(currentQuestion?.id) === String(q.id)
 
                       // Filter logic
                       if (paletteFilter === 'answered' && !isAns) return null
@@ -3665,13 +3726,16 @@ export default function QuizPage() {
                           key={q.id}
                           className={`q-nav-btn ${isCurr ? 'current' : isAns ? 'answered' : isFlag ? 'flagged' : ''}`}
                           disabled={isSecExpired}
-                          onClick={() => navigateToQuestion(i)}
+                          onClick={() => navigateToQuestionById(String(q.id))}
                           whileHover={isSecExpired ? undefined : { scale: 1.12 }}
                           whileTap={isSecExpired ? undefined : { scale: 0.95 }}
-                          style={isSecExpired ? { opacity: 0.4, cursor: 'not-allowed' } : undefined}
+                          style={isSecExpired ? { opacity: 0.4, cursor: 'not-allowed', position: 'relative' } : { position: 'relative' }}
                           title={isSecExpired ? `Q${i + 1} (Locked: Section expired)` : `Q${i + 1}${isAns ? ' (Answered)' : ' (Not Answered)'}${isFlag ? ' (Flagged)' : ''}`}
                         >
-                          {isSecExpired ? '🔒' : isFlag ? '•' : i + 1}
+                          {isSecExpired ? '🔒' : i + 1}
+                          {!isSecExpired && isFlag && (
+                            <span style={{ position: 'absolute', top: 2, right: 2, width: 5, height: 5, borderRadius: '50%', background: '#F59E0B' }} />
+                          )}
                         </motion.button>
                       )
                     })}

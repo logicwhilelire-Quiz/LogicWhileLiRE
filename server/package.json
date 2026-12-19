@@ -9,6 +9,7 @@
     "dev": "tsx watch src/index.ts",
     "build": "tsc",
     "start": "node dist/index.js",
+    "check-env": "node scripts/check-env.js",
     "create-admin": "tsx src/scripts/createAdmin.ts",
     "bootstrap:admin": "tsx src/scripts/bootstrapSuperAdmin.ts",
     "test": "node run-all-tests.js",

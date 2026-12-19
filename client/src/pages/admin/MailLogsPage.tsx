@@ -1027,6 +1027,34 @@ export default function MailLogsPage() {
                       />
                     </div>
 
+                    {/* Quick-Access Strip for the 5 Core Admin-Editable Templates */}
+                    <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, marginBottom: 14, padding: '10px 12px', borderRadius: 10, background: 'rgba(56, 189, 248, 0.08)', border: '1px solid rgba(56, 189, 248, 0.25)', alignItems: 'center' }}>
+                      <span style={{ fontSize: '0.75rem', fontWeight: 800, color: '#38BDF8', marginRight: 4 }}>
+                        CORE EDITABLE TEMPLATES:
+                      </span>
+                      {[
+                        { key: 'exam_scheduled', label: 'Hall Ticket Mail' },
+                        { key: 'exam_started_reminder', label: 'Exam-Day Mail' },
+                        { key: 'student_otp', label: 'OTP Mail' },
+                        { key: 'welcome_credentials', label: 'Password Mail' },
+                        { key: 'result_report', label: 'Result Mail' },
+                      ].map((core) => {
+                        const found = templates.find((t) => t.key === core.key);
+                        return (
+                          <button
+                            key={core.key}
+                            type="button"
+                            className="btn btn-xs btn-secondary"
+                            disabled={!found}
+                            onClick={() => found && handleOpenTemplatePreview(found)}
+                            style={{ fontWeight: 700, borderColor: 'rgba(56, 189, 248, 0.35)', color: '#E0F2FE' }}
+                          >
+                            {core.label}
+                          </button>
+                        );
+                      })}
+                    </div>
+
                     {/* Category Filter Tabs */}
                     <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginBottom: 14 }}>
                       {[
@@ -1401,6 +1429,18 @@ export default function MailLogsPage() {
               >
                 <span>{toast.type === 'success' ? <IconCheck size={16} color='#10B981' /> : <IconCross size={16} color='#EF4444' />}</span>
                 <span>{toast.message}</span>
+              </div>
+            )}
+
+            {/* Admin Failure Alert Banner when outbound delivery failures occur */}
+            {(stats.failed > 0 || logs.some((l) => l.status === 'failed')) && (
+              <div style={{ marginBottom: 16, padding: '12px 16px', borderRadius: 10, background: 'rgba(239, 68, 68, 0.14)', border: '1px solid rgba(239, 68, 68, 0.45)', color: '#FCA5A5', display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12, flexWrap: 'wrap' }}>
+                <div style={{ fontSize: '0.85rem', fontWeight: 700 }}>
+                  Admin Delivery Alert: {stats.failed || logs.filter((l) => l.status === 'failed').length} outbound mail dispatch(es) failed. Review failed rows below to resend or verify recipient addresses.
+                </div>
+                <button type="button" className="btn btn-xs btn-secondary" onClick={() => setFilterStatus('failed')} style={{ borderColor: 'rgba(239,68,68,0.5)', color: '#FCA5A5' }}>
+                  Show Failed Mails
+                </button>
               </div>
             )}
 

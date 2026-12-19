@@ -8,6 +8,7 @@ import { getAdminJwtSecret } from '../middleware/adminAuth';
 import * as XLSX from 'xlsx';
 import { v4 as uuidv4 } from 'uuid';
 import { supabase } from '../db/supabase';
+import { fetchAllRows } from '../utils/supabasePaginate';
 import { sanitizePostgrestValue } from '../utils/sanitizeFilter';
 import { sendWelcomeEmail } from '../services/emailService';
 import {
@@ -857,22 +858,35 @@ export async function listStudents(req: Request, res: Response): Promise<void> {
   const { isScoped, collegeId } = resolveCollegeScope(req);
   const { academic_year_id, cohort_id, section_id, batch_id, search } = req.query;
 
-  let query = supabase
-    .from('students')
-    .select('id, name, first_name, last_name, email, roll_number, hall_ticket, college_id, college_name, academic_year_id, cohort_id, section_id, batch_id, section, batch, branch_code, year_of_passing, contact_number, mobile, is_active, is_verified, is_blocked, must_change_password, created_at')
-    .order('created_at', { ascending: false });
+  const buildStudentQuery = (includeCourse = true) => {
+    const cols = includeCourse
+      ? 'id, name, first_name, last_name, email, roll_number, hall_ticket, college_id, college_name, academic_year_id, cohort_id, section_id, batch_id, section, batch, course, branch_code, year_of_passing, contact_number, mobile, is_active, is_verified, is_blocked, is_archived, archived_at, must_change_password, created_at'
+      : 'id, name, first_name, last_name, email, roll_number, hall_ticket, college_id, college_name, academic_year_id, cohort_id, section_id, batch_id, section, batch, branch_code, year_of_passing, contact_number, mobile, is_active, is_verified, is_blocked, is_archived, archived_at, must_change_password, created_at';
+    let q: any = (supabase as any)
+      .from('students')
+      .select(cols)
+      .order('created_at', { ascending: false });
 
-  if (isScoped && collegeId) {
-    query = query.eq('college_id', collegeId);
-  } else if (collegeId) {
-    query = query.eq('college_id', collegeId);
-  }
-  if (academic_year_id) query = query.eq('academic_year_id', String(academic_year_id));
-  if (cohort_id) query = query.eq('cohort_id', String(cohort_id));
-  if (section_id) query = query.eq('section_id', String(section_id));
-  if (batch_id) query = query.eq('batch_id', String(batch_id));
-  if (req.query.verified === 'true') query = query.eq('is_verified', true);
-  if (req.query.verified === 'false') query = query.eq('is_verified', false);
+    if (isScoped && collegeId) {
+      q = q.eq('college_id', collegeId);
+    } else if (collegeId) {
+      q = q.eq('college_id', collegeId);
+    }
+    if (academic_year_id) q = q.eq('academic_year_id', String(academic_year_id));
+    if (cohort_id) q = q.eq('cohort_id', String(cohort_id));
+    if (section_id) q = q.eq('section_id', String(section_id));
+    if (batch_id) q = q.eq('batch_id', String(batch_id));
+    if (req.query.verified === 'true') q = q.eq('is_verified', true);
+    if (req.query.verified === 'false') q = q.eq('is_verified', false);
+
+    if (req.admin?.role === 'faculty' && (req.admin as any)._resolvedFacultySections) {
+      const fCol = (req.admin as any)._resolvedFacultyCollegeId;
+      const fSecs = (req.admin as any)._resolvedFacultySections as string[];
+      if (fCol) q = q.eq('college_id', fCol);
+      q = q.in('section_id', fSecs);
+    }
+    return q;
+  };
 
   // Faculty: enforce live section_ids restriction from staff record
   if (req.admin?.role === 'faculty') {
@@ -891,17 +905,26 @@ export async function listStudents(req: Request, res: Response): Promise<void> {
       return;
     }
 
-    // Restrict strictly to faculty college and allocated sections
-    if (facultyCollegeId) {
-      query = query.eq('college_id', facultyCollegeId);
-    }
-    query = query.in('section_id', facultySectionIds);
+    (req.admin as any)._resolvedFacultyCollegeId = facultyCollegeId;
+    (req.admin as any)._resolvedFacultySections = facultySectionIds;
   }
 
-  const [{ data: students, error }, { data: attempts }] = await Promise.all([
-    query,
-    supabase.from('exam_code_attempts').select('hall_ticket_no, exam_code, status, score, max_score, violation_count, last_question_index, created_at, updated_at')
+  let [studentsRes, attemptsRes] = await Promise.all([
+    fetchAllRows(() => buildStudentQuery(true)),
+    fetchAllRows(() =>
+      supabase
+        .from('exam_code_attempts')
+        .select('hall_ticket_no, exam_code, status, score, max_score, violation_count, last_question_index, created_at, updated_at')
+    ),
   ]);
+
+  if (studentsRes.error && String(studentsRes.error.message || '').includes('course')) {
+    studentsRes = await fetchAllRows(() => buildStudentQuery(false));
+  }
+
+  const students = studentsRes.data;
+  const error = studentsRes.error;
+  const attempts = attemptsRes.data;
 
   if (error) {
     res.status(500).json({ success: false, error: error.message });
@@ -964,9 +987,11 @@ export async function listStudents(req: Request, res: Response): Promise<void> {
 
     return {
       ...safe,
+      course: s.course || null,
       branch: s.branch_code || s.branch || 'CSE',
       batch: s.batch || `Batch ${yop}`,
       passout_year: yop,
+      year_of_passing: yop,
       contact_number: s.contact_number || s.mobile || '',
       student_gate_pass: s.student_gate_pass || null,
       candidate_gate_pass: s.candidate_gate_pass || null,
@@ -1095,12 +1120,12 @@ export async function createStudent(req: Request, res: Response): Promise<void> 
     batch_id = batRec?.id || `bat-${effectiveCollegeId}-${effectiveBatch.toLowerCase().replace(/[^a-z0-9]/g, '-')}`;
   }
 
-  // Check duplicate email
-  const { data: existing } = await supabase
+  // Check duplicate email (ignore soft-archived rows so archived students can be re-registered)
+  const { data: existingMatches } = await supabase
     .from('students')
-    .select('id')
-    .eq('email', normalizedEmail)
-    .maybeSingle();
+    .select('id, is_archived')
+    .eq('email', normalizedEmail);
+  const existing = (existingMatches || []).find((s: any) => s.is_archived !== true);
 
   if (existing) {
     res.status(409).json({ success: false, error: 'A student with this email already exists' });
@@ -1252,12 +1277,12 @@ export async function bulkImportStudents(req: Request, res: Response): Promise<v
       const resolvedSectionId = String(row['section_id'] || row['Section ID'] || `sec-${String(rawCollegeId).toLowerCase()}-${branchCode.toLowerCase()}-${sectionName.toLowerCase()}`);
       const resolvedBatchId = String(row['batch_id'] || row['Batch ID'] || `bat-${String(rawCollegeId).toLowerCase()}-${branchCode.toLowerCase()}-${sectionName.toLowerCase()}-1`);
 
-      // Idempotency: Check if student already exists by roll_number or email
-      const { data: existing } = await supabase
+      // Idempotency: Check if non-archived student already exists by roll_number or email
+      const { data: existingRows } = await supabase
         .from('students')
         .select('*')
-        .or(`roll_number.eq.${sanitizePostgrestValue(rollNumber)},email.eq.${sanitizePostgrestValue(email)},hall_ticket.eq.${sanitizePostgrestValue(rollNumber)}`)
-        .maybeSingle();
+        .or(`roll_number.eq.${sanitizePostgrestValue(rollNumber)},email.eq.${sanitizePostgrestValue(email)},hall_ticket.eq.${sanitizePostgrestValue(rollNumber)}`);
+      const existing = (existingRows || []).find((s: any) => s.is_archived !== true);
 
       if (existing) {
         // Update existing record
@@ -1405,10 +1430,13 @@ export async function previewHierarchyImport(req: Request, res: Response): Promi
   const { isScoped, collegeId: scopedCollegeId } = resolveCollegeScope(req);
   const defaultCollegeId = isScoped ? scopedCollegeId : (req.body.college_id || '1');
 
-  // Fetch all existing students for duplicate detection
-  const { data: existingStudents } = await supabase.from('students').select('id, roll_number, hall_ticket, email');
+  // Fetch active (non-archived) existing students for duplicate detection
+  const { data: existingStudents } = await supabase
+    .from('students')
+    .select('id, roll_number, hall_ticket, email, is_archived');
   const existingSet = new Set<string>();
   for (const s of existingStudents || []) {
+    if ((s as any).is_archived === true) continue;
     if (s.roll_number) existingSet.add(String(s.roll_number).trim().toUpperCase());
     if (s.hall_ticket) existingSet.add(String(s.hall_ticket).trim().toUpperCase());
     if (s.email) existingSet.add(String(s.email).trim().toLowerCase());
@@ -1481,18 +1509,11 @@ export async function previewHierarchyImport(req: Request, res: Response): Promi
 // ── 8. BATCH-WISE STUDENT LIST EXPORT (Excel / CSV) ──
 
 export async function exportBatchStudents(req: Request, res: Response): Promise<void> {
-  const { batch_id, section_id, branch, course, section, format = 'xlsx' } = req.query;
+  const { batch_id, section_id, branch, course, section, batch, year, passout_year, format = 'xlsx' } = req.query;
   const { isScoped, collegeId } = resolveCollegeScope(req);
 
-  let query = supabase.from('students').select('*').order('roll_number', { ascending: true });
-
-  if (isScoped && collegeId) {
-    query = query.eq('college_id', collegeId);
-  } else if (req.query.college_id && String(req.query.college_id).toUpperCase() !== 'ALL') {
-    query = query.eq('college_id', String(req.query.college_id));
-  }
-  if (batch_id && String(batch_id) !== 'ALL') query = query.eq('batch_id', String(batch_id));
-  if (section_id && String(section_id) !== 'ALL') query = query.eq('section_id', String(section_id));
+  let facultyCollegeFilter: any = null;
+  let facultySectionFilter: string[] | null = null;
 
   // Faculty scope: restrict to allocated college and sections
   if (req.admin?.role === 'faculty') {
@@ -1515,10 +1536,6 @@ export async function exportBatchStudents(req: Request, res: Response): Promise<
       return;
     }
 
-    if (facultyCollegeId) {
-      query = query.eq('college_id', facultyCollegeId);
-    }
-    query = query.in('section_id', facultySectionIds);
     if (section_id && !facultySectionIds.includes(String(section_id))) {
       res.status(403).json({
         success: false,
@@ -1527,9 +1544,25 @@ export async function exportBatchStudents(req: Request, res: Response): Promise<
       });
       return;
     }
+
+    facultyCollegeFilter = facultyCollegeId || null;
+    facultySectionFilter = facultySectionIds;
   }
 
-  const { data: students, error } = await query;
+  const { data: students, error } = await fetchAllRows(() => {
+    let q = supabase.from('students').select('*').order('roll_number', { ascending: true });
+    if (isScoped && collegeId) {
+      q = q.eq('college_id', collegeId);
+    } else if (req.query.college_id && String(req.query.college_id).toUpperCase() !== 'ALL') {
+      q = q.eq('college_id', String(req.query.college_id));
+    }
+    if (batch_id && String(batch_id) !== 'ALL') q = q.eq('batch_id', String(batch_id));
+    if (section_id && String(section_id) !== 'ALL') q = q.eq('section_id', String(section_id));
+    if (facultyCollegeFilter) q = q.eq('college_id', facultyCollegeFilter);
+    if (facultySectionFilter) q = q.in('section_id', facultySectionFilter);
+    return q;
+  });
+
   if (error) {
     res.status(500).json({ success: false, error: error.message });
     return;
@@ -1538,22 +1571,40 @@ export async function exportBatchStudents(req: Request, res: Response): Promise<
   const branchFilter = String(branch || '').trim().toUpperCase();
   const courseFilter = String(course || '').trim().toUpperCase();
   const sectionFilter = String(section || '').trim().toLowerCase().replace(/^section\s*/i, '');
+  const batchFilter = String(batch || '').trim().toLowerCase();
+  const yearFilter = String(year || passout_year || '').trim();
 
   const filteredStudents = (students || []).filter((s: any) => {
     if (s.is_archived) return false;
     const stuBranch = String(s.branch_code || '').trim().toUpperCase();
+    const stuCourse = String(s.course || '').trim().toUpperCase();
     if (branchFilter && branchFilter !== 'ALL' && stuBranch !== branchFilter) return false;
     if (courseFilter && courseFilter !== 'ALL') {
-      const mtechBranches = new Set(['M.TECH', 'MTECH', 'VLSI', 'EMBEDDED', 'STRUCTURAL', 'POWER', 'SE']);
-      const mbaBranches = new Set(['MBA', 'FINANCE', 'HR', 'MARKETING']);
-      const btechBranches = new Set(['CSE', 'CSM', 'CSD', 'CSO', 'AI&DS', 'AIDS', 'AI&ML', 'AIML', 'IT', 'ECE', 'EEE', 'MECH', 'CIVIL']);
-      if (courseFilter === 'M.TECH' && !mtechBranches.has(stuBranch)) return false;
-      if (courseFilter === 'MBA' && !mbaBranches.has(stuBranch)) return false;
-      if (courseFilter === 'B.TECH' && stuBranch && (mtechBranches.has(stuBranch) || mbaBranches.has(stuBranch)) && !btechBranches.has(stuBranch)) return false;
+      if (stuCourse && stuCourse === courseFilter) {
+        // matches explicit student.course
+      } else {
+        const mtechBranches = new Set(['M.TECH', 'MTECH', 'VLSI', 'EMBEDDED', 'STRUCTURAL', 'POWER', 'SE']);
+        const mbaBranches = new Set(['MBA', 'FINANCE', 'HR', 'MARKETING']);
+        const mcaBranches = new Set(['MCA']);
+        const btechBranches = new Set(['CSE', 'CSM', 'CSD', 'CSO', 'CSBS', 'CSIT', 'AI&DS', 'AIDS', 'AI&ML', 'AIML', 'IT', 'ECE', 'EEE', 'MECH', 'CIVIL']);
+        if (courseFilter === 'M.TECH' && !mtechBranches.has(stuBranch)) return false;
+        if (courseFilter === 'MBA' && !mbaBranches.has(stuBranch)) return false;
+        if (courseFilter === 'MCA' && !mcaBranches.has(stuBranch)) return false;
+        if (courseFilter === 'B.TECH' && (mtechBranches.has(stuBranch) || mbaBranches.has(stuBranch) || mcaBranches.has(stuBranch)) && !btechBranches.has(stuBranch)) return false;
+        if (!['M.TECH', 'MBA', 'MCA', 'B.TECH'].includes(courseFilter) && stuCourse !== courseFilter && stuBranch !== courseFilter) return false;
+      }
     }
     if (sectionFilter && sectionFilter !== 'all') {
       const stuSec = String(s.section || '').trim().toLowerCase().replace(/^section\s*/i, '');
       if (stuSec !== sectionFilter && !stuSec.endsWith(`-${sectionFilter}`)) return false;
+    }
+    if (batchFilter && batchFilter !== 'all') {
+      const stuBatch = String(s.batch || '').trim().toLowerCase();
+      if (!stuBatch.includes(batchFilter)) return false;
+    }
+    if (yearFilter && yearFilter.toUpperCase() !== 'ALL') {
+      const stuYear = String(s.year_of_passing || s.passout_year || '');
+      if (stuYear !== yearFilter) return false;
     }
     return true;
   });
@@ -3061,7 +3112,302 @@ export async function clearAllStudents(_req: Request, res: Response): Promise<vo
     success: false,
     code: 'HARD_DELETE_DISABLED',
     can_archive: true,
-    error: 'Bulk hard-delete is disabled to prevent accidental data loss. Archive individual students instead.',
+    error: 'Unscoped bulk deletion is disabled. Use batch-scoped backup + archive clearance (/api/admin/students/clear-batch) instead.',
+  });
+}
+
+/**
+ * POST /api/admin/students/clear-batch
+ * Safely archives a filtered batch of students ONLY AFTER confirming intent
+ * and creating an automatic backup snapshot first. Zero hard/cascade deletes.
+ */
+export async function clearBatchStudents(req: Request, res: Response): Promise<void> {
+  const {
+    confirm,
+    college_id,
+    batch,
+    year_of_passing,
+    passout_year,
+    branch,
+    section,
+    reason,
+  } = req.body || {};
+
+  if (confirm !== true) {
+    res.status(400).json({
+      success: false,
+      error: 'Explicit confirmation is required before clearing a student batch.',
+    });
+    return;
+  }
+
+  const targetYear = year_of_passing || passout_year;
+  const hasScope =
+    (college_id && String(college_id) !== 'ALL') ||
+    (batch && String(batch) !== 'ALL') ||
+    (targetYear && String(targetYear) !== 'ALL') ||
+    (branch && String(branch) !== 'ALL') ||
+    (section && String(section) !== 'ALL');
+
+  if (!hasScope) {
+    res.status(400).json({
+      success: false,
+      error: 'Select at least one batch scope (college, batch, passing year, branch, or section) to clear safely.',
+    });
+    return;
+  }
+
+  const { data: allStudents, error: loadErr } = await fetchAllRows(() =>
+    supabase.from('students').select('*').order('roll_number', { ascending: true })
+  );
+
+  if (loadErr) {
+    res.status(500).json({ success: false, error: loadErr.message });
+    return;
+  }
+
+  const colF = college_id && String(college_id) !== 'ALL' ? String(college_id) : '';
+  const batF = batch && String(batch) !== 'ALL' ? String(batch).toLowerCase() : '';
+  const yrF = targetYear && String(targetYear) !== 'ALL' ? String(targetYear) : '';
+  const brF = branch && String(branch) !== 'ALL' ? String(branch).toUpperCase() : '';
+  const secF = section && String(section) !== 'ALL' ? String(section).toLowerCase().replace(/^section\s*/i, '') : '';
+
+  const matching = (allStudents || []).filter((s: any) => {
+    if (s.is_archived) return false;
+    if (colF && String(s.college_id || '') !== colF && !String(s.college_name || '').includes(colF)) return false;
+    if (batF && !String(s.batch || '').toLowerCase().includes(batF)) return false;
+    if (yrF && String(s.year_of_passing || s.passout_year || '') !== yrF) return false;
+    if (brF && String(s.branch_code || s.branch || '').toUpperCase() !== brF) return false;
+    if (secF) {
+      const stuSec = String(s.section || '').toLowerCase().replace(/^section\s*/i, '');
+      if (stuSec !== secF && !stuSec.endsWith(`-${secF}`)) return false;
+    }
+    return true;
+  });
+
+  if (matching.length === 0) {
+    res.status(404).json({
+      success: false,
+      error: 'No active students matched the selected batch filters.',
+    });
+    return;
+  }
+
+  // Step 1: Take an automatic backup FIRST before modifying any student row
+  let serverBackupMeta: any = null;
+  try {
+    serverBackupMeta = await executeSystemBackup({
+      trigger: 'admin',
+      adminId: (req as any).admin?.username || (req as any).admin?.email || 'admin',
+    });
+  } catch (bkErr: any) {
+    console.warn('[ClearBatch] executeSystemBackup fallback to inline snapshot:', bkErr?.message);
+  }
+
+  const backupSnapshot = {
+    platform: 'LogicWhile LiRE',
+    backup_type: 'pre_clear_batch_snapshot',
+    created_at: new Date().toISOString(),
+    created_by: (req as any).admin?.email || (req as any).admin?.username || 'admin',
+    filters: { college_id: colF || 'ALL', batch: batF || 'ALL', year_of_passing: yrF || 'ALL', branch: brF || 'ALL', section: secF || 'ALL' },
+    server_backup_file: serverBackupMeta?.filename || null,
+    count: matching.length,
+    students: matching.map((s: any) => sanitizeStudentResponse(s)),
+  };
+
+  // Persist snapshot file safely on disk if backup dir is writable
+  let snapshotFilename = `pre_clear_batch_${Date.now()}.json`;
+  try {
+    if (!fs.existsSync(BACKUP_DIR)) fs.mkdirSync(BACKUP_DIR, { recursive: true });
+    fs.writeFileSync(path.join(BACKUP_DIR, snapshotFilename), JSON.stringify(backupSnapshot, null, 2), 'utf8');
+  } catch {
+    snapshotFilename = '';
+  }
+
+  // Step 2: Soft-delete / archive matched students in batches (never hard/cascade delete!)
+  const nowIso = new Date().toISOString();
+  const ids = matching.map((s: any) => s.id).filter(Boolean);
+  for (let i = 0; i < ids.length; i += 100) {
+    const chunk = ids.slice(i, i + 100);
+    const { error: updErr } = await supabase
+      .from('students')
+      .update({
+        is_archived: true,
+        is_active: false,
+        archived_at: nowIso,
+        updated_at: nowIso,
+      })
+      .in('id', chunk);
+
+    if (updErr) {
+      res.status(500).json({
+        success: false,
+        error: `Backup completed safely (${snapshotFilename || 'snapshot returned'}), but archive update failed: ${updErr.message}`,
+      });
+      return;
+    }
+  }
+
+  if (req.admin) {
+    recordAuditLog(
+      req.admin,
+      'CLEAR_BATCH_ARCHIVE_STUDENTS',
+      'students',
+      colF || yrF || batF || 'batch',
+      {
+        archived_count: ids.length,
+        backup_file: serverBackupMeta?.filename || snapshotFilename,
+        filters: backupSnapshot.filters,
+        reason: reason || 'Batch clearance with automatic pre-clear backup',
+      },
+      req
+    ).catch(() => {});
+  }
+
+  res.json({
+    success: true,
+    archived_count: ids.length,
+    backup_taken: true,
+    backup_file: serverBackupMeta?.filename || snapshotFilename || 'inline-snapshot',
+    backup_snapshot: backupSnapshot,
+    message: `Backup created and ${ids.length} student(s) safely archived (soft-deleted, exam history preserved).`,
+  });
+}
+
+/**
+ * POST /api/admin/students/issue-passwords
+ * Bulk issues passwords + dispatches credentials email for students who lack a password_hash
+ * (or specific failed studentIds for retry), filtered by college/course/section/year.
+ * Supports preview:true for count + preview list without sending or logging secrets.
+ * SECURITY: Never logs hall tickets or generated passwords in console or audit logs.
+ */
+export async function bulkIssueStudentPasswords(req: Request, res: Response): Promise<void> {
+  const {
+    college_id,
+    course,
+    branch,
+    section,
+    year_of_passing,
+    preview = false,
+    studentIds,
+  } = req.body || {};
+
+  const { isScoped, collegeId: scopedCollegeId } = resolveCollegeScope(req);
+  const colF = isScoped ? String(scopedCollegeId) : (college_id && college_id !== 'ALL' ? String(college_id).trim() : '');
+  const courseF = course && course !== 'ALL' ? String(course).trim().toUpperCase() : '';
+  const branchF = branch && branch !== 'ALL' ? String(branch).trim().toUpperCase() : '';
+  const secF = section && section !== 'ALL' ? String(section).trim().toUpperCase().replace(/^SECTION\s*/i, '') : '';
+  const yrF = year_of_passing && year_of_passing !== 'ALL' ? String(year_of_passing).trim() : '';
+  const targetIdSet = Array.isArray(studentIds) && studentIds.length > 0 ? new Set(studentIds.map(String)) : null;
+
+  const { data: allStudents } = await fetchAllRows<any>(() =>
+    supabase
+      .from('students')
+      .select('id, name, email, college_id, college_name, course, branch_code, section, year_of_passing, password_hash, is_archived, is_active, hall_ticket, roll_number')
+      .order('created_at', { ascending: false })
+  );
+
+  const matching = (allStudents || []).filter((s: any) => {
+    if (s.is_archived === true) return false;
+    if (targetIdSet) return targetIdSet.has(String(s.id));
+    if (s.password_hash && String(s.password_hash).trim() !== '') return false;
+    if (colF && String(s.college_id || '') !== colF) return false;
+    const stuCourse = String(s.course || s.branch_code || '').trim().toUpperCase();
+    if (courseF && stuCourse !== courseF) return false;
+    if (branchF && String(s.branch_code || s.course || '').trim().toUpperCase() !== branchF) return false;
+    const stuSec = String(s.section || '').trim().toUpperCase().replace(/^SECTION\s*/i, '');
+    if (secF && stuSec !== secF) return false;
+    if (yrF && String(s.year_of_passing || '') !== yrF) return false;
+    return true;
+  });
+
+  if (preview === true) {
+    res.json({
+      success: true,
+      preview: true,
+      count: matching.length,
+      students: matching.slice(0, 200).map((s: any) => ({
+        id: s.id,
+        name: s.name || 'Student',
+        email: s.email,
+        college_name: s.college_name || 'Campus',
+        course: s.course || s.branch_code || '-',
+        section: s.section || '-',
+        year_of_passing: s.year_of_passing || '-',
+      })),
+    });
+    return;
+  }
+
+  const results: Array<{ id: string; name: string; email: string; status: 'sent' | 'failed'; error?: string }> = [];
+  let sentCount = 0;
+  let failedCount = 0;
+
+  for (const s of matching) {
+    if (!s.email || !String(s.email).includes('@')) {
+      failedCount += 1;
+      results.push({ id: String(s.id), name: s.name || 'Student', email: String(s.email || ''), status: 'failed', error: 'Invalid or missing email' });
+      continue;
+    }
+
+    const generatedPassword = `Lwl#${crypto.randomBytes(4).toString('hex')}!9`;
+    const passwordHash = await bcrypt.hash(generatedPassword, 12);
+
+    const { error: updErr } = await supabase
+      .from('students')
+      .update({
+        password_hash: passwordHash,
+        must_change_password: true,
+        updated_at: new Date().toISOString(),
+      })
+      .eq('id', s.id);
+
+    if (updErr) {
+      failedCount += 1;
+      results.push({ id: String(s.id), name: s.name || 'Student', email: s.email, status: 'failed', error: 'Database update failed' });
+      continue;
+    }
+
+    try {
+      const htForMail = String(s.hall_ticket || s.roll_number || '');
+      const mailOk = await sendWelcomeEmail(s.email, s.name || 'Student', 'student', generatedPassword, s.college_id, htForMail);
+      if (mailOk === false) {
+        failedCount += 1;
+        results.push({ id: String(s.id), name: s.name || 'Student', email: s.email, status: 'failed', error: 'Mail dispatch rejected' });
+      } else {
+        sentCount += 1;
+        results.push({ id: String(s.id), name: s.name || 'Student', email: s.email, status: 'sent' });
+      }
+    } catch (mailErr: any) {
+      failedCount += 1;
+      results.push({ id: String(s.id), name: s.name || 'Student', email: s.email, status: 'failed', error: mailErr?.message || 'Mail dispatch error' });
+    }
+  }
+
+  if (req.admin) {
+    // Log strictly aggregate counts — never log hall tickets or passwords
+    recordAuditLog(
+      req.admin,
+      'BULK_ISSUE_STUDENT_PASSWORDS',
+      'students',
+      colF || 'filtered_batch',
+      {
+        total_targeted: matching.length,
+        sent_count: sentCount,
+        failed_count: failedCount,
+        filters: { college_id: colF || 'ALL', course: courseF || 'ALL', section: secF || 'ALL', year_of_passing: yrF || 'ALL' },
+      },
+      req
+    ).catch(() => {});
+  }
+
+  res.json({
+    success: true,
+    preview: false,
+    total_targeted: matching.length,
+    sent_count: sentCount,
+    failed_count: failedCount,
+    results,
   });
 }
 

@@ -192,7 +192,11 @@ export function shuffleOptionsWithPinning(
 
   if (movable.length <= 1) return [...origOpts];
 
-  const shuffledMovable = deterministicSeededShuffle(movable, seedStr);
+  let shuffledMovable = deterministicSeededShuffle(movable, seedStr);
+  // Prevent accidental identity permutation when >= 2 movable options exist
+  if (movable.length >= 2 && shuffledMovable.every((o, i) => o.key === movable[i].key)) {
+    shuffledMovable = [...shuffledMovable.slice(1), shuffledMovable[0]];
+  }
   let moveIdx = 0;
   return origOpts.map((_, idx) => {
     if (pinnedSlots.has(idx)) {
@@ -211,7 +215,17 @@ export function buildStableOptionId(
   questionId: string,
   masterKey: string,
 ): string {
-  const secret = process.env.JWT_SECRET || 'logicwhilelire-option-salt';
+  const secret = process.env.JWT_SECRET;
+  if (!secret) {
+    if (process.env.NODE_ENV === 'production') {
+      throw new Error('[FATAL] JWT_SECRET is required to build deterministic Option IDs');
+    }
+    return `opt_${crypto
+      .createHmac('sha256', `test-only-${process.pid}`)
+      .update(`${String(examCode || '').toUpperCase()}:${String(candidateKey || '').toUpperCase()}:${questionId}:${String(masterKey || 'A').toUpperCase()}`)
+      .digest('hex')
+      .slice(0, 12)}`;
+  }
   const normExam = String(examCode || '').trim().toUpperCase();
   const normCand = String(candidateKey || 'GUEST').trim().toUpperCase();
   const normKey = String(masterKey || 'A').trim().toUpperCase();

@@ -72,7 +72,8 @@ export interface SendMailResult {
   success: boolean;
   id?: string;
   resend_id?: string;
-  status: 'sent' | 'delivered' | 'failed' | 'resending' | 'skipped_duplicate';
+  status: 'sent' | 'delivered' | 'failed' | 'resending' | 'skipped_duplicate' | 'cooldown';
+  retry_after_seconds?: number;
   error?: string;
   log_id?: string;
 }
@@ -193,12 +194,18 @@ const DEFAULT_FORWARDERS: MailForwarderRule[] = [];
 let memoryForwarders: MailForwarderRule[] = [...DEFAULT_FORWARDERS];
 let forwardersLoadedFromDb = false;
 
+export function isValidEmailAddress(email: string): boolean {
+  const s = String(email || '').trim();
+  if (!s || s.length > 254) return false;
+  return /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(s);
+}
+
 function filterRealEmails(list: string[]): string[] {
   return list
     .map((e) => String(e || '').trim())
     .filter((email) => {
+      if (!isValidEmailAddress(email)) return false;
       const lower = email.toLowerCase();
-      if (!lower || !lower.includes('@') || !lower.includes('.')) return false;
       if (
         lower.endsWith('@example.com') ||
         lower.endsWith('@test.com') ||
@@ -338,7 +345,32 @@ export async function sendMail(options: SendMailOptions): Promise<SendMailResult
     }
   }
 
-  // 0. Anti-Spam & Placeholder Filter: Prevent fake / demo / loop emails from triggering real mail dispatch
+  // 0. Validate email format cleanly before attempting delivery
+  const invalidRecipients = toList.filter((addr) => !isValidEmailAddress(addr));
+  if (toList.length === 0 || invalidRecipients.length > 0) {
+    const errMsg = `Invalid email address format: ${invalidRecipients.join(', ') || 'missing recipient'}`;
+    systemAlertAgent.recordFailedMail({
+      to: toStr || 'invalid',
+      template: templateName,
+      error: errMsg,
+    }).catch(() => {});
+    return await persistMailLogAndForwarders({
+      toStr: toStr || 'invalid',
+      templateName,
+      subject: options.subject,
+      html: options.html,
+      text: options.text,
+      metadata: options.metadata,
+      sentBy,
+      isSuccess: false,
+      resendId: null,
+      errorMessage: errMsg,
+      activeForwarders: [],
+      skipForwarders: true,
+    });
+  }
+
+  // 0b. Anti-Spam & Placeholder Filter: Prevent fake / demo / loop emails from triggering real mail dispatch
   const realRecipients = filterRealEmails(toList);
   const realCc = filterRealEmails(Array.from(new Set(ccListRaw)));
   const realBcc = filterRealEmails(Array.from(new Set(bccListRaw))).filter((b) => !realRecipients.includes(b));
@@ -353,40 +385,82 @@ export async function sendMail(options: SendMailOptions): Promise<SendMailResult
     };
   }
 
-  // 0b. Anti-Duplicate & Anti-Spam Check for targeted templates / dedupeKey
-  const examCodeMeta = String(options.metadata?.examCode || '').trim().toUpperCase();
-  const isExamBulkTemplate = templateName === 'exam_scheduled' || templateName === 'exam_started_reminder';
-  const computedDedupeKey = options.dedupeKey
-    || (isExamBulkTemplate && examCodeMeta ? `${templateName}:${examCodeMeta}:${realRecipients.join(',').toLowerCase()}` : '');
+  if (process.env.DISABLE_OUTBOUND_MAIL === 'true') {
+    console.info(`[MailService] 🚫 Outbound mail suppressed cleanly (DISABLE_OUTBOUND_MAIL=true) for template [${templateName}]`);
+    return {
+      success: true,
+      status: 'delivered',
+      resend_id: `disabled_load_${Date.now()}`,
+      log_id: `log_disabled_${Date.now()}`,
+    };
+  }
 
-  if (computedDedupeKey && !options.forceResend) {
-    const prevTs = recentMailDedupeMap.get(computedDedupeKey);
-    const cutoff = Date.now() - MAIL_DEDUPE_TTL_MS;
-    if (prevTs && prevTs > cutoff) {
-      return {
-        success: true,
-        status: 'skipped_duplicate',
-        error: 'Duplicate send blocked within anti-spam window',
-      };
+  // 0c. Cooldown & Anti-Duplicate Rules:
+  //     - OTP, password reset, credential dispatch, and admin "resend" use a short 60s cooldown with wait message.
+  //     - True duplicate bulk sends (exam_scheduled / exam_started_reminder or bulk dedupeKey) are blocked for 12h.
+  const examCodeMeta = String(options.metadata?.examCode || '').trim().toUpperCase();
+  const tplLower = String(templateName || '').toLowerCase();
+  const isOtpOrResetOrResend =
+    tplLower.includes('otp') ||
+    tplLower.includes('password_reset') ||
+    tplLower.includes('recovery') ||
+    tplLower.includes('welcome') ||
+    tplLower.includes('credentials') ||
+    tplLower.includes('created') ||
+    options.sentBy === 'admin_resend' ||
+    Boolean(options.metadata?.resend_of);
+  const isExamBulkTemplate = !isOtpOrResetOrResend && (
+    tplLower === 'exam_scheduled' ||
+    tplLower === 'exam_started_reminder' ||
+    Boolean(options.dedupeKey)
+  );
+  const recipientKey = realRecipients.join(',').toLowerCase();
+
+  if (!options.forceResend) {
+    if (isOtpOrResetOrResend) {
+      const COOLDOWN_MS = 60 * 1000;
+      const cooldownKey = `cooldown:${tplLower}:${recipientKey}`;
+      const prevTs = recentMailDedupeMap.get(cooldownKey);
+      const now = Date.now();
+      if (prevTs && now - prevTs < COOLDOWN_MS) {
+        const waitSec = Math.max(1, Math.ceil((prevTs + COOLDOWN_MS - now) / 1000));
+        return {
+          success: false,
+          status: 'cooldown',
+          retry_after_seconds: waitSec,
+          error: `Please wait ${waitSec} seconds before requesting another email.`,
+        };
+      }
+      recentMailDedupeMap.set(cooldownKey, now);
+    } else if (isExamBulkTemplate) {
+      const bulkKey = options.dedupeKey || `${tplLower}:${examCodeMeta || 'GENERAL'}:${recipientKey}`;
+      const prevTs = recentMailDedupeMap.get(bulkKey);
+      const cutoff = Date.now() - MAIL_DEDUPE_TTL_MS;
+      if (prevTs && prevTs > cutoff) {
+        return {
+          success: true,
+          status: 'skipped_duplicate',
+          error: 'Duplicate send blocked within anti-spam window',
+        };
+      }
+      const alreadyInMem = memoryMailLogs.some(
+        (m) =>
+          (m.status === 'sent' || m.status === 'delivered') &&
+          m.template === templateName &&
+          m.to_email.toLowerCase() === realRecipients.join(', ').toLowerCase() &&
+          (!examCodeMeta || String(m.metadata?.examCode || '').toUpperCase() === examCodeMeta) &&
+          new Date(m.created_at).getTime() > cutoff
+      );
+      if (alreadyInMem) {
+        recentMailDedupeMap.set(bulkKey, Date.now());
+        return {
+          success: true,
+          status: 'skipped_duplicate',
+          error: 'Duplicate send blocked (already dispatched)',
+        };
+      }
+      recentMailDedupeMap.set(bulkKey, Date.now());
     }
-    // Check persisted logs so server restarts do not re-spam the same exam notification
-    const alreadyInMem = memoryMailLogs.some(
-      (m) =>
-        (m.status === 'sent' || m.status === 'delivered') &&
-        m.template === templateName &&
-        m.to_email.toLowerCase() === realRecipients.join(', ').toLowerCase() &&
-        (!examCodeMeta || String(m.metadata?.examCode || '').toUpperCase() === examCodeMeta) &&
-        new Date(m.created_at).getTime() > cutoff
-    );
-    if (alreadyInMem) {
-      recentMailDedupeMap.set(computedDedupeKey, Date.now());
-      return {
-        success: true,
-        status: 'skipped_duplicate',
-        error: 'Duplicate send blocked (already dispatched)',
-      };
-    }
-    recentMailDedupeMap.set(computedDedupeKey, Date.now());
   }
 
   const resendApiKey = (process.env.NODE_ENV === 'test' || process.env.TEST_MOCK_ONLY === 'true')

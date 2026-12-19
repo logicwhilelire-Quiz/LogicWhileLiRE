@@ -38,8 +38,15 @@ export default function OTPVerifyPage() {
 
   useEffect(() => {
     if (!state?.participant_id) {
-      navigate(`/enroll/${examId}`);
+      navigate(`/enroll/${examId}`, { replace: true });
+      return;
     }
+    try {
+      sessionStorage.setItem(
+        `lw_pending_otp_${examId}`,
+        JSON.stringify({ participant_id: state.participant_id, email: state.email || '' })
+      );
+    } catch { /* ignore */ }
     inputRefs.current[0]?.focus();
   }, [examId, navigate, state?.participant_id]);
 
@@ -190,6 +197,7 @@ export default function OTPVerifyPage() {
                 Didn't receive the code?{' '}
                 <button
                   id="otp-back-btn"
+                  type="button"
                   className="btn btn-ghost btn-sm"
                   onClick={() => navigate(`/enroll/${examId}`)}
                 >

@@ -46,6 +46,7 @@ export interface SavedPaperRecord {
   is_archived: boolean;
   created_by?: string;
   source_paper_id?: string | null;
+  source_exam_code?: string | null;
   created_at: string;
   updated_at: string;
   items?: SavedPaperItemSnapshot[];
@@ -440,6 +441,187 @@ export async function archiveQuestionPaper(req: Request, res: Response): Promise
   }
 
   res.json({ success: true, paper: data });
+}
+
+/**
+ * PATCH /api/admin/question-papers/:id
+ * Edits saved paper metadata and/or replaces saved snapshot questions cleanly.
+ */
+export async function updateQuestionPaper(req: Request, res: Response): Promise<void> {
+  const id = String(req.params.id || '').trim();
+  const { title, description, college_id, department, category, section, topic, duration_minutes, total_marks, section_meta, questions } = req.body || {};
+
+  const { data: existing, error } = await supabase.from('question_papers').select('*').eq('id', id).maybeSingle();
+  if (error && !isMissingTableError(error)) {
+    res.status(500).json({ success: false, error: error.message });
+    return;
+  }
+
+  let paperRecord: any = existing;
+  let usingFallback = false;
+  if (!paperRecord && (!error || isMissingTableError(error))) {
+    const list = await loadFallbackPapers();
+    paperRecord = list.find((p) => p.id === id) || null;
+    if (paperRecord) usingFallback = true;
+  }
+
+  if (!paperRecord) {
+    res.status(404).json({ success: false, error: 'Saved question paper not found' });
+    return;
+  }
+
+  const normalizedQs = Array.isArray(questions)
+    ? questions.map((raw, idx) => buildSnapshotItem(raw, id, idx + 1))
+    : null;
+
+  const computedMarks = normalizedQs
+    ? normalizedQs.reduce((sum, q) => sum + (q.question_type === 'essay' ? 0 : (Number(q.marks) || 1)), 0)
+    : Number(total_marks ?? paperRecord.total_marks ?? 0);
+
+  const updates: Record<string, any> = {
+    title: title !== undefined ? String(title).trim() || paperRecord.title : paperRecord.title,
+    description: description !== undefined ? description : paperRecord.description,
+    college_id: college_id !== undefined ? (college_id ? String(college_id) : null) : paperRecord.college_id,
+    department: department !== undefined ? String(department || '').trim().toUpperCase() || null : paperRecord.department,
+    category: category !== undefined ? String(category || '').trim() || null : paperRecord.category,
+    section: section !== undefined ? section : paperRecord.section,
+    topic: topic !== undefined ? topic : paperRecord.topic,
+    duration_minutes: duration_minutes !== undefined ? Number(duration_minutes) || 60 : paperRecord.duration_minutes,
+    total_marks: Number(total_marks !== undefined ? total_marks : computedMarks) || 0,
+    ...(normalizedQs ? { total_questions: normalizedQs.length } : {}),
+    ...(Array.isArray(section_meta) ? { section_meta } : {}),
+    updated_at: new Date().toISOString(),
+  };
+
+  if (usingFallback || (error && isMissingTableError(error))) {
+    const list = await loadFallbackPapers();
+    const idx = list.findIndex((p) => p.id === id);
+    if (idx >= 0) {
+      list[idx] = { ...list[idx], ...updates, ...(normalizedQs ? { items: normalizedQs } : {}) };
+      await saveFallbackPapers(list);
+      res.json({ success: true, paper: list[idx], message: 'Saved question paper updated cleanly.' });
+      return;
+    }
+  }
+
+  await supabase.from('question_papers').update(updates).eq('id', id);
+  if (normalizedQs && normalizedQs.length > 0) {
+    await supabase.from('question_paper_items').delete().eq('paper_id', id);
+    await supabase.from('question_paper_items').insert(
+      normalizedQs.map((item) => ({ ...item, paper_id: id }))
+    );
+  }
+
+  res.json({ success: true, paper: { ...paperRecord, ...updates }, message: 'Saved question paper updated cleanly.' });
+}
+
+/**
+ * Automatically snapshots any uploaded or newly created exam paper into the
+ * reusable Exam Paper Library.
+ */
+export async function autoSaveExamPaperSnapshot(params: {
+  sourceExamCode: string;
+  title: string;
+  collegeId?: any;
+  department?: string | null;
+  category?: string | null;
+  sectionMeta?: any[];
+  durationMinutes?: number;
+  questions: any[];
+  createdBy?: string;
+}): Promise<void> {
+  if (!Array.isArray(params.questions) || params.questions.length === 0) return;
+  const codeUpper = String(params.sourceExamCode || '').trim().toUpperCase();
+  if (!codeUpper) return;
+
+  try {
+    const draftId = crypto.randomUUID();
+    const items = params.questions.map((raw, idx) => buildSnapshotItem(raw, draftId, idx + 1));
+    const totalMarks = items.reduce((sum, q) => sum + (q.question_type === 'essay' ? 0 : (Number(q.marks) || 1)), 0);
+    const paperTitle = String(params.title || codeUpper).trim();
+    const nowIso = new Date().toISOString();
+
+    const { data: existing, error: findErr } = await supabase
+      .from('question_papers')
+      .select('id')
+      .eq('source_exam_code', codeUpper)
+      .maybeSingle();
+
+    if (findErr && isMissingTableError(findErr)) {
+      const list = await loadFallbackPapers();
+      const idx = list.findIndex((p) => String(p.source_exam_code || '').toUpperCase() === codeUpper);
+      const record: SavedPaperRecord = {
+        id: idx >= 0 ? list[idx].id : `paper_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+        title: paperTitle,
+        description: `Auto-saved paper from exam ${codeUpper}`,
+        college_id: params.collegeId ? String(params.collegeId) : null,
+        department: params.department ? String(params.department).toUpperCase() : null,
+        category: params.category || 'Exam Paper',
+        source_exam_code: codeUpper,
+        section: items[0]?.section || 'General',
+        topic: items[0]?.topic || 'Mixed',
+        total_questions: items.length,
+        total_marks: totalMarks,
+        duration_minutes: Number(params.durationMinutes || 60),
+        section_meta: Array.isArray(params.sectionMeta) ? params.sectionMeta : [],
+        is_archived: false,
+        created_by: params.createdBy || 'admin',
+        created_at: nowIso,
+        updated_at: nowIso,
+        items: items.map((it) => ({ ...it, paper_id: idx >= 0 ? list[idx].id : draftId })),
+      };
+      if (idx >= 0) list[idx] = record;
+      else list.unshift(record);
+      await saveFallbackPapers(list);
+      return;
+    }
+
+    if (existing?.id) {
+      await supabase
+        .from('question_papers')
+        .update({
+          title: paperTitle,
+          total_questions: items.length,
+          total_marks: totalMarks,
+          ...(Array.isArray(params.sectionMeta) && params.sectionMeta.length > 0 ? { section_meta: params.sectionMeta } : {}),
+          updated_at: nowIso,
+        })
+        .eq('id', existing.id);
+      await supabase.from('question_paper_items').delete().eq('paper_id', existing.id);
+      await supabase.from('question_paper_items').insert(items.map((it) => ({ ...it, paper_id: existing.id })));
+      return;
+    }
+
+    const paperId = draftId;
+    const row: Record<string, any> = {
+      id: paperId,
+      title: paperTitle,
+      description: `Auto-saved paper from exam ${codeUpper}`,
+      college_id: params.collegeId ?? null,
+      department: params.department ? String(params.department).toUpperCase() : null,
+      category: params.category || 'Exam Paper',
+      source_exam_code: codeUpper,
+      section: items[0]?.section || 'General',
+      topic: items[0]?.topic || 'Mixed',
+      total_questions: items.length,
+      total_marks: totalMarks,
+      duration_minutes: Number(params.durationMinutes || 60),
+      section_meta: Array.isArray(params.sectionMeta) ? params.sectionMeta : [],
+      is_archived: false,
+      created_by: params.createdBy || 'admin',
+      created_at: nowIso,
+    };
+    let { error: insErr } = await supabase.from('question_papers').insert(row);
+    if (insErr && String(insErr.code || '') === '22P02') {
+      const { college_id: _c, ...withoutCol } = row;
+      insErr = (await supabase.from('question_papers').insert(withoutCol)).error;
+    }
+    if (!insErr) {
+      await supabase.from('question_paper_items').insert(items.map((it) => ({ ...it, paper_id: paperId })));
+    }
+  } catch (err: any) {
+    console.warn('[AutoSaveExamPaper] Non-fatal notice:', err?.message);
+  }
 }
 
 /**

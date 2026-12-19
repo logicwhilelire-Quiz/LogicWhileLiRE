@@ -55,6 +55,8 @@ export default function CandidateRegisterGatePage() {
   const navigate = useNavigate();
 
   const [colleges, setColleges] = useState<DynamicCollege[]>([]);
+  const [adminCourses, setAdminCourses] = useState<string[]>(['B.Tech', 'M.Tech', 'MBA', 'MCA']);
+  const [adminCatalogSections, setAdminCatalogSections] = useState<string[]>([]);
   const [allBranches, setAllBranches] = useState<DynamicBranch[]>([]);
   const [allBatches, setAllBatches] = useState<number[]>([]);
   const [allSections, setAllSections] = useState<DynamicSection[]>([]);
@@ -97,11 +99,20 @@ export default function CandidateRegisterGatePage() {
         const res = await axios.get(`${API_BASE_URL}/api/v1/assessment/metadata`);
         if (res.data?.success) {
           const fetchedColleges: DynamicCollege[] = res.data.colleges || res.data.all_colleges || [];
+          const fetchedCourses: string[] = Array.isArray(res.data.courses) && res.data.courses.length > 0
+            ? res.data.courses
+            : COURSE_OPTIONS.map((c) => c.value);
           const fetchedBranches: DynamicBranch[] = res.data.branches || [];
           const fetchedBatches: number[] = res.data.batches || [];
           const fetchedSections: DynamicSection[] = res.data.sections || [];
+          const catalogSections: string[] = Array.isArray(res.data.catalog?.sections) ? res.data.catalog.sections : [];
 
           setColleges(fetchedColleges);
+          setAdminCourses(fetchedCourses);
+          if (fetchedCourses.length > 0 && !fetchedCourses.includes(selectedCourse)) {
+            setSelectedCourse(fetchedCourses[0]);
+          }
+          setAdminCatalogSections(catalogSections);
           setAllBranches(fetchedBranches);
           setAllBatches(fetchedBatches);
           setAllSections(fetchedSections);
@@ -111,17 +122,20 @@ export default function CandidateRegisterGatePage() {
             const matchingBranches = fetchedBranches.filter(
               (b) => !b.college_id || String(b.college_id) === String(firstCol.id)
             );
-            const firstBranch = matchingBranches[0]?.code || 'CSE';
+            const firstBranch = matchingBranches[0]?.code || fetchedBranches[0]?.code || 'CSE';
             const firstBatch = fetchedBatches[0] || 2026;
-            const firstSection = fetchedSections[0]?.name || 'A';
+            const firstSection = fetchedSections.find((s) => !s.college_id || String(s.college_id) === String(firstCol.id))?.name
+              || catalogSections[0]
+              || fetchedSections[0]?.name
+              || 'A';
 
             setForm((prev) => ({
               ...prev,
               college_id: String(firstCol.id),
               college_name: firstCol.name,
-              branch_code: prev.branch_code || firstBranch,
-              year_of_passing: prev.year_of_passing || firstBatch,
-              section: prev.section || firstSection,
+              branch_code: matchingBranches.some((b) => b.code === prev.branch_code) ? prev.branch_code : firstBranch,
+              year_of_passing: fetchedBatches.includes(prev.year_of_passing) ? prev.year_of_passing : firstBatch,
+              section: firstSection,
             }));
           }
         }
@@ -143,14 +157,14 @@ export default function CandidateRegisterGatePage() {
       .catch(() => setWsStatus('READY'));
   }, []);
 
-  // Filtered branches for currently selected college & course merged with institutional branch catalog
+  // Filtered branches strictly synced with Admin-controlled catalog & college cohorts
   const availableBranches = (() => {
     const list: DynamicBranch[] = [];
     const seen = new Set<string>();
     const courseBranches = getBranchesForCourse(selectedCourse);
     const allowedCodes = new Set(courseBranches.map((cb) => cb.code.toUpperCase()));
 
-    // 1. Any college-specific cohorts from database
+    // 1. College-specific cohorts from database
     for (const b of allBranches) {
       if (b.college_id && String(b.college_id) === String(form.college_id)) {
         const codeUpper = (b.code || '').toUpperCase();
@@ -165,40 +179,38 @@ export default function CandidateRegisterGatePage() {
       }
     }
 
-    // 2. Matching catalog branches for selected course
-    for (const cb of courseBranches) {
-      const codeUpper = cb.code.toUpperCase();
-      if (!seen.has(codeUpper)) {
-        seen.add(codeUpper);
-        list.push({ id: `cat-${cb.code}`, code: cb.code, label: cb.label });
-      }
-    }
-
-    // 3. Fallback general institutional branches if needed
-    if (selectedCourse === 'ALL') {
-      for (const b of INSTITUTIONAL_BRANCH_LIST) {
-        if (!seen.has(b.code)) {
-          seen.add(b.code);
+    // 2. Global Admin-managed branches from metadata
+    for (const b of allBranches) {
+      if (!b.college_id) {
+        const codeUpper = (b.code || '').toUpperCase();
+        const matchesCourse =
+          selectedCourse === 'ALL' ||
+          (b.degree && b.degree.toLowerCase() === selectedCourse.toLowerCase()) ||
+          allowedCodes.has(codeUpper);
+        if (codeUpper && matchesCourse && !seen.has(codeUpper)) {
+          seen.add(codeUpper);
           list.push(b);
         }
       }
     }
 
-    return list;
+    return list.length > 0 ? list : allBranches;
   })();
 
   const [customPassingYear, setCustomPassingYear] = useState(false);
   const passingYearOptions = (() => {
-    const base = [2026, 2027, 2028, 2029, 2030, 2031, 2032, 2033, 2034, 2035];
-    const set = new Set<number>(base);
+    const set = new Set<number>();
     for (const y of allBatches) {
       const n = Number(y);
       if (Number.isInteger(n) && n >= 1990 && n <= 2045) set.add(n);
     }
+    if (set.size === 0) {
+      for (const y of [2026, 2027, 2028, 2029, 2030]) set.add(y);
+    }
     return Array.from(set).sort((a, b) => a - b);
   })();
 
-  // Streamlined 4 unified sections (A–D) or campus-configured sections when defined
+  // Sections strictly controlled by Admin hierarchy + editable catalog
   const sectionGroups = (() => {
     const collegeSecs = allSections.filter(
       (sec) => sec.college_id && form.college_id && String(sec.college_id) === String(form.college_id)
@@ -215,14 +227,17 @@ export default function CandidateRegisterGatePage() {
     };
 
     const configured = dedupe(collegeSecs.map((s) => String(s.name || '').trim()));
-    const baseSections = dedupe(DEFAULT_SECTION_PRESETS.slice(0, 4)); // Unified Section A–D
-    const unified = configured.length >= 2
-      ? configured
-      : dedupe([...configured, ...baseSections]);
+    const adminBase = dedupe(
+      adminCatalogSections.length > 0
+        ? adminCatalogSections
+        : allSections.filter((s) => !s.college_id).map((s) => String(s.name || '').trim())
+    );
+    const fallbackSecs = adminBase.length > 0 ? adminBase : dedupe(DEFAULT_SECTION_PRESETS.slice(0, 4));
+    const unified = configured.length > 0 ? dedupe([...configured, ...fallbackSecs]) : fallbackSecs;
 
     return {
       configured: unified,
-      standard: baseSections,
+      standard: fallbackSecs,
       all: unified,
     };
   })();
@@ -335,6 +350,7 @@ export default function CandidateRegisterGatePage() {
         last_name: form.last_name.trim(),
         college_id: form.college_id,
         college_name: form.college_name,
+        course: selectedCourse !== 'ALL' ? selectedCourse : '',
         year_of_passing: Number(form.year_of_passing),
         roll_number: form.roll_number.toUpperCase().trim(),
         branch_code: form.branch_code.toUpperCase().trim(),
@@ -866,8 +882,13 @@ export default function CandidateRegisterGatePage() {
                         onChange={(e) => {
                           const nextCourse = e.target.value;
                           setSelectedCourse(nextCourse);
-                          const matching = getBranchesForCourse(nextCourse);
-                          const nextBranch = matching[0]?.code || form.branch_code;
+                          const matching = allBranches.filter(
+                            (b) =>
+                              nextCourse === 'ALL' ||
+                              String(b.degree || '').toLowerCase() === nextCourse.toLowerCase()
+                          );
+                          const fallbackMatching = getBranchesForCourse(nextCourse);
+                          const nextBranch = matching[0]?.code || fallbackMatching[0]?.code || form.branch_code;
                           setForm((prev) => ({ ...prev, branch_code: nextBranch }));
                         }}
                         style={{
@@ -882,11 +903,14 @@ export default function CandidateRegisterGatePage() {
                         }}
                       >
                         <option value="ALL">All Programs</option>
-                        {COURSE_OPTIONS.map((c) => (
-                          <option key={c.value} value={c.value}>
-                            {c.label} — {c.fullName}
-                          </option>
-                        ))}
+                        {adminCourses.map((courseVal) => {
+                          const meta = COURSE_OPTIONS.find((c) => c.value.toLowerCase() === courseVal.toLowerCase());
+                          return (
+                            <option key={courseVal} value={courseVal}>
+                              {meta ? `${meta.label} — ${meta.fullName}` : courseVal}
+                            </option>
+                          );
+                        })}
                       </select>
                     </div>
 

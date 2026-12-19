@@ -265,8 +265,9 @@ router.post('/report-issue', mailDispatchRateLimit, async (req: Request, res: Re
     AUDIT_LEDGER.push(issueRecord);
 
     // Persist issue into Supabase proctor_logs & audit_log so reloads and both Admin & Inspector see it
+    let persistedLogId: string | null = null;
     try {
-      await supabase.from('proctor_logs').insert({
+      const { data: insertedLog } = await supabase.from('proctor_logs').insert({
         exam_id: issueRecord.examCode,
         candidate_id: issueRecord.hallTicket,
         event_type: issueRecord.eventType,
@@ -279,7 +280,8 @@ router.post('/report-issue', mailDispatchRateLimit, async (req: Request, res: Re
           is_student_issue: true,
         },
         created_at: issueRecord.timestamp,
-      });
+      }).select('id').maybeSingle();
+      if (insertedLog?.id) persistedLogId = String(insertedLog.id);
     } catch { /* fallback if mock */ }
 
     try {
@@ -333,8 +335,8 @@ router.post('/report-issue', mailDispatchRateLimit, async (req: Request, res: Re
     res.json({
       success: true,
       message: `Issue logged and inspector alert triggered for ${hallTicket}`,
-      issueId: issueRecord.id,
-      issue: issueRecord,
+      issueId: persistedLogId || issueRecord.id,
+      issue: { ...issueRecord, id: persistedLogId || issueRecord.id },
     });
   } catch (err: unknown) {
     const msg = err instanceof Error ? err.message : 'Reporting issue failed';
@@ -376,6 +378,7 @@ router.get('/issues', adminAuth, requireRole('super_admin', 'admin', 'inspector'
         status: meta.status === 'resolved' ? 'resolved' : 'open',
         resolved_by: meta.resolved_by || null,
         resolved_at: meta.resolved_at || null,
+        replies: Array.isArray(meta.replies) ? meta.replies : [],
         details: meta.message || '',
         created_at: r.created_at,
       });
@@ -395,6 +398,7 @@ router.get('/issues', adminAuth, requireRole('super_admin', 'admin', 'inspector'
             status: 'open',
             resolved_by: null,
             resolved_at: null,
+            replies: [],
             details: ev.details,
             created_at: ev.timestamp,
           });
@@ -413,6 +417,182 @@ router.get('/issues', adminAuth, requireRole('super_admin', 'admin', 'inspector'
 });
 
 /**
+ * GET /api/v1/inspector/my-issues
+ * Private student-scoped endpoint: returns ONLY issues submitted by the authenticated student
+ * (or verified active exam session token), along with private Admin & Inspector replies.
+ */
+router.get('/my-issues', async (req: Request, res: Response) => {
+  try {
+    const studentUser = verifyOptionalStudent(req);
+    const adminUser = verifyOptionalAdmin(req);
+    const queryHt = sanitizePostgrestValue(req.query.hallTicket || req.query.hall_ticket || '').toUpperCase().trim();
+    const sessionToken = String(req.query.session_token || req.headers['x-exam-session'] || '').trim();
+
+    let allowedHt = '';
+    if (studentUser?.hallTicket) {
+      allowedHt = String(studentUser.hallTicket).toUpperCase().trim();
+    } else if (adminUser && queryHt) {
+      allowedHt = queryHt;
+    } else if (queryHt && sessionToken) {
+      const { data: att } = await supabase
+        .from('exam_code_attempts')
+        .select('id, hall_ticket_no, session_token')
+        .ilike('hall_ticket_no', queryHt)
+        .order('created_at', { ascending: false })
+        .limit(1)
+        .maybeSingle();
+      if (att?.session_token && timingSafeStringEqual(sessionToken, String(att.session_token))) {
+        allowedHt = String(att.hall_ticket_no || queryHt).toUpperCase().trim();
+      }
+    }
+
+    if (!allowedHt) {
+      return res.status(401).json({ success: false, error: 'Student authentication or active session required' });
+    }
+
+    const { data: rows } = await supabase
+      .from('proctor_logs')
+      .select('id, exam_id, candidate_id, event_type, metadata, created_at')
+      .ilike('event_type', 'STUDENT_ISSUE_%')
+      .ilike('candidate_id', allowedHt)
+      .order('created_at', { ascending: false })
+      .limit(50);
+
+    const issuesMap = new Map<string, any>();
+    for (const r of rows || []) {
+      const meta = (r.metadata && typeof r.metadata === 'object' ? r.metadata : {}) as Record<string, any>;
+      issuesMap.set(String(meta.issue_id || r.id), {
+        id: String(r.id),
+        issue_id: meta.issue_id || String(r.id),
+        exam_code: r.exam_id,
+        hall_ticket: r.candidate_id,
+        issue_type: meta.issue_type || r.event_type,
+        severity: meta.severity || 'warning',
+        status: meta.status === 'resolved' ? 'resolved' : 'open',
+        details: meta.message || '',
+        replies: Array.isArray(meta.replies) ? meta.replies : [],
+        resolved_by: meta.resolved_by || null,
+        resolved_at: meta.resolved_at || null,
+        created_at: r.created_at,
+      });
+    }
+
+    for (const ev of AUDIT_LEDGER) {
+      if (ev.eventType.startsWith('STUDENT_ISSUE_') && String(ev.hallTicket || '').toUpperCase() === allowedHt) {
+        if (!issuesMap.has(ev.id)) {
+          issuesMap.set(ev.id, {
+            id: ev.id,
+            issue_id: ev.id,
+            exam_code: ev.examCode,
+            hall_ticket: ev.hallTicket,
+            issue_type: ev.eventType,
+            severity: 'warning',
+            status: 'open',
+            details: ev.details,
+            replies: [],
+            resolved_by: null,
+            resolved_at: null,
+            created_at: ev.timestamp,
+          });
+        }
+      }
+    }
+
+    const issues = Array.from(issuesMap.values()).sort(
+      (a, b) => new Date(b.created_at || 0).getTime() - new Date(a.created_at || 0).getTime()
+    );
+    res.json({ success: true, count: issues.length, issues });
+  } catch (err: any) {
+    res.status(500).json({ success: false, error: err?.message || 'Failed to load your reported issues' });
+  }
+});
+
+/**
+ * Finds a student issue row in proctor_logs by primary UUID or fallback metadata.issue_id.
+ */
+async function findProctorIssueById(id: string) {
+  const { data: existing } = await supabase
+    .from('proctor_logs')
+    .select('id, exam_id, candidate_id, metadata')
+    .eq('id', id)
+    .maybeSingle();
+
+  if (existing) return existing;
+
+  const { data: recentIssues } = await supabase
+    .from('proctor_logs')
+    .select('id, exam_id, candidate_id, metadata')
+    .ilike('event_type', 'STUDENT_ISSUE_%')
+    .order('created_at', { ascending: false })
+    .limit(100);
+
+  return (recentIssues || []).find((r: any) => String(r?.metadata?.issue_id || '') === id) || null;
+}
+
+/**
+ * POST /api/v1/inspector/issues/:id/reply
+ * Allows Admin or Inspector to send a private reply to a student's reported issue (optionally marking resolved)
+ */
+router.post('/issues/:id/reply', adminAuth, requireRole('super_admin', 'admin', 'inspector'), async (req: Request, res: Response) => {
+  try {
+    const id = String(req.params.id || '').trim();
+    const message = String(req.body?.message || req.body?.reply || '').trim();
+    if (!message) {
+      return res.status(400).json({ success: false, error: 'Reply message is required' });
+    }
+    const actor = (req as any).admin?.name || (req as any).admin?.username || (req as any).admin?.email || 'Admin/Inspector';
+    const actorRole = String((req as any).admin?.role || 'inspector');
+    const nowIso = new Date().toISOString();
+    const markResolved = req.body?.status === 'resolved' || req.body?.resolve === true;
+
+    const existing = await findProctorIssueById(id);
+
+    const replyEntry = {
+      id: `rep-${Date.now()}`,
+      sender: actor,
+      sender_role: actorRole,
+      message,
+      created_at: nowIso,
+    };
+
+    if (existing) {
+      const prevMeta = (existing.metadata && typeof existing.metadata === 'object' ? existing.metadata : {}) as Record<string, any>;
+      const prevReplies = Array.isArray(prevMeta.replies) ? prevMeta.replies : [];
+      const nextStatus = markResolved ? 'resolved' : (prevMeta.status === 'resolved' ? 'resolved' : 'open');
+      const nextMeta = {
+        ...prevMeta,
+        status: nextStatus,
+        ...(markResolved ? { resolved_by: actor, resolved_at: nowIso } : {}),
+        replies: [...prevReplies, replyEntry],
+      };
+      await supabase.from('proctor_logs').update({ metadata: nextMeta }).eq('id', existing.id);
+      try {
+        const { io } = await import('../services/socketService');
+        if (io) {
+          io.to(`monitor:${String(existing.exam_id || '').toUpperCase()}`).emit('student:issue:reply', {
+            issue_id: existing.id,
+            hall_ticket: existing.candidate_id,
+            reply: replyEntry,
+            status: nextStatus,
+          });
+          io.to(`student:${String(existing.candidate_id || '').toUpperCase()}`).emit('student:issue:reply', {
+            issue_id: existing.id,
+            hall_ticket: existing.candidate_id,
+            reply: replyEntry,
+            status: nextStatus,
+          });
+        }
+      } catch { }
+      return res.json({ success: true, id: existing.id, status: nextStatus, reply: replyEntry, replies: nextMeta.replies });
+    }
+
+    res.status(404).json({ success: false, error: 'Issue record not found' });
+  } catch (err: any) {
+    res.status(500).json({ success: false, error: err?.message || 'Failed to reply to student issue' });
+  }
+});
+
+/**
  * PATCH /api/v1/inspector/issues/:id/resolve
  * Marks a student issue open/resolved in proctor_logs and notifies connected consoles
  */
@@ -423,11 +603,7 @@ router.patch('/issues/:id/resolve', adminAuth, requireRole('super_admin', 'admin
     const actor = (req as any).admin?.name || (req as any).admin?.username || (req as any).admin?.email || 'Admin/Inspector';
     const nowIso = new Date().toISOString();
 
-    const { data: existing } = await supabase
-      .from('proctor_logs')
-      .select('id, exam_id, candidate_id, metadata')
-      .eq('id', id)
-      .maybeSingle();
+    const existing = await findProctorIssueById(id);
 
     if (existing) {
       const prevMeta = (existing.metadata && typeof existing.metadata === 'object' ? existing.metadata : {}) as Record<string, any>;
@@ -437,21 +613,24 @@ router.patch('/issues/:id/resolve', adminAuth, requireRole('super_admin', 'admin
         resolved_by: statusVal === 'resolved' ? actor : null,
         resolved_at: statusVal === 'resolved' ? nowIso : null,
       };
-      await supabase.from('proctor_logs').update({ metadata: nextMeta }).eq('id', id);
+      await supabase.from('proctor_logs').update({ metadata: nextMeta }).eq('id', existing.id);
       try {
         const { io } = await import('../services/socketService');
         if (io) {
-          io.to(`monitor:${String(existing.exam_id || '').toUpperCase()}`).emit('student:issue:updated', {
-            id,
+          const payload = {
+            id: existing.id,
+            issue_id: prevMeta.issue_id || existing.id,
             status: statusVal,
             resolved_by: actor,
             resolved_at: nowIso,
-          });
+          };
+          io.to(`monitor:${String(existing.exam_id || '').toUpperCase()}`).emit('student:issue:updated', payload);
+          io.to(`student:${String(existing.candidate_id || '').toUpperCase()}`).emit('student:issue:updated', payload);
         }
       } catch {}
     }
 
-    res.json({ success: true, id, status: statusVal, resolved_by: actor, resolved_at: nowIso });
+    res.json({ success: true, id: existing?.id || id, status: statusVal, resolved_by: actor, resolved_at: nowIso });
   } catch (err: any) {
     res.status(500).json({ success: false, error: err?.message || 'Failed to update student issue status' });
   }

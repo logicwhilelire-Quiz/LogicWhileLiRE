@@ -6,6 +6,7 @@ import { supabase } from '../db/supabase';
 import { sanitizePostgrestValue } from '../utils/sanitizeFilter';
 import { isStudentEligibleForExam, deriveStudyYear, hydrateStudentTargeting } from '../utils/academicYear';
 import { getPrimaryClientOrigin } from '../utils/url';
+import { verifyOptionalAdmin } from '../utils/requestAuth';
 import { recordAuditLog } from '../middleware/auditLog';
 import { getCache, setCache, invalidateCache } from '../services/cacheService';
 import {
@@ -44,6 +45,7 @@ import {
   broadcastStudentRejected,
   broadcastStudentBlocked,
   broadcastAttemptReset,
+  getExamStartedState,
 } from '../services/socketService';
 
 // ─────────────────────────────────────────────
@@ -136,6 +138,8 @@ const RAW_QUESTIONS_CACHE_TTL_MS = 30000; // 30s TTL
 const rawQuestionsInFlight = new Map<string, Promise<any[]>>();
 
 const inFlightSubmissions = new Map<string, Promise<any>>();
+const studentEligibilityCache = new Map<string, { timestamp: number; eligible: boolean }>();
+const ELIGIBILITY_CACHE_TTL_MS = 30000; // 30s TTL per candidate/exam pair
 
 /**
  * Single-flight cached lookup for exam_codes by code (supports 5/S & 0/O tolerance).
@@ -306,6 +310,11 @@ export function invalidateExamCaches(examCode: string) {
   examMetadataCache.delete(ec);
   rawQuestionsCache.delete(ec);
   leaderboardCache.delete(ec);
+  for (const key of studentEligibilityCache.keys()) {
+    if (key.startsWith(`${ec}::`)) {
+      studentEligibilityCache.delete(key);
+    }
+  }
 }
 
 // ─────────────────────────────────────────────
@@ -359,7 +368,18 @@ export function makeOptionId(
   questionId: string,
   masterKey: string
 ): string {
-  const secret = process.env.JWT_SECRET || 'logicwhilelire-option-salt';
+  const secret = process.env.JWT_SECRET;
+  if (!secret) {
+    if (process.env.NODE_ENV === 'production') {
+      throw new Error('[FATAL] JWT_SECRET is required to derive deterministic Option IDs');
+    }
+    // Non-production mock/test-only fallback derived dynamically in-memory per process
+    return `opt_${crypto
+      .createHmac('sha256', `test-only-${process.pid}`)
+      .update(`${String(examCode || '').toUpperCase()}:${String(candidateKey || '').toUpperCase()}:${questionId}:${String(masterKey || 'A').toUpperCase()}`)
+      .digest('hex')
+      .slice(0, 12)}`;
+  }
   const normExam = String(examCode || '').trim().toUpperCase();
   const normCand = String(candidateKey || 'GUEST').trim().toUpperCase();
   const normKey = String(masterKey || 'A').trim().toUpperCase();
@@ -1045,6 +1065,95 @@ export async function getCollegesBreakdown(req: Request, res: Response): Promise
   }
 }
 
+async function syncCollegeAcademicScope(collegeId: any, body: any): Promise<void> {
+  if (!collegeId || !body || typeof body !== 'object') return;
+  const selectedCourses: string[] = Array.isArray(body.selected_courses) ? body.selected_courses : [];
+  const selectedBranches: string[] = Array.isArray(body.selected_branches) ? body.selected_branches : [];
+  const selectedSections: string[] = Array.isArray(body.selected_sections) ? body.selected_sections : [];
+  const selectedYears: number[] = Array.isArray(body.selected_years)
+    ? body.selected_years.map((y: any) => Number(y)).filter((y: number) => Number.isInteger(y) && y >= 1990)
+    : [];
+
+  if (selectedCourses.length === 0 && selectedBranches.length === 0 && selectedSections.length === 0 && selectedYears.length === 0) {
+    return;
+  }
+
+  try {
+    if (selectedYears.length > 0) {
+      const { data: existingYears } = await supabase
+        .from('academic_years')
+        .select('id, year')
+        .eq('college_id', collegeId);
+      const existingYearSet = new Set((existingYears || []).map((y: any) => String(y.year)));
+      for (const yr of selectedYears) {
+        if (!existingYearSet.has(String(yr))) {
+          await supabase.from('academic_years').insert({
+            id: `ay-${collegeId}-${yr}`,
+            college_id: collegeId,
+            year: String(yr),
+            is_active: true,
+          });
+        }
+      }
+    }
+
+    if (selectedBranches.length > 0) {
+      const { data: existingCohorts } = await supabase
+        .from('cohorts')
+        .select('id, branch, degree, yop, year_of_passing')
+        .eq('college_id', collegeId);
+      const defaultYear = selectedYears[0] || 2028;
+      const defaultCourse = selectedCourses[0] || 'B.Tech';
+
+      for (const brRaw of selectedBranches) {
+        const br = String(brRaw || '').trim().toUpperCase();
+        if (!br) continue;
+        const yearsToEnsure = selectedYears.length > 0 ? selectedYears : [defaultYear];
+        for (const yr of yearsToEnsure) {
+          const exists = (existingCohorts || []).some(
+            (c: any) => String(c.branch || '').toUpperCase() === br && Number(c.year_of_passing || c.yop || defaultYear) === yr
+          );
+          if (!exists) {
+            await supabase.from('cohorts').insert({
+              id: `coh-${collegeId}-${br.toLowerCase()}-${yr}`,
+              college_id: collegeId,
+              name: `${defaultCourse} ${br} (${yr})`,
+              degree: defaultCourse,
+              branch: br,
+              year_of_passing: yr,
+              yop: yr,
+              is_active: true,
+            });
+          }
+        }
+      }
+    }
+
+    if (selectedSections.length > 0) {
+      const { data: existingSecs } = await supabase
+        .from('sections')
+        .select('id, name, section_name')
+        .eq('college_id', collegeId);
+      const existingSecSet = new Set(
+        (existingSecs || []).map((s: any) => String(s.section_name || s.name || '').trim().toUpperCase())
+      );
+      for (const secRaw of selectedSections) {
+        const sec = String(secRaw || '').trim();
+        if (!sec || existingSecSet.has(sec.toUpperCase())) continue;
+        await supabase.from('sections').insert({
+          id: `sec-${collegeId}-${sec.toLowerCase().replace(/[^a-z0-9]/g, '-')}`,
+          college_id: collegeId,
+          name: sec,
+          section_name: sec,
+          is_active: true,
+        });
+      }
+    }
+  } catch (err: any) {
+    console.warn('[CollegeAcademicSync] Non-fatal notice:', err?.message);
+  }
+}
+
 /**
  * POST /api/admin/colleges
  */
@@ -1095,6 +1204,7 @@ export async function createCollege(req: Request, res: Response): Promise<void> 
     }
     return;
   }
+  await syncCollegeAcademicScope(data?.id, req.body);
   invalidateCache('colleges_breakdown');
   invalidateCache('colleges_list');
   res.status(201).json({ success: true, college: data });
@@ -1814,10 +1924,22 @@ export async function validateStudentEligibility(
   );
 
   const cleanHt = hallTicketOrRoll && typeof hallTicketOrRoll === 'string' ? hallTicketOrRoll.trim().toUpperCase() : null;
+  const examKey = String(exam.exam_code || exam.id || 'EXAM').trim().toUpperCase();
+  const eligCacheKey = `${examKey}::${cleanHt || 'ANON'}`;
+  const cachedElig = studentEligibilityCache.get(eligCacheKey);
+  if (cachedElig && Date.now() - cachedElig.timestamp < ELIGIBILITY_CACHE_TTL_MS) {
+    return cachedElig.eligible;
+  }
+
+  const rememberEligibility = (eligible: boolean): boolean => {
+    studentEligibilityCache.set(eligCacheKey, { timestamp: Date.now(), eligible });
+    return eligible;
+  };
+
   const roll = cleanHt ? extractCandidateRoll(cleanHt) : null;
 
   if (hasSectionTargeting) {
-    if (!cleanHt) return false;
+    if (!cleanHt) return rememberEligibility(false);
     let { data: students } = await supabase
       .from('students')
       .select('*')
@@ -1833,11 +1955,11 @@ export async function validateStudentEligibility(
       students = rosterStudents || [];
     }
 
-    if (!students || students.length === 0) return false;
+    if (!students || students.length === 0) return rememberEligibility(false);
     const hydratedStudents = await Promise.all(
       students.map((s: any) => hydrateStudentTargeting(s, supabase))
     );
-    return hydratedStudents.some((s: any) => isStudentEligibleForExam(s, exam));
+    return rememberEligibility(hydratedStudents.some((s: any) => isStudentEligibleForExam(s, exam)));
   }
 
   // Untargeted exam with optional college scope
@@ -1859,11 +1981,11 @@ export async function validateStudentEligibility(
 
     if (students && students.length > 0) {
       const anyCollegeMatch = students.some((s: any) => !s.college_id || String(s.college_id) === String(exam.college_id));
-      if (!anyCollegeMatch) return false;
+      if (!anyCollegeMatch) return rememberEligibility(false);
     }
   }
 
-  return true;
+  return rememberEligibility(true);
 }
 
 // ─────────────────────────────────────────────
@@ -2504,9 +2626,17 @@ export async function getExamCodeQuestions(req: Request, res: Response): Promise
     const shuffledOpts = shouldShuffleOptions
       ? shuffleOptionsWithPinning(opts, q.pinned_options, studentSeed)
       : opts;
+    const persistedQMap = activeAttemptRecord?.section_timers?.__meta?.option_orders?.[String(q.id)];
+    const reversePersistedKeyToOptId: Record<string, string> = {};
+    if (persistedQMap && typeof persistedQMap === 'object') {
+      for (const [optId, masterKey] of Object.entries(persistedQMap)) {
+        reversePersistedKeyToOptId[String(masterKey)] = String(optId);
+      }
+    }
     const qOptMap: Record<string, string> = {};
     for (const o of shuffledOpts) {
-      qOptMap[makeOptionId(effectiveCode, canonicalCandidate, String(q.id), o.key)] = o.key;
+      const optId = reversePersistedKeyToOptId[o.key] || makeOptionId(effectiveCode, canonicalCandidate, String(q.id), o.key);
+      qOptMap[optId] = o.key;
     }
     optionOrdersMap[String(q.id)] = qOptMap;
     const { correct_answer, correct_option, explanation, ...safeQ } = q;
@@ -2544,9 +2674,9 @@ export async function getExamCodeQuestions(req: Request, res: Response): Promise
       type: rawType,
       test_cases: candidateTestCases,
       options: (rawType === 'code' || rawType === 'essay') ? [] : shuffledOpts.map((o) => o.text),
-      option_ids: (rawType === 'code' || rawType === 'essay') ? [] : shuffledOpts.map((o) => makeOptionId(effectiveCode, canonicalCandidate, String(q.id), o.key)),
+      option_ids: (rawType === 'code' || rawType === 'essay') ? [] : shuffledOpts.map((o) => reversePersistedKeyToOptId[o.key] || makeOptionId(effectiveCode, canonicalCandidate, String(q.id), o.key)),
       option_items: (rawType === 'code' || rawType === 'essay') ? [] : shuffledOpts.map((o) => ({
-        id: makeOptionId(effectiveCode, canonicalCandidate, String(q.id), o.key),
+        id: reversePersistedKeyToOptId[o.key] || makeOptionId(effectiveCode, canonicalCandidate, String(q.id), o.key),
         text: o.text,
       })),
       option_a: (rawType === 'code' || rawType === 'essay') ? null : (shuffledOpts[0]?.text ?? null),
@@ -3084,6 +3214,102 @@ export async function submitExamCodeAttempt(req: Request, res: Response): Promis
 
   const pctValue = maxScore > 0 ? Math.round((totalScore / maxScore) * 100) : 0;
 
+  // Build per-section time summary & answer-reveal-gated question review
+  const sectionTimesSummary: Record<string, { elapsed_seconds: number; allocated_seconds: number; status: string }> = {};
+  const rawSecTimers = (attempt.section_timers && (attempt.section_timers as any).sections)
+    || (topicBreakdown as any)?.__section_timers?.sections;
+  if (rawSecTimers && typeof rawSecTimers === 'object') {
+    for (const [secName, info] of Object.entries(rawSecTimers) as Array<[string, any]>) {
+      const totalS = Number(info?.total_seconds ?? info?.total ?? 0);
+      const remS = Number(info?.remaining_seconds ?? info?.remaining ?? 0);
+      const elapsedS = Number(info?.elapsed_seconds ?? Math.max(0, totalS - remS));
+      sectionTimesSummary[secName] = {
+        elapsed_seconds: Math.max(0, Math.round(elapsedS)),
+        allocated_seconds: Math.max(0, Math.round(totalS)),
+        status: String(info?.status || 'completed'),
+      };
+    }
+  }
+
+  let answerRevealEnabled = Boolean((exam as any).show_answers_in_review);
+  if ((exam as any).show_answers_in_review === undefined) {
+    try {
+      const { data: flagRow } = await supabase
+        .from('platform_settings')
+        .select('setting_value')
+        .eq('setting_key', `exam_review_flags_${effectiveCode}`)
+        .maybeSingle();
+      if (flagRow?.setting_value && typeof flagRow.setting_value === 'object') {
+        answerRevealEnabled = Boolean((flagRow.setting_value as any).show_answers_in_review);
+      }
+    } catch { }
+  }
+
+  const optOrdersForReview = (attempt.option_orders && typeof attempt.option_orders === 'object')
+    ? attempt.option_orders
+    : (attempt.section_timers?.__meta?.option_orders || {});
+
+  const questionReview = (questions || []).map((q: any, idx: number) => {
+    const { dbType, semanticType } = normalizeQuestionType(q.question_type || 'mcq');
+    const secName = String(q.section || q.topic || 'General');
+    const opts = {
+      a: q.option_a || '',
+      b: q.option_b || '',
+      c: q.option_c || '',
+      d: q.option_d || '',
+    };
+    const expectedKey = normalizeCorrectAnswer(q.correct_answer ?? q.correct_option ?? '', dbType);
+    let givenRaw = finalAnswers[q.id];
+    if (dbType === 'coding' || dbType === 'essay') {
+      const textAns = String((codeAnswers || {})[q.id] ?? givenRaw ?? '').trim();
+      const reviewItem: any = {
+        id: q.id,
+        index: idx + 1,
+        section: secName,
+        question_type: semanticType,
+        question_text: q.question_text || q.question || '',
+        marks: Number(q.marks || 1),
+        student_answer: textAns || null,
+        status: textAns ? 'evaluated' : 'unanswered',
+      };
+      if (answerRevealEnabled && q.explanation) {
+        reviewItem.explanation = q.explanation;
+      }
+      return reviewItem;
+    }
+
+    let resolvedKey = givenRaw !== undefined && givenRaw !== null ? String(givenRaw).trim() : '';
+    const optOrder = optOrdersForReview?.[q.id];
+    if (resolvedKey && Array.isArray(optOrder) && resolvedKey.startsWith('opt_')) {
+      const matched = optOrder.find((o: any) => String(o.option_id || '') === resolvedKey);
+      if (matched?.origKey) resolvedKey = String(matched.origKey);
+    }
+    const keyUpper = resolvedKey.toUpperCase();
+    const isUnanswered = !keyUpper;
+    const isCorrect = !isUnanswered && Boolean(expectedKey) && keyUpper === expectedKey.toUpperCase();
+    const status = isUnanswered ? 'unanswered' : isCorrect ? 'correct' : 'wrong';
+    const optTextMap: Record<string, string> = { A: opts.a, B: opts.b, C: opts.c, D: opts.d };
+
+    const reviewItem: any = {
+      id: q.id,
+      index: idx + 1,
+      section: secName,
+      question_type: semanticType,
+      question_text: q.question_text || q.question || '',
+      options: opts,
+      marks: Number(q.marks || 1),
+      student_answer: isUnanswered ? null : `${keyUpper}${optTextMap[keyUpper] ? ` — ${optTextMap[keyUpper]}` : ''}`,
+      student_answer_key: isUnanswered ? null : keyUpper,
+      status,
+    };
+    if (answerRevealEnabled) {
+      reviewItem.correct_answer = expectedKey ? `${expectedKey}${optTextMap[expectedKey] ? ` — ${optTextMap[expectedKey]}` : ''}` : null;
+      reviewItem.correct_answer_key = expectedKey || null;
+      if (q.explanation) reviewItem.explanation = q.explanation;
+    }
+    return reviewItem;
+  });
+
   return {
     statusCode: 200,
     body: {
@@ -3099,6 +3325,9 @@ export async function submitExamCodeAttempt(req: Request, res: Response): Promis
         unanswered: unansweredCount,
         timeTaken: computedTimeTaken,
         time_taken_seconds: computedTimeTaken,
+        section_times: sectionTimesSummary,
+        answer_reveal_enabled: answerRevealEnabled,
+        question_review: questionReview,
         percentage: pctValue,
         rank: computedRank,
         totalCandidates: totalRankedCandidates,
@@ -3902,8 +4131,28 @@ const LEADERBOARD_CACHE_TTL_MS = 5000;
 export async function getExamCodeLeaderboard(req: Request, res: Response): Promise<void> {
   const { code } = req.params;
   const cacheKey = String(code).toUpperCase();
+  const staffUser = verifyOptionalAdmin(req);
+  const isStaff = Boolean(staffUser);
 
-  const cached = leaderboardCache.get(cacheKey);
+  const [{ data: ecMeta }, { data: exMeta }] = await Promise.all([
+    supabase.from('exam_codes').select('is_leaderboard_public').eq('exam_code', cacheKey).maybeSingle(),
+    supabase.from('exams').select('is_leaderboard_public').eq('exam_code', cacheKey).maybeSingle(),
+  ]);
+  const meta = ecMeta || exMeta;
+  const isPublished = meta ? meta.is_leaderboard_public !== false : true;
+
+  if (!isStaff && !isPublished) {
+    res.status(403).json({
+      success: false,
+      published: false,
+      is_leaderboard_public: false,
+      error: 'Leaderboard is not published yet. Students can view rankings once Admin or Inspector publishes it.',
+    });
+    return;
+  }
+
+  const scopedCacheKey = `${cacheKey}:${isStaff ? 'staff' : 'public'}`;
+  const cached = leaderboardCache.get(scopedCacheKey);
   if (cached && Date.now() - cached.timestamp < LEADERBOARD_CACHE_TTL_MS) {
     res.json(cached.payload);
     return;
@@ -3937,10 +4186,98 @@ export async function getExamCodeLeaderboard(req: Request, res: Response): Promi
     status: row.status,
   }));
 
-  const payload = { success: true, leaderboard, total: leaderboard.length };
-  leaderboardCache.set(cacheKey, { timestamp: Date.now(), payload });
+  const payload = {
+    success: true,
+    published: isPublished,
+    is_leaderboard_public: isPublished,
+    leaderboard,
+    total: leaderboard.length,
+  };
+  leaderboardCache.set(scopedCacheKey, { timestamp: Date.now(), payload });
 
   res.json(payload);
+}
+
+/**
+ * PATCH / POST /api/admin/exam-codes/:code/leaderboard-publish
+ * Allows Admin and Inspector to publish or unpublish the live leaderboard for an exam code.
+ */
+export async function toggleExamLeaderboardPublish(req: Request, res: Response): Promise<void> {
+  const code = String(req.params.code || req.body?.examCode || req.body?.exam_code || '').toUpperCase().trim();
+  if (!code) {
+    res.status(400).json({ success: false, error: 'examCode is required' });
+    return;
+  }
+
+  const { data: existing, error: fetchErr } = await supabase
+    .from('exam_codes')
+    .select('id, exam_code, exam_name, is_leaderboard_public')
+    .eq('exam_code', code)
+    .maybeSingle();
+
+  if (fetchErr) {
+    res.status(500).json({ success: false, error: fetchErr.message });
+    return;
+  }
+  if (!existing) {
+    res.status(404).json({ success: false, error: `Exam code ${code} not found` });
+    return;
+  }
+
+  const requestedState = req.body?.publish ?? req.body?.is_leaderboard_public;
+  const nextPublished =
+    typeof requestedState === 'boolean'
+      ? requestedState
+      : !(existing.is_leaderboard_public !== false);
+
+  const nowIso = new Date().toISOString();
+  const { error: updErr } = await supabase
+    .from('exam_codes')
+    .update({ is_leaderboard_public: nextPublished, updated_at: nowIso })
+    .eq('exam_code', code);
+
+  if (updErr) {
+    res.status(500).json({ success: false, error: updErr.message });
+    return;
+  }
+
+  try {
+    await supabase
+      .from('exams')
+      .update({ is_leaderboard_public: nextPublished })
+      .eq('exam_code', code);
+  } catch { }
+
+  leaderboardCache.delete(code);
+  leaderboardCache.delete(`${code}:staff`);
+  leaderboardCache.delete(`${code}:public`);
+  invalidateExamCaches(code);
+  invalidateCache(`leaderboard:${code}`);
+
+  try {
+    const { io } = await import('../services/socketService');
+    if (io) {
+      const evt = {
+        exam_code: code,
+        is_leaderboard_public: nextPublished,
+        published: nextPublished,
+        updated_at: nowIso,
+      };
+      io.to(`leaderboard:${code}`).emit('LEADERBOARD_PUBLISH_CHANGED', evt);
+      io.to(`monitor:${code}`).emit('LEADERBOARD_PUBLISH_CHANGED', evt);
+      io.emit('LEADERBOARD_PUBLISH_CHANGED', evt);
+    }
+  } catch { }
+
+  res.json({
+    success: true,
+    exam_code: code,
+    is_leaderboard_public: nextPublished,
+    published: nextPublished,
+    message: nextPublished
+      ? `Live leaderboard for ${code} is now published to students.`
+      : `Live leaderboard for ${code} is now unpublished (staff-only).`,
+  });
 }
 
 /**
@@ -5316,6 +5653,27 @@ export async function confirmImportQuestions(req: Request, res: Response): Promi
 
     invalidateExamCaches(targetCode);
 
+    // Automatically save uploaded question paper to reusable Exam Paper Library
+    try {
+      const { autoSaveExamPaperSnapshot } = await import('./questionPaperController');
+      const { data: examMetaRow } = await supabase
+        .from('exam_codes')
+        .select('exam_name, college_id, branch, subject, duration_minutes, section_meta')
+        .eq('exam_code', targetCode)
+        .maybeSingle();
+      await autoSaveExamPaperSnapshot({
+        sourceExamCode: targetCode,
+        title: String((examMetaRow as any)?.exam_name || resolvedTarget.examTitle || targetCode),
+        collegeId: (examMetaRow as any)?.college_id || req.admin?.college_id || null,
+        department: (examMetaRow as any)?.branch || null,
+        category: (examMetaRow as any)?.subject || 'Exam Paper',
+        sectionMeta: (examMetaRow as any)?.section_meta || [],
+        durationMinutes: Number((examMetaRow as any)?.duration_minutes || 60),
+        questions: savedRows,
+        createdBy: (req as any).admin?.username || (req as any).admin?.email || 'admin',
+      });
+    } catch { /* non-blocking paper library auto-save */ }
+
     const allRejected = [
       ...invalidQuestions.map((q: any) => ({
         row_number: q.row_number,
@@ -5792,16 +6150,30 @@ export async function startStudentAttempt(req: Request, res: Response): Promise<
 
   const { getExamStartedState, getAuthoritativeExamClock, isStudentReleasedInMemory } = await import('../services/socketService');
   const startedState = getExamStartedState(code);
-  const memoryReleased = isStudentReleasedInMemory(code, hallTicket);
+  const examRec = await getExamByCodeCached(code);
+  const isExamStartedByAdminOrInspector = Boolean(
+    startedState?.server_start_time ||
+    examRec?.is_launched ||
+    examRec?.started_at
+  );
+
+  if (!isExamStartedByAdminOrInspector) {
+    res.status(403).json({
+      success: false,
+      error: 'Exam has not been started by the Administrator or Inspector yet. Please wait in the waiting lobby.',
+      code: 'EXAM_NOT_STARTED_BY_INSPECTOR',
+    });
+    return;
+  }
 
   const tokenCheck = await verifyAttemptToken(String(attemptId || ''), code, sessionToken, hallTicket);
-  if (!tokenCheck.valid && !startedState && !memoryReleased) {
+  if (!tokenCheck.valid && !startedState) {
     res.status(403).json({ success: false, error: 'Invalid or evicted session token', code: 'INVALID_TOKEN' });
     return;
   }
 
   const attempt = tokenCheck.attempt;
-  if (!attempt && !startedState && !memoryReleased) {
+  if (!attempt && !startedState) {
     res.status(404).json({ success: false, error: 'Attempt record not found' });
     return;
   }
@@ -6576,6 +6948,8 @@ export async function updateExamCodeSettings(req: Request, res: Response): Promi
     'shuffle_questions',
     'shuffle_options',
     'allow_reentry',
+    'show_answers_in_review',
+    'is_leaderboard_public',
     'results_published',
     'is_active',
     'is_launched',
@@ -6603,7 +6977,7 @@ export async function updateExamCodeSettings(req: Request, res: Response): Promi
 
   const { data: existingRows, error: findErr } = await supabase
     .from('exam_codes')
-    .select('id, exam_code, college_id')
+    .select('id, exam_code, college_id, is_launched, started_at, start_time')
     .or(`exam_code.eq.${sanitizePostgrestValue(upperCode)},id.eq.${sanitizePostgrestValue(codeOrId)}`)
     .limit(1);
   if (findErr) {
@@ -6618,6 +6992,35 @@ export async function updateExamCodeSettings(req: Request, res: Response): Promi
   if (callerRole === 'inspector' && callerCollegeId && String(existing.college_id) !== String(callerCollegeId)) {
     res.status(403).json({ success: false, error: 'Forbidden: Inspector cannot modify an exam belonging to another college' });
     return;
+  }
+
+  // Enforce before-start vs after-start editing boundaries (structural fields locked once started)
+  const startedState = getExamStartedState(existing.exam_code);
+  const examHasStarted = Boolean(existing.is_launched || existing.started_at || startedState?.server_start_time);
+  const postStartLockedFields = new Set([
+    'duration_minutes',
+    'passing_percentage',
+    'negative_marking',
+    'shuffle_questions',
+    'shuffle_options',
+    'section_id',
+    'section_ids',
+    'branch',
+    'passout_year',
+    'course',
+    'start_time',
+  ]);
+  if (examHasStarted) {
+    const blockedEdited = Object.keys(ecUpdates).filter((k) => postStartLockedFields.has(k));
+    if (blockedEdited.length > 0) {
+      res.status(400).json({
+        success: false,
+        code: 'EXAM_ALREADY_STARTED_LOCKED_FIELDS',
+        locked_fields: blockedEdited,
+        error: `Exam has already started. Structural field(s) (${blockedEdited.join(', ')}) cannot be modified live; only safe operational settings are editable.`,
+      });
+      return;
+    }
   }
 
   const allowed = await enforceLiveExamConfirmation(
@@ -6670,6 +7073,16 @@ export async function updateExamCodeSettings(req: Request, res: Response): Promi
     updErr = retry.error;
   }
 
+  if (body.show_answers_in_review !== undefined) {
+    try {
+      await supabase.from('platform_settings').upsert({
+        setting_key: `exam_review_flags_${String(existing.exam_code).toUpperCase()}`,
+        setting_value: { show_answers_in_review: Boolean(body.show_answers_in_review) },
+        updated_at: new Date().toISOString(),
+      }, { onConflict: 'setting_key' });
+    } catch { }
+  }
+
   if (updErr) {
     res.status(isDbValueTooLongError(updErr) ? 400 : 500).json({ success: false, error: formatDbError(updErr) });
     return;
@@ -6694,8 +7107,22 @@ export async function updateExamCodeSettings(req: Request, res: Response): Promi
     mirrorErr = r2.error;
   }
 
+  if (req.admin) {
+    recordAuditLog(
+      req.admin,
+      examHasStarted ? 'UPDATE_LIVE_EXAM_SAFE_SETTINGS' : 'UPDATE_PRE_START_EXAM_SETTINGS',
+      'exam_codes',
+      String(existing.exam_code || existing.id),
+      {
+        exam_started: examHasStarted,
+        updated_fields: Object.keys(ecUpdates).filter((k) => k !== 'updated_at'),
+      },
+      req
+    ).catch(() => {});
+  }
+
   invalidateExamCaches(existing.exam_code);
-  res.json({ success: true, exam: updated, exam_code: existing.exam_code });
+  res.json({ success: true, exam: updated, exam_code: existing.exam_code, exam_started: examHasStarted });
 }
 
 /**

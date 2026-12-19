@@ -37,8 +37,12 @@ interface StudentProfile {
   hall_ticket?: string;
   college_id: number | string;
   college_name?: string;
+  course?: string;
+  branch?: string;
   section?: string;
   batch?: string;
+  passing_year?: string | number | null;
+  year_of_passing?: string | number | null;
   must_change_password?: boolean;
 }
 
@@ -59,14 +63,26 @@ interface UpcomingExam {
 interface PastResult {
   id: string;
   exam_id: string;
+  exam_code?: string;
   exam_title: string;
   total_score: number;
   max_score: number;
   percentage: number;
   correct_count: number;
   wrong_count: number;
+  unanswered?: number;
   time_taken_seconds: number;
   graded_at: string;
+}
+
+interface StudentIssueItem {
+  id: string;
+  exam_code?: string;
+  issue_type?: string;
+  status: 'open' | 'resolved';
+  details: string;
+  created_at?: string;
+  replies?: Array<{ id: string; sender: string; sender_role?: string; message: string; created_at?: string }>;
 }
 
 interface StudentRank {
@@ -358,7 +374,7 @@ export default function StudentDashboardPage() {
 
   const hasAttempts = pastResults.length > 0;
 
-  const sectorMetrics = SECTOR_BENCHMARKS.map((sec) => {
+  const sectorMetrics = liveSectors.map((sec) => {
     if (!hasAttempts) {
       return {
         ...sec,
@@ -718,32 +734,29 @@ export default function StudentDashboardPage() {
                   </h1>
                 </div>
 
-                <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 12, marginTop: 8, fontSize: '0.88rem', color: '#94a3b8' }}>
-                  <span style={{ fontFamily: 'monospace', fontWeight: 700, color: '#FFBE00', background: 'rgba(255, 190, 0, 0.1)', border: '1px solid rgba(255, 190, 0, 0.3)', padding: '2px 8px', borderRadius: 4 }}>
-                    Roll: {student.roll_number}
+                <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 10, marginTop: 10, fontSize: '0.86rem', color: '#CBD5E1' }}>
+                  <span style={{ fontFamily: 'monospace', fontWeight: 800, color: '#FFBE00', background: 'rgba(255, 190, 0, 0.14)', border: '1px solid rgba(255, 190, 0, 0.38)', padding: '4px 10px', borderRadius: 6 }}>
+                    Hall Ticket: {student.hall_ticket || student.roll_number}
                   </span>
-                  <span>•</span>
-                  <span>{student.email}</span>
-                  {student.college_name && (
-                    <>
-                      <span>•</span>
-                      <span style={{ color: '#cbd5e1', display: 'inline-flex', alignItems: 'center', gap: 4 }}>
-                        <IconBuilding size={14} color="#cbd5e1" /> {student.college_name}
-                      </span>
-                    </>
+                  <span style={{ background: 'rgba(56, 189, 248, 0.12)', border: '1px solid rgba(56, 189, 248, 0.3)', color: '#7DD3FC', padding: '4px 10px', borderRadius: 6, fontWeight: 700, display: 'inline-flex', alignItems: 'center', gap: 5 }}>
+                    <IconBuilding size={13} color="#7DD3FC" /> {student.college_name || 'Institution'}
+                  </span>
+                  {(student.course || student.branch) && (
+                    <span style={{ background: 'rgba(139, 92, 246, 0.14)', border: '1px solid rgba(167, 139, 250, 0.3)', color: '#DDD6FE', padding: '4px 10px', borderRadius: 6, fontWeight: 700 }}>
+                      Course: {[student.course, student.branch].filter(Boolean).join(' · ')}
+                    </span>
                   )}
                   {student.section && (
-                    <>
-                      <span>•</span>
-                      <span>Section: <strong style={{ color: '#f1f5f9' }}>{student.section}</strong></span>
-                    </>
+                    <span style={{ background: 'rgba(16, 185, 129, 0.12)', border: '1px solid rgba(16, 185, 129, 0.3)', color: '#6EE7B7', padding: '4px 10px', borderRadius: 6, fontWeight: 700 }}>
+                      Section: {student.section}
+                    </span>
                   )}
-                  {student.batch && (
-                    <>
-                      <span>•</span>
-                      <span>Batch: <strong style={{ color: '#f1f5f9' }}>{student.batch}</strong></span>
-                    </>
+                  {(student.passing_year || student.year_of_passing || student.batch) && (
+                    <span style={{ background: 'rgba(245, 158, 11, 0.12)', border: '1px solid rgba(245, 158, 11, 0.3)', color: '#FDE047', padding: '4px 10px', borderRadius: 6, fontWeight: 700 }}>
+                      Passing Year: {student.passing_year || student.year_of_passing || student.batch}
+                    </span>
                   )}
+                  <span style={{ color: '#94A3B8', fontSize: '0.82rem' }}>{student.email}</span>
                 </div>
               </div>
 
@@ -1235,7 +1248,7 @@ export default function StudentDashboardPage() {
           <section>
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 16 }}>
               <h2 style={{ fontSize: '1.15rem', fontWeight: 700, margin: 0, color: '#e2e8f0' }}>
-                Past Results & Submission History
+                Past Results &amp; Exam History
               </h2>
               <span className="text-muted text-xs">
                 {pastResults.length} completed attempt{pastResults.length !== 1 ? 's' : ''}
@@ -1277,22 +1290,28 @@ export default function StudentDashboardPage() {
                       <h4 style={{ fontSize: '0.98rem', fontWeight: 700, margin: '0 0 6px 0', color: '#f8fafc' }}>
                         {result.exam_title}
                       </h4>
-                      <div style={{ fontSize: '0.8rem', color: '#94a3b8', display: 'flex', gap: 14 }}>
+                      <div style={{ fontSize: '0.8rem', color: '#94a3b8', display: 'flex', gap: 12, flexWrap: 'wrap' }}>
                         <span>Completed on {new Date(result.graded_at).toLocaleDateString()}</span>
                         <span>•</span>
                         <span>Correct: <strong style={{ color: '#4ade80' }}>{result.correct_count}</strong></span>
                         <span>•</span>
                         <span>Wrong: <strong style={{ color: '#f87171' }}>{result.wrong_count}</strong></span>
-                        {result.time_taken_seconds && (
+                        {result.unanswered !== undefined && (
                           <>
                             <span>•</span>
-                            <span>Time: {Math.round(result.time_taken_seconds / 60)}m</span>
+                            <span>Unanswered: <strong style={{ color: '#fbbf24' }}>{result.unanswered}</strong></span>
+                          </>
+                        )}
+                        {result.time_taken_seconds > 0 && (
+                          <>
+                            <span>•</span>
+                            <span>Time: {Math.floor(result.time_taken_seconds / 60)}m {result.time_taken_seconds % 60}s</span>
                           </>
                         )}
                       </div>
                     </div>
 
-                    <div style={{ display: 'flex', alignItems: 'center', gap: 20 }}>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
                       <div style={{ textAlign: 'right' }}>
                         <div style={{ fontSize: '1.25rem', fontWeight: 800, color: result.percentage >= 70 ? '#4ade80' : result.percentage >= 50 ? '#facc15' : '#f87171' }}>
                           {result.percentage}%
@@ -1302,12 +1321,22 @@ export default function StudentDashboardPage() {
                         </div>
                       </div>
 
+                      {result.exam_code && (
+                        <Link
+                          to={`/result-ec/${encodeURIComponent(result.exam_code)}`}
+                          state={{ hallTicket: student.hall_ticket || student.roll_number }}
+                          className="btn btn-outline text-xs"
+                          style={{ padding: '6px 12px', borderColor: 'rgba(56,189,248,0.4)', color: '#38BDF8' }}
+                        >
+                          Result &amp; Review
+                        </Link>
+                      )}
                       <Link
                         to={`/reports/student/${encodeURIComponent(student.roll_number)}`}
                         className="btn btn-outline text-xs"
                         style={{ padding: '6px 12px' }}
                       >
-                        Details
+                        Report
                       </Link>
                     </div>
                   </div>

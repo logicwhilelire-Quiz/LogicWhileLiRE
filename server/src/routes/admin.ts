@@ -101,6 +101,7 @@ import {
   listQuestionPapers,
   getQuestionPaperDetail,
   createQuestionPaper,
+  updateQuestionPaper,
   duplicateQuestionPaper,
   archiveQuestionPaper,
   applyQuestionPaperToExam,
@@ -157,8 +158,12 @@ import {
   bulkVerifyStudents,
   allowExamReentry,
   clearAllStudents,
+  clearBatchStudents,
+  bulkIssueStudentPasswords,
   clearExamAttempts,
 } from '../controllers/hierarchyController';
+import { fetchAllRows } from '../utils/supabasePaginate';
+import { getAcademicDropdownCatalog, saveAcademicDropdownCatalog } from '../utils/academicCatalogStore';
 import {
   listColleges,
   getCollegesBreakdown,
@@ -169,6 +174,7 @@ import {
 } from '../controllers/examCodeController';
 import { systemAlertAgent } from '../services/systemAlertService';
 import { getLiveExamImpactHandler } from '../utils/liveExamGuard';
+import { getSamplePackStatus, loadSampleDataPack, removeSampleDataPack } from '../services/samplePackService';
 
 const router = Router();
 
@@ -259,6 +265,7 @@ router.delete('/questions/:id', requireRole('super_admin', 'inspector', 'paper_s
 router.get('/question-papers', requireRole('super_admin', 'inspector', 'paper_setter', 'faculty'), listQuestionPapers);
 router.get('/question-papers/:id', requireRole('super_admin', 'inspector', 'paper_setter', 'faculty'), getQuestionPaperDetail);
 router.post('/question-papers', requireRole('super_admin', 'inspector', 'paper_setter', 'faculty'), auditLog('CREATE_QUESTION_PAPER', 'question_papers'), createQuestionPaper);
+router.patch('/question-papers/:id', requireRole('super_admin', 'inspector', 'paper_setter', 'faculty'), auditLog('UPDATE_QUESTION_PAPER', 'question_papers'), updateQuestionPaper);
 router.post('/question-papers/:id/duplicate', requireRole('super_admin', 'inspector', 'paper_setter', 'faculty'), auditLog('DUPLICATE_QUESTION_PAPER', 'question_papers'), duplicateQuestionPaper);
 router.patch('/question-papers/:id/archive', requireRole('super_admin', 'inspector', 'paper_setter'), auditLog('ARCHIVE_QUESTION_PAPER', 'question_papers'), archiveQuestionPaper);
 router.post('/question-papers/:id/apply-to-exam', requireRole('super_admin', 'inspector'), auditLog('APPLY_QUESTION_PAPER', 'exam_codes'), applyQuestionPaperToExam);
@@ -397,6 +404,8 @@ router.put('/students/:id', requireRole('super_admin'), auditLog('UPDATE_STUDENT
 router.post('/students/:id/archive', requireRole('super_admin'), auditLog('ARCHIVE_STUDENT', 'students'), archiveStudent);
 router.delete('/students/:id', requireRole('super_admin'), auditLog('DELETE_STUDENT', 'students'), deleteStudent);
 router.post('/students/clear-all', requireRole('super_admin'), auditLog('CLEAR_STUDENT_ROSTER', 'students'), clearAllStudents);
+router.post('/students/clear-batch', requireRole('super_admin'), auditLog('CLEAR_BATCH_ARCHIVE_STUDENTS', 'students'), clearBatchStudents);
+router.post('/students/issue-passwords', requireRole('super_admin', 'inspector'), mailDispatchRateLimit, bulkIssueStudentPasswords);
 router.post('/attempts/clear-all', requireRole('super_admin'), auditLog('CLEAR_EXAM_ATTEMPTS', 'exam_code_attempts'), clearExamAttempts);
 router.post(
   '/students/import-preview',
@@ -557,7 +566,24 @@ router.get('/inspector/dashboard-data', requireRole('super_admin', 'inspector', 
 router.post('/exams/:id/start', requireRole('super_admin', 'inspector'), auditLog('START_EXAM', 'exams'), inspectorStartExam);
 router.post('/exams/:id/end', requireRole('super_admin', 'inspector'), auditLog('END_EXAM', 'exams'), inspectorEndExam);
 
-// ——— Platform & Engine Settings (super_admin only; Inspector completely blocked) ———
+// ——— Platform & Engine Settings + Editable Registration Dropdown Catalog ———
+router.get('/catalog', requireRole('super_admin', 'admin', 'inspector'), async (_req, res) => {
+  try {
+    const catalog = await getAcademicDropdownCatalog();
+    res.json({ success: true, catalog });
+  } catch (err: any) {
+    res.status(500).json({ success: false, error: err?.message || 'Failed to load academic catalog' });
+  }
+});
+router.put('/catalog', requireRole('super_admin', 'admin', 'inspector'), auditLog('UPDATE_ACADEMIC_CATALOG', 'platform_settings'), async (req, res) => {
+  try {
+    const actor = (req as any).admin?.email || (req as any).admin?.username || 'admin';
+    const catalog = await saveAcademicDropdownCatalog(req.body || {}, actor);
+    res.json({ success: true, catalog, message: 'Academic dropdown lists saved and synced.' });
+  } catch (err: any) {
+    res.status(500).json({ success: false, error: err?.message || 'Failed to save academic catalog' });
+  }
+});
 router.get('/settings', requireRole('super_admin'), getPlatformSettings);
 router.post('/settings', requireRole('super_admin'), auditLog('UPDATE_PLATFORM_SETTINGS', 'platform_settings'), updatePlatformSettings);
 
@@ -622,7 +648,7 @@ router.get('/results', requireRole('super_admin', 'admin', 'inspector', 'faculty
     // 1. Fetch available exams for selector (scoped for inspector/faculty)
     let examsQuery = supabase
       .from('exam_codes')
-      .select('id, college_id, exam_code, exam_name, branch, passout_year, section_id, section_ids, assigned_faculty_id, created_by_staff_id, duration_minutes, total_questions, total_marks, is_active, results_published, created_at, college:college_id ( college_name, college_code )')
+      .select('id, college_id, exam_code, exam_name, branch, passout_year, section_id, section_ids, assigned_faculty_id, created_by_staff_id, duration_minutes, total_questions, total_marks, is_active, results_published, is_leaderboard_public, show_answers_in_review, created_at, college:college_id ( college_name, college_code )')
       .order('created_at', { ascending: false });
 
     if (callerRole === 'faculty' && facultyCollegeId) {
@@ -724,7 +750,7 @@ router.get('/results', requireRole('super_admin', 'admin', 'inspector', 'faculty
       }
     }
 
-    const { data: attempts, error: attemptsErr } = await query.limit(1000);
+    const { data: attempts, error: attemptsErr } = await fetchAllRows(() => query);
     if (attemptsErr) {
       console.error('[AdminResults] Failed to fetch attempts:', attemptsErr);
       res.status(500).json({ success: false, error: attemptsErr.message });
@@ -841,6 +867,7 @@ router.get('/results', requireRole('super_admin', 'admin', 'inspector', 'faculty
         total_questions: e.total_questions,
         total_marks: e.total_marks,
         results_published: Boolean(e.results_published),
+        is_leaderboard_public: e.is_leaderboard_public !== false,
       })),
       results: filteredFormattedResults,
       count: totalCount,
@@ -850,6 +877,8 @@ router.get('/results', requireRole('super_admin', 'admin', 'inspector', 'faculty
         pass_rate: passRate,
         total_violations: totalViolations,
         results_published: Boolean(selectedExamData?.results_published),
+        is_leaderboard_public: selectedExamData ? selectedExamData.is_leaderboard_public !== false : true,
+        show_answers_in_review: Boolean(selectedExamData?.show_answers_in_review),
         total_candidates: totalCount,
       },
     });
@@ -1067,19 +1096,27 @@ router.get('/results/export', requireRole('super_admin', 'admin', 'inspector', '
     const { data: examRows } = await examsQ;
     const examByCode = new Map((examRows || []).map((e: any) => [String(e.exam_code || '').toUpperCase(), e]));
 
-    let attemptsQ = supabase.from('exam_code_attempts').select('*').order('score', { ascending: false });
-    if (rawExamCode && rawExamCode !== 'ALL') attemptsQ = attemptsQ.eq('exam_code', rawExamCode);
-    const { data: attempts } = await attemptsQ.limit(2000);
+    const { data: attempts } = await fetchAllRows(() => {
+      let aq = supabase.from('exam_code_attempts').select('*').order('score', { ascending: false });
+      if (rawExamCode && rawExamCode !== 'ALL') aq = aq.eq('exam_code', rawExamCode);
+      return aq;
+    });
 
     const hts = Array.from(new Set((attempts || []).map((a: any) => a.hall_ticket_no || a.hall_ticket).filter(Boolean)));
     const stuMap = new Map<string, any>();
     for (let i = 0; i < hts.length; i += 100) {
       const batchHts = hts.slice(i, i + 100);
-      const { data: stus } = await supabase
+      let stuRes: any = await supabase
         .from('students')
-        .select('name, roll_number, hall_ticket, email, contact_number, college_id, college_name, branch_code, section, batch, year_of_passing')
+        .select('name, roll_number, hall_ticket, email, contact_number, college_id, college_name, course, branch_code, section, batch, year_of_passing')
         .in('roll_number', batchHts);
-      for (const s of stus || []) {
+      if (stuRes.error && String(stuRes.error.message || '').includes('course')) {
+        stuRes = await supabase
+          .from('students')
+          .select('name, roll_number, hall_ticket, email, contact_number, college_id, college_name, branch_code, section, batch, year_of_passing')
+          .in('roll_number', batchHts);
+      }
+      for (const s of stuRes.data || []) {
         if (s.roll_number) stuMap.set(String(s.roll_number).toUpperCase(), s);
         if (s.hall_ticket) stuMap.set(String(s.hall_ticket).toUpperCase(), s);
       }
@@ -1098,7 +1135,7 @@ router.get('/results/export', requireRole('super_admin', 'admin', 'inspector', '
         const stu = stuMap.get(ht);
         const ex = examByCode.get(String(r.exam_code || '').toUpperCase());
         const branchCode = String(stu?.branch_code || ex?.branch || 'CSE').toUpperCase();
-        const course = inferCourse(branchCode);
+        const course = String(stu?.course || '').trim().toUpperCase() || inferCourse(branchCode);
         const sec = String(stu?.section || 'A');
         const batchVal = String(stu?.batch || (stu?.year_of_passing ? `Batch ${stu.year_of_passing}` : ''));
         const totalQ = Number(ex?.total_questions || (Number(r.correct_count || 0) + Number(r.wrong_count || 0)));
@@ -1166,7 +1203,7 @@ router.get('/results/export', requireRole('super_admin', 'admin', 'inspector', '
       doc.fontSize(9).fillColor('#0F172A').text('Rank | Roll No | Name | Course/Branch/Sec | Score / Max | Essay Rating (NA) | Violations | Time(s) | Status');
       doc.moveTo(36, doc.y + 2).lineTo(800, doc.y + 2).stroke('#CBD5E1');
       doc.moveDown(0.4);
-      for (let i = 0; i < Math.min(250, enriched.length); i++) {
+      for (let i = 0; i < enriched.length; i++) {
         const row = enriched[i];
         if (doc.y > 530) doc.addPage();
         doc.fontSize(8.5).fillColor('#1E293B').text(
@@ -1355,6 +1392,35 @@ router.get('/results/:attemptId/answer-sheet', requireRole('super_admin', 'admin
     });
   } catch (err: any) {
     res.status(500).json({ success: false, error: err?.message || 'Failed to build answer sheet' });
+  }
+});
+
+// Admin Sample Testing Data Pack (Admin-triggered only; never auto-seeded in production)
+router.get('/sample-pack/status', requireRole('super_admin', 'inspector'), async (_req, res) => {
+  try {
+    const status = await getSamplePackStatus();
+    res.json({ success: true, ...status });
+  } catch (err: any) {
+    res.status(500).json({ success: false, error: err?.message || 'Failed to inspect sample pack status' });
+  }
+});
+
+router.post('/sample-pack/load', requireRole('super_admin'), auditLog('LOAD_SAMPLE_PACK', 'sample_pack'), async (req, res) => {
+  try {
+    const actor = String((req.admin as any)?.name || (req.admin as any)?.email || req.admin?.role || 'super_admin');
+    const result = await loadSampleDataPack(actor);
+    res.json(result);
+  } catch (err: any) {
+    res.status(500).json({ success: false, error: err?.message || 'Failed to load sample data pack' });
+  }
+});
+
+router.post('/sample-pack/remove', requireRole('super_admin'), auditLog('REMOVE_SAMPLE_PACK', 'sample_pack'), async (_req, res) => {
+  try {
+    const result = await removeSampleDataPack();
+    res.json(result);
+  } catch (err: any) {
+    res.status(500).json({ success: false, error: err?.message || 'Failed to remove sample data pack' });
   }
 });
 
