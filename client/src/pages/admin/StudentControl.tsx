@@ -141,6 +141,34 @@ export default function StudentControl() {
   const [catBranchCourseInput, setCatBranchCourseInput] = useState('B.Tech');
   const [catSectionInput, setCatSectionInput] = useState('');
   const [catYearInput, setCatYearInput] = useState('');
+  const [bulkRestartOpen, setBulkRestartOpen] = useState(false);
+  const [bulkRestartCode, setBulkRestartCode] = useState('');
+  const [bulkRestartReason, setBulkRestartReason] = useState('');
+  const [bulkRestartMode, setBulkRestartMode] = useState<'preserve' | 'reset'>('preserve');
+  const [bulkRestartBusy, setBulkRestartBusy] = useState(false);
+  const [deviceModalOpen, setDeviceModalOpen] = useState(false);
+  const [deviceModalLoading, setDeviceModalLoading] = useState(false);
+  const [deviceModalStudent, setDeviceModalStudent] = useState<any>(null);
+  const [deviceModalData, setDeviceModalData] = useState<{ multi_device_flagged?: boolean; unique_device_count?: number; history?: any[] } | null>(null);
+
+  const openDeviceHistoryModal = async (student: any) => {
+    setDeviceModalStudent(student);
+    setDeviceModalData(null);
+    setDeviceModalOpen(true);
+    setDeviceModalLoading(true);
+    try {
+      const token = localStorage.getItem('admin_token') || sessionStorage.getItem('admin_token');
+      const r = await fetch(`${API_BASE_URL}/api/admin/students/${encodeURIComponent(student.id)}/device-history`, {
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      const d = await r.json().catch(() => ({}));
+      setDeviceModalData(d);
+    } catch {
+      setDeviceModalData({ history: [] });
+    } finally {
+      setDeviceModalLoading(false);
+    }
+  };
 
   const [clearBatchModalOpen, setClearBatchModalOpen] = useState(false);
   const [clearBatchScope, setClearBatchScope] = useState({
@@ -1798,6 +1826,23 @@ export default function StudentControl() {
                 </button>
 
                 <button
+                  id="bulk-restart-selected-btn"
+                  type="button"
+                  onClick={() => { setBulkRestartReason(''); setBulkRestartOpen(true); }}
+                  disabled={selectedStudentIds.size === 0 || bulkLoading}
+                  className="btn btn-secondary btn-sm"
+                  style={{
+                    background: selectedStudentIds.size > 0 ? 'rgba(16, 185, 129, 0.16)' : 'rgba(255, 255, 255, 0.08)',
+                    borderColor: selectedStudentIds.size > 0 ? 'rgba(16, 185, 129, 0.45)' : 'transparent',
+                    color: '#6EE7B7',
+                    fontWeight: 700,
+                    opacity: selectedStudentIds.size > 0 ? 1 : 0.5,
+                  }}
+                >
+                  Restart / Allow Re-Entry ({selectedStudentIds.size})
+                </button>
+
+                <button
                   id="bulk-verify-section-btn"
                   onClick={handleBulkVerifySection}
                   disabled={bulkLoading}
@@ -2235,6 +2280,24 @@ export default function StudentControl() {
                             }}
                           >
                             <IconEdit size={12} /> Edit
+                          </button>
+
+                          <button
+                            type="button"
+                            onClick={() => openDeviceHistoryModal(s)}
+                            title="View login device, browser, OS, IP, ISP & location history"
+                            style={{
+                              padding: '4px 8px',
+                              borderRadius: 4,
+                              background: 'rgba(139, 92, 246, 0.15)',
+                              color: '#C4B5FD',
+                              border: '1px solid rgba(139, 92, 246, 0.35)',
+                              fontSize: '0.72rem',
+                              fontWeight: 700,
+                              cursor: 'pointer',
+                            }}
+                          >
+                            Devices
                           </button>
 
                           <button
@@ -3234,6 +3297,105 @@ export default function StudentControl() {
           )}
         </main>
       </div>
+
+      {bulkRestartOpen && (
+        <div style={{ position: 'fixed', inset: 0, zIndex: 9999, background: 'rgba(2, 6, 23, 0.78)', display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 16 }}>
+          <div style={{ width: '100%', maxWidth: 460, background: '#0F172A', border: '1px solid rgba(16, 185, 129, 0.4)', borderRadius: 12, padding: 20, color: '#F8FAFC' }}>
+            <div style={{ fontSize: '0.96rem', fontWeight: 800, marginBottom: 8 }}>Restart / Allow Re-Entry ({selectedStudentIds.size} selected)</div>
+            <label style={{ display: 'block', fontSize: '0.74rem', color: '#CBD5E1', marginBottom: 4 }}>Exam Code (Required)</label>
+            <input value={bulkRestartCode} onChange={(e) => setBulkRestartCode(e.target.value.toUpperCase())} placeholder="e.g. GR-CSK-2VZRCY" style={{ width: '100%', padding: '8px 10px', borderRadius: 8, background: '#020617', border: '1px solid rgba(148,163,184,0.35)', color: '#F8FAFC', marginBottom: 10, boxSizing: 'border-box' }} />
+            <label style={{ display: 'block', fontSize: '0.74rem', color: '#CBD5E1', marginBottom: 4 }}>Timer Mode</label>
+            <select value={bulkRestartMode} onChange={(e) => setBulkRestartMode(e.target.value as 'preserve' | 'reset')} style={{ width: '100%', padding: '8px 10px', borderRadius: 8, background: '#020617', border: '1px solid rgba(148,163,184,0.35)', color: '#F8FAFC', marginBottom: 10 }}>
+              <option value="preserve">Preserve remaining time &amp; saved answers</option>
+              <option value="reset">Reset active section timer</option>
+            </select>
+            <label style={{ display: 'block', fontSize: '0.74rem', color: '#CBD5E1', marginBottom: 4 }}>Audit Reason (Required)</label>
+            <textarea rows={3} value={bulkRestartReason} onChange={(e) => setBulkRestartReason(e.target.value)} placeholder="Explain why re-entry is granted (logged to audit_log)" style={{ width: '100%', padding: '8px 10px', borderRadius: 8, background: '#020617', border: '1px solid rgba(148,163,184,0.35)', color: '#F8FAFC', marginBottom: 12, boxSizing: 'border-box' }} />
+            <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8 }}>
+              <button type="button" onClick={() => setBulkRestartOpen(false)} style={{ padding: '7px 14px', borderRadius: 8, border: '1px solid rgba(148,163,184,0.35)', background: 'transparent', color: '#CBD5E1', cursor: 'pointer' }}>Cancel</button>
+              <button
+                type="button"
+                disabled={bulkRestartBusy || !bulkRestartCode.trim() || bulkRestartReason.trim().length < 3}
+                onClick={async () => {
+                  const selectedHts = students
+                    .filter((st) => selectedStudentIds.has(st.id))
+                    .map((st) => st.hall_ticket || (st as any).roll_number)
+                    .filter(Boolean);
+                  setBulkRestartBusy(true);
+                  try {
+                    const token = localStorage.getItem('admin_token') || sessionStorage.getItem('admin_token');
+                    const r = await fetch(`${API_BASE_URL}/api/admin/exam-codes/${encodeURIComponent(bulkRestartCode.trim())}/bulk-restart-students`, {
+                      method: 'POST',
+                      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+                      body: JSON.stringify({ hallTickets: selectedHts, reason: bulkRestartReason.trim(), restoreTime: bulkRestartMode }),
+                    });
+                    const d = await r.json().catch(() => ({}));
+                    setBulkFeedback(d?.success ? `[SUCCESS] Restarted ${d.restarted_count} student(s) for ${bulkRestartCode.trim()}.` : `[ERROR] ${d?.error || 'Bulk restart failed'}`);
+                    setBulkRestartOpen(false);
+                  } catch (err: any) {
+                    setBulkFeedback(`[ERROR] ${err?.message || 'Bulk restart failed'}`);
+                  } finally {
+                    setBulkRestartBusy(false);
+                  }
+                }}
+                style={{ padding: '7px 14px', borderRadius: 8, border: 'none', background: '#059669', color: '#FFFFFF', fontWeight: 700, cursor: 'pointer' }}
+              >
+                {bulkRestartBusy ? 'Restarting...' : 'Confirm Restart'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {deviceModalOpen && (
+        <div style={{ position: 'fixed', inset: 0, zIndex: 9999, background: 'rgba(2, 6, 23, 0.78)', display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 16 }}>
+          <div style={{ width: '100%', maxWidth: 780, maxHeight: '85vh', overflowY: 'auto', background: '#0F172A', border: '1px solid rgba(139, 92, 246, 0.4)', borderRadius: 12, padding: 20, color: '#F8FAFC' }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 10 }}>
+              <div>
+                <div style={{ fontSize: '1rem', fontWeight: 800 }}>Login Device &amp; Network History</div>
+                <div style={{ fontSize: '0.78rem', color: '#94A3B8' }}>{deviceModalStudent?.name} ({deviceModalStudent?.roll_number || deviceModalStudent?.hall_ticket})</div>
+              </div>
+              <button type="button" onClick={() => setDeviceModalOpen(false)} style={{ padding: '6px 12px', borderRadius: 6, border: '1px solid rgba(148,163,184,0.35)', background: 'transparent', color: '#CBD5E1', cursor: 'pointer' }}>Close</button>
+            </div>
+            {deviceModalData?.multi_device_flagged && (
+              <div style={{ padding: '8px 12px', borderRadius: 8, background: 'rgba(239, 68, 68, 0.16)', border: '1px solid rgba(239, 68, 68, 0.4)', color: '#FCA5A5', fontSize: '0.8rem', fontWeight: 700, marginBottom: 12 }}>
+                Multi-device login detected ({deviceModalData.unique_device_count} distinct device profiles)
+              </div>
+            )}
+            <div style={{ fontSize: '0.72rem', color: '#94A3B8', marginBottom: 10 }}>
+              Note: Browsers cannot read Wi-Fi network names (SSID) by specification. Device, OS, browser, IP, ISP, and consented approximate location are logged.
+            </div>
+            {deviceModalLoading ? (
+              <div style={{ padding: 20, textAlign: 'center', color: '#94A3B8' }}>Loading device history...</div>
+            ) : !deviceModalData?.history || deviceModalData.history.length === 0 ? (
+              <div style={{ padding: 20, textAlign: 'center', color: '#94A3B8', border: '1px dashed rgba(148,163,184,0.3)', borderRadius: 8 }}>No login telemetry recorded yet for this student.</div>
+            ) : (
+              <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '0.76rem' }}>
+                <thead>
+                  <tr style={{ background: 'rgba(255,255,255,0.04)', textAlign: 'left', color: '#94A3B8' }}>
+                    <th style={{ padding: '8px 10px' }}>Time</th>
+                    <th style={{ padding: '8px 10px' }}>Device / OS</th>
+                    <th style={{ padding: '8px 10px' }}>Browser</th>
+                    <th style={{ padding: '8px 10px' }}>IP / ISP</th>
+                    <th style={{ padding: '8px 10px' }}>Location</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {deviceModalData.history.map((h: any) => (
+                    <tr key={h.id} style={{ borderTop: '1px solid rgba(255,255,255,0.06)' }}>
+                      <td style={{ padding: '8px 10px', fontFamily: 'monospace' }}>{h.timestamp ? new Date(h.timestamp).toLocaleString() : '—'}</td>
+                      <td style={{ padding: '8px 10px' }}>{h.device_name} ({h.device_type}) · {h.os}</td>
+                      <td style={{ padding: '8px 10px' }}>{h.browser}</td>
+                      <td style={{ padding: '8px 10px', fontFamily: 'monospace' }}>{h.ip_address} · {h.isp}</td>
+                      <td style={{ padding: '8px 10px' }}>{h.location}{h.location_consent ? ' (consented)' : ''}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            )}
+          </div>
+        </div>
+      )}
     </AnimatedPage>
   );
 }

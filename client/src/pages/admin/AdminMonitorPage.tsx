@@ -140,6 +140,10 @@ export default function AdminMonitorPage() {
   const [studentIssues, setStudentIssues] = useState<Array<{ id: string; hall_ticket: string; student_name?: string; issue_type?: string; severity?: string; status?: 'open' | 'resolved'; details: string; created_at: string }>>([])
   const [liveLeaderboard, setLiveLeaderboard] = useState<Array<{ rank: number; hall_ticket: string; name: string; score: number; max_score: number; percentage: number; time_taken_seconds: number; status: string }>>([])
   const [restartingAttemptId, setRestartingAttemptId] = useState<string | null>(null)
+  const [bulkRestartOpen, setBulkRestartOpen] = useState(false)
+  const [bulkRestartReason, setBulkRestartReason] = useState('')
+  const [bulkRestartMode, setBulkRestartMode] = useState<'preserve' | 'reset'>('preserve')
+  const [bulkRestartBusy, setBulkRestartBusy] = useState(false)
   const [selectedStudent, setSelectedStudent] = useState<StudentTile | null>(null)
   const [monitorTab, setMonitorTab] = useState<'wall' | 'lobby' | 'roster'>('wall')
   const [connected, setConnected] = useState(false)
@@ -1997,8 +2001,76 @@ export default function AdminMonitorPage() {
                           }}
                         >
                           <IconRefresh size={13} color="#FFFFFF" />
-                          <span>{restartingAttemptId === selectedStudent.attemptId ? 'Restarting...' : 'Restart Exam (Restore Answers & Time)'}</span>
+                          <span>{restartingAttemptId === selectedStudent.attemptId ? 'Restarting...' : 'Restart / Allow Re-Entry'}</span>
                         </MagneticButton>
+                      )}
+                      {students.some(st => st.status === 'terminated') && (
+                        <button
+                          id="admin-bulk-restart-btn"
+                          type="button"
+                          onClick={() => { setBulkRestartReason(''); setBulkRestartOpen(true) }}
+                          style={{
+                            width: '100%',
+                            padding: '6px 8px',
+                            borderRadius: 6,
+                            border: '1px solid rgba(16,185,129,0.45)',
+                            background: 'rgba(16,185,129,0.12)',
+                            color: '#6EE7B7',
+                            fontSize: '0.7rem',
+                            fontWeight: 700,
+                            cursor: 'pointer',
+                          }}
+                        >
+                          Bulk Restart All Terminated ({students.filter(st => st.status === 'terminated').length})
+                        </button>
+                      )}
+                      {bulkRestartOpen && (
+                        <div style={{ position: 'fixed', inset: 0, zIndex: 9999, background: 'rgba(2,6,23,0.78)', display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 16 }}>
+                          <div style={{ width: '100%', maxWidth: 440, background: '#0F172A', border: '1px solid rgba(16,185,129,0.4)', borderRadius: 12, padding: 20, color: '#F8FAFC' }}>
+                            <div style={{ fontSize: '0.96rem', fontWeight: 800, marginBottom: 8 }}>Bulk Restart / Allow Re-Entry</div>
+                            <div style={{ fontSize: '0.78rem', color: '#94A3B8', marginBottom: 12 }}>
+                              Restart all {students.filter(st => st.status === 'terminated').length} terminated candidate(s) in {examCode}.
+                            </div>
+                            <label style={{ display: 'block', fontSize: '0.74rem', color: '#CBD5E1', marginBottom: 4 }}>Timer Mode</label>
+                            <select value={bulkRestartMode} onChange={(e) => setBulkRestartMode(e.target.value as 'preserve' | 'reset')} style={{ width: '100%', padding: '8px 10px', borderRadius: 8, background: '#020617', border: '1px solid rgba(148,163,184,0.35)', color: '#F8FAFC', marginBottom: 12 }}>
+                              <option value="preserve">Preserve remaining time & saved answers</option>
+                              <option value="reset">Reset active section timer</option>
+                            </select>
+                            <label style={{ display: 'block', fontSize: '0.74rem', color: '#CBD5E1', marginBottom: 4 }}>Audit Reason (Required)</label>
+                            <textarea rows={3} value={bulkRestartReason} onChange={(e) => setBulkRestartReason(e.target.value)} placeholder="e.g. Campus Wi-Fi drop affected multiple candidates" style={{ width: '100%', padding: '8px 10px', borderRadius: 8, background: '#020617', border: '1px solid rgba(148,163,184,0.35)', color: '#F8FAFC', boxSizing: 'border-box', marginBottom: 12 }} />
+                            <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8 }}>
+                              <button type="button" onClick={() => setBulkRestartOpen(false)} style={{ padding: '7px 14px', borderRadius: 8, border: '1px solid rgba(148,163,184,0.35)', background: 'transparent', color: '#CBD5E1', cursor: 'pointer' }}>Cancel</button>
+                              <button
+                                type="button"
+                                disabled={bulkRestartBusy || bulkRestartReason.trim().length < 3}
+                                onClick={async () => {
+                                  const termHts = students.filter(st => st.status === 'terminated').map(st => st.hallTicket).filter(Boolean)
+                                  if (!examCode || termHts.length === 0) return
+                                  setBulkRestartBusy(true)
+                                  try {
+                                    const tok = localStorage.getItem('inspector_token') || localStorage.getItem('admin_token') || sessionStorage.getItem('admin_token') || ''
+                                    const r = await fetch(`${BASE_URL}/api/admin/exam-codes/${encodeURIComponent(examCode)}/bulk-restart-students`, {
+                                      method: 'POST',
+                                      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${tok}` },
+                                      body: JSON.stringify({ hallTickets: termHts, reason: bulkRestartReason.trim(), restoreTime: bulkRestartMode }),
+                                    })
+                                    const d = await r.json().catch(() => ({}))
+                                    setActionNotice(d?.success ? `Bulk restarted ${d.restarted_count} student(s).` : (d?.error || 'Bulk restart failed'))
+                                    setBulkRestartOpen(false)
+                                    loadSnapshot(examCode, true)
+                                  } catch (err: any) {
+                                    setActionNotice(err?.message || 'Bulk restart failed')
+                                  } finally {
+                                    setBulkRestartBusy(false)
+                                  }
+                                }}
+                                style={{ padding: '7px 14px', borderRadius: 8, border: 'none', background: '#059669', color: '#FFFFFF', fontWeight: 700, cursor: 'pointer' }}
+                              >
+                                {bulkRestartBusy ? 'Restarting...' : 'Confirm Bulk Restart'}
+                              </button>
+                            </div>
+                          </div>
+                        </div>
                       )}
 
                       <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: 6 }}>

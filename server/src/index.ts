@@ -221,6 +221,15 @@ const handleHealthCheck = async (_req: express.Request, res: express.Response) =
 
 app.get('/api/health', handleHealthCheck);
 app.get('/health', handleHealthCheck);
+app.get('/api/public/catalog', async (_req, res) => {
+  try {
+    const { getAcademicDropdownCatalog } = await import('./utils/academicCatalogStore');
+    const catalog = await getAcademicDropdownCatalog();
+    res.json({ success: true, catalog });
+  } catch (err: any) {
+    res.status(500).json({ success: false, error: err?.message || 'Failed to load catalog' });
+  }
+});
 app.get('/api/version', (_req, res) => {
   res.setHeader('Cache-Control', 'public, max-age=300');
   res.json({ status: 'ok', version: '4.0.0', service: 'LogicWhileLiRE Assessment Engine' });

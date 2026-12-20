@@ -485,8 +485,67 @@ router.post(
   },
   bulkImportStudents
 );
-router.get('/students/export', requireRole('super_admin', 'admin', 'inspector'), exportBatchStudents);
+router.get('/students/export-batch', requireRole('super_admin', 'admin', 'inspector'), exportBatchStudents);
 router.post('/students/:id/reset-password', requireRole('super_admin'), auditLog('RESET_STUDENT_PASSWORD', 'students'), resetStudentPassword);
+
+router.get('/students/:id/device-history', requireRole('super_admin', 'admin', 'inspector'), async (req, res) => {
+  try {
+    const rawId = String(req.params.id || '').trim();
+    const { data: stu } = await supabase
+      .from('students')
+      .select('id, roll_number, hall_ticket, email, name')
+      .eq('id', rawId)
+      .maybeSingle();
+    const searchKeys = new Set<string>(
+      [rawId, stu?.roll_number, stu?.hall_ticket, stu?.email].filter(Boolean).map((v) => String(v).toLowerCase())
+    );
+    const { data: logs } = await supabase
+      .from('audit_log')
+      .select('id, action, user_id, target_id, ip, ip_address, user_agent, payload, timestamp, created_at')
+      .order('created_at', { ascending: false })
+      .limit(200);
+
+    const matched = (logs || []).filter((l: any) => {
+      const uid = String(l.user_id || '').toLowerCase();
+      const tid = String(l.target_id || '').toLowerCase();
+      const pem = String(l.payload?.email || '').toLowerCase();
+      const proll = String(l.payload?.roll_number || l.payload?.hall_ticket || '').toLowerCase();
+      return (
+        String(l.action || '').toUpperCase().includes('LOGIN') &&
+        (searchKeys.has(uid) || searchKeys.has(tid) || searchKeys.has(pem) || searchKeys.has(proll))
+      );
+    });
+
+    const history = matched.map((l: any) => {
+      const t = (l.payload && typeof l.payload === 'object' ? l.payload.telemetry : null) || {};
+      return {
+        id: l.id,
+        action: l.action,
+        device_name: t.device_name || 'Unknown Device',
+        device_type: t.device_type || 'desktop',
+        browser: t.browser || 'Unknown',
+        os: t.os || 'Unknown',
+        ip_address: t.ip_address || l.ip_address || l.ip || '127.0.0.1',
+        isp: t.isp || 'Unknown ISP',
+        location: t.location || 'Not shared',
+        location_consent: Boolean(t.location_consent),
+        second_device_login: Boolean(l.payload?.second_device_login || String(l.action || '').includes('SECOND_DEVICE')),
+        timestamp: l.timestamp || l.created_at,
+      };
+    });
+
+    const uniqueDevices = new Set(history.map((h) => `${h.device_name}|${h.os}|${h.browser}`));
+    res.json({
+      success: true,
+      student: stu || { id: rawId },
+      multi_device_flagged: uniqueDevices.size > 1 || history.some((h) => h.second_device_login),
+      unique_device_count: uniqueDevices.size,
+      history,
+    });
+  } catch (err: any) {
+    res.status(500).json({ success: false, error: err?.message || 'Failed to fetch device history' });
+  }
+});
 
 // ——— Per-College Direct Student Login & Zero-Disturbance Access Options ———
 router.get('/colleges/access-options', requireRole('super_admin', 'admin', 'inspector'), async (_req, res) => {

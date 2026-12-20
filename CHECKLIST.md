@@ -119,3 +119,22 @@ Present keys verified (values redacted):
 - **Phase 10 & 11 (Verification):**
   - All 6 server tests green (1k load, shuffle 7/7, RBAC 28/28, mail queue 550+25, bulk enroll 600, question import 60+5 images).
   - Real PostgreSQL staging load test (`test-load-staging-1000.js`), manual 2-student staging exam check, and custom mail draft text drop-in remain pending user/staging access.
+
+## 7. Round-2 Gap Closure Verification (`fix/prelaunch-round-2`)
+1. **Restart / Allow Re-Entry UI (single & bulk, reason required):**
+   - `AdminMonitorPage.tsx`: single button `#admin-restart-exam-btn` labeled `Restart / Allow Re-Entry` + new `#admin-bulk-restart-btn` modal calling `POST /api/admin/exam-codes/:code/bulk-restart-students` (`preserve` / `reset`, mandatory audit reason).
+   - `StudentControl.tsx`: new `#bulk-restart-selected-btn` button + modal calling `POST /api/admin/exam-codes/:code/bulk-restart-students`.
+2. **Admin-Managed Registration Lists (course, branch, section, batch, passing year, college):**
+   - Backend CRUD confirmed at `GET/PUT /api/admin/catalog` + added public read-only `GET /api/public/catalog` (`batches` added, `passing_years` updated to `2026–2032`).
+   - `StudentControl.tsx` hosts catalog editing inputs & `CandidateRegisterGatePage.tsx` consumes admin-managed sections/metadata.
+3. **Results Export (`.xlsx` & `.pdf`) for 5,000+ students:**
+   - Verified `GET /api/admin/results/export` uses chunked `fetchAllRows`, filtered by `college_id`, `course`, `branch`, `section`, `batch`, `year`/`passout_year`, wired to `ResultControl.tsx`.
+   - Resolved duplicate `GET /api/admin/students/export` route collision by renaming legacy batch route to `GET /api/admin/students/export-batch`.
+4. **Admin Device & Network History UI:**
+   - Added `GET /api/admin/students/:id/device-history` returning `device_name`, `device_type`, `browser`, `os`, `ip_address`, `isp`, `location`, `location_consent`, `multi_device_flagged`, and timestamped history.
+   - Added **Devices** button per row + full **Login Device & Network History** modal in `StudentControl.tsx` (with multi-device warning banner and Wi-Fi SSID limitation note).
+5. **In-Exam "Report a Problem" & Admin Issues Inbox:**
+   - Confirmed live: `ExamCodeQuizPage.tsx` (`HoloProctorDeskModal` → `POST /api/v1/inspector/report-issue`), `StudentLoginPage.tsx` (`#student-login-report-problem-btn`), and `InstructorConsolePage.tsx` Student Issues Inbox (live open/total counts, reply, resolve).
+6. **Full Codebase Search for `"141"`:**
+   - Confirmed only **2 occurrences** in all of `client/src` and `server/src`: `server/src/routes/ultraRoutes.ts:94-102` (POSIX SIGPIPE exit code `141` in the code runner, already handled) and `client/src/pages/ExamCodeQuizPage.tsx:719` (error sanitizer regex `\b141\b`).
+- **Automated Verification:** `server/test-gaps-verification.js` passed all 5 API groups (bulk restart reason validation, catalog CRUD `2026–2032` + batches, results/students `.xlsx` & `.pdf` exports, device history, issue reporting & inbox).

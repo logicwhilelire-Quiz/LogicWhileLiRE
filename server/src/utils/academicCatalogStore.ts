@@ -10,6 +10,7 @@ export interface AcademicDropdownCatalog {
   courses: string[];
   branches: CatalogBranchOption[];
   sections: string[];
+  batches?: string[];
   passing_years: number[];
   updated_at?: string;
   updated_by?: string;
@@ -43,7 +44,8 @@ export const DEFAULT_ACADEMIC_CATALOG: AcademicDropdownCatalog = {
     { code: 'M.TECH', label: 'Master of Technology (M.Tech)', course: 'M.Tech' },
   ],
   sections: ['CSE-A', 'CSE-B', 'CSE-C', 'CSE-D', 'CSM-A', 'CSD-A', 'ECE-A'],
-  passing_years: [2026, 2027, 2028, 2029, 2030, 2031],
+  batches: ['Batch 2026', 'Batch 2027', 'Batch 2028', 'Batch 2029', 'Batch 2030', 'Batch 2031', 'Batch 2032'],
+  passing_years: [2026, 2027, 2028, 2029, 2030, 2031, 2032],
 };
 
 let memoryCatalog: AcademicDropdownCatalog | null = null;
@@ -87,10 +89,19 @@ function sanitizeCatalog(input: Partial<AcademicDropdownCatalog>): AcademicDropd
     )
   ).sort((a, b) => a - b);
 
+  const batches = Array.from(
+    new Set(
+      (Array.isArray(input.batches) ? input.batches : (DEFAULT_ACADEMIC_CATALOG.batches || []))
+        .map((b) => String(b || '').trim())
+        .filter(Boolean)
+    )
+  );
+
   return {
     courses: courses.length > 0 ? courses : [...DEFAULT_ACADEMIC_CATALOG.courses],
     branches: branches.length > 0 ? branches : [...DEFAULT_ACADEMIC_CATALOG.branches],
     sections: sections.length > 0 ? sections : [...DEFAULT_ACADEMIC_CATALOG.sections],
+    batches: batches.length > 0 ? batches : [...(DEFAULT_ACADEMIC_CATALOG.batches || [])],
     passing_years: passing_years.length > 0 ? passing_years : [...DEFAULT_ACADEMIC_CATALOG.passing_years],
     updated_at: input.updated_at || new Date().toISOString(),
     updated_by: input.updated_by,
