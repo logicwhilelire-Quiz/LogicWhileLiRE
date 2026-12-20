@@ -4943,6 +4943,8 @@ export async function validateAndPreviewQuestions(req: Request, res: Response): 
         !normTrim['question'] &&
         !normTrim['questiontext'] &&
         !normTrim['diagramurl'] &&
+        !normTrim['imagereference'] &&
+        !normTrim['imageref'] &&
         !normTrim['testcases'];
 
       let rawType = '';
@@ -5048,7 +5050,17 @@ export async function validateAndPreviewQuestions(req: Request, res: Response): 
         if (wlMinRaw !== undefined && wlMinRaw !== '' && !isNaN(Number(wlMinRaw))) wordLimitMin = Number(wlMinRaw);
         if (wlMaxRaw !== undefined && wlMaxRaw !== '' && !isNaN(Number(wlMaxRaw))) wordLimitMax = Number(wlMaxRaw);
         difficulty = String(normTrim['difficulty'] || row['Difficulty'] || 'Medium').trim() || 'Medium';
-        diagramUrl = String(normTrim['diagramurl'] || normTrim['diagram'] || normTrim['imageurl'] || row['Diagram URL'] || '').trim();
+        diagramUrl = String(
+          normTrim['diagramurl'] ||
+          normTrim['imagereference'] ||
+          normTrim['imageref'] ||
+          normTrim['diagram'] ||
+          normTrim['imageurl'] ||
+          normTrim['image'] ||
+          row['Diagram URL'] ||
+          row['Image Reference'] ||
+          ''
+        ).trim();
         testCases = preserveFormattedText(normRaw['testcases'] || normRaw['testcase'] || row['Test Cases'] || '');
         explanation = preserveFormattedText(normRaw['explanation'] || normRaw['solution'] || normRaw['hint'] || row['Explanation'] || '');
         tags = String(normTrim['tags'] || row['Tags'] || '').trim();
@@ -5180,9 +5192,10 @@ export async function validateAndPreviewQuestions(req: Request, res: Response): 
             diagramUrl.startsWith('http://') ||
             diagramUrl.startsWith('https://') ||
             diagramUrl.startsWith('data:image/') ||
-            diagramUrl.startsWith('/images/');
+            diagramUrl.startsWith('/images/') ||
+            diagramUrl.startsWith('/question-images/');
           if (!isValidUrl) {
-            rowErrors.push('Diagram URL must be a valid HTTP/HTTPS image URL');
+            rowErrors.push('Diagram URL must be a valid HTTP/HTTPS image URL, data:image/ URI, or /images/ or /question-images/ path');
           }
         }
         if (!optA.trim()) rowErrors.push('Option A is required for Diagram question');

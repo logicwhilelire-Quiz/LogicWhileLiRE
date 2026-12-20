@@ -131,9 +131,10 @@ function revalidatePreviewRows(items: PreviewItem[]) {
         !dUrl.startsWith('http://') &&
         !dUrl.startsWith('https://') &&
         !dUrl.startsWith('data:image/') &&
-        !dUrl.startsWith('/images/')
+        !dUrl.startsWith('/images/') &&
+        !dUrl.startsWith('/question-images/')
       ) {
-        errors.push('Diagram URL must be a valid HTTP/HTTPS image URL');
+        errors.push('Diagram URL must be a valid HTTP/HTTPS image URL, data:image/ URI, or /images/ or /question-images/ path');
       }
     }
     if (cType === 'Coding' && !String(item.test_cases || '').trim()) {
