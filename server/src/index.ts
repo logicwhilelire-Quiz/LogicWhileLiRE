@@ -221,6 +221,28 @@ const handleHealthCheck = async (_req: express.Request, res: express.Response) =
 
 app.get('/api/health', handleHealthCheck);
 app.get('/health', handleHealthCheck);
+let _publicCatalogCache: { data: any; ts: number; rev: number } | null = null;
+app.get('/api/public/catalog', async (_req, res) => {
+  try {
+    const now = Date.now();
+    const { getAcademicDropdownCatalog, getAcademicCatalogRevision } = await import('./utils/academicCatalogStore');
+    const rev = getAcademicCatalogRevision();
+    if (_publicCatalogCache && _publicCatalogCache.rev === rev && now - _publicCatalogCache.ts < 60_000) {
+      res.setHeader('Cache-Control', 'public, max-age=60, stale-while-revalidate=300');
+      res.setHeader('X-Cache', 'HIT');
+      res.json(_publicCatalogCache.data);
+      return;
+    }
+    const catalog = await getAcademicDropdownCatalog();
+    const payload = { success: true, catalog };
+    _publicCatalogCache = { data: payload, ts: now, rev };
+    res.setHeader('Cache-Control', 'public, max-age=60, stale-while-revalidate=300');
+    res.setHeader('X-Cache', 'MISS');
+    res.json(payload);
+  } catch (err: any) {
+    res.status(500).json({ success: false, error: err?.message || 'Failed to load catalog' });
+  }
+});
 app.get('/api/version', (_req, res) => {
   res.setHeader('Cache-Control', 'public, max-age=300');
   res.json({ status: 'ok', version: '4.0.0', service: 'LogicWhileLiRE Assessment Engine' });

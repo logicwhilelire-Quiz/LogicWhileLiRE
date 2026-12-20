@@ -52,13 +52,12 @@ export default function SiteHeader() {
 
   const isLoggedIn = !!studentUser;
 
-  // Clean, Uncluttered Institutional Navigation Links: Student, Leaderboard (Admin/Inspector), Inspector & Admin Portals
+  // Clean, Uncluttered Institutional Navigation Links (Leaderboard is Inspector-only)
   const navLinks = isLoggedIn
     ? [
         { label: 'Home', to: '/' },
         { label: 'Enter Exam', to: '/enter-exam' },
         { label: 'Student', to: '/student/dashboard' },
-        { label: 'Leaderboard', to: '/leaderboard' },
         { label: 'Inspector', to: '/inspector' },
         { label: 'Admin', to: '/admin' },
       ]
@@ -66,7 +65,6 @@ export default function SiteHeader() {
         { label: 'Home', to: '/' },
         { label: 'Enter Exam', to: '/enter-exam' },
         { label: 'Student', to: '/login' },
-        { label: 'Leaderboard', to: '/leaderboard' },
         { label: 'Inspector', to: '/inspector' },
         { label: 'Admin', to: '/admin' },
       ];
@@ -171,14 +169,17 @@ export default function SiteHeader() {
             justifyContent: 'space-between',
           }}
         >
-          {/* Official Brand Logo */}
-          <Link
-            to="/"
-            style={{ textDecoration: 'none', display: 'flex', alignItems: 'center', gap: 12, flexShrink: 0 }}
-            aria-label="LogicWhile — LIRE Assessment Portal Home"
+          {/* Official Brand Logo — opens https://logicwhile.com */}
+          <a
+            href="https://logicwhile.com"
+            target="_blank"
+            rel="noopener noreferrer"
+            style={{ textDecoration: 'none', display: 'flex', alignItems: 'center', gap: 12, flexShrink: 0, filter: 'drop-shadow(0 0 8px rgba(255, 180, 0, 0.35))' }}
+            aria-label="LogicWhile — Visit logicwhile.com"
+            title="Visit LogicWhile (logicwhile.com)"
           >
             <BrandLogo size="sm" variant="standard" showTagline={true} themeOverride="dark" />
-          </Link>
+          </a>
 
           {/* Desktop Navigation Links */}
           <nav className="navbar-links" style={{ display: 'flex', alignItems: 'center', gap: 6 }}>

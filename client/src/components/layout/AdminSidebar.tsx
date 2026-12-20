@@ -67,7 +67,7 @@ export default function AdminSidebar({ activeTab }: AdminSidebarProps) {
     // Telemetry & Invigilation
     { id: 'inspector', label: 'Inspector Live Console', path: '/admin/inspector', icon: <IconRadio size={16} />, roles: ['super_admin', 'admin', 'inspector', 'college_admin'] },
     { id: 'monitor', label: 'Live Monitor Console', path: '/admin/monitor', icon: <IconEye size={16} />, roles: ['super_admin', 'admin', 'inspector', 'college_admin'] },
-    { id: 'leaderboard', label: 'Application Leaderboard', path: '/leaderboard', icon: <IconTrophy size={16} />, roles: ['super_admin', 'admin', 'inspector', 'college_admin'] },
+    { id: 'leaderboard', label: 'Application Leaderboard', path: '/leaderboard', icon: <IconTrophy size={16} />, roles: ['super_admin', 'admin', 'inspector'] },
 
     // Results, Analytics & Audits
     { id: 'results', label: 'Results & Reports', path: '/admin/results', icon: <IconAnalytics size={16} />, roles: ['super_admin', 'admin', 'inspector', 'college_admin', 'faculty'] },
@@ -76,9 +76,9 @@ export default function AdminSidebar({ activeTab }: AdminSidebarProps) {
     { id: 'mail-logs', label: 'Email Dispatch Logs', path: '/admin/mail-logs', icon: <IconMail size={16} />, roles: ['super_admin', 'admin', 'inspector', 'college_admin'] },
 
     // Master Governance
-    { id: 'staff', label: 'Staff & Permissions', path: '/admin/staff', icon: <IconShield size={16} />, roles: ['super_admin', 'admin', 'inspector'] },
+    { id: 'staff', label: 'Staff & Permissions', path: '/admin/staff', icon: <IconShield size={16} />, roles: ['super_admin', 'admin'] },
     { id: 'health', label: 'System Health & Errors', path: '/admin/health', icon: <IconCpu size={16} />, roles: ['super_admin', 'admin', 'inspector', 'college_admin'] },
-    { id: 'settings', label: 'System & Backups', path: '/admin/settings', icon: <IconLock size={16} />, roles: ['super_admin', 'admin', 'inspector'] },
+    { id: 'settings', label: 'System & Backups', path: '/admin/settings', icon: <IconLock size={16} />, roles: ['super_admin', 'admin'] },
   ];
 
   const navItems = allNavItems.filter((item) => item.roles.includes(role));
@@ -102,7 +102,16 @@ export default function AdminSidebar({ activeTab }: AdminSidebarProps) {
     <aside className="admin-sidebar" style={{ width: 260, flexShrink: 0 }}>
       {/* Brand & Theme Header */}
       <div style={{ marginBottom: 20, display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
-        <BrandLogo size="xs" showTagline={false} />
+        <a
+          href="https://logicwhile.com"
+          target="_blank"
+          rel="noopener noreferrer"
+          aria-label="LogicWhile — Visit logicwhile.com"
+          title="Visit LogicWhile (logicwhile.com)"
+          style={{ textDecoration: 'none', display: 'inline-flex', alignItems: 'center', filter: 'drop-shadow(0 0 6px rgba(255, 180, 0, 0.35))' }}
+        >
+          <BrandLogo size="xs" showTagline={false} />
+        </a>
         <ThemeToggle compact />
       </div>
 

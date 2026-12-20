@@ -206,7 +206,7 @@ export default function CandidateRegisterGatePage() {
       if (Number.isInteger(n) && n >= 1990 && n <= 2045) set.add(n);
     }
     if (set.size === 0) {
-      for (const y of [2026, 2027, 2028, 2029, 2030]) set.add(y);
+      for (const y of [2026, 2027, 2028, 2029, 2030, 2031, 2032]) set.add(y);
     }
     return Array.from(set).sort((a, b) => a - b);
   })();
@@ -233,7 +233,7 @@ export default function CandidateRegisterGatePage() {
         ? adminCatalogSections
         : allSections.filter((s) => !s.college_id).map((s) => String(s.name || '').trim())
     );
-    const fallbackSecs = adminBase.length > 0 ? adminBase : dedupe(DEFAULT_SECTION_PRESETS.slice(0, 4));
+    const fallbackSecs = adminBase.length > 0 ? adminBase : dedupe(DEFAULT_SECTION_PRESETS);
     const unified = configured.length > 0 ? dedupe([...configured, ...fallbackSecs]) : fallbackSecs;
 
     return {

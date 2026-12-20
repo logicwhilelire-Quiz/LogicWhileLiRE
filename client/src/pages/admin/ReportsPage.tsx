@@ -624,7 +624,7 @@ export default function ReportsPage() {
                       Synchronous Live Leaderboard
                     </h3>
                     <p style={{ color: '#94A3B8', fontSize: '0.84rem', lineHeight: 1.6, margin: '0 0 16px' }}>
-                      Interactive, real-time board powered by live websocket channels. Designed for campus projection, faculty invigilation boards, or candidate view.
+                      Interactive, real-time board powered by live websocket channels. Restricted to Admin and Inspector logins.
                     </p>
 
                     <div style={{ display: 'flex', flexDirection: 'column', gap: 8, marginBottom: 20 }}>

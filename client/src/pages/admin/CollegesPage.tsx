@@ -1947,11 +1947,16 @@ export default function CollegesPage() {
               {inspectTab === 'passout' && (
                 <div>
                   <p className="text-muted text-xs" style={{ marginBottom: 16 }}>
-                    Distribution of candidates by graduating passout year (YOP: 2025–2030), their branches, and exam readiness.
+                    Distribution of candidates by graduating passout year (dynamic admin-configured years), their branches, and exam readiness.
                   </p>
 
                   <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(260px, 1fr))', gap: 14 }}>
-                    {[2025, 2026, 2027, 2028, 2029, 2030].map(yr => {
+                    {Array.from(new Set([
+                      ...((inspectCollege as any).passing_years || []),
+                      ...((inspectCollege as any).selected_years || []),
+                      ...(inspectCollege.students || []).map(s => Number(s.passout_year || s.year_of_passing)).filter(n => Number.isFinite(n) && n > 1990),
+                      2025, 2026, 2027, 2028, 2029, 2030, 2031, 2032,
+                    ])).sort((a, b) => a - b).map(yr => {
                       const yrStudents = (inspectCollege.students || []).filter(s => s.passout_year === yr || s.year_of_passing === yr);
                       const yrBranches = Array.from(new Set(yrStudents.map(s => s.branch)));
                       const yrActive = yrStudents.filter(s => s.live_status?.state === 'in_exam').length;
@@ -2211,7 +2216,12 @@ export default function CollegesPage() {
                       style={{ width: 'auto', padding: '7px 10px', fontSize: '0.82rem', background: '#0B1536', color: '#f8fafc', border: '1px solid rgba(255,255,255,0.18)' }}
                     >
                       <option value="ALL">All Passout Years</option>
-                      {[2025, 2026, 2027, 2028, 2029, 2030].map(yr => (
+                      {Array.from(new Set([
+                        ...((inspectCollege as any).passing_years || []),
+                        ...((inspectCollege as any).selected_years || []),
+                        ...(inspectCollege.students || []).map(s => Number(s.passout_year || s.year_of_passing)).filter(n => Number.isFinite(n) && n > 1990),
+                        2025, 2026, 2027, 2028, 2029, 2030, 2031, 2032,
+                      ])).sort((a, b) => a - b).map(yr => (
                         <option key={yr} value={String(yr)}>YOP {yr}</option>
                       ))}
                     </select>

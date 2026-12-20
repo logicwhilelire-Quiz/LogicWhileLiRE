@@ -73,7 +73,8 @@ export default function WaitingLobbyPage() {
   const navigate = useNavigate();
   const location = useLocation();
 
-  const [activeTab, setActiveTab] = useState<'format' | 'security'>('format');
+  const [activeTab, setActiveTab] = useState<'format' | 'security'>('security');
+  void activeTab; void setActiveTab;
 
   const [candidate, setCandidate] = useState<CandidateProfile | null>(() => {
     const locState = (location.state as any) || {};
@@ -225,7 +226,7 @@ export default function WaitingLobbyPage() {
       examDetails: {
         exam_name: contestId.toUpperCase(),
         duration_minutes: Math.round(dSec / 60),
-        total_questions: 15,
+        total_questions: examMeta.total_questions || 0,
       },
     };
     try {
@@ -369,7 +370,10 @@ export default function WaitingLobbyPage() {
     };
 
     checkAdminCommand();
-    const interval = setInterval(checkAdminCommand, 5000);
+    const interval = setInterval(() => {
+      if (typeof document !== 'undefined' && document.hidden) return;
+      checkAdminCommand();
+    }, 12000);
 
     let bc: BroadcastChannel | null = null;
     if (typeof BroadcastChannel !== 'undefined') {
@@ -605,7 +609,7 @@ export default function WaitingLobbyPage() {
     const palette = ['#F59E0B', '#8B5CF6', '#10B981', '#38BDF8', '#EC4899', '#A855F7', '#F97316'];
     return examMeta.exam_sections.map((s, idx) => ({
       id: `live-sec-${idx}`,
-      code: `SECTION 0${idx + 1}`,
+      code: `SECTION ${String(idx + 1).padStart(2, '0')}`,
       name: s.section,
       subtitle: s.codeCount > 0 && s.mcqCount > 0
         ? `${s.mcqCount} Objective MCQ + ${s.codeCount} Coding Sandbox`
@@ -613,10 +617,11 @@ export default function WaitingLobbyPage() {
           ? 'Live Coding Challenge (Isolated Sandbox)'
           : 'Objective / Section-Timed Assessment',
       color: palette[idx % palette.length],
-      questions: `${s.questions} Qs`,
-      marks: s.marks > 0 ? `${s.marks} Marks` : 'NA',
+      questions: `${s.questions} ${s.questions === 1 ? 'Q' : 'Qs'}`,
+      marks: s.marks > 0 ? `${s.marks} ${s.marks === 1 ? 'Mark' : 'Marks'}` : 'NA',
     }));
   }, [examMeta.exam_sections]);
+  void examFormatSections;
 
   return (
     <AnimatedPage>
@@ -798,13 +803,22 @@ export default function WaitingLobbyPage() {
           }}
         >
           <div style={{ display: "flex", alignItems: "center", gap: 14 }}>
-            <BrandLogo size="sm" variant="standard" />
+            <a
+              href="https://logicwhile.com"
+              target="_blank"
+              rel="noopener noreferrer"
+              aria-label="LogicWhile — Visit logicwhile.com"
+              title="Visit LogicWhile (logicwhile.com)"
+              style={{ textDecoration: 'none', display: 'inline-flex', alignItems: 'center', filter: 'drop-shadow(0 0 6px rgba(255, 180, 0, 0.35))' }}
+            >
+              <BrandLogo size="sm" variant="standard" />
+            </a>
             <div style={{ borderLeft: "1px solid rgba(255,255,255,0.2)", paddingLeft: 12 }}>
               <div style={{ fontSize: "0.92rem", fontWeight: 800, color: "#FFFFFF", letterSpacing: "0.02em" }}>
                 SYNCHRONOUS ASSESSMENT LOBBY
               </div>
               <div style={{ fontSize: "0.72rem", color: "#EAA812", fontWeight: 600 }}>
-                {examMeta.exam_name ? `${examMeta.exam_name} • ` : ''}Room: {contestId.toUpperCase()} • PRD v1.0 Engine
+                {examMeta.exam_name ? `${examMeta.exam_name} • ` : ''}Room: {contestId.toUpperCase()} • LogicWhile LiRE
               </div>
             </div>
           </div>
@@ -1188,176 +1202,20 @@ export default function WaitingLobbyPage() {
             </div>
           </div>
 
-          {/* Column 2: Real Exam Format Summary, Sections Breakdown & Security Protocols */}
+          {/* Column 2: Proctoring Warnings & Exam Rules */}
           <div style={{ display: "flex", flexDirection: "column", gap: 18 }}>
-            {/* Exam Format Telemetry KPI Strip */}
-            <div style={{ display: "grid", gridTemplateColumns: "repeat(4, 1fr)", gap: 10 }}>
-              {[
-                { label: "Waiting Hall", value: Math.max(lobbyMeta.connected || 1, participants.length || 1), color: "#38BDF8", icon: <IconUsers size={14} color="#38BDF8" /> },
-                { label: "Duration", value: `${Math.round(examDurationSeconds / 60)}m`, color: "#EAA812", icon: <IconClock size={14} color="#EAA812" /> },
-                { label: "Questions", value: examMeta.total_questions || "Live", color: "#10B981", icon: <IconBook size={14} color="#10B981" /> },
-                { label: "Sections", value: examFormatSections.length, color: "#EC4899", icon: <IconTarget size={14} color="#EC4899" /> },
-              ].map((s) => (
-                <div
-                  key={s.label}
-                  style={{
-                    background: "#0E1A2E",
-                    border: "1px solid rgba(255,255,255,0.1)",
-                    borderRadius: 8,
-                    padding: "12px 8px",
-                    textAlign: "center",
-                  }}
-                >
-                  <div style={{ display: "flex", alignItems: "center", justifyContent: "center", gap: 5, marginBottom: 2 }}>
-                    {s.icon}
-                    <span style={{ fontSize: "1.3rem", fontWeight: 800, color: s.color }}>{s.value}</span>
-                  </div>
-                  <div style={{ fontSize: "0.66rem", textTransform: "uppercase", color: "#94A3B8", fontWeight: 700 }}>
-                    {s.label}
-                  </div>
-                </div>
-              ))}
-            </div>
-
-            {/* Clean Lobby Tabs (Removed unwanted peer roster & raw Redis debug logs) */}
-            <div style={{ display: "flex", gap: 6, background: "#0E1A2E", padding: "6px", borderRadius: 10, border: "1px solid rgba(255,255,255,0.1)", flexWrap: "wrap" }}>
-              {[
-                { id: 'format', label: 'Exam Format & Sections', icon: <IconBook size={14} /> },
-                { id: 'security', label: 'Proctoring & Exam Rules', icon: <IconShield size={14} /> },
-              ].map((t) => {
-                const isTabActive = activeTab === t.id;
-                return (
-                  <button
-                    key={t.id}
-                    type="button"
-                    onClick={() => setActiveTab(t.id as 'format' | 'security')}
-                    style={{
-                      flex: "1 1 160px",
-                      padding: "9px 12px",
-                      borderRadius: 8,
-                      border: isTabActive ? "1px solid #EAA812" : "1px solid transparent",
-                      background: isTabActive ? "rgba(234, 168, 18, 0.15)" : "rgba(255,255,255,0.03)",
-                      color: isTabActive ? "#EAA812" : "#94A3B8",
-                      fontWeight: 800,
-                      fontSize: "0.78rem",
-                      cursor: "pointer",
-                      display: "inline-flex",
-                      alignItems: "center",
-                      justifyContent: "center",
-                      gap: 6,
-                      transition: "all 0.15s ease",
-                    }}
-                  >
-                    {t.icon}
-                    <span>{t.label}</span>
-                  </button>
-                );
-              })}
-            </div>
-
-            {/* TAB 1: EXAM FORMAT & SECTIONS BREAKDOWN */}
-            {activeTab === 'format' && (
-              <div
-                style={{
-                  background: "#0E1A2E",
-                  border: "1px solid rgba(56, 189, 248, 0.25)",
-                  borderRadius: 10,
-                  padding: "16px",
-                  boxShadow: "0 8px 24px rgba(0,0,0,0.3)",
-                  display: "flex",
-                  flexDirection: "column",
-                  gap: 12,
-                }}
-              >
-                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: 8 }}>
-                  <div style={{ fontSize: "0.82rem", fontWeight: 800, textTransform: "uppercase", color: "#38BDF8", letterSpacing: "0.06em", display: "flex", alignItems: "center", gap: 6 }}>
-                    <IconBook size={14} color="#38BDF8" />
-                    <span>{examMeta.exam_name || contestId.toUpperCase()} — Exam Format &amp; Sections</span>
-                  </div>
-                  <span style={{ fontSize: "0.72rem", color: "#EAA812", fontWeight: 700 }}>
-                    {Math.round(examDurationSeconds / 60)} Mins • {examMeta.total_marks || 100} Marks • Pass {examMeta.passing_percentage || 40}%
-                  </span>
-                </div>
-
-                <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
-                  {examFormatSections.length === 0 ? (
-                    <div style={{ padding: "14px 16px", borderRadius: 8, background: "rgba(15,23,42,0.5)", border: "1px dashed rgba(148,163,184,0.3)", color: "#94A3B8", fontSize: "0.82rem" }}>
-                      Synchronizing official section blueprint from server...
-                    </div>
-                  ) : examFormatSections.map((sec) => (
-                    <div
-                      key={sec.id}
-                      style={{
-                        background: "rgba(0, 20, 45, 0.55)",
-                        border: `1px solid ${sec.color}35`,
-                        borderLeft: `3px solid ${sec.color}`,
-                        borderRadius: 8,
-                        padding: "10px 12px",
-                      }}
-                    >
-                      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 4 }}>
-                        <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
-                          <span style={{ fontSize: "0.68rem", fontWeight: 800, color: sec.color, background: `${sec.color}18`, padding: "2px 6px", borderRadius: 4, border: `1px solid ${sec.color}40` }}>
-                            {sec.code}
-                          </span>
-                          <span style={{ fontSize: "0.86rem", fontWeight: 800, color: "#FFFFFF" }}>
-                            {sec.name}
-                          </span>
-                        </div>
-                        <div style={{ display: "flex", gap: 6 }}>
-                          <span style={{ fontSize: "0.7rem", color: "#CBD5E1", background: "rgba(255,255,255,0.06)", padding: "2px 7px", borderRadius: 4 }}>
-                            {sec.questions}
-                          </span>
-                          <span style={{ fontSize: "0.7rem", color: sec.color, fontWeight: 700, background: "rgba(255,255,255,0.06)", padding: "2px 7px", borderRadius: 4 }}>
-                            {sec.marks}
-                          </span>
-                        </div>
-                      </div>
-                      <div style={{ fontSize: "0.74rem", color: "#94A3B8", lineHeight: 1.4 }}>
-                        {sec.subtitle}
-                      </div>
-                    </div>
-                  ))}
-                </div>
-
-                {/* Marking & Sandbox Policies */}
-                <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 8, marginTop: 4 }}>
-                  <div style={{ background: "rgba(16, 185, 129, 0.08)", border: "1px solid rgba(16, 185, 129, 0.25)", borderRadius: 6, padding: "8px 10px" }}>
-                    <div style={{ fontSize: "0.72rem", fontWeight: 800, color: "#34D399", display: "flex", alignItems: "center", gap: 5 }}>
-                      <IconCheck size={12} color="#34D399" />
-                      <span>Timer &amp; Auto-Save</span>
-                    </div>
-                    <div style={{ fontSize: "0.7rem", color: "#CBD5E1", marginTop: 2 }}>
-                      Server-authoritative clock starts only upon Admin/Inspector dispatch. Answers sync automatically.
-                    </div>
-                  </div>
-                  <div style={{ background: "rgba(56, 189, 248, 0.08)", border: "1px solid rgba(56, 189, 248, 0.25)", borderRadius: 6, padding: "8px 10px" }}>
-                    <div style={{ fontSize: "0.72rem", fontWeight: 800, color: "#38BDF8", display: "flex", alignItems: "center", gap: 5 }}>
-                      <IconCode size={12} color="#38BDF8" />
-                      <span>LIRE Exam Runtime</span>
-                    </div>
-                    <div style={{ fontSize: "0.7rem", color: "#CBD5E1", marginTop: 2 }}>
-                      Per-candidate randomized options, MCQ navigation, &amp; isolated Code Sandbox when coding questions exist.
-                    </div>
-                  </div>
-                </div>
-              </div>
-            )}
-
-            {/* TAB 2: PROCTORING & DEVICE PROTOCOLS */}
-            {activeTab === 'security' && (
-              <div
-                style={{
-                  background: "#0E1A2E",
-                  border: "1px solid rgba(239, 68, 68, 0.25)",
-                  borderRadius: 10,
-                  padding: "16px",
-                  boxShadow: "0 8px 24px rgba(0,0,0,0.3)",
-                  display: "flex",
-                  flexDirection: "column",
-                  gap: 10,
-                }}
-              >
+            <div
+              style={{
+                background: "#0E1A2E",
+                border: "1px solid rgba(239, 68, 68, 0.25)",
+                borderRadius: 10,
+                padding: "16px",
+                boxShadow: "0 8px 24px rgba(0,0,0,0.3)",
+                display: "flex",
+                flexDirection: "column",
+                gap: 10,
+              }}
+            >
                 <div style={{ fontSize: "0.82rem", fontWeight: 800, textTransform: "uppercase", color: "#F87171", letterSpacing: "0.06em", display: "flex", alignItems: "center", gap: 6 }}>
                   <IconShield size={14} color="#F87171" />
                   <span>Institutional Proctoring &amp; Lockdown Perimeter</span>
@@ -1382,7 +1240,6 @@ export default function WaitingLobbyPage() {
                   ))}
                 </div>
               </div>
-            )}
 
             {/* Compact Gateway Strip */}
             <div

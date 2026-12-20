@@ -51,35 +51,42 @@ import {
 
 const BASE = API_BASE_URL
 
-/* ── Dynamic Study Year Derivation (Zero Hardcoding) ── */
+/* ── Dynamic Study Year Derivation (Zero Hardcoding, supports > 4th year & Pre-Junior) ── */
 export function deriveStudyYearClient(passoutYear: number, currentDate: Date = new Date()) {
   const currentMonth = currentDate.getMonth() // 0-11
   const currentCalYear = currentDate.getFullYear()
   const academicStartYear = currentMonth >= 6 ? currentCalYear : currentCalYear - 1
   const academicEndYear = academicStartYear + 1
   const academicYearStr = `${academicStartYear}-${String(academicEndYear).slice(-2)}`
-  
+
   const yearsRemaining = passoutYear - academicEndYear
   const rawStudyYear = 4 - yearsRemaining
 
-  if (rawStudyYear > 4) {
-    return { studyYear: 5, academicYearStr, label: 'Alumni / Graduated', yearsRemaining }
+  if (rawStudyYear === 5) {
+    return { studyYear: 5, academicYearStr, label: `Previous Year (${passoutYear})`, yearsRemaining }
   }
-  if (rawStudyYear < 1) {
-    return { studyYear: 0, academicYearStr, label: 'Prospective / Incoming', yearsRemaining }
+  if (rawStudyYear === 6) {
+    return { studyYear: 6, academicYearStr, label: `Previous-to-Previous Year (${passoutYear})`, yearsRemaining }
+  }
+  if (rawStudyYear > 6) {
+    return { studyYear: rawStudyYear, academicYearStr, label: `Alumni / Graduated (${passoutYear})`, yearsRemaining }
+  }
+  if (rawStudyYear === 0) {
+    return { studyYear: 0, academicYearStr, label: `Pre-Junior (${passoutYear})`, yearsRemaining }
+  }
+  if (rawStudyYear < 0) {
+    return { studyYear: rawStudyYear, academicYearStr, label: `Incoming / Next Batch (${passoutYear})`, yearsRemaining }
   }
 
-  const studyYear = Math.min(Math.max(rawStudyYear, 1), 4)
-  
   const labels: Record<number, string> = {
     1: '1st Year (Freshman)',
     2: '2nd Year (Sophomore)',
     3: '3rd Year (Junior)',
     4: '4th Year (Final / Senior)',
   }
-  const label = labels[studyYear] || `Year ${studyYear}`
-  
-  return { studyYear, academicYearStr, label, yearsRemaining }
+  const label = labels[rawStudyYear] || `Year ${rawStudyYear}`
+
+  return { studyYear: rawStudyYear, academicYearStr, label, yearsRemaining }
 }
 
 /* ── Types ─────────────────────────────────────────── */
@@ -88,6 +95,7 @@ export interface ExamSectionMeta {
   type: 'mcq' | 'coding' | 'hybrid' | 'aptitude' | 'essay'
   marks: number
   duration_minutes?: number
+  question_timer_seconds?: number
   instructions: string
 }
 
@@ -186,8 +194,8 @@ const STANDARD_BRANCHES = [
   { code: 'MBA', name: 'Master of Business Administration', icon: <IconChart size={18} color="#14B8A6" /> },
 ]
 
-const STANDARD_SECTIONS = ['A', 'B', 'C', 'D', 'E']
-const STANDARD_BATCHES = ['All Batches', 'Batch 1', 'Batch 2', 'Batch 3']
+const STANDARD_SECTIONS = ['A', 'B', 'C', 'D', 'E', 'F', 'G', 'H', 'I', 'J', 'K', 'L', 'M', 'N', 'O', 'P']
+const STANDARD_BATCHES = ['All Batches', 'Batch 1', 'Batch 2', 'Batch 3', 'Batch 4']
 
 /* ── Step Indicator ───────────────────────────────── */
 function WizardSteps({ current }: { current: number }) {
@@ -534,13 +542,16 @@ function Step3PassoutYear({
   const currentCalYear = new Date().getFullYear()
   const currentMonth = new Date().getMonth()
   const active4thYearPassout = currentMonth >= 6 ? currentCalYear + 1 : currentCalYear
-  // Active cohorts (4th, 3rd, 2nd, 1st year + upcoming incoming cohort)
+  // Dynamic cohorts: Previous-to-Previous, Previous Year, 4th–1st Year, Pre-Junior, and Next Batch
   const candidateYears = [
+    active4thYearPassout - 2,
+    active4thYearPassout - 1,
     active4thYearPassout,
     active4thYearPassout + 1,
     active4thYearPassout + 2,
     active4thYearPassout + 3,
     active4thYearPassout + 4,
+    active4thYearPassout + 5,
   ]
   const derived = deriveStudyYearClient(passoutYear)
 
@@ -1043,10 +1054,16 @@ function Step5QuestionPaper({
                     type: key.includes('coding') ? 'coding' : key.includes('writing') || key.includes('essay') ? 'essay' : 'mcq',
                     marks: Number(sd.total_marks || 10),
                     ...(sd.duration_minutes ? { duration_minutes: Number(sd.duration_minutes) } : {}),
+                    ...(sd.question_timer_seconds || sd.avg_question_seconds ? { question_timer_seconds: Number(sd.question_timer_seconds || sd.avg_question_seconds) } : {}),
                     instructions: `${sd.section} (${sd.question_count} questions)`,
                   })
-                } else if (sd.duration_minutes && !prev.duration_minutes) {
-                  prev.duration_minutes = Number(sd.duration_minutes)
+                } else {
+                  if (sd.duration_minutes && !prev.duration_minutes) {
+                    prev.duration_minutes = Number(sd.duration_minutes)
+                  }
+                  if ((sd.question_timer_seconds || sd.avg_question_seconds) && !prev.question_timer_seconds) {
+                    prev.question_timer_seconds = Number(sd.question_timer_seconds || sd.avg_question_seconds)
+                  }
                 }
               }
               return { ...p, section_meta: Array.from(map.values()) }
@@ -1409,6 +1426,124 @@ function Step5QuestionPaper({
                 )}
               </div>
             ))}
+          </div>
+        )}
+
+        {/* Compact Separate Section & Question Timer Box (Two Options: Section Min OR Question Sec) */}
+        {(form.section_meta || []).length > 0 && (
+          <div
+            id="section-question-timer-panel"
+            style={{
+              marginBottom: 14,
+              padding: '12px 14px',
+              borderRadius: 10,
+              background: 'rgba(10, 20, 40, 0.72)',
+              border: '1px solid rgba(56, 189, 248, 0.25)',
+            }}
+          >
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8, gap: 8, flexWrap: 'wrap' }}>
+              <div style={{ fontSize: '0.78rem', fontWeight: 800, color: '#38BDF8', letterSpacing: '0.03em' }}>
+                Section &amp; Question Timer Control
+                <span style={{ marginLeft: 8, fontWeight: 500, color: '#94A3B8', fontSize: '0.72rem' }}>
+                  (Option 1: set Section Min &bull; Option 2: set Question Sec — Excel columns supported too)
+                </span>
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  const totalMin = (form.section_meta || []).reduce((acc, m) => acc + Math.max(1, Number(m.duration_minutes || 10)), 0)
+                  setForm(p => ({ ...p, duration_minutes: totalMin }))
+                }}
+                style={{
+                  background: 'rgba(56, 189, 248, 0.14)',
+                  border: '1px solid rgba(56, 189, 248, 0.35)',
+                  color: '#7DD3FC',
+                  borderRadius: 6,
+                  padding: '3px 9px',
+                  fontSize: '0.7rem',
+                  fontWeight: 700,
+                  cursor: 'pointer',
+                }}
+              >
+                Sync Total ({(form.section_meta || []).reduce((acc, m) => acc + Math.max(1, Number(m.duration_minutes || 10)), 0)}m)
+              </button>
+            </div>
+            <div style={{ overflowX: 'auto' }}>
+              <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '0.74rem' }}>
+                <thead>
+                  <tr style={{ color: '#94A3B8', textAlign: 'left', borderBottom: '1px solid rgba(148,163,184,0.18)' }}>
+                    <th style={{ padding: '4px 6px' }}>Section</th>
+                    <th style={{ padding: '4px 6px', width: 52 }}>Qs</th>
+                    <th style={{ padding: '4px 6px', width: 120 }}>Section Time (Min)</th>
+                    <th style={{ padding: '4px 6px', width: 130 }}>Question Time (Sec)</th>
+                    <th style={{ padding: '4px 6px' }}>Calculated Pace</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {(form.section_meta || []).map((sec, idx) => {
+                    const secNameLow = sec.name.trim().toLowerCase()
+                    const qCount = Math.max(
+                      1,
+                      questions.filter(q => String(q.section || q.topic || 'General').trim().toLowerCase() === secNameLow).length ||
+                        Number((sec.instructions.match(/(\d+)\s+question/i) || [])[1]) ||
+                        1
+                    )
+                    const secMin = Math.max(1, Number(sec.duration_minutes ?? 10))
+                    const qSec = Math.max(10, Number(sec.question_timer_seconds ?? Math.round((secMin * 60) / qCount)))
+                    return (
+                      <tr key={`${sec.name}-timer-${idx}`} style={{ borderBottom: '1px solid rgba(148,163,184,0.08)' }}>
+                        <td style={{ padding: '5px 6px', color: '#E2E8F0', fontWeight: 600 }}>{sec.name}</td>
+                        <td style={{ padding: '5px 6px', color: '#CBD5E1', fontFamily: 'monospace' }}>{qCount}</td>
+                        <td style={{ padding: '5px 6px' }}>
+                          <input
+                            type="number"
+                            min={1}
+                            className="form-input"
+                            value={secMin}
+                            aria-label={`Section timer minutes for ${sec.name}`}
+                            onChange={(e) => {
+                              const newMin = Math.max(1, Number(e.target.value) || 1)
+                              const newQSec = Math.max(10, Math.round((newMin * 60) / qCount))
+                              setForm(p => ({
+                                ...p,
+                                section_meta: (p.section_meta || []).map((item, i) =>
+                                  i === idx ? { ...item, duration_minutes: newMin, question_timer_seconds: newQSec } : item
+                                ),
+                              }))
+                            }}
+                            style={{ width: 68, padding: '2px 6px', fontSize: '0.73rem' }}
+                          />
+                        </td>
+                        <td style={{ padding: '5px 6px' }}>
+                          <input
+                            type="number"
+                            min={10}
+                            step={5}
+                            className="form-input"
+                            value={qSec}
+                            aria-label={`Question timer seconds for ${sec.name}`}
+                            onChange={(e) => {
+                              const newQSec = Math.max(10, Number(e.target.value) || 10)
+                              const newMin = Math.max(1, Math.ceil((qCount * newQSec) / 60))
+                              setForm(p => ({
+                                ...p,
+                                section_meta: (p.section_meta || []).map((item, i) =>
+                                  i === idx ? { ...item, question_timer_seconds: newQSec, duration_minutes: newMin } : item
+                                ),
+                              }))
+                            }}
+                            style={{ width: 68, padding: '2px 6px', fontSize: '0.73rem' }}
+                          />
+                        </td>
+                        <td style={{ padding: '5px 6px', color: '#7DD3FC', fontFamily: 'monospace', fontSize: '0.71rem' }}>
+                          ~{qSec}s/Q &times; {qCount} = {Math.round((qCount * qSec) / 60 * 10) / 10}m
+                        </td>
+                      </tr>
+                    )
+                  })}
+                </tbody>
+              </table>
+            </div>
           </div>
         )}
 
@@ -1802,10 +1937,9 @@ function Step5QuestionPaper({
       <div style={{ display: 'flex', gap: 12, flexWrap: 'wrap' }}>
         {[
           { key: 'is_proctored', label: 'AI Face & Camera Proctoring' },
-          { key: 'is_randomized', label: 'Swap / Shuffle Questions Per Student' },
-          { key: 'shuffle_options', label: 'Swap / Shuffle Options Per Student' },
+          { key: 'is_randomized', label: 'Shuffle question order per student' },
+          { key: 'shuffle_options', label: 'Shuffle answer options per student' },
           { key: 'allow_reentry', label: 'Allow Terminated Student Re-Entry' },
-          { key: 'is_leaderboard_public', label: 'Live Real-Time Leaderboard' },
           { key: 'watermark_show_exam_code', label: 'Show Exam Code in Watermark' },
         ].map(t => (
           <label
@@ -1906,8 +2040,8 @@ function Step6Review({
     { ok: form.section_ids.length > 0, label: `Targeted Sections: ${form.section_ids.join(', ')}` },
     { ok: !!form.exam_name, label: `Exam Name: ${form.exam_name}` },
     { ok: !!form.code, label: `Exam Code: ${form.code}` },
-    { ok: form.is_randomized, label: `Question Swap: ${form.is_randomized ? 'ON (per student)' : 'Fixed order'}` },
-    { ok: form.shuffle_options, label: `Option Swap: ${form.shuffle_options ? 'ON (Option ID graded)' : 'Fixed A–D'}` },
+    { ok: form.is_randomized, label: `Question Order: ${form.is_randomized ? 'Shuffled per student (deterministic seed)' : 'Fixed order'}` },
+    { ok: form.shuffle_options, label: `Answer Options: ${form.shuffle_options ? 'Shuffled per student (Option ID graded)' : 'Fixed A–D order'}` },
     { ok: form.allow_reentry, label: `Terminated Re-Entry: ${form.allow_reentry ? 'Allowed (Admin/Inspector)' : 'Disabled'}` },
   ]
 
@@ -2109,7 +2243,7 @@ export default function CreateExamPage() {
     allow_reentry: true,
     watermark_show_exam_code: true,
     watermark_opacity: 0.1,
-    is_leaderboard_public: true,
+    is_leaderboard_public: false,
     max_violations: 5,
     section_meta: INFOSYS_SECTIONS.map((s) => ({
       name: s.name,
@@ -2433,15 +2567,11 @@ export default function CreateExamPage() {
               {step > 1 ? '← Back' : 'Cancel'}
             </MagneticButton>
 
-            <div style={{ display: 'flex', gap: 10 }}>
-              {step === 5 && questions.length === 0 && (
-                <MagneticButton
-                  className="btn btn-ghost btn-sm"
-                  onClick={() => setStep(6)}
-                  style={{ color: 'var(--color-text-faint, #64748b)' }}
-                >
-                  Skip Questions (Draft Paper) →
-                </MagneticButton>
+            <div style={{ display: 'flex', gap: 10, alignItems: 'center' }}>
+              {step === 6 && questions.filter(q => q.valid !== false).length === 0 && (
+                <span style={{ fontSize: '0.78rem', color: '#fca5a5', fontWeight: 700 }}>
+                  Add at least 1 valid question before launching this exam.
+                </span>
               )}
               {step < 6 ? (
                 <MagneticButton
@@ -2455,7 +2585,8 @@ export default function CreateExamPage() {
                 <MagneticButton
                   className="btn btn-success btn-lg"
                   onClick={handleLaunch}
-                  disabled={submitting || !form.exam_name || !form.code}
+                  disabled={submitting || !form.exam_name || !form.code || questions.filter(q => q.valid !== false).length === 0}
+                  title={questions.filter(q => q.valid !== false).length === 0 ? 'Add at least 1 valid question before launching' : undefined}
                 >
                   {submitting
                     ? <><span className="btn-spinner" /> Launching Exam<TypingDots /></>

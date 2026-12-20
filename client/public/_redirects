@@ -1,3 +1,2 @@
-# LogicWhileLiRE — Production API Proxy & SPA Fallback
-/api/*  https://logicwhilelire-api.onrender.com/api/:splat  200!
-/*      /index.html                                          200
+# LogicWhileLiRE — SPA Fallback (context-specific /api/* proxy is written by scripts/write-redirects.mjs)
+/*      /index.html  200

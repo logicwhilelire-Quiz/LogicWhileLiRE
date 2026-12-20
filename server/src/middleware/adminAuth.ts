@@ -153,19 +153,12 @@ export function requireRole(...roles: StaffRole[]) {
       return;
     }
     const currentRole = (req.admin.role === 'admin' ? 'super_admin' : req.admin.role) as StaffRole;
-    const isAdminOrInspector =
-      currentRole === 'super_admin' ||
-      (currentRole as string) === 'admin' ||
-      currentRole === 'inspector';
+    const isAdmin = currentRole === 'super_admin' || (currentRole as string) === 'admin';
 
+    // Strict RBAC: Admin/Super Admin retain full administrative access.
+    // Inspector ONLY passes routes that explicitly list 'inspector' (never staff CRUD, backups, settings, or credentials).
     const isAllowed = roles.some((r) => {
-      if ((r === 'super_admin' || (r as string) === 'admin' || r === 'inspector') && isAdminOrInspector) {
-        return true;
-      }
-      if (
-        (r === 'inspector' || r === 'college_admin') &&
-        (currentRole === 'inspector' || currentRole === 'college_admin')
-      ) {
+      if (isAdmin && (r === 'super_admin' || (r as string) === 'admin' || r === 'inspector' || r === 'college_admin' || r === 'faculty')) {
         return true;
       }
       return r === currentRole;

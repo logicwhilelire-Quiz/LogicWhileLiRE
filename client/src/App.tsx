@@ -6,7 +6,7 @@ import PageLoader from './components/PageLoader';
 import RequireStaffRoute from './components/RequireStaffRoute';
 
 const ADMIN_INSPECTOR_ROLES = ['super_admin', 'admin', 'inspector', 'college_admin'];
-const MASTER_GOVERNANCE_ROLES = ['super_admin', 'admin', 'inspector'];
+const MASTER_GOVERNANCE_ROLES = ['super_admin', 'admin'];
 const FACULTY_WORKSPACE_ROLES = ['super_admin', 'admin', 'inspector', 'college_admin', 'faculty'];
 
 // Resilient lazy loader: automatically purges stale cache and reloads on deployment chunk hash changes
@@ -125,11 +125,11 @@ function AppRoutes() {
         <Route path="/instructions/:examCode" element={<InstructionsPage />} />
         <Route path="/quiz/:examCode" element={<ExamCodeQuizPage />} />
         <Route path="/result-ec/:examCode" element={<ResultECPage />} />
-        <Route path="/leaderboard-ec/:examCode" element={<LeaderboardECPage />} />
-        <Route path="/leaderboard" element={<RequireStaffRoute allowedRoles={ADMIN_INSPECTOR_ROLES}><ApplicationLeaderboardPage /></RequireStaffRoute>} />
-        <Route path="/leaderboard/:examCode" element={<RequireStaffRoute allowedRoles={ADMIN_INSPECTOR_ROLES}><ApplicationLeaderboardPage /></RequireStaffRoute>} />
-        <Route path="/admin/leaderboard" element={<RequireStaffRoute allowedRoles={ADMIN_INSPECTOR_ROLES}><ApplicationLeaderboardPage /></RequireStaffRoute>} />
-        <Route path="/inspector/leaderboard" element={<RequireStaffRoute allowedRoles={ADMIN_INSPECTOR_ROLES}><ApplicationLeaderboardPage /></RequireStaffRoute>} />
+        <Route path="/leaderboard-ec/:examCode" element={<RequireStaffRoute allowedRoles={['super_admin', 'admin', 'inspector']}><LeaderboardECPage /></RequireStaffRoute>} />
+        <Route path="/leaderboard" element={<RequireStaffRoute allowedRoles={['super_admin', 'admin', 'inspector']}><ApplicationLeaderboardPage /></RequireStaffRoute>} />
+        <Route path="/leaderboard/:examCode" element={<RequireStaffRoute allowedRoles={['super_admin', 'admin', 'inspector']}><ApplicationLeaderboardPage /></RequireStaffRoute>} />
+        <Route path="/admin/leaderboard" element={<RequireStaffRoute allowedRoles={['super_admin', 'admin', 'inspector']}><ApplicationLeaderboardPage /></RequireStaffRoute>} />
+        <Route path="/inspector/leaderboard" element={<RequireStaffRoute allowedRoles={['super_admin', 'admin', 'inspector']}><ApplicationLeaderboardPage /></RequireStaffRoute>} />
         <Route path="/practice" element={<PracticeArenaPage />} />
         <Route path="/arena" element={<PracticeArenaPage />} />
         <Route path="/sectors" element={<PracticeArenaPage />} />
@@ -168,7 +168,7 @@ function AppRoutes() {
         <Route path="/enroll/:examId" element={<EnrollPage />} />
         <Route path="/enroll/:examId/verify" element={<OTPVerifyPage />} />
         <Route path="/exam" element={<ExamPage />} />
-        <Route path="/legacy-leaderboard/:examId" element={<LeaderboardPage />} />
+        <Route path="/legacy-leaderboard/:examId" element={<RequireStaffRoute allowedRoles={['super_admin', 'admin', 'inspector']}><LeaderboardPage /></RequireStaffRoute>} />
 
         {/* Admin Authentication & Control Center */}
         <Route path="/admin" element={<AdminLoginPage />} />

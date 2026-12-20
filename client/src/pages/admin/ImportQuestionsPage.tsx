@@ -131,9 +131,10 @@ function revalidatePreviewRows(items: PreviewItem[]) {
         !dUrl.startsWith('http://') &&
         !dUrl.startsWith('https://') &&
         !dUrl.startsWith('data:image/') &&
-        !dUrl.startsWith('/images/')
+        !dUrl.startsWith('/images/') &&
+        !dUrl.startsWith('/question-images/')
       ) {
-        errors.push('Diagram URL must be a valid HTTP/HTTPS image URL');
+        errors.push('Diagram URL must be a valid HTTP/HTTPS image URL, data:image/ URI, or /images/ or /question-images/ path');
       }
     }
     if (cType === 'Coding' && !String(item.test_cases || '').trim()) {
@@ -664,6 +665,24 @@ export default function ImportQuestionsPage() {
                 >
                   Download 2-Sheet Excel Template (.xlsx)
                 </button>
+                <a
+                  id="btn-download-infosys-xlsx-template"
+                  href="/templates/Infosys_Question_Import_Template.xlsx"
+                  download="Infosys_Question_Import_Template.xlsx"
+                  className="btn btn-outline text-xs"
+                  style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontWeight: 700, textDecoration: 'none' }}
+                >
+                  Download Infosys Sample Paper (.xlsx)
+                </a>
+                <a
+                  id="btn-download-normal-mcq-template"
+                  href="/templates/Normal_MCQ_Sample_Paper.xlsx"
+                  download="Normal_MCQ_Sample_Paper.xlsx"
+                  className="btn btn-outline text-xs"
+                  style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontWeight: 700, textDecoration: 'none' }}
+                >
+                  Download Normal MCQ Sample Paper (.xlsx)
+                </a>
                 <button
                   type="button"
                   id="btn-download-csv-template"

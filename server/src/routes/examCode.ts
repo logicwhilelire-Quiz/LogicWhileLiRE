@@ -64,6 +64,7 @@ import {
   rejectStudentEntry,
   blockStudentEntry,
   resetStudentAttempt,
+  bulkRestartExamStudents,
   getAdminMonitorSnapshot,
   getExamSubmissionsForEvaluation,
   evaluateSubjectiveAttempt,
@@ -191,7 +192,7 @@ const handleExamCodeStart = async (req: any, res: any) => {
           waiting_list: true,
           exam_name: exam.exam_name || exam.name || code,
           duration_minutes: exam.duration_minutes || 60,
-          total_questions: exam.total_questions || 15,
+          total_questions: exam.total_questions || 0,
         });
       }
     }
@@ -248,7 +249,7 @@ const handleExamCodeStart = async (req: any, res: any) => {
               waiting_list: true,
               exam_name: exam.exam_name || exam.name || code,
               duration_minutes: exam.duration_minutes || 60,
-              total_questions: exam.total_questions || 15,
+              total_questions: exam.total_questions || 0,
             });
           }
         } else if (attemptRecord.status === 'released' || attemptRecord.override_reason === 'status:released') {
@@ -282,11 +283,14 @@ const handleExamCodeStart = async (req: any, res: any) => {
 
     const studentIdentifier = `${hallTicket}_${effectiveCode}`;
     const persistedOrder = existingSectionTimers?.__meta?.question_order;
+    const shouldShuffleQuestions = exam?.shuffle_questions !== false && exam?.is_randomized !== false;
+    const shouldShuffleOptions = exam?.shuffle_options !== false;
     const orderedQuestions = shuffleQuestionsWithinSections(
       questions,
       exam?.section_meta,
       `${studentIdentifier}_qorder`,
-      Array.isArray(persistedOrder) ? persistedOrder : undefined
+      Array.isArray(persistedOrder) ? persistedOrder : undefined,
+      shouldShuffleQuestions,
     );
 
     const optionOrdersMap: Record<string, Record<string, string>> = {};
@@ -300,7 +304,9 @@ const handleExamCodeStart = async (req: any, res: any) => {
         { key: 'C', text: extracted.option_c },
         { key: 'D', text: extracted.option_d },
       ].filter((o) => o.text !== undefined && o.text !== null && String(o.text).trim().length > 0);
-      const shuffledOpts = shuffleOptionsWithPinning(origOpts, q.pinned_options, studentSeed);
+      const shuffledOpts = shouldShuffleOptions
+        ? shuffleOptionsWithPinning(origOpts, q.pinned_options, studentSeed)
+        : origOpts;
       const qOptMap: Record<string, string> = {};
       for (const o of shuffledOpts) {
         qOptMap[makeOptionId(effectiveCode, hallTicket, String(q.id), o.key)] = o.key;
@@ -453,8 +459,9 @@ const handleExamCodeStart = async (req: any, res: any) => {
 
     return res.json({
       success: true,
-      server_shuffled: true,
-      questions_shuffled: true,
+      server_shuffled: shouldShuffleQuestions || shouldShuffleOptions,
+      questions_shuffled: shouldShuffleQuestions,
+      options_shuffled: shouldShuffleOptions,
       server_time: nowMs,
       time_left_seconds: timeLeftSeconds,
       section_timers: syncedSectionTimers,
@@ -537,6 +544,8 @@ router.post('/exam-code/:code/block-student', adminAuth, requireRole('super_admi
 router.post('/admin/exam-codes/:code/reset-attempt', adminAuth, requireRole('super_admin', 'inspector'), auditLog('RESET_STUDENT_ATTEMPT', 'exam_code_attempts'), resetStudentAttempt);
 router.post('/exam-code/:code/reset-attempt', adminAuth, requireRole('super_admin', 'inspector'), auditLog('RESET_STUDENT_ATTEMPT', 'exam_code_attempts'), resetStudentAttempt);
 router.post('/admin/exam-codes/:code/restart-student', adminAuth, requireRole('super_admin', 'inspector'), auditLog('RESTART_VIOLATED_ATTEMPT', 'exam_code_attempts'), (req, res) => { req.body = { ...(req.body || {}), preserveAnswers: true }; return resetStudentAttempt(req, res); });
+router.post('/admin/exam-codes/:code/bulk-restart-students', adminAuth, requireRole('super_admin', 'admin', 'inspector'), auditLog('BULK_RESTART_ATTEMPTS', 'exam_code_attempts'), bulkRestartExamStudents);
+router.post('/exam-code/:code/bulk-restart-students', adminAuth, requireRole('super_admin', 'admin', 'inspector'), auditLog('BULK_RESTART_ATTEMPTS', 'exam_code_attempts'), bulkRestartExamStudents);
 router.post('/exam-code/:code/restart-student', adminAuth, requireRole('super_admin', 'inspector'), auditLog('RESTART_VIOLATED_ATTEMPT', 'exam_code_attempts'), (req, res) => { req.body = { ...(req.body || {}), preserveAnswers: true }; return resetStudentAttempt(req, res); });
 
 // ─── ADMIN ROUTES (require adminAuth) ─────────────────────────
@@ -601,9 +610,9 @@ router.get('/admin/exam-codes/:code/student-preview', adminAuth, getAdminStudent
 router.get('/admin/attempts/:id/violations', adminAuth, getAttemptViolations);
 router.patch('/admin/attempts/:id/violations/:violationId/review', adminAuth, requireRole('super_admin', 'inspector'), auditLog('REVIEW_VIOLATION', 'proctor_logs'), reviewAttemptViolation);
 
-// Phase 3: Live Monitor, Analytics & Results Vault
-router.get('/admin/monitor/:code/snapshot', adminAuth, requireRole('super_admin', 'inspector', 'faculty'), getAdminMonitorSnapshot);
-router.get('/admin/exam-codes/:code/monitor-snapshot', adminAuth, requireRole('super_admin', 'inspector', 'faculty'), getAdminMonitorSnapshot);
+// Phase 3: Live Monitor, Analytics & Results Vault (strictly Admin & Inspector only)
+router.get('/admin/monitor/:code/snapshot', adminAuth, requireRole('super_admin', 'admin', 'inspector'), getAdminMonitorSnapshot);
+router.get('/admin/exam-codes/:code/monitor-snapshot', adminAuth, requireRole('super_admin', 'admin', 'inspector'), getAdminMonitorSnapshot);
 router.post('/admin/attempts/:id/extend-time', adminAuth, requireRole('super_admin', 'inspector'), auditLog('EXTEND_ATTEMPT_TIME', 'exam_code_attempts'), extendAttemptTime);
 router.post('/admin/attempts/:id/force-submit', adminAuth, requireRole('super_admin', 'inspector'), auditLog('FORCE_SUBMIT_ATTEMPT', 'exam_code_attempts'), forceSubmitAttempt);
 

@@ -183,29 +183,32 @@ export default function ResultECPage() {
   const [mousePos, setMousePos] = useState({ x: 0, y: 0 })
   const [reviewFilter, setReviewFilter] = useState<'all' | 'correct' | 'wrong' | 'unanswered'>('all')
   const staffUser = getStaffSessionUser()
-  const isLeaderboardStaff = hasStaffToken() && ['super_admin', 'admin', 'inspector', 'college_admin'].includes(String(staffUser.role || '').toLowerCase())
-  const leaderboardRoute = examCode ? (isLeaderboardStaff ? `/leaderboard/${examCode}` : `/leaderboard-ec/${examCode}`) : '/leaderboard-ec'
-  const showLeaderboardBtn = Boolean(examCode && (isLeaderboardStaff || lbPublished))
+  const isLeaderboardStaff = hasStaffToken() && String(staffUser.role || '').toLowerCase() === 'inspector'
+  const leaderboardRoute = examCode ? `/leaderboard/${examCode}` : '/leaderboard'
+  const showLeaderboardBtn = Boolean(examCode && isLeaderboardStaff)
+  void lbPublished
 
   useEffect(() => {
     if (!result && examCode) {
-      const tabSessionToken = sessionStorage.getItem(`lw_tab_token_${examCode.toUpperCase()}`) || undefined
-      axios.get(`${BASE}/api/exam-code/${examCode}/result`, {
-        params: { hallTicket, ...(tabSessionToken ? { session_token: tabSessionToken } : {}) },
-      })
-        .then(r => {
-          const apiData = r.data?.data || r.data?.result || (r.data?.score !== undefined ? r.data : null)
-          if (apiData) setResult(apiData)
-          setLoading(false)
+      if (!String(hallTicket || '').trim()) {
+        setLoading(false)
+      } else {
+        const tabSessionToken = sessionStorage.getItem(`lw_tab_token_${examCode.toUpperCase()}`) || undefined
+        axios.get(`${BASE}/api/exam-code/${examCode}/result`, {
+          params: { hallTicket, ...(tabSessionToken ? { session_token: tabSessionToken } : {}) },
         })
-        .catch(() => setLoading(false))
+          .then(r => {
+            const apiData = r.data?.data || r.data?.result || (r.data?.score !== undefined ? r.data : null)
+            if (apiData) setResult(apiData)
+            setLoading(false)
+          })
+          .catch(() => setLoading(false))
+      }
     }
 
-    // Load leaderboard using canonical exam-code endpoint
-    if (examCode) {
-      const staffTok = isLeaderboardStaff
-        ? (localStorage.getItem('inspector_token') || localStorage.getItem('admin_token') || sessionStorage.getItem('inspector_token') || sessionStorage.getItem('admin_token') || '')
-        : ''
+    // Leaderboard is strictly restricted to Inspector login (backend-enforced)
+    if (examCode && isLeaderboardStaff) {
+      const staffTok = localStorage.getItem('inspector_token') || sessionStorage.getItem('inspector_token') || ''
       const reqHeaders = staffTok ? { Authorization: `Bearer ${staffTok}` } : undefined
       axios.get(`${BASE}/api/exam-code/${examCode}/leaderboard`, { headers: reqHeaders })
         .then(r => {

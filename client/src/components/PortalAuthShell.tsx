@@ -361,7 +361,14 @@ export default function PortalAuthShell({
         >
           {/* Brand Header */}
           <div style={{ textAlign: 'center', marginBottom: 20 }}>
-            <Link to="/" style={{ textDecoration: 'none', display: 'inline-block', marginBottom: 14 }}>
+            <a
+              href="https://logicwhile.com"
+              target="_blank"
+              rel="noopener noreferrer"
+              aria-label="LogicWhile — Visit logicwhile.com"
+              title="Visit LogicWhile (logicwhile.com)"
+              style={{ textDecoration: 'none', display: 'inline-block', marginBottom: 14 }}
+            >
               <div
                 style={{
                   display: 'inline-flex',
@@ -376,7 +383,7 @@ export default function PortalAuthShell({
               >
                 <BrandLogo size="sm" variant="standard" showTagline={true} themeOverride="dark" />
               </div>
-            </Link>
+            </a>
 
             <div style={{ display: 'flex', justifyContent: 'center', marginBottom: 8 }}>
               <div

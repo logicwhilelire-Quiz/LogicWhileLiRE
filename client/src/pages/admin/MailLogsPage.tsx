@@ -195,7 +195,15 @@ export default function MailLogsPage() {
   }, [fetchDraftsAndRecent]);
 
   const handleOpenQuickDraft = async (
-    draftKey: 'forgot_password_draft' | 'platform_update_draft' | 'test_completion_draft',
+    draftKey:
+      | 'forgot_password_draft'
+      | 'platform_update_draft'
+      | 'test_completion_draft'
+      | 'registration_welcome_draft'
+      | 'registration_confirmation_draft'
+      | 'password_reset_custom_draft'
+      | 'exam_day_access_draft'
+      | 'report_schedule_draft',
     recipient?: RecentMailRecipient
   ) => {
     const vars: Record<string, string> = {};
@@ -211,6 +219,25 @@ export default function MailLogsPage() {
       vars.name = recipient?.name || 'Candidate';
       vars.hallTicket = recipient?.hallTicket || '24HU1A05F9';
       vars.testsSummary = recipient?.recentTestsSummary || 'Assessment Completed: Recorded cleanly in scorecard portal.';
+    } else if (draftKey === 'registration_welcome_draft') {
+      vars.studentName = recipient?.name || 'Candidate';
+      vars.hallTicket = recipient?.hallTicket || '24STG0501';
+      vars.email = recipient?.email || 'student@college.edu';
+    } else if (draftKey === 'registration_confirmation_draft') {
+      vars.studentName = recipient?.name || 'Candidate';
+      vars.hallTicket = recipient?.hallTicket || '24STG0501';
+    } else if (draftKey === 'password_reset_custom_draft') {
+      vars.studentName = recipient?.name || 'Candidate';
+      vars.userId = recipient?.hallTicket || '24STG0501';
+      vars.expiresMinutes = '30';
+    } else if (draftKey === 'exam_day_access_draft') {
+      vars.studentName = recipient?.name || 'Candidate';
+      vars.hallTicket = recipient?.hallTicket || '24STG0501';
+      vars.examCode = 'STAGE-1000';
+      vars.examTitle = 'Institutional Assessment';
+    } else if (draftKey === 'report_schedule_draft') {
+      vars.studentName = recipient?.name || 'Candidate';
+      vars.examTitle = 'Assessment Cycle 2026';
     }
 
     setEditingDraftId(null);
@@ -1199,6 +1226,46 @@ export default function MailLogsPage() {
                       </div>
 
                       <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                        <button
+                          type="button"
+                          onClick={() => handleOpenQuickDraft('registration_welcome_draft')}
+                          className="btn btn-xs btn-secondary"
+                          style={{ color: '#60A5FA', borderColor: 'rgba(96,165,250,0.4)' }}
+                        >
+                          + 1. Registration Draft
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleOpenQuickDraft('registration_confirmation_draft')}
+                          className="btn btn-xs btn-secondary"
+                          style={{ color: '#34D399', borderColor: 'rgba(52,211,153,0.4)' }}
+                        >
+                          + 2. Confirmation Draft
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleOpenQuickDraft('password_reset_custom_draft')}
+                          className="btn btn-xs btn-secondary"
+                          style={{ color: '#FBBF24', borderColor: 'rgba(255,180,0,0.4)' }}
+                        >
+                          + 3. Password Reset Draft
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleOpenQuickDraft('exam_day_access_draft')}
+                          className="btn btn-xs btn-secondary"
+                          style={{ color: '#A78BFA', borderColor: 'rgba(167,139,250,0.4)' }}
+                        >
+                          + 4. Exam Access Draft
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleOpenQuickDraft('report_schedule_draft')}
+                          className="btn btn-xs btn-secondary"
+                          style={{ color: '#38BDF8', borderColor: 'rgba(56,189,248,0.4)' }}
+                        >
+                          + 5. Report &amp; Schedule Draft
+                        </button>
                         <button
                           type="button"
                           onClick={() => handleOpenQuickDraft('forgot_password_draft')}

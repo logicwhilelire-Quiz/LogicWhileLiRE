@@ -159,6 +159,7 @@ export default function QuizPage() {
   }>({})
   const [waitingLaunchStarting, setWaitingLaunchStarting] = useState(false)
   const [currentQ, setCurrentQ] = useState(0)
+  const [questionElapsedSec, setQuestionElapsedSec] = useState(0)
   const hasManualNavRef = useRef(false)
   const [answers, setAnswers] = useState<Record<string, number | string>>({})
   const [codeAnswers, setCodeAnswers] = useState<Record<string, string>>({})
@@ -221,7 +222,20 @@ export default function QuizPage() {
   }, [])
 
   useEffect(() => {
+    // Track all global video/audio tracks across the page so nothing stays running on exit
+    const stopAllTracksOnHide = () => {
+      try {
+        document.querySelectorAll('video, audio').forEach((el) => {
+          const ms = (el as HTMLMediaElement).srcObject as MediaStream | null
+          if (ms && typeof ms.getTracks === 'function') {
+            ms.getTracks().forEach((t) => { try { t.stop() } catch { } })
+            ;(el as HTMLMediaElement).srcObject = null
+          }
+        })
+      } catch { }
+    }
     return () => {
+      stopAllTracksOnHide()
       stopAllMediaStreams()
     }
   }, [stopAllMediaStreams])
@@ -274,6 +288,8 @@ export default function QuizPage() {
   const [showReconnectedAlert, setShowReconnectedAlert] = useState(false)
   const [pendingSyncCount, setPendingSyncCount] = useState(0)
 
+  const syncRetryCountRef = useRef(0)
+  const syncRetryTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   const syncPendingAnswers = useCallback(async () => {
     if (!examCode || !hallTicket) return
     try {
@@ -294,8 +310,9 @@ export default function QuizPage() {
         session_token: sessionTokenRef.current,
         current_question_index: currentQRef.current,
         items,
-      })
+      }, { timeout: 12000 })
       if (data?.success) {
+        syncRetryCountRef.current = 0
         await markAnswersSynced(pending.map(p => p.id))
         setPendingSyncCount(0)
         setLastAutoSavedAt(new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' }))
@@ -307,7 +324,17 @@ export default function QuizPage() {
         setIsTerminated(true)
         return
       }
-      console.warn('[SyncQueue] Sync deferred:', err)
+      // Exponential backoff auto-retry so queued answers never stay stuck after transient network drops
+      const nextRetry = syncRetryCountRef.current + 1
+      if (nextRetry <= 4 && navigator.onLine) {
+        syncRetryCountRef.current = nextRetry
+        if (syncRetryTimerRef.current) clearTimeout(syncRetryTimerRef.current)
+        const delayMs = Math.min(15000, 1200 * Math.pow(2, nextRetry - 1))
+        syncRetryTimerRef.current = setTimeout(() => {
+          syncPendingAnswers().catch(() => { })
+        }, delayMs)
+      }
+      console.warn('[SyncQueue] Sync deferred (queued safely offline):', err?.message || err)
     }
   }, [examCode, hallTicket, navigate])
 
@@ -383,7 +410,7 @@ export default function QuizPage() {
 
       // If the server has already deterministically shuffled questions and options for this candidate,
       // use them directly to guarantee 100% accurate option key evaluation mapping!
-      const isServerShuffled = Boolean(data.server_shuffled || data.questions_shuffled)
+      const isServerShuffled = Boolean(data.server_shuffled || data.questions_shuffled || (data as any).options_shuffled)
       const randomizedQuestions: ExamQuestion[] = isServerShuffled
         ? questions
         : questions.map(q => {
@@ -550,10 +577,10 @@ export default function QuizPage() {
         })
         sectionTimersRef.current = builtTimers
         setSectionTimers(builtTimers)
-        const serverActiveSec = data.section_timers?.active_section || data.active_section
+        const serverActiveSec = String(data.section_timers?.active_section || data.active_section || '').trim().toLowerCase()
         const firstActiveIdx = randomizedQuestions.findIndex((q) => {
           const sl = (q.section || q.module_name || q.topic || 'General').trim() || 'General'
-          if (serverActiveSec) return sl === serverActiveSec
+          if (serverActiveSec) return sl.toLowerCase() === serverActiveSec
           return !builtTimers[sl]?.expired && builtTimers[sl]?.status !== 'pending'
         })
         if (firstActiveIdx >= 0) {
@@ -1262,6 +1289,7 @@ export default function QuizPage() {
     isUnloadingRef.current = false
     const handleBeforeUnload = () => {
       isUnloadingRef.current = true
+      stopAllMediaStreams()
     }
     const handlePageShow = () => {
       isUnloadingRef.current = false
@@ -1420,7 +1448,8 @@ export default function QuizPage() {
       .on('broadcast', { event: 'admin_extend_time' }, payload => {
         const data = payload.payload as { hallTicket?: string; seconds?: number }
         if (!data?.hallTicket || data.hallTicket === hallTicket) {
-          const addSecs = data?.seconds || 300
+          const addSecs = Math.max(0, Number(data?.seconds || 300))
+          setSession(prev => prev && prev.endTimeMs ? { ...prev, endTimeMs: prev.endTimeMs + addSecs * 1000 } : prev)
           setTimeLeft(prev => prev + addSecs)
           setTimeExtensionNotice(`⏱️ +${Math.round(addSecs / 60)} minutes extended by Exam Invigilator!`)
           soundFx.playTimeExtensionChime()
@@ -1529,7 +1558,12 @@ export default function QuizPage() {
     }
 
     syncFromServerClock()
-    const interval = setInterval(syncFromServerClock, 3000)
+    // Socket.IO handles real-time ticks; HTTP fallback runs every 15s (paused when tab is hidden)
+    // to cut live-exam server load by ~80% for 1,000+ concurrent candidates.
+    const interval = setInterval(() => {
+      if (typeof document !== 'undefined' && document.hidden) return
+      syncFromServerClock()
+    }, 15000)
     const handleNetworkOrFocus = () => { syncFromServerClock() }
     window.addEventListener('online', handleNetworkOrFocus)
     window.addEventListener('focus', handleNetworkOrFocus)
@@ -1620,11 +1654,16 @@ export default function QuizPage() {
     } catch { }
   }, [examCode, hallTicket, answers, codeAnswers])
 
+  useEffect(() => {
+    setQuestionElapsedSec(0)
+  }, [currentQ])
+
   /* ── Timer (Server-authoritative global + active per-section countdown & auto-lock) ── */
   useEffect(() => {
     if (!session || isInWaitingList) return
     timerRef.current = setInterval(() => {
       if (isExamPausedRef.current) return // Timer freezes while exam is paused by inspector!
+      setQuestionElapsedSec(prev => prev + 1)
       setTimeLeft(prev => {
         let rem: number
         const nowSynced = Date.now() + serverClockOffsetRef.current
@@ -1941,7 +1980,10 @@ export default function QuizPage() {
   const handleAnswer = (optionIdx: number) => {
     if (!currentQuestion) return
     const secLabel = (currentQuestion.section || currentQuestion.module_name || currentQuestion.topic || 'General').trim() || 'General'
-    const secState = sectionTimersRef.current[secLabel]
+    const secLabelLow = secLabel.toLowerCase()
+    const secState =
+      sectionTimersRef.current[secLabel] ||
+      Object.entries(sectionTimersRef.current).find(([k]) => k.trim().toLowerCase() === secLabelLow)?.[1]
     if (secState?.expired || secState?.status === 'locked' || secState?.status === 'completed') {
       setSectionLockNotice(`Section "${secLabel}" is locked and cannot be edited.`)
       return
@@ -1951,6 +1993,7 @@ export default function QuizPage() {
       currentQuestion.option_items?.[optionIdx]?.id ||
       currentQuestion.options?.[optionIdx] ||
       String(optionIdx)
+    hasManualNavRef.current = true
     setAnswers(prev => ({ ...prev, [currentQuestion.id]: resolvedOptionId }))
     if (examCode && hallTicket) {
       bufferAnswer(examCode, hallTicket, currentQuestion.id, resolvedOptionId, 'mcq')
@@ -1969,6 +2012,7 @@ export default function QuizPage() {
       setSectionLockNotice(`Section "${secLabel}" time has expired — answers are locked.`)
       return
     }
+    hasManualNavRef.current = true
     setCodeAnswers(prev => ({ ...prev, [currentQuestion.id]: code }))
     if (examCode && hallTicket) {
       bufferAnswer(examCode, hallTicket, currentQuestion.id, code, currentQuestion.type === 'essay' ? 'essay' : 'code')
@@ -2089,6 +2133,7 @@ export default function QuizPage() {
       setSectionLockNotice(`Section "${secLabel}" is locked and cannot be cleared.`)
       return
     }
+    hasManualNavRef.current = true
     setAnswers(prev => {
       const next = { ...prev }
       delete next[currentQuestion.id]
@@ -2117,6 +2162,7 @@ export default function QuizPage() {
         const sec = getSectionLabelForQuestion(session.questions[idx])
         const secSt = sectionTimersRef.current[sec]
         if (sec === activeSec && !secSt?.expired && secSt?.status !== 'pending' && secSt?.status !== 'locked' && secSt?.status !== 'completed') {
+          hasManualNavRef.current = true
           currentQRef.current = idx
           setCurrentQ(idx)
           break
@@ -2800,11 +2846,33 @@ export default function QuizPage() {
           overflowX: 'auto',
         }}
       >
-        {/* Left: Compact Brand + Exam Info (zero overlap via flexShrink: 0 on logo wrapper) */}
+        {/* Left: Compact Brand + Exam Info (protected external link with confirmation) */}
         <div style={{ display: 'flex', alignItems: 'center', gap: 10, minWidth: 0, flex: '0 1 auto' }}>
-          <div style={{ flexShrink: 0, display: 'flex', alignItems: 'center' }}>
+          <button
+            type="button"
+            onClick={() => {
+              const ok = window.confirm(
+                'Your LogicWhile LiRE exam is currently in progress. Switching away from this window may trigger a proctoring violation. Open https://logicwhile.com in a new tab anyway?'
+              );
+              if (ok) {
+                window.open('https://logicwhile.com', '_blank', 'noopener,noreferrer');
+              }
+            }}
+            aria-label="LogicWhile (exam protected)"
+            title="LogicWhile — confirmation required during live exam"
+            style={{
+              flexShrink: 0,
+              display: 'flex',
+              alignItems: 'center',
+              background: 'none',
+              border: 'none',
+              padding: 0,
+              cursor: 'pointer',
+              filter: 'drop-shadow(0 0 6px rgba(255, 180, 0, 0.35))',
+            }}
+          >
             <BrandLogo size="xs" showTagline={false} />
-          </div>
+          </button>
           <div style={{ height: 22, width: 1, background: 'rgba(255, 255, 255, 0.16)', flexShrink: 0 }} />
           <div style={{ minWidth: 0, flexShrink: 1 }}>
             <div
@@ -2921,23 +2989,55 @@ export default function QuizPage() {
               <span>{lastAutoSavedAt ? `Saved ${lastAutoSavedAt}` : 'Auto-Save'}</span>
             </span>
 
-            {sectionTimers[sectionGroups.activeSec] && (
-              <>
-                <span style={{ color: 'rgba(148, 163, 184, 0.35)', fontSize: '0.7rem' }}>|</span>
-                <span
-                  data-testid="active-section-timer"
-                  style={{
-                    color: sectionTimers[sectionGroups.activeSec].remaining <= 60 ? '#FCA5A5' : '#FDE047',
-                    fontSize: '0.7rem',
-                    fontWeight: 800,
-                    fontFamily: 'monospace',
-                  }}
-                  title={`Section timer for ${sectionGroups.activeSec}`}
-                >
-                  Sec {formatTime(sectionTimers[sectionGroups.activeSec].remaining)}
-                </span>
-              </>
-            )}
+            {sectionTimers[sectionGroups.activeSec] && (() => {
+              const secT = sectionTimers[sectionGroups.activeSec]
+              const secQCount = Math.max(
+                1,
+                (session?.questions || []).filter(q => ((q.section || q.module_name || q.topic || 'General').trim() || 'General') === sectionGroups.activeSec).length
+              )
+              const secMetaMatch = (session?.sectionSummary || []).find(
+                m => String(m?.name || m?.title || '').trim().toLowerCase() === sectionGroups.activeSec.trim().toLowerCase()
+              ) as any
+              const qPaceTotal = Math.max(
+                15,
+                Number(secMetaMatch?.question_timer_seconds) || Math.round((secT.total || 600) / secQCount)
+              )
+              const qPaceLeft = Math.max(0, qPaceTotal - questionElapsedSec)
+              return (
+                <>
+                  <span style={{ color: 'rgba(148, 163, 184, 0.35)', fontSize: '0.7rem' }}>|</span>
+                  <span
+                    data-testid="active-section-timer"
+                    style={{
+                      color: secT.remaining <= 60 ? '#FCA5A5' : '#FDE047',
+                      fontSize: '0.7rem',
+                      fontWeight: 800,
+                      fontFamily: 'monospace',
+                    }}
+                    title={`Section timer for ${sectionGroups.activeSec}`}
+                  >
+                    Sec {formatTime(secT.remaining)}
+                  </span>
+                  <span style={{ color: 'rgba(148, 163, 184, 0.35)', fontSize: '0.7rem' }}>|</span>
+                  <span
+                    data-testid="active-question-timer"
+                    style={{
+                      color: qPaceLeft <= 15 ? '#FCA5A5' : '#7DD3FC',
+                      fontSize: '0.7rem',
+                      fontWeight: 800,
+                      fontFamily: 'monospace',
+                      padding: '1px 5px',
+                      borderRadius: 5,
+                      background: qPaceLeft <= 15 ? 'rgba(239, 68, 68, 0.16)' : 'rgba(56, 189, 248, 0.12)',
+                      border: qPaceLeft <= 15 ? '1px solid rgba(239, 68, 68, 0.35)' : '1px solid rgba(56, 189, 248, 0.3)',
+                    }}
+                    title={`Question pace timer (~${qPaceTotal}s per question for ${sectionGroups.activeSec})`}
+                  >
+                    Q {formatTime(qPaceLeft)}
+                  </span>
+                </>
+              )
+            })()}
           </div>
 
           {session?.proctoringMode !== 'webcam' && (

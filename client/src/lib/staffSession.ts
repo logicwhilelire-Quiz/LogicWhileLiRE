@@ -43,9 +43,8 @@ export function getStaffSessionUser(pathname = ''): StaffSessionUser {
       }
     }
 
-    if (hasStaffToken()) {
-      return { role: 'super_admin', name: 'Administrator' };
-    }
+    // Fail closed: never escalate to super_admin when user metadata is missing
+    return { role: 'unauthenticated' };
   } catch {
     // Ignore storage parse failure
   }

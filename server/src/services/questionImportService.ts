@@ -18,6 +18,7 @@ export const questionRowSchema = z.object({
     .union([z.string(), z.number()])
     .transform((v) => Number(v))
     .pipe(z.number().positive('marks must be a positive number')),
+  section: z.string().optional().default('General'),
   topic: z.string().optional().default('General'),
   difficulty: z.enum(['Easy', 'Medium', 'Hard']).optional().default('Medium'),
   starter_code: z.string().optional(),
@@ -112,6 +113,7 @@ export function parseAndValidateXlsx(buffer: Buffer): ParseResult {
     let optD = '';
     let correctRaw = '';
     let marksRaw: unknown = 1;
+    let sectionRaw = 'General';
     let topicRaw = 'General';
     let difficultyRaw: 'Easy' | 'Medium' | 'Hard' = 'Medium';
     let setRaw: unknown = undefined;
@@ -191,7 +193,9 @@ export function parseAndValidateXlsx(buffer: Buffer): ParseResult {
       ).trim();
 
       marksRaw = normObj['marks'] ?? normObj['mark'] ?? normObj['points'] ?? 1;
-      topicRaw = String(normObj['topic'] ?? normObj['subject'] ?? normObj['domain'] ?? 'General').trim();
+      sectionRaw = String(normObj['section'] ?? normObj['sectionname'] ?? normObj['part'] ?? '').trim();
+      topicRaw = String(normObj['topic'] ?? normObj['subject'] ?? normObj['domain'] ?? sectionRaw ?? 'General').trim();
+      if (!sectionRaw) sectionRaw = topicRaw || 'General';
       
       const diffStr = String(normObj['difficulty'] ?? normObj['level'] ?? 'Medium').trim().toLowerCase();
       if (diffStr === 'easy') difficultyRaw = 'Easy';
@@ -206,18 +210,21 @@ export function parseAndValidateXlsx(buffer: Buffer): ParseResult {
           starterCode = parts.slice(1).join('\n\n').trim();
         }
       }
-      diagramUrl = String(normObj['diagramurl'] ?? normObj['diagram'] ?? normObj['imageurl'] ?? normObj['image'] ?? '').trim();
+      diagramUrl = String(
+        normObj['imagereference'] ?? normObj['imageref'] ?? normObj['diagramurl'] ?? normObj['diagram'] ?? normObj['imageurl'] ?? normObj['image'] ?? ''
+      ).trim();
       explanationText = String(normObj['explanation'] ?? normObj['solution'] ?? normObj['hint'] ?? '').trim();
     }
 
-    // Convert correct_index: 0->a, 1->b, 2->c, 3->d (or A, B, C, D)
+    // Convert correct_index: 0->a, 1->b, 2->c, 3->d (or A, B, C, D) — NEVER silently overwrite invalid answers
     let correctOption = correctRaw.toLowerCase();
     if (correctOption === '0') correctOption = 'a';
     else if (correctOption === '1') correctOption = 'b';
     else if (correctOption === '2') correctOption = 'c';
     else if (correctOption === '3') correctOption = 'd';
-    if (!['a', 'b', 'c', 'd'].includes(correctOption)) {
-      correctOption = 'a';
+    else {
+      const m = correctOption.match(/^(?:option\s*)?\(?([a-d])\)?[.:]?$/i);
+      if (m) correctOption = m[1].toLowerCase();
     }
 
     // Handle Programming / DSA / Essay questions where MCQ options are not applicable
@@ -242,28 +249,34 @@ export function parseAndValidateXlsx(buffer: Buffer): ParseResult {
       topicRaw = 'Logical Reasoning';
     }
 
-    // Handle Diagram questions (embed diagram image into markdown if present)
+    // For Diagram questions, preserve image reference in markdown if not already embedded
     if (diagramUrl && !qText.includes(diagramUrl)) {
       qText = `${qText}\n\n![Diagram](${diagramUrl})`;
       if (!topicRaw || topicRaw === 'General') topicRaw = 'Diagram & Visual Logic';
     }
 
-    // Fallbacks for missing options
-    if (!optA) optA = 'Option A';
-    if (!optB) optB = 'Option B';
-    if (!optC) optC = 'Option C';
-    if (!optD) optD = 'Option D';
-
     const normalized = {
       question: qText,
-      question_type: qType === 'essay' ? 'essay' : qType === 'coding' ? 'coding' : qType === 'logical_reasoning' ? 'logical_reasoning' : qType === 'diagram' ? 'diagram' : 'mcq',
+      question_type:
+        qType === 'essay'
+          ? 'essay'
+          : qType === 'coding'
+            ? 'coding'
+            : qType === 'pseudocode'
+              ? 'pseudocode'
+              : qType === 'logical_reasoning'
+                ? 'logical_reasoning'
+                : qType === 'diagram'
+                  ? 'diagram'
+                  : 'mcq',
       option_a: optA,
       option_b: optB,
       option_c: optC,
       option_d: optD,
       correct_option: correctOption,
       marks: marksRaw,
-      topic: topicRaw || 'General',
+      section: sectionRaw || topicRaw || 'General',
+      topic: topicRaw || sectionRaw || 'General',
       difficulty: difficultyRaw,
       starter_code: starterCode || undefined,
       diagram_url: diagramUrl || undefined,
@@ -322,15 +335,21 @@ export async function bulkInsertQuestions(
       correct_option: row.correct_option,
       correct_answer: row.correct_option.toUpperCase(),
       marks: row.marks,
-      topic: row.topic,
+      section: row.section || row.topic || 'General',
+      topic: row.topic || row.section || 'General',
       difficulty: normalizeDifficulty(row.difficulty),
       starter_code: row.starter_code || null,
+      diagram_url: row.diagram_url || null,
       explanation: row.explanation || null,
       question_type: dbType,
       set_number: setNumber,
       question_set: setLetter,
       display_order: index + 1,
-      tags: [row.question_type, row.topic.toLowerCase().replace(/\s+/g, '_')],
+      tags: [
+        row.question_type,
+        (row.section || row.topic).toLowerCase().replace(/\s+/g, '_'),
+        ...(row.diagram_url ? [`diagram:${row.diagram_url}`] : []),
+      ],
     };
   });
 
@@ -366,11 +385,13 @@ export async function bulkInsertQuestions(
         option_d: r.option_d,
         correct_answer: r.correct_answer,
         marks: r.marks,
+        section: r.section,
         topic: r.topic,
         difficulty: r.difficulty,
         explanation: r.explanation,
         question_type: r.question_type,
         starter_code: r.starter_code,
+        diagram_url: r.diagram_url,
         display_order: r.display_order,
         tags: r.tags,
       }));
@@ -397,11 +418,13 @@ export async function bulkInsertQuestions(
       option_d: r.option_d,
       correct_answer: r.correct_answer,
       marks: r.marks,
+      section: r.section,
       topic: r.topic,
       difficulty: r.difficulty,
       explanation: r.explanation,
       question_type: r.question_type,
       starter_code: r.starter_code,
+      diagram_url: r.diagram_url,
       display_order: r.display_order,
       tags: r.tags,
     }));

@@ -573,7 +573,7 @@ export function wrapBrandTemplate(title: string, innerHtml: string): string {
           <tr>
             <td style="padding:32px 32px 24px; text-align:center; background:linear-gradient(180deg, rgba(27,95,181,0.2) 0%, rgba(16,29,63,0) 100%); border-bottom:1px solid rgba(255,255,255,0.06);">
               <div style="margin-bottom:14px; text-align:center;">
-                <img src="${logoUrl}" alt="LogicWhile LiRE Logo" width="56" height="56" style="display:inline-block; border-radius:12px; border:1px solid rgba(56,189,248,0.3); background-color:#0b1329;" />
+                <img src="${logoUrl}" alt="LogicWhile LiRE Logo" width="60" height="60" style="display:inline-block; padding:6px; box-sizing:border-box; object-fit:contain; border-radius:14px; border:1px solid rgba(56,189,248,0.4); background-color:#ffffff;" />
               </div>
               <h1 style="margin:0 0 6px; font-size:24px; font-weight:800; color:#f0f4f8; letter-spacing:-0.5px;">
                 LogicWhile LiRE
@@ -1475,36 +1475,72 @@ export async function sendCandidateSubmissionReceiptEmail(
   totalQuestions: number,
   submissionHash: string
 ): Promise<boolean> {
+  const safeTotal = Math.max(0, Number(totalQuestions || 0));
+  const safeAnswered = Math.max(0, Math.min(Number(answeredCount || 0), safeTotal || Number(answeredCount || 0)));
+  const unanswered = Math.max(0, safeTotal - safeAnswered);
+  const completionPct = safeTotal > 0 ? Math.round((safeAnswered / safeTotal) * 100) : 0;
+  const submittedIst = new Date().toLocaleString('en-IN', {
+    timeZone: 'Asia/Kolkata',
+    dateStyle: 'medium',
+    timeStyle: 'medium',
+  }) + ' IST';
+  const portalUrl = `${FRONTEND_URL}/student/dashboard`;
+
   const innerHtml = `
-    <h2 style="margin:0 0 12px; font-size:20px; font-weight:700; color:#10b981;">
-      ✅ Exam Submission Recorded Successfully
+    <div style="background:rgba(16,185,129,0.12); border:1px solid #10b981; border-radius:8px; padding:10px 14px; margin-bottom:18px; display:inline-block;">
+      <span style="font-size:11px; font-weight:800; color:#34d399; text-transform:uppercase; letter-spacing:1px;">
+        ✅ Digital Submission Audit Receipt
+      </span>
+    </div>
+    <h2 style="margin:0 0 10px; font-size:21px; font-weight:800; color:#10b981; line-height:1.3;">
+      Exam Submission Recorded Successfully
     </h2>
-    <p style="margin:0 0 16px; font-size:14px; line-height:1.6; color:#94a3b8;">
-      Dear <strong style="color:#f8fafc;">${recipientName}</strong>,
+    <p style="margin:0 0 14px; font-size:14px; line-height:1.6; color:#cbd5e1;">
+      Dear <strong style="color:#f8fafc;">${recipientName}</strong>, your responses for <strong style="color:#f8fafc;">${examTitle}</strong> have been securely locked and stamped into the server audit ledger.
     </p>
-    <p style="margin:0 0 20px; font-size:14px; line-height:1.6; color:#cbd5e1;">
-      Your submission for <strong>${examTitle}</strong> has been securely stamped into the server audit ledger.
-    </p>
-    <table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" style="background:rgba(255,255,255,0.03); border:1px solid rgba(16,185,129,0.3); border-radius:12px; margin-bottom:24px;">
+    <div style="margin:0 0 18px; background:rgba(255,255,255,0.04); border:1px solid rgba(255,255,255,0.08); border-radius:10px; padding:12px 16px;">
+      <div style="display:flex; justify-content:space-between; font-size:12px; color:#94a3b8; margin-bottom:6px;">
+        <span>Completion Rate</span>
+        <strong style="color:#34d399;">${completionPct}% (${safeAnswered}${safeTotal > 0 ? ` / ${safeTotal}` : ''} answered)</strong>
+      </div>
+      <div style="width:100%; height:8px; background:rgba(255,255,255,0.08); border-radius:999px; overflow:hidden;">
+        <div style="width:${completionPct}%; height:100%; background:linear-gradient(90deg, #10b981 0%, #38bdf8 100%); border-radius:999px;"></div>
+      </div>
+    </div>
+    <table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" style="background:rgba(255,255,255,0.03); border:1px solid rgba(16,185,129,0.3); border-radius:12px; margin-bottom:22px;">
       <tr>
-        <td style="padding:14px 18px; border-bottom:1px solid rgba(255,255,255,0.06); font-size:14px; color:#94a3b8;">Hall Ticket:</td>
-        <td style="padding:14px 18px; border-bottom:1px solid rgba(255,255,255,0.06); font-size:14px; font-weight:700; color:#f8fafc;">${hallTicket}</td>
+        <td style="padding:12px 16px; border-bottom:1px solid rgba(255,255,255,0.06); font-size:13px; color:#94a3b8;">Hall Ticket</td>
+        <td style="padding:12px 16px; border-bottom:1px solid rgba(255,255,255,0.06); font-size:13px; font-weight:700; color:#38bdf8; font-family:'Courier New', monospace; text-align:right;">${hallTicket}</td>
       </tr>
       <tr>
-        <td style="padding:14px 18px; border-bottom:1px solid rgba(255,255,255,0.06); font-size:14px; color:#94a3b8;">Questions Completed:</td>
-        <td style="padding:14px 18px; border-bottom:1px solid rgba(255,255,255,0.06); font-size:14px; font-weight:800; color:#10b981;">${answeredCount} / ${totalQuestions} answered</td>
+        <td style="padding:12px 16px; border-bottom:1px solid rgba(255,255,255,0.06); font-size:13px; color:#94a3b8;">Submitted At</td>
+        <td style="padding:12px 16px; border-bottom:1px solid rgba(255,255,255,0.06); font-size:13px; font-weight:600; color:#e2e8f0; text-align:right;">${submittedIst}</td>
       </tr>
       <tr>
-        <td style="padding:14px 18px; font-size:14px; color:#94a3b8;">Digital Audit Hash:</td>
-        <td style="padding:14px 18px; font-size:12px; font-family:monospace; color:#a78bfa; word-break:break-all;">${submissionHash}</td>
+        <td style="padding:12px 16px; border-bottom:1px solid rgba(255,255,255,0.06); font-size:13px; color:#94a3b8;">Answered / Unanswered</td>
+        <td style="padding:12px 16px; border-bottom:1px solid rgba(255,255,255,0.06); font-size:13px; font-weight:800; color:#10b981; text-align:right;">${safeAnswered} answered${safeTotal > 0 ? ` · ${unanswered} skipped` : ''}</td>
+      </tr>
+      <tr>
+        <td colspan="2" style="padding:12px 16px;">
+          <div style="font-size:11px; color:#94a3b8; text-transform:uppercase; letter-spacing:0.6px; margin-bottom:4px;">Digital Audit Hash (Tamper-Proof Receipt)</div>
+          <div style="font-size:12px; font-family:'Courier New', monospace; font-weight:700; color:#c4b5fd; letter-spacing:0.4px; overflow-wrap:anywhere;">${submissionHash}</div>
+        </td>
       </tr>
     </table>
+    <div style="text-align:center; margin:8px 0 4px;">
+      <a href="${portalUrl}" style="display:inline-block; padding:12px 30px; background:linear-gradient(135deg, #2563eb 0%, #1d4ed8 100%); color:#ffffff; font-size:14px; font-weight:700; text-decoration:none; border-radius:8px;">
+        Open Student Portal →
+      </a>
+    </div>
+    <p style="margin:14px 0 0; font-size:12px; color:#94a3b8; text-align:center;">
+      Keep this receipt for your records. Your full scorecard with section-wise marks is sent automatically after grading.
+    </p>
   `;
 
   return sendWithRetry({
     to: toEmail,
     subject: `✅ Exam Submission Confirmed: ${examTitle} (${hallTicket})`,
-    text: `Hello ${recipientName},\nYour submission for "${examTitle}" was successfully received.\nAnswered: ${answeredCount}/${totalQuestions}\nReceipt Hash: ${submissionHash}\nSupport: ${SUPPORT_EMAIL}`,
+    text: `Hello ${recipientName},\nYour submission for "${examTitle}" was recorded at ${submittedIst}.\nHall Ticket: ${hallTicket}\nAnswered: ${safeAnswered}${safeTotal > 0 ? `/${safeTotal} (${completionPct}%)` : ''}\nReceipt Hash: ${submissionHash}\nPortal: ${portalUrl}\nSupport: ${SUPPORT_EMAIL}`,
     html: wrapBrandTemplate('Submission Confirmation Receipt', innerHtml),
     emailType: 'submission_receipt',
   });

@@ -1207,6 +1207,42 @@ export async function createCollege(req: Request, res: Response): Promise<void> 
   await syncCollegeAcademicScope(data?.id, req.body);
   invalidateCache('colleges_breakdown');
   invalidateCache('colleges_list');
+
+  // Queue Principal / HOD Welcome & Thank-You email when contact_email is provided (non-blocking)
+  const principalEmail = String(contact_email || '').trim();
+  if (principalEmail && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(principalEmail)) {
+    try {
+      const { emailQueue } = await import('../services/emailQueue');
+      const { sendWithRetry } = await import('../services/emailService');
+      const safeCollegeName = cleanName.replace(/[<>]/g, '');
+      const safePhone = String(contact_phone || 'Not provided').replace(/[<>]/g, '');
+      const subject = `Welcome to LogicWhile LiRE — Thank You for Registering ${cleanName}`;
+      const html = `
+        <div style="font-family:Inter,Segoe UI,Arial,sans-serif;background:#071024;color:#e2e8f0;padding:28px;border-radius:12px;max-width:600px;margin:0 auto;">
+          <h2 style="color:#FFB400;margin:0 0 12px;">Welcome to LogicWhile LiRE</h2>
+          <p style="margin:0 0 12px;line-height:1.6;">Dear Principal / HOD,</p>
+          <p style="margin:0 0 12px;line-height:1.6;">Thank you for registering <strong>${safeCollegeName}</strong> (${normalized}) and being a part of our journey with <strong>LogicWhile LiRE</strong>. Your institution is now onboarded for secure, server-controlled assessments and placement readiness drives.</p>
+          <div style="background:rgba(255,255,255,0.05);border:1px solid rgba(255,180,0,0.28);border-radius:8px;padding:12px 14px;margin:16px 0;font-size:14px;">
+            <div><strong>Institution Code:</strong> ${normalized}</div>
+            <div><strong>Registered Contact Email:</strong> ${principalEmail}</div>
+            <div><strong>Registered Contact Phone:</strong> ${safePhone}</div>
+          </div>
+          <p style="margin:0 0 12px;line-height:1.6;">Our team will coordinate with you for scheduling, exam codes, and live reporting.</p>
+          <p style="margin:18px 0 0;color:#94a3b8;font-size:13px;">Warm regards,<br/><strong style="color:#FFB400;">LogicWhile LiRE Team</strong><br/><a href="https://logicwhile.com" style="color:#38BDF8;">https://logicwhile.com</a></p>
+        </div>
+      `;
+      const text = `Welcome to LogicWhile LiRE. Dear Principal / HOD, thank you for registering ${cleanName} (${normalized}) and being a part of our journey with LogicWhile LiRE. Contact: ${principalEmail} | ${safePhone}.`;
+      emailQueue.enqueue(
+        'principal_welcome',
+        () => sendWithRetry({ to: principalEmail, subject, html, text, emailType: 'welcome' }),
+        { to: principalEmail, college_code: normalized },
+        3,
+        undefined,
+        `principal_welcome:${normalized}:${principalEmail.toLowerCase()}`
+      );
+    } catch { /* non-blocking welcome email */ }
+  }
+
   res.status(201).json({ success: true, college: data });
 }
 
@@ -2081,7 +2117,7 @@ export async function verifyExamEntry(req: Request, res: Response): Promise<void
           is_active: true,
           is_launched: true,
           college_id: legacyExam?.college_id || 1,
-          total_questions: legacyExam?.total_questions || (qCheck?.length || 15),
+          total_questions: legacyExam?.total_questions || (qCheck?.length || 0),
         };
         await supabase.from('exam_codes').upsert(newEc, { onConflict: 'exam_code' });
         const { data: freshlyCreated } = await supabase
@@ -2184,10 +2220,14 @@ export async function verifyExamEntry(req: Request, res: Response): Promise<void
   const { getExamStartedState, isStudentReleasedInMemory } = await import('../services/socketService');
   const startedState = getExamStartedState(ec) || getExamStartedState(effectiveEc);
   const memoryReleased = isStudentReleasedInMemory(ec, ht) || isStudentReleasedInMemory(effectiveEc, ht);
+  const examStatusLower = String(exam.status || '').toLowerCase();
   const isExamStarted = Boolean(
     startedState ||
     exam.started_at ||
-    exam.is_launched
+    exam.is_launched ||
+    examStatusLower === 'live' ||
+    examStatusLower === 'started' ||
+    examStatusLower === 'in_progress'
   );
 
   // 2. Time window check
@@ -2361,41 +2401,12 @@ export async function verifyExamEntry(req: Request, res: Response): Promise<void
     .eq('exam_code', effectiveEc);
 
   if (!qCount || qCount === 0) {
-    // Auto-bridge: populate questions from college or verified repository so candidate is never blocked with 503
-    try {
-      let donorQuestions: any[] | null = null;
-      if (exam.college_id) {
-        const { data: colExams } = await supabase
-          .from('exam_codes')
-          .select('exam_code')
-          .eq('college_id', exam.college_id)
-          .neq('exam_code', effectiveEc)
-          .limit(5);
-        const donorCodes = (colExams || []).map((e: any) => e.exam_code);
-        if (donorCodes.length > 0) {
-          const { data: dq } = await supabase
-            .from('questions_ec')
-            .select('*')
-            .in('exam_code', donorCodes)
-            .limit(exam.total_questions || 30);
-          if (dq && dq.length > 0) donorQuestions = dq;
-        }
-      }
-      if (!donorQuestions || donorQuestions.length === 0) {
-        const { data: dq } = await supabase
-          .from('questions_ec')
-          .select('*')
-          .limit(exam.total_questions || 30);
-        if (dq && dq.length > 0) donorQuestions = dq;
-      }
-      if (donorQuestions && donorQuestions.length > 0) {
-        const cloned = donorQuestions.map((q: any) => {
-          const { id, created_at, ...rest } = q;
-          return { ...rest, exam_code: effectiveEc };
-        });
-        await supabase.from('questions_ec').insert(cloned);
-      }
-    } catch { }
+    res.status(400).json({
+      success: false,
+      error: 'This exam has no questions yet. Contact the administrator.',
+      code: 'NO_QUESTIONS_ASSIGNED',
+    });
+    return;
   }
 
   // 5. Create attempt record in waiting_verification status — clock does NOT start yet
@@ -2695,7 +2706,8 @@ export async function getExamCodeQuestions(req: Request, res: Response): Promise
     const examClock = getAuthoritativeExamClock(
       effectiveCode,
       totalDurSecs,
-      exam?.started_at ? new Date(exam.started_at).getTime() : null
+      exam?.started_at ? new Date(exam.started_at).getTime() : null,
+      Math.max(0, Number(activeAttemptRecord?.time_extended_seconds || 0))
     );
     const syncedTimers = syncServerSectionTimers(
       activeAttemptRecord?.section_timers,
@@ -2717,17 +2729,28 @@ export async function getExamCodeQuestions(req: Request, res: Response): Promise
 
     if (activeAttemptRecord?.id) {
       try {
-        await supabase
+        const { error: stErr } = await supabase
           .from('exam_code_attempts')
           .update({ section_timers: syncedTimers })
           .eq('id', activeAttemptRecord.id);
+        if (stErr) {
+          const prevTb =
+            activeAttemptRecord.topic_breakdown && typeof activeAttemptRecord.topic_breakdown === 'object'
+              ? activeAttemptRecord.topic_breakdown
+              : {};
+          await supabase
+            .from('exam_code_attempts')
+            .update({ topic_breakdown: { ...prevTb, __section_timers: syncedTimers } })
+            .eq('id', activeAttemptRecord.id);
+        }
       } catch { /* best-effort persist */ }
     }
 
     res.json({
       success: true,
-      server_shuffled: true,
-      questions_shuffled: true,
+      server_shuffled: shouldShuffleQuestions || ((exam as any)?.shuffle_options !== false),
+      questions_shuffled: shouldShuffleQuestions,
+      options_shuffled: (exam as any)?.shuffle_options !== false,
       section_summary: sectionSummary,
       section_timers: syncedTimers,
       active_section: syncedTimers.active_section,
@@ -2962,6 +2985,8 @@ export async function submitExamCodeAttempt(req: Request, res: Response): Promis
     ? (req.body.termination_reason || req.body.notes || 'Exam security lockdown violation')
     : null;
 
+  // Server-authoritative duration: NEVER trust client-supplied time_taken_seconds
+  const serverTimeTakenSeconds = Math.max(0, Math.round((Date.now() - startTime) / 1000));
   // Update attempt record
   const { error: updateError } = await supabase
     .from('exam_code_attempts')
@@ -2975,7 +3000,7 @@ export async function submitExamCodeAttempt(req: Request, res: Response): Promis
       wrong_count: wrongCount,
       answers: finalAnswers,
       code_answers: codeAnswers || {},
-      time_taken_seconds: timeTakenSeconds || Math.round((Date.now() - startTime) / 1000),
+      time_taken_seconds: serverTimeTakenSeconds,
       topic_breakdown: topicBreakdown,
       violation_count: vCount,
       session_token: isTerminatedViolation ? null : attempt.session_token,
@@ -3030,7 +3055,7 @@ export async function submitExamCodeAttempt(req: Request, res: Response): Promis
       percentage: maxScore > 0 ? Math.round((totalScore / maxScore) * 100) : 0,
       status: finalStatus,
       answers: finalAnswers,
-      time_taken_seconds: timeTakenSeconds || Math.round((Date.now() - startTime) / 1000),
+      time_taken_seconds: serverTimeTakenSeconds,
       submitted_at: new Date().toISOString(),
     });
   } catch { }
@@ -3342,27 +3367,56 @@ export async function submitExamCodeAttempt(req: Request, res: Response): Promis
         .filter((q: any) => q.status === 'unanswered')
         .map((q: any) => `Q${q.index} (${q.section})`);
 
+      const sectionBreakdown: Record<string, { score: number; maxScore: number; correct: number; wrong: number; unanswered: number }> = {};
+      for (const qr of questionReview) {
+        const secKey = String((qr as any).section || (qr as any).topic || 'General').trim() || 'General';
+        if (!sectionBreakdown[secKey]) {
+          sectionBreakdown[secKey] = { score: 0, maxScore: 0, correct: 0, wrong: 0, unanswered: 0 };
+        }
+        const entry = sectionBreakdown[secKey];
+        entry.maxScore += Number((qr as any).marks || 1);
+        if ((qr as any).status === 'correct') {
+          entry.correct += 1;
+          entry.score += Number((qr as any).earnedMarks ?? (qr as any).marks ?? 1);
+        } else if ((qr as any).status === 'wrong') {
+          entry.wrong += 1;
+        } else {
+          entry.unanswered += 1;
+        }
+      }
+
+      const { emailQueue } = await import('../services/emailQueue');
       const { sendResultReport } = await import('../services/mailService');
-      await sendResultReport({
-        toEmail: recipientEmail,
-        studentName: resolvedStudentName,
-        hallTicket: canonicalCandidate,
-        examTitle: String((exam as any).exam_name || (exam as any).title || effectiveCode),
-        examCode: effectiveCode,
-        score: totalScore,
-        maxScore,
-        percentage: pctValue,
-        rank: computedRank || null,
-        totalCandidates: totalRankedCandidates || undefined,
-        correctCount,
-        wrongCount,
-        unattemptedCount: unansweredCount,
-        attemptedCount: attemptedLabels.length,
-        totalQuestions: questionReview.length || questions.length,
-        timeTakenSeconds: computedTimeTaken,
-        leaderboardRows: topLeaderboardRows,
-        questionBreakdown: { attemptedLabels, unattemptedLabels },
-      });
+      const resultDedupeKey = `result_report:${effectiveCode}:${canonicalCandidate}`;
+      emailQueue.enqueue(
+        'result_report',
+        async () => {
+          await sendResultReport({
+            toEmail: recipientEmail,
+            studentName: resolvedStudentName,
+            hallTicket: canonicalCandidate,
+            examTitle: String((exam as any).exam_name || (exam as any).title || effectiveCode),
+            examCode: effectiveCode,
+            score: totalScore,
+            maxScore,
+            percentage: pctValue,
+            rank: null,
+            correctCount,
+            wrongCount,
+            unattemptedCount: unansweredCount,
+            attemptedCount: attemptedLabels.length,
+            totalQuestions: questionReview.length || questions.length,
+            timeTakenSeconds: computedTimeTaken,
+            leaderboardRows: [],
+            questionBreakdown: { attemptedLabels, unattemptedLabels },
+            sectionBreakdown,
+          });
+        },
+        { to: recipientEmail, examCode: effectiveCode, hallTicket: canonicalCandidate, dedupeKey: resultDedupeKey },
+        3,
+        undefined,
+        resultDedupeKey
+      );
     } catch (mailErr) {
       console.warn('[SubmitResultMail] Non-blocking dispatch warning:', mailErr);
     }
@@ -4022,7 +4076,8 @@ export async function getExamCodeResumeState(req: Request, res: Response): Promi
   const examClockResume = getAuthoritativeExamClock(
     code,
     totalDurSecsResume,
-    exam?.started_at ? new Date(exam.started_at).getTime() : null
+    exam?.started_at ? new Date(exam.started_at).getTime() : null,
+    Math.max(0, Number(attempt?.time_extended_seconds || 0))
   );
   try {
     const examQuestions = await getQuestionsForExamCached(code);
@@ -4116,11 +4171,13 @@ export async function advanceExamSection(req: Request, res: Response): Promise<v
 
   const questions = await getQuestionsForExamCached(code);
   const canonicalCandidate = String(attempt.hall_ticket_no || candidateId || 'GUEST').toUpperCase().trim();
+  const shouldShuffleAdvance = (exam as any)?.shuffle_questions !== false && (exam as any)?.is_randomized !== false;
   const orderedQuestions = shuffleQuestionsWithinSections(
     questions || [],
     exam?.section_meta,
     `${canonicalCandidate}_${code}_qorder`,
-    attempt?.section_timers?.__meta?.question_order
+    attempt?.section_timers?.__meta?.question_order,
+    shouldShuffleAdvance,
   );
   const sectionSummary = buildExamSectionSummary(orderedQuestions, exam?.section_meta);
   const totalDurSecs = Number(exam?.duration_minutes || exam?.duration || 60) * 60;
@@ -4184,40 +4241,35 @@ const LEADERBOARD_CACHE_TTL_MS = 5000;
 
 /**
  * GET /api/exam-code/:code/leaderboard
- * Public leaderboard for an exam code (college-scoped)
+ * Strictly restricted to Admin and Inspector logins.
  */
 export async function getExamCodeLeaderboard(req: Request, res: Response): Promise<void> {
   const { code } = req.params;
   const cacheKey = String(code).toUpperCase();
   const staffUser = verifyOptionalAdmin(req);
-  const role = String(staffUser?.role || '').toLowerCase();
-  const isGlobalStaff = Boolean(staffUser && ['super_admin', 'admin', 'inspector'].includes(role));
-
-  const [{ data: ecMeta }, { data: exMeta }] = await Promise.all([
-    supabase.from('exam_codes').select('is_leaderboard_public, college_id').eq('exam_code', cacheKey).maybeSingle(),
-    supabase.from('exams').select('is_leaderboard_public, college_id').eq('exam_code', cacheKey).maybeSingle(),
-  ]);
-  const meta = ecMeta || exMeta;
-  const examCollegeId = (ecMeta as any)?.college_id ?? (exMeta as any)?.college_id ?? null;
-  const isOwnCollegeAdmin = Boolean(
-    staffUser &&
-    role === 'college_admin' &&
-    staffUser.college_id != null &&
-    examCollegeId != null &&
-    String(examCollegeId) === String(staffUser.college_id)
-  );
-  const isStaff = isGlobalStaff || isOwnCollegeAdmin;
-  const isPublished = Boolean(meta && meta.is_leaderboard_public === true);
-
-  if (!isStaff && !isPublished) {
+  if (!staffUser) {
+    res.status(401).json({
+      success: false,
+      published: false,
+      is_leaderboard_public: false,
+      error: 'Authentication required. Only Admin and Inspector logins can access the leaderboard.',
+      code: 'LEADERBOARD_ADMIN_INSPECTOR_ONLY',
+    });
+    return;
+  }
+  const role = String(staffUser.role || '').toLowerCase();
+  if (!['super_admin', 'admin', 'inspector'].includes(role)) {
     res.status(403).json({
       success: false,
       published: false,
       is_leaderboard_public: false,
-      error: 'Leaderboard is not published yet. Rankings are visible once Admin or Inspector publishes it.',
+      error: 'Access denied. Leaderboard is visible exclusively to the Inspector login.',
+      code: 'LEADERBOARD_FORBIDDEN',
     });
     return;
   }
+  const isStaff = true;
+  const isPublished = false;
 
   const scopedCacheKey = `${cacheKey}:${isStaff ? 'staff' : 'public'}`;
   const cached = leaderboardCache.get(scopedCacheKey);
@@ -4916,6 +4968,8 @@ export async function validateAndPreviewQuestions(req: Request, res: Response): 
         !normTrim['question'] &&
         !normTrim['questiontext'] &&
         !normTrim['diagramurl'] &&
+        !normTrim['imagereference'] &&
+        !normTrim['imageref'] &&
         !normTrim['testcases'];
 
       let rawType = '';
@@ -4934,6 +4988,7 @@ export async function validateAndPreviewQuestions(req: Request, res: Response): 
       let year = '';
       let section = 'General';
       let sectionDuration = 0;
+      let questionTimerSeconds = 0;
       let category = '';
       let topic = 'General';
       let difficulty = 'Medium';
@@ -5012,16 +5067,56 @@ export async function validateAndPreviewQuestions(req: Request, res: Response): 
         category = String(normTrim['category'] || normTrim['module'] || normTrim['modulename'] || normTrim['domain'] || row['Category'] || '').trim();
         topic = String(normTrim['topic'] || normTrim['subject'] || normTrim['subtopic'] || row['Topic'] || category || 'General').trim() || 'General';
         section = String(normTrim['section'] || normTrim['sectionname'] || normTrim['sectionid'] || row['Section'] || topic || 'General').trim() || 'General';
-        const secDurRaw = normTrim['sectionduration'] || normTrim['sectiontime'] || normTrim['durationminutes'] || normTrim['duration'] || row['Section Duration'] || '';
+        const secDurRaw =
+          normTrim['sectionduration'] ||
+          normTrim['sectiondurationminutes'] ||
+          normTrim['sectiontimer'] ||
+          normTrim['sectiontimerminutes'] ||
+          normTrim['sectiontimer(minutes)'] ||
+          normTrim['sectiontimermin'] ||
+          normTrim['sectiontime'] ||
+          normTrim['durationminutes'] ||
+          normTrim['duration'] ||
+          row['Section Duration'] ||
+          row['Section Timer (minutes)'] ||
+          '';
         if (secDurRaw !== '' && !isNaN(Number(secDurRaw)) && Number(secDurRaw) > 0) {
           sectionDuration = Math.round(Number(secDurRaw));
+        }
+        const qTimerRaw =
+          normTrim['questiontimer'] ||
+          normTrim['questiontimer(sec)'] ||
+          normTrim['questiontimerseconds'] ||
+          normTrim['questiontime'] ||
+          normTrim['questionduration'] ||
+          normTrim['timeperquestion'] ||
+          normTrim['durationseconds'] ||
+          normTrim['qtimer'] ||
+          row['Question Timer (sec)'] ||
+          row['Question Timer'] ||
+          '';
+        if (qTimerRaw !== '' && !isNaN(Number(qTimerRaw)) && Number(qTimerRaw) > 0) {
+          questionTimerSeconds = Math.round(Number(qTimerRaw));
         }
         const wlMinRaw = normTrim['wordlimitmin'] || normTrim['minwords'] || row['word_limit_min'];
         const wlMaxRaw = normTrim['wordlimitmax'] || normTrim['maxwords'] || row['word_limit_max'];
         if (wlMinRaw !== undefined && wlMinRaw !== '' && !isNaN(Number(wlMinRaw))) wordLimitMin = Number(wlMinRaw);
         if (wlMaxRaw !== undefined && wlMaxRaw !== '' && !isNaN(Number(wlMaxRaw))) wordLimitMax = Number(wlMaxRaw);
         difficulty = String(normTrim['difficulty'] || row['Difficulty'] || 'Medium').trim() || 'Medium';
-        diagramUrl = String(normTrim['diagramurl'] || normTrim['diagram'] || normTrim['imageurl'] || row['Diagram URL'] || '').trim();
+        diagramUrl = String(
+          normTrim['diagramurl'] ||
+          normTrim['imagereference'] ||
+          normTrim['imageref'] ||
+          normTrim['image/diagram'] ||
+          normTrim['imagediagram'] ||
+          normTrim['diagram'] ||
+          normTrim['imageurl'] ||
+          normTrim['image'] ||
+          row['Diagram URL'] ||
+          row['Image Reference'] ||
+          row['Image/Diagram'] ||
+          ''
+        ).trim();
         testCases = preserveFormattedText(normRaw['testcases'] || normRaw['testcase'] || row['Test Cases'] || '');
         explanation = preserveFormattedText(normRaw['explanation'] || normRaw['solution'] || normRaw['hint'] || row['Explanation'] || '');
         tags = String(normTrim['tags'] || row['Tags'] || '').trim();
@@ -5153,9 +5248,10 @@ export async function validateAndPreviewQuestions(req: Request, res: Response): 
             diagramUrl.startsWith('http://') ||
             diagramUrl.startsWith('https://') ||
             diagramUrl.startsWith('data:image/') ||
-            diagramUrl.startsWith('/images/');
+            diagramUrl.startsWith('/images/') ||
+            diagramUrl.startsWith('/question-images/');
           if (!isValidUrl) {
-            rowErrors.push('Diagram URL must be a valid HTTP/HTTPS image URL');
+            rowErrors.push('Diagram URL must be a valid HTTP/HTTPS image URL, data:image/ URI, or /images/ or /question-images/ path');
           }
         }
         if (!optA.trim()) rowErrors.push('Option A is required for Diagram question');
@@ -5211,6 +5307,7 @@ export async function validateAndPreviewQuestions(req: Request, res: Response): 
         year,
         section: section || 'General',
         section_duration: sectionDuration > 0 ? sectionDuration : undefined,
+        question_timer_seconds: questionTimerSeconds > 0 ? questionTimerSeconds : undefined,
         category: category || '',
         topic: topic || 'General',
         question,
@@ -5234,18 +5331,25 @@ export async function validateAndPreviewQuestions(req: Request, res: Response): 
       });
     }
 
-    const secDurationSummary = Array.from(
-      preview.reduce((map, row) => {
-        const sName = String(row.section || 'General');
-        const cur = map.get(sName) || { section: sName, duration_minutes: 0, question_count: 0, total_marks: 0 };
-        cur.question_count += 1;
-        cur.total_marks += Number(row.marks || 1);
-        if (row.section_duration && !cur.duration_minutes) cur.duration_minutes = Number(row.section_duration);
-        map.set(sName, cur);
-        return map;
-      }, new Map<string, { section: string; duration_minutes: number; question_count: number; total_marks: number }>())
-        .values()
-    );
+    type SecDurRow = { section: string; duration_minutes: number; question_timer_seconds: number; question_count: number; total_marks: number };
+    const secDurMap = new Map<string, SecDurRow>();
+    for (const row of preview) {
+      const sName = String(row.section || 'General');
+      const cur: SecDurRow = secDurMap.get(sName) || { section: sName, duration_minutes: 0, question_timer_seconds: 0, question_count: 0, total_marks: 0 };
+      cur.question_count += 1;
+      cur.total_marks += Number(row.marks || 1);
+      if (row.section_duration && !cur.duration_minutes) cur.duration_minutes = Number(row.section_duration);
+      if (row.question_timer_seconds && !cur.question_timer_seconds) cur.question_timer_seconds = Number(row.question_timer_seconds);
+      secDurMap.set(sName, cur);
+    }
+    const secDurationSummary = Array.from(secDurMap.values()).map((s) => ({
+      ...s,
+      avg_question_seconds: s.question_timer_seconds > 0
+        ? s.question_timer_seconds
+        : s.duration_minutes > 0 && s.question_count > 0
+        ? Math.round((s.duration_minutes * 60) / s.question_count)
+        : 0,
+    }));
 
     res.json({
       success: true,
@@ -5829,17 +5933,33 @@ export async function extendAttemptTime(req: Request, res: Response): Promise<vo
     return;
   }
 
-  const extendedSec = (attempt.time_extended_seconds || 0) + mins * 60;
+  const extendedSec = Math.max(0, (attempt.time_extended_seconds || 0) + mins * 60);
   await supabase
     .from('exam_code_attempts')
     .update({ time_extended_seconds: extendedSec })
     .eq('id', id);
+
+  try {
+    const { io: extIo } = await import('../services/socketService');
+    if (extIo) {
+      const codeUpper = String(attempt.exam_code || '').toUpperCase().trim();
+      const htUpper = String(attempt.hall_ticket_no || '').toUpperCase().trim();
+      extIo.to(`exam:${codeUpper}`).emit('EXAM_TIME_EXTENDED', {
+        examCode: codeUpper,
+        hallTicket: htUpper,
+        attemptId: id,
+        added_seconds: mins * 60,
+        total_extended_seconds: extendedSec,
+      });
+    }
+  } catch { }
 
   res.json({
     success: true,
     message: `Extended time by ${mins} minutes.`,
     attempt_id: id,
     total_extended_minutes: Math.round(extendedSec / 60),
+    total_extended_seconds: extendedSec,
   });
 }
 
@@ -6281,8 +6401,22 @@ export async function startStudentAttempt(req: Request, res: Response): Promise<
   }
 
   const examStartTime = startedState ? startedState.server_start_time : (attempt?.start_time ? new Date(attempt.start_time).getTime() : Date.now());
-  const examDuration = startedState ? startedState.duration_seconds : 3600;
-  const startClock = getAuthoritativeExamClock(code, examDuration, examStartTime);
+  let fallbackDurationSec = 3600;
+  if (!startedState) {
+    try {
+      const { data: examMeta } = await supabase
+        .from('exam_codes')
+        .select('duration_minutes')
+        .eq('exam_code', code)
+        .maybeSingle();
+      if (examMeta?.duration_minutes && Number(examMeta.duration_minutes) > 0) {
+        fallbackDurationSec = Number(examMeta.duration_minutes) * 60;
+      }
+    } catch { }
+  }
+  const examDuration = startedState ? startedState.duration_seconds : fallbackDurationSec;
+  const extraExtSec = Math.max(0, Number(attempt?.time_extended_seconds || 0));
+  const startClock = getAuthoritativeExamClock(code, examDuration, examStartTime, extraExtSec);
 
   // Ensure attempt status is in_progress
   if (attempt?.id) {
@@ -6706,6 +6840,102 @@ export async function resetStudentAttempt(req: Request, res: Response): Promise<
 }
 
 /**
+ * POST /api/admin/exam-codes/:code/bulk-restart-students
+ * Bulk Restart / Allow re-entry for terminated or disrupted students with mandatory reason and full audit log.
+ */
+export async function bulkRestartExamStudents(req: Request, res: Response): Promise<void> {
+  const code = String(req.params.code || '').toUpperCase().trim();
+  const { hallTickets, attemptIds, reason, restoreTime = 'preserve' } = req.body || {};
+  const restartReason = String(reason || '').trim();
+  if (!code) {
+    res.status(400).json({ success: false, error: 'Exam code is required' });
+    return;
+  }
+  if (restartReason.length < 3) {
+    res.status(400).json({ success: false, error: 'A restart reason (at least 3 characters) is required for audit logging.' });
+    return;
+  }
+  const htList: string[] = Array.isArray(hallTickets) ? hallTickets.map((h: any) => String(h || '').toUpperCase().trim()).filter(Boolean) : [];
+  const idList: string[] = Array.isArray(attemptIds) ? attemptIds.map((i: any) => String(i || '').trim()).filter(Boolean) : [];
+  if (htList.length === 0 && idList.length === 0) {
+    res.status(400).json({ success: false, error: 'Provide hallTickets or attemptIds array' });
+    return;
+  }
+
+  let q = supabase.from('exam_code_attempts').select('*').eq('exam_code', code);
+  q = idList.length > 0 ? q.in('id', idList) : q.in('hall_ticket_no', htList);
+  const { data: targets, error: fetchErr } = await q;
+  if (fetchErr) {
+    res.status(500).json({ success: false, error: fetchErr.message });
+    return;
+  }
+
+  const nowMs = Date.now();
+  const restarted: string[] = [];
+  const failed: Array<{ id: string; error: string }> = [];
+
+  for (const existing of targets || []) {
+    let restoredTimers = existing.section_timers || null;
+    if (restoreTime === 'reset' && restoredTimers?.sections) {
+      const cloned = JSON.parse(JSON.stringify(restoredTimers));
+      for (const sec of Object.values(cloned.sections) as any[]) {
+        if (sec.status === 'active') {
+          sec.remaining_seconds = Number(sec.duration_seconds || 300);
+          sec.started_at_ms = nowMs;
+        }
+      }
+      restoredTimers = cloned;
+    } else if (restoreTime === 'preserve' && restoredTimers?.sections) {
+      const cloned = JSON.parse(JSON.stringify(restoredTimers));
+      for (const sec of Object.values(cloned.sections) as any[]) {
+        if (sec.status === 'active') {
+          const rem = Math.max(30, Number(sec.remaining_seconds || sec.duration_seconds || 300));
+          sec.started_at_ms = nowMs - (Math.max(0, Number(sec.duration_seconds || rem) - rem) * 1000);
+        }
+      }
+      restoredTimers = cloned;
+    }
+
+    const { error: updErr } = await supabase
+      .from('exam_code_attempts')
+      .update({
+        status: 'released',
+        override_reason: `status:released | Bulk Restart (${restoreTime}): ${restartReason}`,
+        end_time: null,
+        violation_count: 0,
+        ...(restoredTimers ? { section_timers: restoredTimers } : {}),
+      })
+      .eq('id', existing.id);
+
+    if (updErr) {
+      failed.push({ id: String(existing.id), error: updErr.message });
+    } else {
+      restarted.push(String(existing.hall_ticket_no || existing.id));
+      broadcastAttemptReset({ examCode: code, hallTicket: existing.hall_ticket_no });
+    }
+  }
+
+  recordAuditLog(
+    (req as any).admin,
+    'BULK_RESTART_ATTEMPTS',
+    'exam_code_attempts',
+    code,
+    { exam_code: code, count: restarted.length, restore_time: restoreTime, reason: restartReason, restarted },
+    req
+  );
+
+  res.json({
+    success: true,
+    restarted_count: restarted.length,
+    failed_count: failed.length,
+    restarted,
+    failed,
+  });
+}
+
+const monitorSnapshotCache = new Map<string, { payload: any; ts: number }>();
+
+/**
  * GET /api/admin/monitor/:code/snapshot
  * Authoritative live telemetry snapshot combining exam metadata, college-scoped roster,
  * exam_code_attempts (including waiting lobby), Socket.IO waiting queue, and proctor_logs.
@@ -6719,6 +6949,17 @@ export async function getAdminMonitorSnapshot(req: Request, res: Response): Prom
 
   try {
     const admin = (req as any).admin;
+    const reqLimitKey = String(req.query.limit || '250');
+    const pageKey = String(req.query.page || '1');
+    const snapCacheKey = `${code}:${admin?.role || ''}:${admin?.college_id || ''}:${reqLimitKey}:${pageKey}`;
+    if (String(req.query.fresh || '') !== '1') {
+      const cachedSnap = monitorSnapshotCache.get(snapCacheKey);
+      if (cachedSnap && Date.now() - cachedSnap.ts < 3000) {
+        res.setHeader('X-Cache', 'HIT');
+        res.json(cachedSnap.payload);
+        return;
+      }
+    }
 
     const [{ data: examCodeRow }, { data: legacyExamRow }] = await Promise.all([
       supabase
@@ -6827,6 +7068,20 @@ export async function getAdminMonitorSnapshot(req: Request, res: Response): Prom
       const completedSecCount = secEntries.filter((s: any) => s.status === 'completed' || s.status === 'locked').length;
       const answeredCount = a.answers && typeof a.answers === 'object' ? Object.keys(a.answers).length : 0;
 
+      const isDisconnected =
+        (rawStatus === 'in_progress' || rawStatus === 'active') &&
+        a.updated_at &&
+        Date.now() - new Date(a.updated_at).getTime() > 90_000;
+      const displayStatus = isWaiting
+        ? 'Not started'
+        : rawStatus === 'terminated'
+          ? 'Terminated'
+          : rawStatus === 'submitted' || rawStatus === 'completed'
+            ? 'Submitted'
+            : isDisconnected
+              ? 'Disconnected'
+              : 'In progress';
+
       return {
         id: a.id,
         hall_ticket: ht,
@@ -6839,6 +7094,7 @@ export async function getAdminMonitorSnapshot(req: Request, res: Response): Prom
         batch: stu?.batch || (stu?.year_of_passing ? `Batch ${stu.year_of_passing}` : 'Batch 1'),
         passout_year: stu?.year_of_passing || examMeta?.passout_year || null,
         status: isWaiting ? 'waiting' : rawStatus,
+        display_status: displayStatus,
         score: pct,
         raw_score: a.score ?? 0,
         max_score: a.max_score ?? 0,
@@ -6964,7 +7220,7 @@ export async function getAdminMonitorSnapshot(req: Request, res: Response): Prom
       terminated: attempts.filter((a: any) => a.status === 'terminated').length,
     };
 
-    res.json({
+    const snapPayload = {
       success: true,
       exam_code: code,
       exam: examMeta
@@ -6984,7 +7240,7 @@ export async function getAdminMonitorSnapshot(req: Request, res: Response): Prom
             max_violations: Number(examMeta.max_violations || 5),
             is_active: Boolean(examMeta.is_active),
             is_launched: Boolean(examMeta.is_launched || startedState),
-            started_at: examMeta.started_at || (startedState ? new Date(startedState.server_start_time).toISOString() : null),
+            started_at: examMeta.started_at || (startedState && Number.isFinite(startedState.server_start_time) ? new Date(startedState.server_start_time).toISOString() : null),
           }
         : null,
       lobby_stats: {
@@ -6998,7 +7254,10 @@ export async function getAdminMonitorSnapshot(req: Request, res: Response): Prom
       attempts: attempts.slice(sliceStart, sliceStart + rowLimit),
       eligible_roster: eligibleRoster.slice(sliceStart, sliceStart + rowLimit),
       violations: mergedViolations,
-    });
+    };
+    monitorSnapshotCache.set(snapCacheKey, { payload: snapPayload, ts: Date.now() });
+    res.setHeader('X-Cache', 'MISS');
+    res.json(snapPayload);
   } catch (err: any) {
     res.status(500).json({ success: false, error: err?.message || 'Failed to load monitor snapshot' });
   }

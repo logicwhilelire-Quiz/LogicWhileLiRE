@@ -650,23 +650,30 @@ export async function adminLogin(req: Request, res: Response): Promise<void> {
     })
     .then(() => { });
 
-  // Dispatch security alert on new login to linked email
+  // Dispatch security alert on new login to linked email (deduped within 60s per user+IP)
   if (staffRecord.email) {
-    sendAdminAlert({
-      alertType: 'system_alert',
-      title: `Security Alert: New Login for ${staffRecord.name || staffRecord.username || staffRecord.email}`,
-      message: `A new login to your LogicWhile LIRE account (${staffRecord.role}) was detected from IP ${successIp} at ${successNow}. If this was you, no action is required. If this was not you, please immediately contact your administrator or reset your password.`,
-      details: {
-        role: staffRecord.role,
-        username: staffRecord.username || normalizedUser,
-        email: staffRecord.email,
-        ip: successIp,
-        timestamp: successNow,
-      },
-      targetAdminEmail: process.env.ADMIN_ALERT_EMAIL || 'logicwhilelire@gmail.com',
-    }).catch((err) => {
-      console.warn('[AdminLogin] Notice: login security alert delivery:', err?.message);
-    });
+    const loginAlertKey = `${String(staffRecord.email).toLowerCase()}:${successIp}`;
+    const lastAlertMs = (globalThis as any).__lwLoginAlertDedupe?.get(loginAlertKey) || 0;
+    if (!(globalThis as any).__lwLoginAlertDedupe) {
+      (globalThis as any).__lwLoginAlertDedupe = new Map<string, number>();
+    }
+    if (Date.now() - lastAlertMs > 60_000) {
+      (globalThis as any).__lwLoginAlertDedupe.set(loginAlertKey, Date.now());
+      sendAdminAlert({
+        alertType: 'system_alert',
+        title: `Security Alert: New Login for ${staffRecord.name || staffRecord.username || staffRecord.email}`,
+        message: `A new login to your LogicWhile LIRE account (${staffRecord.role}) was detected from IP ${successIp}. If this was you, no action is required. If this was not you, please immediately contact your administrator or reset your password.`,
+        details: {
+          role: staffRecord.role,
+          username: staffRecord.username || normalizedUser,
+          email: staffRecord.email,
+          ip: successIp,
+        },
+        targetAdminEmail: process.env.ADMIN_ALERT_EMAIL || 'logicwhilelire@gmail.com',
+      }).catch((err) => {
+        console.warn('[AdminLogin] Notice: login security alert delivery:', err?.message);
+      });
+    }
   }
 
   res.json({
@@ -1170,30 +1177,29 @@ export function getBulkEnrollTemplate(_req: Request, res: Response): void {
 
 /**
  * GET /api/exam/:examId/leaderboard
- * Public endpoint (no auth required). Cached for 30s.
+ * Strictly restricted to Admin and Inspector logins.
  */
 export async function getLeaderboard(req: Request, res: Response): Promise<void> {
   const { examId } = req.params;
-  const isStaff = Boolean(verifyOptionalAdmin(req));
-
-  if (!isStaff) {
-    const isUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(String(examId || ''));
-    const [{ data: exMeta }, { data: ecMeta }] = await Promise.all([
-      isUuid
-        ? supabase.from('exams').select('is_leaderboard_public').eq('id', examId).maybeSingle()
-        : supabase.from('exams').select('is_leaderboard_public').eq('exam_code', String(examId).toUpperCase()).maybeSingle(),
-      supabase.from('exam_codes').select('is_leaderboard_public').eq('exam_code', String(examId).toUpperCase()).maybeSingle(),
-    ]);
-    const meta = exMeta || ecMeta;
-    if (meta && meta.is_leaderboard_public === false) {
-      res.status(403).json({
-        success: false,
-        published: false,
-        error: 'Leaderboard is not published yet. Please check back after Admin or Inspector publishes it.',
-      });
-      return;
-    }
+  const staffUser = verifyOptionalAdmin(req);
+  if (!staffUser) {
+    res.status(401).json({
+      success: false,
+      error: 'Authentication required. Only Admin and Inspector logins can access the leaderboard.',
+      code: 'LEADERBOARD_ADMIN_INSPECTOR_ONLY',
+    });
+    return;
   }
+  const role = String(staffUser.role || '').toLowerCase();
+  if (!['super_admin', 'admin', 'inspector'].includes(role)) {
+    res.status(403).json({
+      success: false,
+      error: 'Access denied. Leaderboard is visible exclusively to Admin and Inspector logins.',
+      code: 'LEADERBOARD_FORBIDDEN',
+    });
+    return;
+  }
+  const isStaff = true;
 
   const cacheKey = `leaderboard:${examId}:${isStaff ? 'staff' : 'public'}`;
 
@@ -2181,9 +2187,12 @@ export async function listAuditLogs(req: Request, res: Response): Promise<void> 
       ip: l.ip || l.ip_address || t?.ip_address || '127.0.0.1',
       user_agent: l.user_agent || t?.user_agent || 'Unknown',
       device_name: t?.device_name || null,
+      device_type: t?.device_type || null,
       os: t?.os || null,
       browser: t?.browser || null,
+      isp: t?.isp || null,
       location: t?.location || null,
+      location_consent: Boolean(t?.location_consent),
       network_type: t?.network_type || null,
       second_device_login: Boolean(l.payload?.second_device_login || String(l.action || '').includes('SECOND_DEVICE')),
       timestamp: l.timestamp || l.created_at || new Date().toISOString(),
@@ -3584,12 +3593,99 @@ export async function deleteCurriculum(req: Request, res: Response): Promise<voi
 }
 
 /**
+ * GET /api/admin/students/export
+ * Phase 6: Chunked streaming Excel (.xlsx) or PDF export for 5,000+ students
+ * filtered by college_id, course, branch, section, batch, passout_year.
+ */
+export async function exportStudentsFilteredController(req: Request, res: Response): Promise<void> {
+  const format = String(req.query.format || 'xlsx').toLowerCase() === 'pdf' ? 'pdf' : 'xlsx';
+  const collegeId = req.query.college_id ? String(req.query.college_id).trim() : '';
+  const course = req.query.course ? String(req.query.course).trim() : '';
+  const branch = req.query.branch ? String(req.query.branch).trim() : '';
+  const section = req.query.section ? String(req.query.section).trim() : '';
+  const batch = req.query.batch ? String(req.query.batch).trim() : '';
+  const passoutYear = req.query.passout_year ? String(req.query.passout_year).trim() : '';
+
+  try {
+    const CHUNK = 1000;
+    const allRows: any[] = [];
+    for (let offset = 0; offset < 50000; offset += CHUNK) {
+      let q = supabase
+        .from('students')
+        .select('roll_number, hall_ticket, name, first_name, last_name, email, college_name, course, branch_code, branch, section, batch, year_of_passing, passout_year, is_verified, is_blocked, is_archived')
+        .order('roll_number', { ascending: true })
+        .range(offset, offset + CHUNK - 1);
+
+      if (collegeId && collegeId !== 'ALL') q = q.eq('college_id', collegeId);
+      if (branch && branch !== 'ALL') q = q.ilike('branch_code', branch);
+      if (section && section !== 'ALL') q = q.ilike('section', section);
+      if (batch && batch !== 'ALL') q = q.ilike('batch', batch);
+      if (passoutYear && passoutYear !== 'ALL' && Number.isFinite(Number(passoutYear))) {
+        q = q.eq('year_of_passing', Number(passoutYear));
+      }
+
+      const { data, error } = await q;
+      if (error) throw new Error(error.message);
+      const batchRows = data || [];
+      for (const s of batchRows) {
+        if (course && course !== 'ALL') {
+          const stuCourse = String(s.course || '').toLowerCase();
+          if (stuCourse && !stuCourse.includes(course.toLowerCase())) continue;
+        }
+        allRows.push({
+          'Roll Number': s.roll_number || s.hall_ticket || '',
+          Name: s.name || `${s.first_name || ''} ${s.last_name || ''}`.trim(),
+          Email: s.email || '',
+          College: s.college_name || '',
+          Course: s.course || 'B.Tech',
+          Branch: s.branch_code || s.branch || '',
+          Section: s.section || '',
+          Batch: s.batch || '',
+          'Passing Year': s.year_of_passing || s.passout_year || '',
+          Status: s.is_archived ? 'Archived' : s.is_blocked ? 'Blocked' : s.is_verified ? 'Verified' : 'Pending',
+        });
+      }
+      if (batchRows.length < CHUNK) break;
+    }
+
+    if (format === 'pdf') {
+      res.setHeader('Content-Type', 'application/pdf');
+      res.setHeader('Content-Disposition', 'attachment; filename="students_export.pdf"');
+      const doc = new PDFDocument({ margin: 30, size: 'A4', layout: 'landscape' });
+      doc.pipe(res);
+      doc.fontSize(14).text(`LogicWhile LiRE — Student Roster Export (${allRows.length} records)`, { align: 'left' });
+      doc.moveDown(0.5);
+      doc.fontSize(8);
+      for (const r of allRows.slice(0, 5000)) {
+        doc.text(`${r['Roll Number']} | ${r.Name} | ${r.Email} | ${r.College} | ${r.Course} | ${r.Branch}-${r.Section} | ${r['Passing Year']} | ${r.Status}`);
+      }
+      if (allRows.length > 5000) {
+        doc.moveDown(0.5).text(`... ${allRows.length - 5000} additional rows truncated in PDF view. Download Excel (.xlsx) for complete ${allRows.length}-row dataset.`);
+      }
+      doc.end();
+      return;
+    }
+
+    const wb = XLSX.utils.book_new();
+    const ws = XLSX.utils.json_to_sheet(allRows);
+    XLSX.utils.book_append_sheet(wb, ws, 'Students');
+    const buf = XLSX.write(wb, { type: 'buffer', bookType: 'xlsx' });
+    res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+    res.setHeader('Content-Disposition', 'attachment; filename="students_export.xlsx"');
+    res.send(buf);
+  } catch (err: any) {
+    res.status(500).json({ success: false, error: err?.message || 'Student export failed' });
+  }
+}
+
+/**
  * GET /api/admin/mail-logs
  * List outbound email logs with filtering and pagination
  */
 export async function listMailLogsController(req: Request, res: Response): Promise<void> {
   const { page, limit, status, template, search } = req.query;
   try {
+    const { emailQueue } = await import('../services/emailQueue');
     const result = await getMailLogsService({
       page: page ? parseInt(String(page), 10) : 1,
       limit: limit ? parseInt(String(limit), 10) : 20,
@@ -3597,9 +3693,37 @@ export async function listMailLogsController(req: Request, res: Response): Promi
       template: template ? String(template) : undefined,
       search: search ? String(search) : undefined,
     });
-    res.json({ success: true, ...result });
+    res.json({ success: true, queue: emailQueue.getSnapshot(), ...result });
   } catch (err: any) {
     res.status(500).json({ success: false, error: err?.message || 'Failed to fetch mail logs' });
+  }
+}
+
+export async function getMailQueueStatusController(_req: Request, res: Response): Promise<void> {
+  try {
+    const { emailQueue } = await import('../services/emailQueue');
+    res.json({ success: true, ...emailQueue.getSnapshot() });
+  } catch (err: any) {
+    res.status(500).json({ success: false, error: err?.message || 'Failed to fetch mail queue status' });
+  }
+}
+
+export async function retryMailQueueJobController(req: Request, res: Response): Promise<void> {
+  const { jobId } = req.params;
+  if (!jobId) {
+    res.status(400).json({ success: false, error: 'jobId is required' });
+    return;
+  }
+  try {
+    const { emailQueue } = await import('../services/emailQueue');
+    const ok = emailQueue.retryFailedJob(String(jobId));
+    if (!ok) {
+      res.status(404).json({ success: false, error: 'Failed job not found in active retry buffer' });
+      return;
+    }
+    res.json({ success: true, message: `Job ${jobId} re-queued for delivery`, queue: emailQueue.getStats() });
+  } catch (err: any) {
+    res.status(500).json({ success: false, error: err?.message || 'Failed to retry mail job' });
   }
 }
 

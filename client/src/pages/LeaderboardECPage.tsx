@@ -229,7 +229,13 @@ export default function LeaderboardECPage() {
     socketRef.current = sock;
     sock.on('connect', () => {
       setRealtimeConnected(true);
-      sock.emit('leaderboard:join', { examCode: activeCode });
+      const staffTok =
+        localStorage.getItem('inspector_token') ||
+        sessionStorage.getItem('inspector_token') ||
+        localStorage.getItem('admin_token') ||
+        sessionStorage.getItem('admin_token') ||
+        undefined;
+      sock.emit('leaderboard:join', { examCode: activeCode, token: staffTok });
     });
     sock.on('LEADERBOARD_SNAPSHOT', (snap: any) => {
       if (String(snap?.exam_code || '').toUpperCase() === activeCode && Array.isArray(snap?.top_ranks)) {

@@ -2,13 +2,16 @@ import { Request } from 'express';
 
 export interface ParsedLoginTelemetry {
   device_name: string;
+  device_type: 'desktop' | 'tablet' | 'mobile';
   os: string;
   browser: string;
   ip_address: string;
+  isp: string;
   location: string;
   network_type: string;
   timezone: string;
   user_agent: string;
+  location_consent: boolean;
 }
 
 function parseOsFromUa(ua: string): string {
@@ -82,14 +85,26 @@ export function extractLoginTelemetry(req: Request): ParsedLoginTelemetry {
     }
   }
 
+  const isp = String(
+    client.isp ||
+    req.headers['cf-iporg'] ||
+    req.headers['x-isp'] ||
+    req.headers['x-asn-org'] ||
+    (ip === '127.0.0.1' || ip === '::1' ? 'Localhost Loopback' : 'ISP Lookup Pending')
+  ).trim();
+  const deviceType: 'desktop' | 'tablet' | 'mobile' = isTablet ? 'tablet' : isMobile ? 'mobile' : 'desktop';
+
   return {
     device_name: deviceName,
+    device_type: deviceType,
     os,
     browser,
     ip_address: ip,
+    isp,
     location,
     network_type: networkType,
     timezone: tz || 'UTC',
     user_agent: ua,
+    location_consent: client.location_consent === true,
   };
 }
