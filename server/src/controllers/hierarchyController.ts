@@ -2321,7 +2321,7 @@ export async function verifyAndEnable2fa(req: Request, res: Response): Promise<v
     })
     .eq('id', admin.staff_id);
 
-  // If this was an enrollment token flow, issue full session token immediately
+  // If this was an enrollment token flow, issue full session token & HttpOnly cookie immediately
   let authToken: string | undefined;
   if (!req.admin) {
     authToken = jwt.sign(
@@ -2335,6 +2335,14 @@ export async function verifyAndEnable2fa(req: Request, res: Response): Promise<v
       getAdminJwtSecret(),
       { expiresIn: '8h' }
     );
+    const isProduction = process.env.NODE_ENV === 'production';
+    res.cookie('admin_token', authToken, {
+      httpOnly: true,
+      secure: isProduction,
+      sameSite: isProduction ? 'none' : 'lax',
+      maxAge: 8 * 60 * 60 * 1000,
+      path: '/',
+    });
   }
 
   res.json({

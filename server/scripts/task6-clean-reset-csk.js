@@ -1,22 +1,39 @@
 /**
  * Task 6 — Safe Clean Data Reset Script (DRY-RUN BY DEFAULT)
  *
- * Keeps ONLY these two students:
- *   - Katta Srinivas   (07R11A0584)
- *   - Redrowthu Krishna (24HU1A05F9)
- * Assigns both to college code "CSK" (creates it if --apply and missing).
- * Removes demo/sample data, Aarav Sharma (2201A0509), DEMO123, sample colleges/questions/audit/mail logs,
- * and old attempts/sessions/gate passes/issue tickets/queued mail for removed students.
+ * EXACT SCOPE (Wave 5 user-approved):
+ *   KEEP:
+ *     - colleges (CSK, id=98)
+ *     - students: Katta Srinivas (07R11A0584), Redrowthu Krishna (24HU1A05F9)
+ *     - exam_codes (all existing codes unless REMOVE_EXAM_CODES env list is explicitly passed)
+ *     - questions & questions_ec
+ *     - question_papers & question_paper_items
+ *     - staff (all accounts untouched)
+ *     - platform_settings (untouched)
+ *     - audit_log (preserved)
+ *     - academic_years & sections (preserved)
+ *
+ *   DELETE:
+ *     - mail_logs (all historical rows)
+ *     - email_queue (all queued/historical rows)
+ *     - exam_code_attempts (all old attempts)
+ *     - exam_sessions (all old sessions)
+ *     - proctor_logs (all old proctor logs)
+ *     - student_gate_passes (tolerates missing table PGRST205; only non-kept students if present)
+ *     - students NOT in {07R11A0584, 24HU1A05F9} (currently 24M65A0221 — requires user confirmation)
  *
  * SAFETY:
- *   - NEVER deletes anything unless BOTH `--apply` AND `CONFIRM_APPLY_RESET=APPLY` are passed.
- *   - Always writes a timestamped JSON backup of affected tables BEFORE any write.
- *   - Run against staging first, show counts, and wait for explicit user approval before production.
+ *   - NEVER writes unless BOTH `--apply` AND `CONFIRM_APPLY_RESET=APPLY` are passed.
+ *   - Safe execution order (child telemetry/logs/attempts/sessions first, student row last).
+ *   - Tolerates missing tables (PGRST205) cleanly so a missing optional table never aborts mid-run.
+ *   - Idempotent: safe to re-run multiple times.
+ *   - Uses `.not('id', 'is', null)` so it works for both UUID and integer PKs.
+ *   - Always writes a timestamped sanitized JSON backup BEFORE any write.
  *
  * Usage (dry-run preview):
  *   node server/scripts/task6-clean-reset-csk.js
  *
- * Usage (apply after backup + approval):
+ * Usage (apply after backup + migration + explicit approval):
  *   CONFIRM_APPLY_RESET=APPLY node server/scripts/task6-clean-reset-csk.js --apply
  */
 const fs = require('fs');
@@ -25,6 +42,52 @@ const path = require('path');
 const KEEP_HTS = new Set(['07R11A0584', '24HU1A05F9']);
 const APPLY = process.argv.includes('--apply');
 const CONFIRMED = process.env.CONFIRM_APPLY_RESET === 'APPLY';
+const OPTIONAL_REMOVE_CODES = new Set(
+  String(process.env.REMOVE_EXAM_CODES || '')
+    .split(',')
+    .map((s) => s.trim().toUpperCase())
+    .filter(Boolean)
+);
+
+function isMissingTableErr(err) {
+  if (!err) return false;
+  return err.code === 'PGRST205' || err.code === '42P01' || /could not find the table/i.test(String(err.message || ''));
+}
+
+async function safeCount(sb, table) {
+  const { count, error } = await sb.from(table).select('*', { count: 'exact', head: true });
+  if (isMissingTableErr(error)) return { exists: false, count: 0, error: null };
+  if (error) return { exists: true, count: null, error: `${error.code}: ${error.message}` };
+  if (count === null) {
+    // PostgREST HEAD requests can omit PGRST205 body; verify table existence with GET limit 0
+    const probe = await sb.from(table).select('*').limit(0);
+    if (isMissingTableErr(probe.error)) return { exists: false, count: 0, error: null };
+    if (probe.error) return { exists: true, count: null, error: `${probe.error.code}: ${probe.error.message}` };
+    return { exists: true, count: 0, error: null };
+  }
+  return { exists: true, count, error: null };
+}
+
+async function safeDeleteAll(sb, table) {
+  const pre = await safeCount(sb, table);
+  if (!pre.exists) {
+    console.log(`  [SKIP] ${table} (table not present in schema cache)`);
+    return { deleted: 0, skipped: true };
+  }
+  if (pre.error) {
+    throw new Error(`Failed reading ${table}: ${pre.error}`);
+  }
+  if (pre.count === 0) {
+    console.log(`  [OK]   ${table} (already 0 rows)`);
+    return { deleted: 0, skipped: false };
+  }
+  const { error } = await sb.from(table).delete().not('id', 'is', null);
+  if (error) {
+    throw new Error(`Failed deleting ${table}: ${error.code} ${error.message}`);
+  }
+  console.log(`  [DEL]  ${table}: cleared ${pre.count} rows`);
+  return { deleted: pre.count, skipped: false };
+}
 
 async function main() {
   const { createClient } = require('@supabase/supabase-js');
@@ -39,58 +102,79 @@ async function main() {
   console.log(`Target DB: ${url}`);
   console.log(`Mode: ${APPLY && CONFIRMED ? 'APPLY (WRITING!)' : 'DRY RUN (READ-ONLY)'}\n`);
 
-  const [collegesRes, studentsRes, examsRes, attemptsRes, mailRes] = await Promise.all([
+  const [
+    collegesRes, studentsRes, examsRes,
+    cQuestions, cQuestionsEc, cPapers, cPaperItems,
+    cAttempts, cSessions, cProctor, cGatePass,
+    cMailLogs, cEmailQueue, cAudit, cStaff, cSettings, cYears,
+  ] = await Promise.all([
     sb.from('colleges').select('*'),
     sb.from('students').select('*'),
     sb.from('exam_codes').select('*'),
-    sb.from('exam_code_attempts').select('id, hall_ticket_no, exam_code, status'),
-    sb.from('mail_logs').select('id, to_email, status').limit(5000),
+    safeCount(sb, 'questions'),
+    safeCount(sb, 'questions_ec'),
+    safeCount(sb, 'question_papers'),
+    safeCount(sb, 'question_paper_items'),
+    safeCount(sb, 'exam_code_attempts'),
+    safeCount(sb, 'exam_sessions'),
+    safeCount(sb, 'proctor_logs'),
+    safeCount(sb, 'student_gate_passes'),
+    safeCount(sb, 'mail_logs'),
+    safeCount(sb, 'email_queue'),
+    safeCount(sb, 'audit_log'),
+    safeCount(sb, 'staff'),
+    safeCount(sb, 'platform_settings'),
+    safeCount(sb, 'academic_years'),
   ]);
 
   const colleges = collegesRes.data || [];
   const students = studentsRes.data || [];
-  const exams = examsRes.data || [];
-  const attempts = attemptsRes.data || [];
-  const mails = mailRes.data || [];
-
+  const examCodes = examsRes.data || [];
   const keepStudents = students.filter((s) => KEEP_HTS.has(String(s.hall_ticket || s.roll_number || '').trim().toUpperCase()));
   const removeStudents = students.filter((s) => !KEEP_HTS.has(String(s.hall_ticket || s.roll_number || '').trim().toUpperCase()));
   const cskCollege = colleges.find((c) => String(c.college_code || '').toUpperCase() === 'CSK');
-  const demoExams = exams.filter((e) => /^(DEMO|SAMPLE)/i.test(String(e.exam_code || '')));
-  const demoColleges = colleges.filter((c) => /^(DEMO|SAMPLE)/i.test(String(c.college_code || '')));
-  const keepEmails = new Set(keepStudents.map((s) => String(s.email || '').toLowerCase()).filter(Boolean));
-  const removeAttempts = attempts.filter((a) => !KEEP_HTS.has(String(a.hall_ticket_no || '').trim().toUpperCase()));
+  const removeExamCodes = examCodes.filter((e) => OPTIONAL_REMOVE_CODES.has(String(e.exam_code || '').toUpperCase()));
 
-  console.log('=== DRY-RUN SUMMARY ===');
-  console.log(`Colleges total: ${colleges.length} | CSK exists: ${cskCollege ? `YES (id=${cskCollege.id}, name=${cskCollege.college_name})` : 'NO (will stop unless CSK name confirmed)'}`);
-  console.log(`Demo/Sample colleges to remove: ${demoColleges.length}`, demoColleges.map((c) => c.college_code));
-  console.log(`Students total: ${students.length}`);
-  console.log(`  Keep (${keepStudents.length}):`, keepStudents.map((s) => `${s.hall_ticket || s.roll_number} — ${s.name} (${s.email})`));
-  console.log(`  Remove (${removeStudents.length}):`, removeStudents.slice(0, 15).map((s) => `${s.hall_ticket || s.roll_number} — ${s.name}`));
-  console.log(`Demo/Sample exams to remove: ${demoExams.length}`, demoExams.map((e) => e.exam_code));
-  console.log(`Old attempts to remove (non-kept students): ${removeAttempts.length}`);
-  console.log(`Mail logs total: ${mails.length} (will clear all historical logs on apply)`);
-  console.log('Protected (NEVER modified by --apply): staff, platform_settings');
+  console.log('=== PER-TABLE RESET PLAN ===');
+  console.log(`  colleges              : ${colleges.length} -> KEEP ALL (CSK id=${cskCollege?.id ?? 'MISSING'})`);
+  console.log(`  students              : ${students.length} -> KEEP ${keepStudents.length} | DELETE ${removeStudents.length} (${removeStudents.map((s) => s.hall_ticket || s.roll_number).join(', ') || 'none'})`);
+  console.log(`  exam_codes            : ${examCodes.length} -> KEEP ${examCodes.length - removeExamCodes.length} | DELETE ${removeExamCodes.length}${removeExamCodes.length ? ` (${removeExamCodes.map((e) => e.exam_code).join(', ')})` : ''}`);
+  console.log(`  questions             : ${cQuestions.count ?? '?'} -> KEEP ALL`);
+  console.log(`  questions_ec          : ${cQuestionsEc.count ?? '?'} -> KEEP ALL${removeExamCodes.length ? ' (except removed exam_codes)' : ''}`);
+  console.log(`  question_papers       : ${cPapers.count ?? '?'} -> KEEP ALL`);
+  console.log(`  question_paper_items  : ${cPaperItems.count ?? '?'} -> KEEP ALL`);
+  console.log(`  exam_code_attempts    : ${cAttempts.count ?? '?'} -> DELETE ALL`);
+  console.log(`  exam_sessions         : ${cSessions.count ?? '?'} -> DELETE ALL`);
+  console.log(`  proctor_logs          : ${cProctor.count ?? '?'} -> DELETE ALL`);
+  console.log(`  student_gate_passes   : ${cGatePass.exists ? cGatePass.count : 'TABLE MISSING'} -> ${cGatePass.exists ? 'DELETE non-kept' : 'SKIP (safe)'}`);
+  console.log(`  mail_logs             : ${cMailLogs.count ?? '?'} -> DELETE ALL`);
+  console.log(`  email_queue           : ${cEmailQueue.count ?? '?'} -> DELETE ALL`);
+  console.log(`  audit_log             : ${cAudit.count ?? '?'} -> KEEP ALL`);
+  console.log(`  staff                 : ${cStaff.count ?? '?'} -> KEEP ALL (NEVER modified)`);
+  console.log(`  platform_settings     : ${cSettings.count ?? '?'} -> KEEP ALL (NEVER modified)`);
+  console.log(`  academic_years        : ${cYears.count ?? '?'} -> KEEP ALL`);
 
-  // Write pre-change JSON backup always (supports custom OneDrive BACKUP_OUT_DIR)
+  // Write pre-change sanitized JSON backup always (supports custom OneDrive BACKUP_OUT_DIR)
   const backupDir = process.env.BACKUP_OUT_DIR
     ? path.resolve(process.env.BACKUP_OUT_DIR)
     : path.resolve(__dirname, '../backups/task6_pre_reset');
   fs.mkdirSync(backupDir, { recursive: true });
   const stamp = new Date().toISOString().replace(/[:.]/g, '-');
   const backupFile = path.join(backupDir, `pre_reset_backup_${stamp}.json`);
+  const [{ data: attemptsSnap }, { data: mailLogsSnap }, { data: proctorSnap }] = await Promise.all([
+    sb.from('exam_code_attempts').select('*').limit(5000),
+    sb.from('mail_logs').select('id, to_email, template, subject, status, created_at').limit(5000),
+    sb.from('proctor_logs').select('*').limit(5000),
+  ]);
   fs.writeFileSync(backupFile, JSON.stringify({
     captured_at: new Date().toISOString(),
     target_url: url,
-    colleges_count: colleges.length,
-    students_count: students.length,
-    exams_count: exams.length,
-    attempts_count: attempts.length,
-    mail_logs_count: mails.length,
     colleges,
-    students: students.map(({ password_hash, password, ...rest }) => rest),
-    exams,
-    attempts,
+    students: students.map(({ password_hash, password, verification_otp, ...rest }) => rest),
+    exam_codes: examCodes,
+    exam_code_attempts: attemptsSnap || [],
+    proctor_logs: proctorSnap || [],
+    mail_logs_summary: mailLogsSnap || [],
   }, null, 2));
   console.log(`\n✅ Pre-reset sanitized backup saved: ${backupFile}`);
 
@@ -102,50 +186,77 @@ async function main() {
   }
 
   if (!cskCollege) {
-    console.error('❌ College CSK does not exist yet. Confirm exact full college name before creating and re-running.');
+    console.error('❌ College CSK not found. Aborting safely with zero writes.');
     process.exit(1);
   }
 
-  const removeIds = removeStudents.map((s) => s.id);
+  // Note: Supabase REST API does not expose multi-statement SQL transactions,
+  // so we delete strictly in dependency-safe order (children/logs first, parent rows last).
+  // Every step is idempotent so re-running after any transient error finishes cleanly.
+  console.log('\n=== EXECUTING SAFE RESET ORDER ===');
+  await safeDeleteAll(sb, 'email_queue');
+  await safeDeleteAll(sb, 'mail_logs');
+  await safeDeleteAll(sb, 'proctor_logs');
+  await safeDeleteAll(sb, 'exam_sessions');
+  await safeDeleteAll(sb, 'exam_code_attempts');
+
   const removeHts = removeStudents.map((s) => String(s.hall_ticket || s.roll_number || '').trim()).filter(Boolean);
-  const demoExamCodes = demoExams.map((e) => e.exam_code);
+  if (cGatePass.exists && removeHts.length > 0) {
+    const { error } = await sb.from('student_gate_passes').delete().in('hall_ticket', removeHts);
+    if (error && !isMissingTableErr(error)) throw new Error(`Failed deleting student_gate_passes: ${error.message}`);
+    console.log(`  [DEL]  student_gate_passes: cleared non-kept (${removeHts.join(', ')})`);
+  } else {
+    console.log(`  [SKIP] student_gate_passes (${cGatePass.exists ? 'no non-kept rows' : 'table not present'})`);
+  }
 
-  if (removeAttempts.length > 0) {
-    await sb.from('exam_code_attempts').delete().in('id', removeAttempts.map((a) => a.id));
+  if (removeExamCodes.length > 0) {
+    const codes = removeExamCodes.map((e) => e.exam_code);
+    const { error: qErr } = await sb.from('questions_ec').delete().in('exam_code', codes);
+    if (qErr) throw new Error(`Failed deleting questions_ec for removed codes: ${qErr.message}`);
+    const { error: eErr } = await sb.from('exam_codes').delete().in('exam_code', codes);
+    if (eErr) throw new Error(`Failed deleting exam_codes: ${eErr.message}`);
+    console.log(`  [DEL]  exam_codes & questions_ec for: ${codes.join(', ')}`);
   }
-  if (demoExamCodes.length > 0) {
-    await sb.from('questions_ec').delete().in('exam_code', demoExamCodes);
-    await sb.from('exam_codes').delete().in('exam_code', demoExamCodes);
+
+  if (removeStudents.length > 0) {
+    const { error: sErr } = await sb.from('students').delete().in('id', removeStudents.map((s) => s.id));
+    if (sErr) throw new Error(`Failed deleting non-kept students: ${sErr.code} ${sErr.message}`);
+    console.log(`  [DEL]  students: removed ${removeStudents.length} (${removeHts.join(', ')})`);
+  } else {
+    console.log('  [OK]   students: already clean (only kept students present)');
   }
-  if (removeIds.length > 0) {
-    await sb.from('students').delete().in('id', removeIds);
-  }
-  if (removeHts.length > 0) {
-    await sb.from('student_gate_passes').delete().in('hall_ticket', removeHts).catch(() => {});
-    await sb.from('proctor_logs').delete().in('hall_ticket', removeHts).catch(() => {});
-    await sb.from('exam_sessions').delete().in('hall_ticket', removeHts).catch(() => {});
-  }
-  // Clear historical mail logs & queued mail records (never leave old student mail queued)
-  await sb.from('mail_logs').delete().neq('id', '00000000-0000-0000-0000-000000000000').catch(() => {});
-  await sb.from('email_queue').delete().neq('id', '00000000-0000-0000-0000-000000000000').catch(() => {});
-  if (demoColleges.length > 0) {
-    await sb.from('colleges').delete().in('id', demoColleges.map((c) => c.id));
-  }
-  // Ensure both kept students are assigned to CSK (students table uses college_id; college_code does not exist)
+
+  // Ensure both kept students point to CSK college_id (college_code column does not exist on students)
   for (const ks of keepStudents) {
-    await sb.from('students').update({ college_id: cskCollege.id }).eq('id', ks.id);
+    const { error: uErr } = await sb.from('students').update({ college_id: cskCollege.id }).eq('id', ks.id);
+    if (uErr) throw new Error(`Failed verifying CSK assignment for ${ks.hall_ticket}: ${uErr.message}`);
   }
 
-  const [{ count: finalCount }, { count: orphanAttempts }, { count: leftoverQueue }, { count: leftoverLogs }] = await Promise.all([
-    sb.from('students').select('id', { count: 'exact', head: true }),
-    sb.from('exam_code_attempts').select('id', { count: 'exact', head: true }).not('hall_ticket_no', 'in', '("07R11A0584","24HU1A05F9")'),
-    sb.from('email_queue').select('id', { count: 'exact', head: true }),
-    sb.from('mail_logs').select('id', { count: 'exact', head: true }),
+  // Post-reset verification
+  const [fStudents, fAttempts, fSessions, fProctor, fMail, fQueue, fStaff, fAudit] = await Promise.all([
+    safeCount(sb, 'students'),
+    safeCount(sb, 'exam_code_attempts'),
+    safeCount(sb, 'exam_sessions'),
+    safeCount(sb, 'proctor_logs'),
+    safeCount(sb, 'mail_logs'),
+    safeCount(sb, 'email_queue'),
+    safeCount(sb, 'staff'),
+    safeCount(sb, 'audit_log'),
   ]);
-  console.log(`\n✅ RESET COMPLETE! Roster=${finalCount} (expected 2) | Orphan attempts=${orphanAttempts ?? 0} | Queued mail=${leftoverQueue ?? 0} | Mail logs=${leftoverLogs ?? 0} | Backup=${backupFile}`);
+  console.log('\n=== POST-RESET VERIFICATION ===');
+  console.log(`  students           : ${fStudents.count} (expected 2)`);
+  console.log(`  exam_code_attempts : ${fAttempts.count} (expected 0)`);
+  console.log(`  exam_sessions      : ${fSessions.count} (expected 0)`);
+  console.log(`  proctor_logs       : ${fProctor.count} (expected 0)`);
+  console.log(`  mail_logs          : ${fMail.count} (expected 0)`);
+  console.log(`  email_queue        : ${fQueue.count} (expected 0)`);
+  console.log(`  staff              : ${fStaff.count} (unchanged)`);
+  console.log(`  audit_log          : ${fAudit.count} (preserved)`);
+  console.log(`  backup             : ${backupFile}`);
+  console.log('\n✅ RESET COMPLETE!');
 }
 
 main().catch((e) => {
-  console.error('❌ Reset error:', e);
+  console.error('❌ Reset error (script is idempotent — safe to inspect & re-run):', e.message || e);
   process.exit(1);
 });

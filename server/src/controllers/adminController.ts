@@ -630,6 +630,23 @@ export async function adminLogin(req: Request, res: Response): Promise<void> {
   const successIp = loginTelemetry.ip_address;
   const successUserAgent = loginTelemetry.user_agent;
   const successNow = new Date().toISOString();
+  const deviceSummary = [loginTelemetry.browser, loginTelemetry.os, loginTelemetry.device_type]
+    .filter(Boolean)
+    .join(' · ') || (successUserAgent ? String(successUserAgent).slice(0, 80) : null);
+
+  // Persist last login telemetry onto staff row (non-blocking; safe before migration)
+  if (staffRecord.id) {
+    Promise.resolve(
+      supabase
+        .from('staff')
+        .update({
+          last_login_at: successNow,
+          last_device: deviceSummary,
+          last_ip: successIp,
+        })
+        .eq('id', staffRecord.id)
+    ).catch(() => {});
+  }
 
   supabase
     .from('audit_log')
@@ -1823,9 +1840,12 @@ export async function resolveSuspiciousActivity(req: Request, res: Response): Pr
  * GET /api/admin/staff
  */
 export async function listStaff(req: Request, res: Response): Promise<void> {
+  const fullSelect = 'id, name, email, role, is_active, is_2fa_enabled, permissions, last_login_at, last_device, last_ip, created_by, created_at, college_id';
+  const fallbackSelect = 'id, name, email, role, is_active, is_2fa_enabled, permissions, created_by, created_at, college_id';
+
   let query = supabase
     .from('staff')
-    .select('id, name, email, role, is_active, created_by, created_at, college_id')
+    .select(fullSelect)
     .order('created_at', { ascending: false });
 
   if (req.admin?.role === 'inspector' || req.admin?.role === 'college_admin') {
@@ -1834,7 +1854,23 @@ export async function listStaff(req: Request, res: Response): Promise<void> {
     }
   }
 
-  const { data: staffList, error } = await query;
+  let { data: staffList, error } = await query;
+
+  // Fallback gracefully if last_login_* columns have not been migrated yet
+  if (error && (error.code === '42703' || /last_login_|last_device|last_ip/i.test(String(error.message || '')))) {
+    let fbQuery = supabase
+      .from('staff')
+      .select(fallbackSelect)
+      .order('created_at', { ascending: false });
+    if (req.admin?.role === 'inspector' || req.admin?.role === 'college_admin') {
+      if (req.admin.college_id) {
+        fbQuery = (fbQuery as any).eq('college_id', req.admin.college_id);
+      }
+    }
+    const fbRes = await fbQuery;
+    staffList = fbRes.data as any;
+    error = fbRes.error;
+  }
 
   if (error) {
     res.status(500).json({ success: false, error: error.message });
@@ -1847,6 +1883,12 @@ export async function listStaff(req: Request, res: Response): Promise<void> {
     email: s.email,
     role: s.role,
     is_active: s.is_active,
+    two_factor_enabled: Boolean(s.is_2fa_enabled),
+    is_2fa_enabled: Boolean(s.is_2fa_enabled),
+    permissions: Array.isArray(s.permissions) ? s.permissions : [],
+    last_login_at: s.last_login_at || null,
+    last_device: s.last_device || null,
+    last_ip: s.last_ip || null,
     college_id: s.college_id,
     created_by: s.created_by,
     created_at: s.created_at,

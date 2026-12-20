@@ -98,7 +98,7 @@ export default function StaffManagementPage() {
 
   const currentUser = getStaffSessionUser();
 
-  const isSuperAdmin = currentUser.role === 'super_admin' || currentUser.role === 'admin' || currentUser.role === 'inspector';
+  const isSuperAdmin = currentUser.role === 'super_admin' || currentUser.role === 'admin';
 
   useEffect(() => {
     if (!hasStaffToken()) {
@@ -534,9 +534,9 @@ export default function StaffManagementPage() {
                           )}
                         </td>
                         <td style={{ padding: '12px', fontSize: '0.76rem', color: '#CBD5E1' }}>
-                          <div>{(member as any).last_login_at ? new Date((member as any).last_login_at).toLocaleString() : '—'}</div>
+                          <div>{(member as any).last_login_at ? new Date((member as any).last_login_at).toLocaleString() : 'Never logged in'}</div>
                           <div style={{ fontSize: '0.7rem', color: '#94A3B8' }}>
-                            {(member as any).last_device || (member as any).last_ip || 'Session telemetry recorded on login'}
+                            {[(member as any).last_device, (member as any).last_ip].filter(Boolean).join(' · ') || '—'}
                           </div>
                         </td>
                         <td style={{ padding: '12px' }}>

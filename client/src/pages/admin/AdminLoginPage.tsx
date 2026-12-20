@@ -1,6 +1,6 @@
 import { useState, useEffect } from 'react';
 import { useNavigate, Link, useSearchParams } from 'react-router-dom';
-import { adminLogin } from '../../lib/api';
+import { adminLogin, enrollInit2FA, enrollConfirm2FA } from '../../lib/api';
 import { collectClientLoginTelemetry } from '../../lib/deviceTelemetry';
 import { validateLoginCredentials } from '../../lib/loginValidation';
 import { API_BASE_URL } from '../../lib/config';
@@ -19,6 +19,12 @@ export default function AdminLoginPage() {
     totp_code: '',
   });
   const [requireTotp, setRequireTotp] = useState(false);
+  const [enrollmentToken, setEnrollmentToken] = useState('');
+  const [enrollmentQr, setEnrollmentQr] = useState('');
+  const [enrollmentSecret, setEnrollmentSecret] = useState('');
+  const [enrollmentCode, setEnrollmentCode] = useState('');
+  const [backupCodes, setBackupCodes] = useState<string[]>([]);
+  const [pendingAuth, setPendingAuth] = useState<{ token?: string; user?: any } | null>(null);
   const [showPassword, setShowPassword] = useState(false);
   const [loading, setLoading] = useState(false);
   const [warmUpSeconds, setWarmUpSeconds] = useState(0);
@@ -88,6 +94,18 @@ export default function AdminLoginPage() {
         client_telemetry: collectClientLoginTelemetry(),
       } as any);
 
+      if (res.data?.require_2fa_setup && res.data?.enrollment_token) {
+        const tok = String(res.data.enrollment_token);
+        setEnrollmentToken(tok);
+        const initRes = await enrollInit2FA(tok);
+        setEnrollmentQr(initRes.data?.qr_code || '');
+        setEnrollmentSecret(initRes.data?.secret || '');
+        setError('');
+        setLoading(false);
+        setIsWarmingUp(false);
+        return;
+      }
+
       if (res.data?.require_2fa && !form.totp_code) {
         setRequireTotp(true);
         setError('');
@@ -112,6 +130,31 @@ export default function AdminLoginPage() {
         setIsWarmingUp(false);
         setError(err?.response?.data?.error || err?.response?.data?.message || 'Invalid admin username or password.');
       }
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  async function handleConfirmEnrollment(e: React.FormEvent) {
+    e.preventDefault();
+    const code = enrollmentCode.trim();
+    if (!/^\d{6}$/.test(code)) {
+      setError('Enter the 6-digit code from your authenticator app.');
+      return;
+    }
+    setLoading(true);
+    setError('');
+    try {
+      const res = await enrollConfirm2FA(enrollmentToken, code);
+      const codes: string[] = Array.isArray(res.data?.backup_codes) ? res.data.backup_codes : [];
+      if (codes.length > 0) {
+        setBackupCodes(codes);
+        setPendingAuth({ token: res.data?.token, user: res.data?.user });
+      } else {
+        completeAuth(res.data?.token, res.data?.user);
+      }
+    } catch (err: any) {
+      setError(err?.response?.data?.error || 'Invalid verification code. Check your authenticator clock and retry.');
     } finally {
       setLoading(false);
     }
@@ -154,6 +197,72 @@ export default function AdminLoginPage() {
         onClose={() => setIsWarmingUp(false)}
       />
 
+      {enrollmentToken && backupCodes.length > 0 ? (
+        <div>
+          <div style={{ background: 'rgba(16, 185, 129, 0.12)', border: '1px solid rgba(16, 185, 129, 0.4)', borderRadius: 10, padding: '12px 14px', marginBottom: 14, color: '#6EE7B7', fontSize: '0.82rem', fontWeight: 600 }}>
+            2FA enabled! Save these one-time recovery backup codes securely before continuing. Each code can only be used once.
+          </div>
+          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8, marginBottom: 16, background: 'rgba(5, 11, 34, 0.85)', padding: 12, borderRadius: 10, border: '1px solid rgba(255, 180, 0, 0.25)' }}>
+            {backupCodes.map((c) => (
+              <code key={c} style={{ fontSize: '0.82rem', color: '#FFD000', fontFamily: 'monospace', textAlign: 'center', padding: '4px 0' }}>{c}</code>
+            ))}
+          </div>
+          <button
+            type="button"
+            id="admin-2fa-continue-btn"
+            onClick={() => completeAuth(pendingAuth?.token, pendingAuth?.user)}
+            style={{ width: '100%', padding: '12px', borderRadius: 10, border: 'none', background: 'linear-gradient(135deg, #FF7A00 0%, #FFB400 55%, #FFD000 100%)', color: '#07134B', fontWeight: 900, fontSize: '0.92rem', cursor: 'pointer' }}
+          >
+            I Saved My Backup Codes — Continue
+          </button>
+        </div>
+      ) : enrollmentToken ? (
+        <form onSubmit={handleConfirmEnrollment}>
+          <div style={{ background: 'rgba(255, 180, 0, 0.1)', border: '1px solid rgba(255, 180, 0, 0.35)', borderRadius: 10, padding: '10px 12px', marginBottom: 14, color: '#FDE68A', fontSize: '0.8rem', lineHeight: 1.45 }}>
+            <strong>Mandatory 2FA Setup:</strong> Scan this QR code with Google Authenticator, Authy, or Microsoft Authenticator, then enter the 6-digit code to finish signing in.
+          </div>
+          {enrollmentQr && (
+            <div style={{ display: 'flex', justifyContent: 'center', marginBottom: 12 }}>
+              <img src={enrollmentQr} alt="TOTP Setup QR Code" style={{ width: 176, height: 176, borderRadius: 10, background: '#fff', padding: 8 }} />
+            </div>
+          )}
+          {enrollmentSecret && (
+            <div style={{ fontSize: '0.74rem', color: '#CBD5E1', textAlign: 'center', marginBottom: 12, wordBreak: 'break-all' }}>
+              Manual key: <code style={{ color: '#FFD000', fontWeight: 700 }}>{enrollmentSecret}</code>
+            </div>
+          )}
+          <div style={{ marginBottom: 14 }}>
+            <label htmlFor="admin-enroll-code" style={{ display: 'block', fontSize: '0.74rem', fontWeight: 800, color: '#FFD000', textTransform: 'uppercase', letterSpacing: '0.06em', marginBottom: 6 }}>
+              6-Digit Verification Code
+            </label>
+            <input
+              id="admin-enroll-code"
+              type="text"
+              required
+              maxLength={6}
+              placeholder="000000"
+              value={enrollmentCode}
+              onChange={(e) => setEnrollmentCode(e.target.value.replace(/\D/g, '').slice(0, 6))}
+              style={{ width: '100%', padding: '11px 14px', fontSize: '1rem', fontFamily: 'monospace', letterSpacing: '0.25em', borderRadius: 10, border: '1.5px solid #FFB400', background: 'rgba(255, 180, 0, 0.1)', color: '#FFD000', outline: 'none', boxSizing: 'border-box', textAlign: 'center' }}
+            />
+          </div>
+          <button
+            id="admin-enroll-submit-btn"
+            type="submit"
+            disabled={loading}
+            style={{ width: '100%', padding: '12px', borderRadius: 10, border: 'none', background: 'linear-gradient(135deg, #FF7A00 0%, #FFB400 55%, #FFD000 100%)', color: '#07134B', fontWeight: 900, fontSize: '0.92rem', cursor: loading ? 'not-allowed' : 'pointer', opacity: loading ? 0.72 : 1 }}
+          >
+            {loading ? 'Verifying...' : 'Activate 2FA & Sign In'}
+          </button>
+          <button
+            type="button"
+            onClick={() => { setEnrollmentToken(''); setEnrollmentQr(''); setEnrollmentSecret(''); setEnrollmentCode(''); setError(''); }}
+            style={{ width: '100%', marginTop: 10, padding: '8px', background: 'none', border: 'none', color: '#94A3B8', fontSize: '0.78rem', cursor: 'pointer' }}
+          >
+            ← Back to Sign In
+          </button>
+        </form>
+      ) : (
       <form onSubmit={handleSubmit}>
         <div style={{ marginBottom: 16 }}>
           <label
@@ -384,6 +493,7 @@ export default function AdminLoginPage() {
           )}
         </button>
       </form>
+      )}
 
       <div style={{ marginTop: 18, paddingTop: 14, borderTop: '1px solid rgba(255,255,255,0.08)', display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: '0.79rem', color: '#94A3B8' }}>
         <span>Room Invigilator?</span>
