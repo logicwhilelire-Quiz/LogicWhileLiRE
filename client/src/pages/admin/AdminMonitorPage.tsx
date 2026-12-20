@@ -357,17 +357,25 @@ export default function AdminMonitorPage() {
         }
       }
 
-      // Fetch persisted student issue messages and live leaderboard for this exam
+      // Fetch persisted student issue messages (and live leaderboard strictly for Inspector login)
       try {
+        const currentRole = (() => {
+          try {
+            const raw = localStorage.getItem('inspector_user') || localStorage.getItem('admin_user') || sessionStorage.getItem('inspector_user') || sessionStorage.getItem('admin_user') || '{}'
+            return String(JSON.parse(raw)?.role || '').toLowerCase()
+          } catch { return '' }
+        })()
         const [issRes, lbRes] = await Promise.allSettled([
           axios.get(`${BASE_URL}/api/v1/inspector/issues`, {
             params: { examCode: cleanCode },
             headers: adminHeaders(),
           }),
-          axios.get(`${BASE_URL}/api/live-leaderboard`, {
-            params: { examCode: cleanCode },
-            headers: adminHeaders(),
-          }),
+          currentRole === 'inspector'
+            ? axios.get(`${BASE_URL}/api/live-leaderboard`, {
+                params: { examCode: cleanCode },
+                headers: adminHeaders(),
+              })
+            : Promise.resolve({ data: { leaderboard: [] } }),
         ])
         if (issRes.status === 'fulfilled' && Array.isArray(issRes.value.data?.issues)) {
           setStudentIssues(issRes.value.data.issues)
