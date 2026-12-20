@@ -672,7 +672,16 @@ export default function ImportQuestionsPage() {
                   className="btn btn-outline text-xs"
                   style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontWeight: 700, textDecoration: 'none' }}
                 >
-                  Download Verified Question Template (.xlsx)
+                  Download Infosys Sample Paper (.xlsx)
+                </a>
+                <a
+                  id="btn-download-normal-mcq-template"
+                  href="/templates/Normal_MCQ_Sample_Paper.xlsx"
+                  download="Normal_MCQ_Sample_Paper.xlsx"
+                  className="btn btn-outline text-xs"
+                  style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontWeight: 700, textDecoration: 'none' }}
+                >
+                  Download Normal MCQ Sample Paper (.xlsx)
                 </a>
                 <button
                   type="button"
