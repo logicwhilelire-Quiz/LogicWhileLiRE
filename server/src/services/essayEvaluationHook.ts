@@ -191,26 +191,63 @@ async function callGeminiEssayEvaluator(input: AiEssayEvaluationInput, apiKey: s
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), 15000);
   const model = process.env.GEMINI_ESSAY_MODEL || 'gemini-3.8-flash';
+  const useInteractionsApi =
+    String(process.env.GEMINI_ESSAY_API_MODE || '').toLowerCase() === 'interactions' ||
+    /^gemini-4-/i.test(model);
 
   try {
-    const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(apiKey)}`;
-    const resp = await fetch(url, {
-      method: 'POST',
-      signal: controller.signal,
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        systemInstruction: { parts: [{ text: systemPrompt }] },
-        contents: [{ role: 'user', parts: [{ text: userPrompt }] }],
-        generationConfig: { responseMimeType: 'application/json', temperature: 0.2 },
-      }),
-    });
-
-    if (!resp.ok) {
-      throw new Error(`Gemini HTTP ${resp.status}`);
+    let rawContent = '{}';
+    if (useInteractionsApi) {
+      const resp = await fetch('https://generativelanguage.googleapis.com/v1beta/interactions', {
+        method: 'POST',
+        signal: controller.signal,
+        headers: {
+          'Content-Type': 'application/json',
+          'x-goog-api-key': apiKey,
+        },
+        body: JSON.stringify({
+          model,
+          input: `${systemPrompt}\n\n${userPrompt}`,
+        }),
+      });
+      if (!resp.ok) {
+        throw new Error(`Gemini Interactions HTTP ${resp.status}`);
+      }
+      const data: any = await resp.json();
+      rawContent =
+        data?.output_text ||
+        data?.outputs?.map((o: any) => o?.text || o?.content?.[0]?.text || '').find(Boolean) ||
+        data?.candidates?.[0]?.content?.parts?.[0]?.text ||
+        data?.text ||
+        '{}';
+    } else {
+      const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`;
+      const resp = await fetch(url, {
+        method: 'POST',
+        signal: controller.signal,
+        headers: {
+          'Content-Type': 'application/json',
+          'x-goog-api-key': apiKey,
+        },
+        body: JSON.stringify({
+          systemInstruction: { parts: [{ text: systemPrompt }] },
+          contents: [{ role: 'user', parts: [{ text: userPrompt }] }],
+          generationConfig: { responseMimeType: 'application/json', temperature: 0.2 },
+        }),
+      });
+      if (!resp.ok) {
+        throw new Error(`Gemini HTTP ${resp.status}`);
+      }
+      const data: any = await resp.json();
+      rawContent = data?.candidates?.[0]?.content?.parts?.[0]?.text || '{}';
     }
-    const data: any = await resp.json();
-    const rawContent = data?.candidates?.[0]?.content?.parts?.[0]?.text || '{}';
-    const parsed = JSON.parse(String(rawContent));
+
+    const cleanedJson = String(rawContent)
+      .trim()
+      .replace(/^```(?:json)?\s*/i, '')
+      .replace(/\s*```$/i, '')
+      .trim();
+    const parsed = JSON.parse(cleanedJson || '{}');
     const rating = normalizeEssayRating(parsed.rating);
     const rr = parsed.rubricReasons || {};
 
