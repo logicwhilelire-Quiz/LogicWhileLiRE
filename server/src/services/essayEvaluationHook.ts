@@ -190,56 +190,86 @@ async function callGeminiEssayEvaluator(input: AiEssayEvaluationInput, apiKey: s
   const { systemPrompt, userPrompt } = buildSafeEvaluationMessages(input);
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), 15000);
-  const model = process.env.GEMINI_ESSAY_MODEL || 'gemini-3.8-flash';
+  const primaryModel = process.env.GEMINI_ESSAY_MODEL || 'gemini-3.5-flash-lite';
+  const fallbackModel = 'gemini-3.5-flash-lite';
+  const candidateModels = Array.from(new Set([primaryModel, fallbackModel]));
   const useInteractionsApi =
-    String(process.env.GEMINI_ESSAY_API_MODE || '').toLowerCase() === 'interactions' ||
-    /^gemini-4-/i.test(model);
+    String(process.env.GEMINI_ESSAY_API_MODE || 'interactions').toLowerCase() !== 'generatecontent';
 
   try {
     let rawContent = '{}';
-    if (useInteractionsApi) {
-      const resp = await fetch('https://generativelanguage.googleapis.com/v1beta/interactions', {
-        method: 'POST',
-        signal: controller.signal,
-        headers: {
-          'Content-Type': 'application/json',
-          'x-goog-api-key': apiKey,
-        },
-        body: JSON.stringify({
-          model,
-          input: `${systemPrompt}\n\n${userPrompt}`,
-        }),
-      });
-      if (!resp.ok) {
-        throw new Error(`Gemini Interactions HTTP ${resp.status}`);
+    let usedModel = primaryModel;
+    let lastStatus = 0;
+
+    for (const model of candidateModels) {
+      if (useInteractionsApi) {
+        const resp = await fetch('https://generativelanguage.googleapis.com/v1beta/interactions', {
+          method: 'POST',
+          signal: controller.signal,
+          headers: {
+            'Content-Type': 'application/json',
+            'x-goog-api-key': apiKey,
+          },
+          body: JSON.stringify({
+            model,
+            input: `${systemPrompt}\n\n${userPrompt}`,
+          }),
+        });
+        lastStatus = resp.status;
+        if (resp.ok) {
+          usedModel = model;
+          const data: any = await resp.json();
+          const outputsArr = Array.isArray(data?.outputs) ? data.outputs : [];
+          rawContent =
+            data?.output_text ||
+            outputsArr
+              .map((o: any) =>
+                typeof o?.text === 'string'
+                  ? o.text
+                  : Array.isArray(o?.content)
+                  ? o.content.map((c: any) => c?.text || '').join('')
+                  : ''
+              )
+              .filter(Boolean)
+              .pop() ||
+            data?.candidates?.[0]?.content?.parts?.[0]?.text ||
+            data?.text ||
+            '{}';
+          break;
+        }
+        if (resp.status !== 503 && resp.status !== 429 && resp.status !== 404) {
+          throw new Error(`Gemini Interactions HTTP ${resp.status}`);
+        }
+      } else {
+        const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`;
+        const resp = await fetch(url, {
+          method: 'POST',
+          signal: controller.signal,
+          headers: {
+            'Content-Type': 'application/json',
+            'x-goog-api-key': apiKey,
+          },
+          body: JSON.stringify({
+            systemInstruction: { parts: [{ text: systemPrompt }] },
+            contents: [{ role: 'user', parts: [{ text: userPrompt }] }],
+            generationConfig: { responseMimeType: 'application/json', temperature: 0.2 },
+          }),
+        });
+        lastStatus = resp.status;
+        if (resp.ok) {
+          usedModel = model;
+          const data: any = await resp.json();
+          rawContent = data?.candidates?.[0]?.content?.parts?.[0]?.text || '{}';
+          break;
+        }
+        if (resp.status !== 503 && resp.status !== 429 && resp.status !== 404) {
+          throw new Error(`Gemini HTTP ${resp.status}`);
+        }
       }
-      const data: any = await resp.json();
-      rawContent =
-        data?.output_text ||
-        data?.outputs?.map((o: any) => o?.text || o?.content?.[0]?.text || '').find(Boolean) ||
-        data?.candidates?.[0]?.content?.parts?.[0]?.text ||
-        data?.text ||
-        '{}';
-    } else {
-      const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`;
-      const resp = await fetch(url, {
-        method: 'POST',
-        signal: controller.signal,
-        headers: {
-          'Content-Type': 'application/json',
-          'x-goog-api-key': apiKey,
-        },
-        body: JSON.stringify({
-          systemInstruction: { parts: [{ text: systemPrompt }] },
-          contents: [{ role: 'user', parts: [{ text: userPrompt }] }],
-          generationConfig: { responseMimeType: 'application/json', temperature: 0.2 },
-        }),
-      });
-      if (!resp.ok) {
-        throw new Error(`Gemini HTTP ${resp.status}`);
-      }
-      const data: any = await resp.json();
-      rawContent = data?.candidates?.[0]?.content?.parts?.[0]?.text || '{}';
+    }
+
+    if (rawContent === '{}' && lastStatus >= 400) {
+      throw new Error(`Gemini HTTP ${lastStatus}`);
     }
 
     const cleanedJson = String(rawContent)
@@ -250,6 +280,7 @@ async function callGeminiEssayEvaluator(input: AiEssayEvaluationInput, apiKey: s
     const parsed = JSON.parse(cleanedJson || '{}');
     const rating = normalizeEssayRating(parsed.rating);
     const rr = parsed.rubricReasons || {};
+    const model = usedModel;
 
     return {
       hookReady: true,
