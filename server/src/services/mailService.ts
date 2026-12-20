@@ -3893,6 +3893,33 @@ export function renderMailTemplateByKey(
         reportUrl: v.reportUrl,
       });
       break;
+    case 'hall_ticket_custom_draft':
+      rendered = renderCustomBroadcastTemplate({
+        headline: `Hall Ticket & Exam Pass — ${v.examTitle || v.examCode || 'Assessment'}`,
+        recipientGreeting: `Dear ${v.studentName || 'Candidate'} (${v.hallTicket || 'HALL_TICKET'}),`,
+        messageBody: `<p>${v.customMessage || '[DROP YOUR HALL TICKET DRAFT TEXT HERE]'}</p><p><strong>Exam Code:</strong> <code>${v.examCode || '{{exam_code}}'}</code></p>`,
+        ctaLabel: 'Enter Waiting Lobby →',
+        ctaUrl: `${FRONTEND_URL}/enter-exam`,
+      });
+      break;
+    case 'todays_exam_custom_draft':
+      rendered = renderCustomBroadcastTemplate({
+        headline: `Today's Exam Reminder — ${v.examTitle || v.examCode || 'Assessment'}`,
+        recipientGreeting: `Dear ${v.studentName || 'Candidate'},`,
+        messageBody: `<p>${v.customMessage || "[DROP YOUR TODAY'S EXAM DRAFT TEXT HERE]"}</p><p><strong>Exam Code:</strong> <code>${v.examCode || '{{exam_code}}'}</code> &bull; <strong>Schedule:</strong> ${v.scheduleTime || '{{schedule_time}}'}</p>`,
+        ctaLabel: 'Join Exam Portal →',
+        ctaUrl: `${FRONTEND_URL}/enter-exam`,
+      });
+      break;
+    case 'issue_notice_custom_draft':
+      rendered = renderCustomBroadcastTemplate({
+        headline: `Official Notice — Issue ${v.issueId || '{{issue_id}}'}`,
+        recipientGreeting: `Dear ${v.studentName || 'Candidate'},`,
+        messageBody: `<p>${v.customMessage || '[DROP YOUR ISSUE NOTICE DRAFT TEXT HERE]'}</p><p><strong>Exam Code:</strong> <code>${v.examCode || '{{exam_code}}'}</code></p>`,
+        ctaLabel: 'Open Student Portal →',
+        ctaUrl: `${FRONTEND_URL}/student/dashboard`,
+      });
+      break;
     case 'custom_broadcast':
     default:
       rendered = renderCustomBroadcastTemplate({
