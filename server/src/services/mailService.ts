@@ -3353,6 +3353,87 @@ export const MAIL_TEMPLATE_CATALOG: MailTemplateCatalogEntry[] = [
     ],
   },
   {
+    key: 'registration_welcome_draft',
+    name: '1. Registration Welcome & Mail Service Draft',
+    category: 'exam_lifecycle',
+    categoryLabel: 'Registration & Accounts',
+    audience: 'New Candidates',
+    triggerEvent: 'Student registration / Admin Quick Draft',
+    description: 'Editable welcome email sent after registration with User ID, Hall Ticket, Campus/Section, and email verification link.',
+    variables: [
+      { key: 'studentName', label: 'Candidate Name', defaultValue: 'Candidate' },
+      { key: 'hallTicket', label: 'Hall Ticket / Roll No', defaultValue: '24STG0501' },
+      { key: 'email', label: 'Registered Email', defaultValue: 'student@college.edu' },
+      { key: 'campusInfo', label: 'College / Branch / Section', defaultValue: 'CSE · Section A · Batch 2028' },
+      { key: 'customMessage', label: 'Editable Welcome Note', defaultValue: 'Welcome to LogicWhile LiRE! Your candidate account has been registered. Please verify your email address below to activate exam access.' },
+    ],
+  },
+  {
+    key: 'registration_confirmation_draft',
+    name: '2. Registration Confirmation & Verified Draft',
+    category: 'exam_lifecycle',
+    categoryLabel: 'Registration & Accounts',
+    audience: 'Verified Candidates',
+    triggerEvent: 'Email verification complete / Admin Quick Draft',
+    description: 'Confirms account verification, hall ticket clearance, and readiness steps before exam day.',
+    variables: [
+      { key: 'studentName', label: 'Candidate Name', defaultValue: 'Candidate' },
+      { key: 'hallTicket', label: 'Hall Ticket / Roll No', defaultValue: '24STG0501' },
+      { key: 'campusInfo', label: 'College / Branch / Section', defaultValue: 'CSE · Section A · Batch 2028' },
+      { key: 'customMessage', label: 'Editable Confirmation Note', defaultValue: 'Your registration and email address are now confirmed and verified. Keep your Hall Ticket ready and ensure webcam access is allowed before entering your exam.' },
+    ],
+  },
+  {
+    key: 'password_reset_custom_draft',
+    name: '3. Password Reset & User ID Recovery Draft',
+    category: 'exam_lifecycle',
+    categoryLabel: 'Security & Recovery',
+    audience: 'Students / Staff',
+    triggerEvent: 'Forgot Password / Admin Quick Draft',
+    description: 'Editable password reset email including User ID reminder, reset URL, and link expiry notice.',
+    variables: [
+      { key: 'studentName', label: 'Recipient Name', defaultValue: 'Candidate' },
+      { key: 'userId', label: 'User ID / Hall Ticket', defaultValue: '24STG0501' },
+      { key: 'resetUrl', label: 'Password Reset URL', defaultValue: `${FRONTEND_URL}/forgot-password` },
+      { key: 'expiresMinutes', label: 'Expiry (Minutes)', defaultValue: '30' },
+      { key: 'customMessage', label: 'Editable Security Note', defaultValue: 'We received a request to reset your LogicWhile LiRE password. Use the secure button below to set a new password. If you did not request this, safely ignore this email.' },
+    ],
+  },
+  {
+    key: 'exam_day_access_draft',
+    name: '4. Exam Access & Schedule Draft',
+    category: 'exam_lifecycle',
+    categoryLabel: 'Exam Lifecycle',
+    audience: 'Targeted Exam Cohort',
+    triggerEvent: 'Exam scheduled / Admin Quick Draft',
+    description: 'Editable exam access email with Exam Code, start time, duration, camera rule, and waiting lobby button.',
+    variables: [
+      { key: 'studentName', label: 'Candidate Name', defaultValue: 'Candidate' },
+      { key: 'hallTicket', label: 'Hall Ticket / Roll No', defaultValue: '24STG0501' },
+      { key: 'examTitle', label: 'Exam Title', defaultValue: 'Institutional Assessment' },
+      { key: 'examCode', label: 'Exam Code', defaultValue: 'STAGE-1000' },
+      { key: 'scheduleTime', label: 'Exam Date & Time', defaultValue: 'Scheduled Window (IST)' },
+      { key: 'durationMinutes', label: 'Duration (Minutes)', defaultValue: '60' },
+      { key: 'customMessage', label: 'Editable Instructions', defaultValue: 'Join the waiting lobby 10 minutes early using Chrome or Edge with a working webcam. Switching tabs or exiting fullscreen logs a violation.' },
+    ],
+  },
+  {
+    key: 'report_schedule_draft',
+    name: '5. Report & Schedule Bulletin Draft',
+    category: 'exam_lifecycle',
+    categoryLabel: 'Reports & Schedules',
+    audience: 'Candidates / Faculty / Admin',
+    triggerEvent: 'Report or schedule update / Admin Quick Draft',
+    description: 'Editable report and upcoming exam schedule summary for candidates or faculty coordinators.',
+    variables: [
+      { key: 'studentName', label: 'Recipient Name', defaultValue: 'Candidate' },
+      { key: 'examTitle', label: 'Exam / Cycle Title', defaultValue: 'Assessment Cycle 2026' },
+      { key: 'scheduleTime', label: 'Report / Schedule Date', defaultValue: 'To Be Announced (IST)' },
+      { key: 'scoreSummary', label: 'Score / Summary Highlights', defaultValue: 'Scores, percentage, and section-wise marks are available in the portal.' },
+      { key: 'customMessage', label: 'Editable Report Note', defaultValue: 'Please review your upcoming examination schedule and latest performance report using the link below.' },
+    ],
+  },
+  {
     key: 'hall_ticket_custom_draft',
     name: 'Hall Ticket (Custom Draft Placeholder)',
     category: 'exam_lifecycle',
@@ -3891,6 +3972,63 @@ export function renderMailTemplateByKey(
         testsSummary: v.testsSummary,
         remarks: v.remarks,
         reportUrl: v.reportUrl,
+      });
+      break;
+    case 'registration_welcome_draft':
+      rendered = renderCustomBroadcastTemplate({
+        headline: `Welcome to LogicWhile LiRE — Registration Received`,
+        recipientGreeting: `Dear ${v.studentName || 'Candidate'},`,
+        messageBody: `<p>${v.customMessage || 'Welcome to LogicWhile LiRE! Your candidate account has been registered. Please verify your email address below to activate exam access.'}</p>
+          <p><strong>Hall Ticket / User ID:</strong> <code>${v.hallTicket || 'HALL_TICKET'}</code><br/>
+          <strong>Email:</strong> ${v.email || 'student@college.edu'}<br/>
+          <strong>Cohort:</strong> ${v.campusInfo || 'Institutional Cohort'}</p>`,
+        ctaLabel: 'Verify Email & Activate Account →',
+        ctaUrl: `${FRONTEND_URL}/verify-email`,
+      });
+      break;
+    case 'registration_confirmation_draft':
+      rendered = renderCustomBroadcastTemplate({
+        headline: `Registration Confirmed — Ready for Assessment`,
+        recipientGreeting: `Dear ${v.studentName || 'Candidate'},`,
+        messageBody: `<p>${v.customMessage || 'Your registration and email address are now confirmed and verified. Keep your Hall Ticket ready and ensure webcam access is allowed before entering your exam.'}</p>
+          <p><strong>Hall Ticket:</strong> <code>${v.hallTicket || 'HALL_TICKET'}</code><br/>
+          <strong>Cohort:</strong> ${v.campusInfo || 'Institutional Cohort'}</p>`,
+        ctaLabel: 'Open Student Dashboard →',
+        ctaUrl: `${FRONTEND_URL}/student/dashboard`,
+      });
+      break;
+    case 'password_reset_custom_draft':
+      rendered = renderCustomBroadcastTemplate({
+        headline: `Password Reset & User ID Reminder`,
+        recipientGreeting: `Dear ${v.studentName || 'Candidate'},`,
+        messageBody: `<p>${v.customMessage || 'We received a request to reset your LogicWhile LiRE password. Use the secure button below to set a new password.'}</p>
+          <p><strong>User ID / Hall Ticket:</strong> <code>${v.userId || 'USER_ID'}</code><br/>
+          <strong>Link Validity:</strong> ${v.expiresMinutes || '30'} minutes</p>`,
+        ctaLabel: 'Reset Password Securely →',
+        ctaUrl: v.resetUrl || `${FRONTEND_URL}/forgot-password`,
+      });
+      break;
+    case 'exam_day_access_draft':
+      rendered = renderCustomBroadcastTemplate({
+        headline: `Exam Access & Schedule — ${v.examTitle || v.examCode || 'Assessment'}`,
+        recipientGreeting: `Dear ${v.studentName || 'Candidate'} (${v.hallTicket || 'HALL_TICKET'}),`,
+        messageBody: `<p>${v.customMessage || 'Join the waiting lobby 10 minutes early using Chrome or Edge with a working webcam.'}</p>
+          <p><strong>Exam Code:</strong> <code>${v.examCode || 'EXAM-CODE'}</code><br/>
+          <strong>Schedule:</strong> ${v.scheduleTime || 'Scheduled Window (IST)'}<br/>
+          <strong>Duration:</strong> ${v.durationMinutes || '60'} minutes</p>`,
+        ctaLabel: 'Enter Waiting Lobby →',
+        ctaUrl: `${FRONTEND_URL}/enter-exam`,
+      });
+      break;
+    case 'report_schedule_draft':
+      rendered = renderCustomBroadcastTemplate({
+        headline: `Report & Schedule Update — ${v.examTitle || 'Assessment Cycle'}`,
+        recipientGreeting: `Dear ${v.studentName || 'Candidate'},`,
+        messageBody: `<p>${v.customMessage || 'Please review your upcoming examination schedule and latest performance report using the link below.'}</p>
+          <p><strong>Schedule / Date:</strong> ${v.scheduleTime || 'To Be Announced (IST)'}<br/>
+          <strong>Summary:</strong> ${v.scoreSummary || 'Scores, percentage, and section-wise marks are available in the portal.'}</p>`,
+        ctaLabel: 'View Report & Schedule →',
+        ctaUrl: `${FRONTEND_URL}/student/dashboard`,
       });
       break;
     case 'hall_ticket_custom_draft':
