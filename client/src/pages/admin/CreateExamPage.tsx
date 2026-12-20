@@ -95,6 +95,7 @@ export interface ExamSectionMeta {
   type: 'mcq' | 'coding' | 'hybrid' | 'aptitude' | 'essay'
   marks: number
   duration_minutes?: number
+  question_timer_seconds?: number
   instructions: string
 }
 
@@ -1053,10 +1054,16 @@ function Step5QuestionPaper({
                     type: key.includes('coding') ? 'coding' : key.includes('writing') || key.includes('essay') ? 'essay' : 'mcq',
                     marks: Number(sd.total_marks || 10),
                     ...(sd.duration_minutes ? { duration_minutes: Number(sd.duration_minutes) } : {}),
+                    ...(sd.question_timer_seconds || sd.avg_question_seconds ? { question_timer_seconds: Number(sd.question_timer_seconds || sd.avg_question_seconds) } : {}),
                     instructions: `${sd.section} (${sd.question_count} questions)`,
                   })
-                } else if (sd.duration_minutes && !prev.duration_minutes) {
-                  prev.duration_minutes = Number(sd.duration_minutes)
+                } else {
+                  if (sd.duration_minutes && !prev.duration_minutes) {
+                    prev.duration_minutes = Number(sd.duration_minutes)
+                  }
+                  if ((sd.question_timer_seconds || sd.avg_question_seconds) && !prev.question_timer_seconds) {
+                    prev.question_timer_seconds = Number(sd.question_timer_seconds || sd.avg_question_seconds)
+                  }
                 }
               }
               return { ...p, section_meta: Array.from(map.values()) }
@@ -1419,6 +1426,124 @@ function Step5QuestionPaper({
                 )}
               </div>
             ))}
+          </div>
+        )}
+
+        {/* Compact Separate Section & Question Timer Box (Two Options: Section Min OR Question Sec) */}
+        {(form.section_meta || []).length > 0 && (
+          <div
+            id="section-question-timer-panel"
+            style={{
+              marginBottom: 14,
+              padding: '12px 14px',
+              borderRadius: 10,
+              background: 'rgba(10, 20, 40, 0.72)',
+              border: '1px solid rgba(56, 189, 248, 0.25)',
+            }}
+          >
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8, gap: 8, flexWrap: 'wrap' }}>
+              <div style={{ fontSize: '0.78rem', fontWeight: 800, color: '#38BDF8', letterSpacing: '0.03em' }}>
+                Section &amp; Question Timer Control
+                <span style={{ marginLeft: 8, fontWeight: 500, color: '#94A3B8', fontSize: '0.72rem' }}>
+                  (Option 1: set Section Min &bull; Option 2: set Question Sec — Excel columns supported too)
+                </span>
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  const totalMin = (form.section_meta || []).reduce((acc, m) => acc + Math.max(1, Number(m.duration_minutes || 10)), 0)
+                  setForm(p => ({ ...p, duration_minutes: totalMin }))
+                }}
+                style={{
+                  background: 'rgba(56, 189, 248, 0.14)',
+                  border: '1px solid rgba(56, 189, 248, 0.35)',
+                  color: '#7DD3FC',
+                  borderRadius: 6,
+                  padding: '3px 9px',
+                  fontSize: '0.7rem',
+                  fontWeight: 700,
+                  cursor: 'pointer',
+                }}
+              >
+                Sync Total ({(form.section_meta || []).reduce((acc, m) => acc + Math.max(1, Number(m.duration_minutes || 10)), 0)}m)
+              </button>
+            </div>
+            <div style={{ overflowX: 'auto' }}>
+              <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '0.74rem' }}>
+                <thead>
+                  <tr style={{ color: '#94A3B8', textAlign: 'left', borderBottom: '1px solid rgba(148,163,184,0.18)' }}>
+                    <th style={{ padding: '4px 6px' }}>Section</th>
+                    <th style={{ padding: '4px 6px', width: 52 }}>Qs</th>
+                    <th style={{ padding: '4px 6px', width: 120 }}>Section Time (Min)</th>
+                    <th style={{ padding: '4px 6px', width: 130 }}>Question Time (Sec)</th>
+                    <th style={{ padding: '4px 6px' }}>Calculated Pace</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {(form.section_meta || []).map((sec, idx) => {
+                    const secNameLow = sec.name.trim().toLowerCase()
+                    const qCount = Math.max(
+                      1,
+                      questions.filter(q => String(q.section || q.topic || 'General').trim().toLowerCase() === secNameLow).length ||
+                        Number((sec.instructions.match(/(\d+)\s+question/i) || [])[1]) ||
+                        1
+                    )
+                    const secMin = Math.max(1, Number(sec.duration_minutes ?? 10))
+                    const qSec = Math.max(10, Number(sec.question_timer_seconds ?? Math.round((secMin * 60) / qCount)))
+                    return (
+                      <tr key={`${sec.name}-timer-${idx}`} style={{ borderBottom: '1px solid rgba(148,163,184,0.08)' }}>
+                        <td style={{ padding: '5px 6px', color: '#E2E8F0', fontWeight: 600 }}>{sec.name}</td>
+                        <td style={{ padding: '5px 6px', color: '#CBD5E1', fontFamily: 'monospace' }}>{qCount}</td>
+                        <td style={{ padding: '5px 6px' }}>
+                          <input
+                            type="number"
+                            min={1}
+                            className="form-input"
+                            value={secMin}
+                            aria-label={`Section timer minutes for ${sec.name}`}
+                            onChange={(e) => {
+                              const newMin = Math.max(1, Number(e.target.value) || 1)
+                              const newQSec = Math.max(10, Math.round((newMin * 60) / qCount))
+                              setForm(p => ({
+                                ...p,
+                                section_meta: (p.section_meta || []).map((item, i) =>
+                                  i === idx ? { ...item, duration_minutes: newMin, question_timer_seconds: newQSec } : item
+                                ),
+                              }))
+                            }}
+                            style={{ width: 68, padding: '2px 6px', fontSize: '0.73rem' }}
+                          />
+                        </td>
+                        <td style={{ padding: '5px 6px' }}>
+                          <input
+                            type="number"
+                            min={10}
+                            step={5}
+                            className="form-input"
+                            value={qSec}
+                            aria-label={`Question timer seconds for ${sec.name}`}
+                            onChange={(e) => {
+                              const newQSec = Math.max(10, Number(e.target.value) || 10)
+                              const newMin = Math.max(1, Math.ceil((qCount * newQSec) / 60))
+                              setForm(p => ({
+                                ...p,
+                                section_meta: (p.section_meta || []).map((item, i) =>
+                                  i === idx ? { ...item, question_timer_seconds: newQSec, duration_minutes: newMin } : item
+                                ),
+                              }))
+                            }}
+                            style={{ width: 68, padding: '2px 6px', fontSize: '0.73rem' }}
+                          />
+                        </td>
+                        <td style={{ padding: '5px 6px', color: '#7DD3FC', fontFamily: 'monospace', fontSize: '0.71rem' }}>
+                          ~{qSec}s/Q &times; {qCount} = {Math.round((qCount * qSec) / 60 * 10) / 10}m
+                        </td>
+                      </tr>
+                    )
+                  })}
+                </tbody>
+              </table>
+            </div>
           </div>
         )}
 

@@ -159,6 +159,7 @@ export default function QuizPage() {
   }>({})
   const [waitingLaunchStarting, setWaitingLaunchStarting] = useState(false)
   const [currentQ, setCurrentQ] = useState(0)
+  const [questionElapsedSec, setQuestionElapsedSec] = useState(0)
   const hasManualNavRef = useRef(false)
   const [answers, setAnswers] = useState<Record<string, number | string>>({})
   const [codeAnswers, setCodeAnswers] = useState<Record<string, string>>({})
@@ -1653,11 +1654,16 @@ export default function QuizPage() {
     } catch { }
   }, [examCode, hallTicket, answers, codeAnswers])
 
+  useEffect(() => {
+    setQuestionElapsedSec(0)
+  }, [currentQ])
+
   /* ── Timer (Server-authoritative global + active per-section countdown & auto-lock) ── */
   useEffect(() => {
     if (!session || isInWaitingList) return
     timerRef.current = setInterval(() => {
       if (isExamPausedRef.current) return // Timer freezes while exam is paused by inspector!
+      setQuestionElapsedSec(prev => prev + 1)
       setTimeLeft(prev => {
         let rem: number
         const nowSynced = Date.now() + serverClockOffsetRef.current
@@ -2980,23 +2986,55 @@ export default function QuizPage() {
               <span>{lastAutoSavedAt ? `Saved ${lastAutoSavedAt}` : 'Auto-Save'}</span>
             </span>
 
-            {sectionTimers[sectionGroups.activeSec] && (
-              <>
-                <span style={{ color: 'rgba(148, 163, 184, 0.35)', fontSize: '0.7rem' }}>|</span>
-                <span
-                  data-testid="active-section-timer"
-                  style={{
-                    color: sectionTimers[sectionGroups.activeSec].remaining <= 60 ? '#FCA5A5' : '#FDE047',
-                    fontSize: '0.7rem',
-                    fontWeight: 800,
-                    fontFamily: 'monospace',
-                  }}
-                  title={`Section timer for ${sectionGroups.activeSec}`}
-                >
-                  Sec {formatTime(sectionTimers[sectionGroups.activeSec].remaining)}
-                </span>
-              </>
-            )}
+            {sectionTimers[sectionGroups.activeSec] && (() => {
+              const secT = sectionTimers[sectionGroups.activeSec]
+              const secQCount = Math.max(
+                1,
+                (session?.questions || []).filter(q => ((q.section || q.module_name || q.topic || 'General').trim() || 'General') === sectionGroups.activeSec).length
+              )
+              const secMetaMatch = (session?.sectionSummary || []).find(
+                m => String(m?.name || m?.title || '').trim().toLowerCase() === sectionGroups.activeSec.trim().toLowerCase()
+              ) as any
+              const qPaceTotal = Math.max(
+                15,
+                Number(secMetaMatch?.question_timer_seconds) || Math.round((secT.total || 600) / secQCount)
+              )
+              const qPaceLeft = Math.max(0, qPaceTotal - questionElapsedSec)
+              return (
+                <>
+                  <span style={{ color: 'rgba(148, 163, 184, 0.35)', fontSize: '0.7rem' }}>|</span>
+                  <span
+                    data-testid="active-section-timer"
+                    style={{
+                      color: secT.remaining <= 60 ? '#FCA5A5' : '#FDE047',
+                      fontSize: '0.7rem',
+                      fontWeight: 800,
+                      fontFamily: 'monospace',
+                    }}
+                    title={`Section timer for ${sectionGroups.activeSec}`}
+                  >
+                    Sec {formatTime(secT.remaining)}
+                  </span>
+                  <span style={{ color: 'rgba(148, 163, 184, 0.35)', fontSize: '0.7rem' }}>|</span>
+                  <span
+                    data-testid="active-question-timer"
+                    style={{
+                      color: qPaceLeft <= 15 ? '#FCA5A5' : '#7DD3FC',
+                      fontSize: '0.7rem',
+                      fontWeight: 800,
+                      fontFamily: 'monospace',
+                      padding: '1px 5px',
+                      borderRadius: 5,
+                      background: qPaceLeft <= 15 ? 'rgba(239, 68, 68, 0.16)' : 'rgba(56, 189, 248, 0.12)',
+                      border: qPaceLeft <= 15 ? '1px solid rgba(239, 68, 68, 0.35)' : '1px solid rgba(56, 189, 248, 0.3)',
+                    }}
+                    title={`Question pace timer (~${qPaceTotal}s per question for ${sectionGroups.activeSec})`}
+                  >
+                    Q {formatTime(qPaceLeft)}
+                  </span>
+                </>
+              )
+            })()}
           </div>
 
           {session?.proctoringMode !== 'webcam' && (

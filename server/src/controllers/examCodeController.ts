@@ -4948,6 +4948,7 @@ export async function validateAndPreviewQuestions(req: Request, res: Response): 
       let year = '';
       let section = 'General';
       let sectionDuration = 0;
+      let questionTimerSeconds = 0;
       let category = '';
       let topic = 'General';
       let difficulty = 'Medium';
@@ -5041,6 +5042,21 @@ export async function validateAndPreviewQuestions(req: Request, res: Response): 
           '';
         if (secDurRaw !== '' && !isNaN(Number(secDurRaw)) && Number(secDurRaw) > 0) {
           sectionDuration = Math.round(Number(secDurRaw));
+        }
+        const qTimerRaw =
+          normTrim['questiontimer'] ||
+          normTrim['questiontimer(sec)'] ||
+          normTrim['questiontimerseconds'] ||
+          normTrim['questiontime'] ||
+          normTrim['questionduration'] ||
+          normTrim['timeperquestion'] ||
+          normTrim['durationseconds'] ||
+          normTrim['qtimer'] ||
+          row['Question Timer (sec)'] ||
+          row['Question Timer'] ||
+          '';
+        if (qTimerRaw !== '' && !isNaN(Number(qTimerRaw)) && Number(qTimerRaw) > 0) {
+          questionTimerSeconds = Math.round(Number(qTimerRaw));
         }
         const wlMinRaw = normTrim['wordlimitmin'] || normTrim['minwords'] || row['word_limit_min'];
         const wlMaxRaw = normTrim['wordlimitmax'] || normTrim['maxwords'] || row['word_limit_max'];
@@ -5251,6 +5267,7 @@ export async function validateAndPreviewQuestions(req: Request, res: Response): 
         year,
         section: section || 'General',
         section_duration: sectionDuration > 0 ? sectionDuration : undefined,
+        question_timer_seconds: questionTimerSeconds > 0 ? questionTimerSeconds : undefined,
         category: category || '',
         topic: topic || 'General',
         question,
@@ -5274,18 +5291,25 @@ export async function validateAndPreviewQuestions(req: Request, res: Response): 
       });
     }
 
-    const secDurationSummary = Array.from(
-      preview.reduce((map, row) => {
-        const sName = String(row.section || 'General');
-        const cur = map.get(sName) || { section: sName, duration_minutes: 0, question_count: 0, total_marks: 0 };
-        cur.question_count += 1;
-        cur.total_marks += Number(row.marks || 1);
-        if (row.section_duration && !cur.duration_minutes) cur.duration_minutes = Number(row.section_duration);
-        map.set(sName, cur);
-        return map;
-      }, new Map<string, { section: string; duration_minutes: number; question_count: number; total_marks: number }>())
-        .values()
-    );
+    type SecDurRow = { section: string; duration_minutes: number; question_timer_seconds: number; question_count: number; total_marks: number };
+    const secDurMap = new Map<string, SecDurRow>();
+    for (const row of preview) {
+      const sName = String(row.section || 'General');
+      const cur: SecDurRow = secDurMap.get(sName) || { section: sName, duration_minutes: 0, question_timer_seconds: 0, question_count: 0, total_marks: 0 };
+      cur.question_count += 1;
+      cur.total_marks += Number(row.marks || 1);
+      if (row.section_duration && !cur.duration_minutes) cur.duration_minutes = Number(row.section_duration);
+      if (row.question_timer_seconds && !cur.question_timer_seconds) cur.question_timer_seconds = Number(row.question_timer_seconds);
+      secDurMap.set(sName, cur);
+    }
+    const secDurationSummary = Array.from(secDurMap.values()).map((s) => ({
+      ...s,
+      avg_question_seconds: s.question_timer_seconds > 0
+        ? s.question_timer_seconds
+        : s.duration_minutes > 0 && s.question_count > 0
+        ? Math.round((s.duration_minutes * 60) / s.question_count)
+        : 0,
+    }));
 
     res.json({
       success: true,
