@@ -44,7 +44,7 @@ async function main() {
     sb.from('students').select('*'),
     sb.from('exam_codes').select('*'),
     sb.from('exam_code_attempts').select('id, hall_ticket_no, exam_code, status'),
-    sb.from('mail_logs').select('id, recipient_email, status').limit(5000),
+    sb.from('mail_logs').select('id, to_email, status').limit(5000),
   ]);
 
   const colleges = collegesRes.data || [];
@@ -70,6 +70,7 @@ async function main() {
   console.log(`Demo/Sample exams to remove: ${demoExams.length}`, demoExams.map((e) => e.exam_code));
   console.log(`Old attempts to remove (non-kept students): ${removeAttempts.length}`);
   console.log(`Mail logs total: ${mails.length} (will clear all historical logs on apply)`);
+  console.log('Protected (NEVER modified by --apply): staff, platform_settings');
 
   // Write pre-change JSON backup always (supports custom OneDrive BACKUP_OUT_DIR)
   const backupDir = process.env.BACKUP_OUT_DIR
@@ -130,9 +131,9 @@ async function main() {
   if (demoColleges.length > 0) {
     await sb.from('colleges').delete().in('id', demoColleges.map((c) => c.id));
   }
-  // Ensure both kept students are assigned to CSK
+  // Ensure both kept students are assigned to CSK (students table uses college_id; college_code does not exist)
   for (const ks of keepStudents) {
-    await sb.from('students').update({ college_id: cskCollege.id, college_code: 'CSK' }).eq('id', ks.id);
+    await sb.from('students').update({ college_id: cskCollege.id }).eq('id', ks.id);
   }
 
   const [{ count: finalCount }, { count: orphanAttempts }, { count: leftoverQueue }, { count: leftoverLogs }] = await Promise.all([
