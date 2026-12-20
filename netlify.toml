@@ -7,12 +7,8 @@
   publish = "dist"
   command = "npm run build"
 
-# Proxy backend API requests seamlessly to Render (eliminates CORS hurdles & Cloudflare edge blocks)
-[[redirects]]
-  from = "/api/*"
-  to = "https://logicwhilelire-api.onrender.com/api/:splat"
-  status = 200
-  force = true
+# Context-specific /api/* proxy is written to dist/_redirects by scripts/write-redirects.mjs
+# so staging and deploy previews NEVER proxy requests to the production API.
 
 # SPA Fallback: Route all non-asset paths to index.html with 200 status
 # NOTE: Assets (JS/CSS/images) must NOT be caught here — Netlify serves them directly from dist/
@@ -74,17 +70,19 @@
 # ——————————————————————————————————————————
 
 # Production Context (main branch)
+[context.production]
+  command = "npm run build && node scripts/write-redirects.mjs"
 [context.production.environment]
   NODE_ENV = "production"
 
-# Staging Branch Context (staging branch -> staging--your-site.netlify.app)
+# Staging Branch Context (staging branch -> NEVER hits production API)
 [context.staging]
-  command = "npm run build"
+  command = "npm run build && node scripts/write-redirects.mjs"
 [context.staging.environment]
   NODE_ENV = "staging"
 
-# Deploy Previews (Pull Requests)
+# Deploy Previews (Pull Requests -> NEVER hits production API)
 [context.deploy-preview]
-  command = "npm run build"
+  command = "npm run build && node scripts/write-redirects.mjs"
 [context.deploy-preview.environment]
   NODE_ENV = "preview"
