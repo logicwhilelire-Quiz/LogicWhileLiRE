@@ -47,7 +47,7 @@ export const ALL_COLLEGES: CollegeOption[] = [
   { id: 'COL-OTHR-999', name: 'Other Campus', isTopCampus: true },
 ];
 
-export const VALID_YOP = [2027, 2028, 2029, 2030] as const;
+export const VALID_YOP = [2026, 2027, 2028, 2029, 2030, 2031, 2032] as const;
 export type YearOfPassing = (typeof VALID_YOP)[number];
 
 export const VALID_SECTIONS = ['A', 'B', 'C', 'D', 'E'] as const;

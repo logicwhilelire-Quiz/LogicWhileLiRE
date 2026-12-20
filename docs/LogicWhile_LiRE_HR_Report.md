@@ -69,7 +69,7 @@
 
 ## 6. Honest Browser Security Limits & Exam-Day Plan
 
-- **What browsers CANNOT prevent:** A student photographing questions with a second phone out of webcam frame, external HDMI splitters/second monitors, OS-level virtual machines, or reading institutional Wi-Fi SSID names (browsers prohibit Wi-Fi SSID inspection by specification).
+- **What browsers CANNOT prevent:** A student photographing questions with a second phone out of webcam frame, external HDMI splitters/second monitors, OS-level virtual machines, or reading institutional **Wi-Fi network names (SSID)** — modern browsers prohibit Wi-Fi SSID inspection by specification. Instead, login telemetry captures **device type/name, browser, OS, IP address, ISP (when provided by edge proxy headers), and consent-based approximate location**.
 - **What LogicWhile LiRE enforces:** Single active session eviction, fullscreen exit & tab-switch violation tracking, copy/paste blocking, webcam frame-occlusion & multi-face warnings, zero answer keys sent to the browser, warnings-and-instructions-only exam start screen, independent deterministic per-student question/option shuffling with Option-ID grading, Inspector-only leaderboard RBAC (REST + Socket.IO + UI), queued/deduped/retrying email worker with section-wise result scorecards, and live Inspector termination/restart controls.
 
 ---

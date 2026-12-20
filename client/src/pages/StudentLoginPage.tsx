@@ -39,6 +39,30 @@ export default function StudentLoginPage() {
   const [dots, setDots] = useState('');
   const [isWarmingUp, setIsWarmingUp] = useState(false);
   const [locationConsent, setLocationConsent] = useState(false);
+  const [showIssueModal, setShowIssueModal] = useState(false);
+  const [issueType, setIssueType] = useState<'server' | 'camera' | 'network' | 'other'>('network');
+  const [issueText, setIssueText] = useState('');
+  const [issueStatus, setIssueStatus] = useState<'idle' | 'sending' | 'sent' | 'error'>('idle');
+
+  const submitLoginIssue = async () => {
+    setIssueStatus('sending');
+    try {
+      await fetch(`${API_BASE_URL}/api/v1/inspector/report-issue`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          examCode: examParam || 'LOGIN',
+          hallTicket: form.login.trim().toUpperCase() || 'PRE_LOGIN',
+          issueType,
+          details: `[Login Screen | ${new Date().toISOString()}] ${issueText.trim() || `Reported ${issueType} problem`}`,
+        }),
+      });
+      setIssueStatus('sent');
+      setIssueText('');
+    } catch {
+      setIssueStatus('error');
+    }
+  };
 
   // Proactive warm-up ping + load colleges for optional campus direct-login context
   useEffect(() => {
@@ -481,7 +505,7 @@ export default function StudentLoginPage() {
             Register Now →
           </Link>
         </div>
-        <div style={{ textAlign: 'center' }}>
+        <div style={{ textAlign: 'center', display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 10 }}>
           <Link
             to="/enter-exam"
             style={{
@@ -501,8 +525,132 @@ export default function StudentLoginPage() {
           >
             Have an exam code? Enter directly &rarr;
           </Link>
+          <button
+            type="button"
+            id="student-login-report-problem-btn"
+            onClick={() => { setShowIssueModal(true); setIssueStatus('idle'); }}
+            style={{
+              background: 'transparent',
+              border: 'none',
+              color: '#94A3B8',
+              fontSize: '0.78rem',
+              textDecoration: 'underline',
+              cursor: 'pointer',
+            }}
+          >
+            Having trouble logging in? Report a problem
+          </button>
         </div>
       </div>
+
+      {showIssueModal && (
+        <div
+          style={{
+            position: 'fixed',
+            inset: 0,
+            zIndex: 9999,
+            background: 'rgba(2, 6, 23, 0.78)',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            padding: 16,
+          }}
+        >
+          <div
+            style={{
+              width: '100%',
+              maxWidth: 420,
+              background: '#0F172A',
+              border: '1px solid rgba(148, 163, 184, 0.3)',
+              borderRadius: 12,
+              padding: 20,
+              color: '#F8FAFC',
+            }}
+          >
+            <div style={{ fontSize: '0.96rem', fontWeight: 800, marginBottom: 10 }}>Report a Problem</div>
+            <label style={{ display: 'block', fontSize: '0.74rem', color: '#94A3B8', marginBottom: 6 }}>
+              Issue Category
+            </label>
+            <select
+              value={issueType}
+              onChange={(e) => setIssueType(e.target.value as any)}
+              style={{
+                width: '100%',
+                padding: '9px 10px',
+                borderRadius: 8,
+                background: '#020617',
+                border: '1px solid rgba(148,163,184,0.35)',
+                color: '#F8FAFC',
+                marginBottom: 12,
+              }}
+            >
+              <option value="network">Network / Connectivity Issue</option>
+              <option value="camera">Camera / Permission Issue</option>
+              <option value="server">Server / Login Error</option>
+              <option value="other">Other</option>
+            </select>
+            <textarea
+              rows={3}
+              value={issueText}
+              onChange={(e) => setIssueText(e.target.value)}
+              placeholder="Optional: describe what happened (exam code and timestamp are attached automatically)"
+              style={{
+                width: '100%',
+                padding: '9px 10px',
+                borderRadius: 8,
+                background: '#020617',
+                border: '1px solid rgba(148,163,184,0.35)',
+                color: '#F8FAFC',
+                fontSize: '0.82rem',
+                marginBottom: 12,
+                boxSizing: 'border-box',
+              }}
+            />
+            {issueStatus === 'sent' && (
+              <div style={{ color: '#34D399', fontSize: '0.8rem', marginBottom: 10 }}>
+                Issue logged with timestamp &amp; context. Our team has been notified.
+              </div>
+            )}
+            {issueStatus === 'error' && (
+              <div style={{ color: '#F87171', fontSize: '0.8rem', marginBottom: 10 }}>
+                Could not submit issue right now. Please try again.
+              </div>
+            )}
+            <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8 }}>
+              <button
+                type="button"
+                onClick={() => setShowIssueModal(false)}
+                style={{
+                  padding: '8px 14px',
+                  borderRadius: 8,
+                  border: '1px solid rgba(148,163,184,0.35)',
+                  background: 'transparent',
+                  color: '#CBD5E1',
+                  cursor: 'pointer',
+                }}
+              >
+                Close
+              </button>
+              <button
+                type="button"
+                disabled={issueStatus === 'sending'}
+                onClick={submitLoginIssue}
+                style={{
+                  padding: '8px 14px',
+                  borderRadius: 8,
+                  border: 'none',
+                  background: '#2563EB',
+                  color: '#FFFFFF',
+                  fontWeight: 700,
+                  cursor: 'pointer',
+                }}
+              >
+                {issueStatus === 'sending' ? 'Submitting...' : 'Submit Report'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </PortalAuthShell>
   );
 }

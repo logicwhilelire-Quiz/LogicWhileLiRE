@@ -206,7 +206,7 @@ export default function CandidateRegisterGatePage() {
       if (Number.isInteger(n) && n >= 1990 && n <= 2045) set.add(n);
     }
     if (set.size === 0) {
-      for (const y of [2026, 2027, 2028, 2029, 2030]) set.add(y);
+      for (const y of [2026, 2027, 2028, 2029, 2030, 2031, 2032]) set.add(y);
     }
     return Array.from(set).sort((a, b) => a - b);
   })();

@@ -92,4 +92,32 @@ for (const stu of students) {
 }
 assert.ok(optionOrdersSeen.size >= 2, 'Expected multiple distinct option orders across students');
 
-console.log('✅ Phase 3 Shuffling Integrity Test PASSED (all 5 invariants verified)');
+// 6. Sequential hall tickets must get distinct option permutations (SHA-256 + Mulberry32)
+const seqA = shuffleOptionsWithPinning(origOptsQ1, undefined, '24HU1A0501_EX1_q1').map((o) => o.key);
+const seqB = shuffleOptionsWithPinning(origOptsQ1, undefined, '24HU1A0502_EX1_q1').map((o) => o.key);
+assert.notDeepStrictEqual(seqA, origOptsQ1.map((o) => o.key), 'Student 1 options should be shuffled');
+assert.notDeepStrictEqual(seqB, origOptsQ1.map((o) => o.key), 'Student 2 options should be shuffled');
+
+// 7. Case-insensitive section timer preservation (prevents Section A reset / jumping)
+const { syncServerSectionTimers } = shuffleMod;
+const existingTimers = {
+  active_section: 'section a',
+  all_expired: false,
+  sections: {
+    'section a': {
+      name: 'section a',
+      order: 0,
+      duration_seconds: 600,
+      remaining_seconds: 480,
+      started_at_ms: Date.now() - 120_000,
+      locked_at_ms: null,
+      status: 'active',
+    },
+  },
+};
+const secQs = [{ id: 'sa1', section: 'Section A', display_order: 1 }, { id: 'sb1', section: 'Section B', display_order: 2 }];
+const synced = syncServerSectionTimers(existingTimers, secQs, [], 1200, Date.now());
+assert.strictEqual(synced.sections['Section A'].status, 'active', 'Section A must remain active regardless of casing');
+assert.ok(synced.sections['Section A'].remaining_seconds < 520, 'Section A elapsed time must persist across sync');
+
+console.log('✅ Phase 3 Shuffling Integrity Test PASSED (all 7 invariants verified)');

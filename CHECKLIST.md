@@ -90,3 +90,32 @@ Present keys verified (values redacted):
   - Visually verify the 2 delivered emails in Gmail (`logicwhilelire@gmail.com`) and inspect a few rows/images in `Infosys_Question_Import_Template.xlsx` against `Infosys_Completed_Test_Paper_1.docx`.
   - Push & deploy `fix/master-audit-phases-1-9` to staging after approval, then run `server/test-load-staging-1000.js` against staging PostgreSQL.
   - Perform the manual two-student shuffle check and live exam end-to-end email check on staging.
+
+## 6. Pre-Launch Fix Round Log (`fix/prelaunch-round-2`)
+- **Phase 1 (Exam-Taking Bugs & Error 141):**
+  - Question jumping fixed: set `hasManualNavRef.current = true` on `handleAnswer`, `handleCodeAnswer`, `handleClearAnswer`, and `handleMarkAndNext` so async `resume-state` cannot overwrite `currentQ`.
+  - Option shuffling upgraded: replaced weak 233280-modulo LCG with SHA-256 + Mulberry32 PRNG in `sectionShuffleAndTimers.ts`; checked `options_shuffled` flag on client; added warning log if remote DB schema misses shuffle columns.
+  - Section A case-insensitive matching added in `syncServerSectionTimers` (`prevSections` & `action.fromSection` lookup).
+  - Error 141 identified as POSIX SIGPIPE (code runner stdin close in `ultraRoutes.ts:94-102`) & sanitized in `ExamCodeQuizPage.tsx:693`; added exponential backoff auto-retry (up to 4 retries) in `syncPendingAnswers()`.
+  - Verified by `server/test-shuffling-integrity.js` (7/7 invariants) and `server/test-load-1000-local.js` (23 distinct option orders, refresh stability, 100/100 exact Option-ID score 3/3).
+- **Phase 2 (Camera & Proctoring):**
+  - `InstructionsPage.tsx` now blocks exam start when camera is denied/blocked/disconnected and shows Retry Camera Check button.
+  - `ExamCodeQuizPage.tsx` stops all `video`/`audio` tracks on `beforeunload`, `pagehide`, unmount, exit, and submit.
+- **Phase 3 (Re-Entry & Bulk Admin Restart):**
+  - Added `POST /api/admin/exam-codes/:code/bulk-restart-students` & `POST /api/exam-code/:code/bulk-restart-students` with mandatory `reason`, `restoreTime: 'preserve' | 'reset'`, and `BULK_RESTART_ATTEMPTS` audit logging.
+  - Added explicit `display_status` (`Not started`, `In progress`, `Disconnected`, `Terminated`, `Submitted`) in `getAdminMonitorSnapshot`.
+- **Phase 4 (Student Issue Reporting):**
+  - Added "Report a Problem" button & modal on `StudentLoginPage.tsx` posting to `/api/v1/inspector/report-issue` with automatic timestamp & context (in-exam reporting & admin issues inbox already exist in `inspectorRoutes.ts` & `HoloProctorDeskModal`).
+- **Phase 5 (Registration Lists & Passing Years):**
+  - Expanded passing year dropdowns/validators in `academicCatalog.ts`, `assessmentGateData.ts`, and `CandidateRegisterGatePage.tsx` to include `2026–2032` (incl. `2028`, `2029`, `2030`).
+- **Phase 6 (5,000+ Exports):**
+  - Added chunked (1,000-row range loop) `GET /api/admin/students/export?format=xlsx|pdf` filtered by `college_id`, `course`, `branch`, `section`, `batch`, `passout_year`.
+- **Phase 7 (Scale & 1,000-Student Load Test):**
+  - Audited hard query limits and ran `server/test-load-1000-local.js`: `1000/1000` `/start` in `2680ms`, `1000/1000` `/save-answer` in `2240ms`, `100/100` `/submit` (`3/3` exact Option-ID score) in `329ms`, RSS `297MB`.
+- **Phase 8 (Device & Network Telemetry):**
+  - Extended `loginTelemetry.ts` with `device_type`, `isp` (via proxy headers/client payload), and `location_consent`; documented clearly in `docs/LogicWhile_LiRE_HR_Report.md` that browsers cannot read Wi-Fi SSID names.
+- **Phase 9 (Mail Draft Placeholders):**
+  - Added `hall_ticket_custom_draft`, `todays_exam_custom_draft`, and `issue_notice_custom_draft` placeholder entries in `mailService.ts` template catalog, ready for custom text drop-in.
+- **Phase 10 & 11 (Verification):**
+  - All 6 server tests green (1k load, shuffle 7/7, RBAC 28/28, mail queue 550+25, bulk enroll 600, question import 60+5 images).
+  - Real PostgreSQL staging load test (`test-load-staging-1000.js`), manual 2-student staging exam check, and custom mail draft text drop-in remain pending user/staging access.

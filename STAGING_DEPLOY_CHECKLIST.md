@@ -1,21 +1,21 @@
-# Staging Deployment Checklist (`fix/master-audit-phases-1-9`)
+# Staging Deployment Checklist (`fix/prelaunch-round-2`)
 
 > **Do NOT push, merge to `main`, or rename deployed services without explicit approval.**
 
 ---
 
 ## 1. Pre-Deployment Verification (Local Branch)
-- Branch: `fix/master-audit-phases-1-9` (commit `e8ebf5c` + any walkthrough fixes).
+- Branch: `fix/prelaunch-round-2` (branched from `fix/master-audit-phases-1-9` @ `2a924a3`).
 - Verify clean builds:
   - `cd server && npm run build` (`tsc` exits `0`)
   - `cd client && npm run build` (`tsc -b && vite build` exits `0`)
 - Verify automated test suite:
-  - `node server/test-shuffling-integrity.js`
-  - `node server/test-leaderboard-rbac.js`
-  - `node server/test-mail-queue-500.js`
-  - `node server/test-bulk-enrollment-validation.js`
-  - `node server/test-question-import-validation.js`
-  - `node server/test-concurrency-and-mail.js`
+  - `node server/test-load-1000-local.js` (1,000 `/start` + 1,000 `/save-answer` + 100 `/submit` Option-ID scoring + refresh stability + 23 distinct option orders)
+  - `node server/test-shuffling-integrity.js` (7 invariants including sequential hall tickets & case-insensitive Section A preservation)
+  - `node server/test-leaderboard-rbac.js` (4 endpoints × 7 auth states = 28 assertions)
+  - `node server/test-mail-queue-500.js` (550 unique + 25 dupes queued non-blocking, retries, manual retry)
+  - `node server/test-bulk-enrollment-validation.js` (600 valid rows + field-level errors)
+  - `node server/test-question-import-validation.js` (60 valid rows + 5 images + bad row rejection)
 - Confirm `client/public/question-images/image1.png`–`image5.png` and `client/public/templates/Infosys_Question_Import_Template.xlsx` are tracked in Git.
 
 ---

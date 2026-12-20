@@ -1952,6 +1952,7 @@ router.post(
 
       // Safe fallback if pre-migration remote schema lacks extended metadata columns
       if (examError && (String(examError.code || '') === '42703' || String(examError.code || '') === 'PGRST204' || /column .* does not exist/i.test(String(examError.message || '')))) {
+        console.warn('[CreateExamWizard] Remote schema missing extended exam_codes columns — retrying compat upsert (run latest supabase/migrations to persist shuffle/watermark flags):', examError.message);
         const {
           instructions: _inst,
           section_meta: _sm,

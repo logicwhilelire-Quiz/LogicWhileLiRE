@@ -3590,6 +3590,92 @@ export async function deleteCurriculum(req: Request, res: Response): Promise<voi
 }
 
 /**
+ * GET /api/admin/students/export
+ * Phase 6: Chunked streaming Excel (.xlsx) or PDF export for 5,000+ students
+ * filtered by college_id, course, branch, section, batch, passout_year.
+ */
+export async function exportStudentsFilteredController(req: Request, res: Response): Promise<void> {
+  const format = String(req.query.format || 'xlsx').toLowerCase() === 'pdf' ? 'pdf' : 'xlsx';
+  const collegeId = req.query.college_id ? String(req.query.college_id).trim() : '';
+  const course = req.query.course ? String(req.query.course).trim() : '';
+  const branch = req.query.branch ? String(req.query.branch).trim() : '';
+  const section = req.query.section ? String(req.query.section).trim() : '';
+  const batch = req.query.batch ? String(req.query.batch).trim() : '';
+  const passoutYear = req.query.passout_year ? String(req.query.passout_year).trim() : '';
+
+  try {
+    const CHUNK = 1000;
+    const allRows: any[] = [];
+    for (let offset = 0; offset < 50000; offset += CHUNK) {
+      let q = supabase
+        .from('students')
+        .select('roll_number, hall_ticket, name, first_name, last_name, email, college_name, course, branch_code, branch, section, batch, year_of_passing, passout_year, is_verified, is_blocked, is_archived')
+        .order('roll_number', { ascending: true })
+        .range(offset, offset + CHUNK - 1);
+
+      if (collegeId && collegeId !== 'ALL') q = q.eq('college_id', collegeId);
+      if (branch && branch !== 'ALL') q = q.ilike('branch_code', branch);
+      if (section && section !== 'ALL') q = q.ilike('section', section);
+      if (batch && batch !== 'ALL') q = q.ilike('batch', batch);
+      if (passoutYear && passoutYear !== 'ALL' && Number.isFinite(Number(passoutYear))) {
+        q = q.eq('year_of_passing', Number(passoutYear));
+      }
+
+      const { data, error } = await q;
+      if (error) throw new Error(error.message);
+      const batchRows = data || [];
+      for (const s of batchRows) {
+        if (course && course !== 'ALL') {
+          const stuCourse = String(s.course || '').toLowerCase();
+          if (stuCourse && !stuCourse.includes(course.toLowerCase())) continue;
+        }
+        allRows.push({
+          'Roll Number': s.roll_number || s.hall_ticket || '',
+          Name: s.name || `${s.first_name || ''} ${s.last_name || ''}`.trim(),
+          Email: s.email || '',
+          College: s.college_name || '',
+          Course: s.course || 'B.Tech',
+          Branch: s.branch_code || s.branch || '',
+          Section: s.section || '',
+          Batch: s.batch || '',
+          'Passing Year': s.year_of_passing || s.passout_year || '',
+          Status: s.is_archived ? 'Archived' : s.is_blocked ? 'Blocked' : s.is_verified ? 'Verified' : 'Pending',
+        });
+      }
+      if (batchRows.length < CHUNK) break;
+    }
+
+    if (format === 'pdf') {
+      res.setHeader('Content-Type', 'application/pdf');
+      res.setHeader('Content-Disposition', 'attachment; filename="students_export.pdf"');
+      const doc = new PDFDocument({ margin: 30, size: 'A4', layout: 'landscape' });
+      doc.pipe(res);
+      doc.fontSize(14).text(`LogicWhile LiRE — Student Roster Export (${allRows.length} records)`, { align: 'left' });
+      doc.moveDown(0.5);
+      doc.fontSize(8);
+      for (const r of allRows.slice(0, 5000)) {
+        doc.text(`${r['Roll Number']} | ${r.Name} | ${r.Email} | ${r.College} | ${r.Course} | ${r.Branch}-${r.Section} | ${r['Passing Year']} | ${r.Status}`);
+      }
+      if (allRows.length > 5000) {
+        doc.moveDown(0.5).text(`... ${allRows.length - 5000} additional rows truncated in PDF view. Download Excel (.xlsx) for complete ${allRows.length}-row dataset.`);
+      }
+      doc.end();
+      return;
+    }
+
+    const wb = XLSX.utils.book_new();
+    const ws = XLSX.utils.json_to_sheet(allRows);
+    XLSX.utils.book_append_sheet(wb, ws, 'Students');
+    const buf = XLSX.write(wb, { type: 'buffer', bookType: 'xlsx' });
+    res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+    res.setHeader('Content-Disposition', 'attachment; filename="students_export.xlsx"');
+    res.send(buf);
+  } catch (err: any) {
+    res.status(500).json({ success: false, error: err?.message || 'Student export failed' });
+  }
+}
+
+/**
  * GET /api/admin/mail-logs
  * List outbound email logs with filtering and pagination
  */

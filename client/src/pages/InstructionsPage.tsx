@@ -188,26 +188,46 @@ export default function InstructionsPage() {
     return () => clearTimeout(t);
   }, [countdown, examLiveDispatched]);
 
-  // System check — stop preview tracks right after check so webcam does not stay active idle
+  // System check — stop preview tracks right after check; block exam start if camera is denied/disconnected
+  const [cameraBlockedMsg, setCameraBlockedMsg] = useState('');
+  const checkCameraAccess = async (): Promise<boolean> => {
+    if (!navigator?.mediaDevices?.getUserMedia) {
+      setSystemOk(false);
+      setCameraBlockedMsg('Camera API is unavailable in this browser. Use a modern Chrome or Edge browser with webcam access.');
+      return false;
+    }
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ video: true });
+      stream.getTracks().forEach((t) => {
+        try { t.stop(); } catch {}
+      });
+      setSystemOk(true);
+      setCameraBlockedMsg('');
+      return true;
+    } catch {
+      setSystemOk(false);
+      setCameraBlockedMsg('Camera access is blocked, covered, or disconnected. Allow webcam permission and click Retry to start the exam.');
+      return false;
+    }
+  };
   useEffect(() => {
     let active = true;
-    async function check() {
-      try {
-        const stream = await navigator.mediaDevices.getUserMedia({ video: true });
-        stream.getTracks().forEach((t) => {
-          try { t.stop(); } catch {}
-        });
-        if (active) setSystemOk(true);
-      } catch {
-        if (active) setSystemOk(true); // Graceful fallback
-      }
-    }
-    check();
+    checkCameraAccess().then((ok) => {
+      if (!active) return;
+      setSystemOk(ok);
+    });
     return () => { active = false; };
   }, []);
 
   async function handleStart() {
     if (!canProceed || isStarting) return;
+    if (!systemOk) {
+      const camOk = await checkCameraAccess();
+      if (!camOk) {
+        setStartError('Cannot start exam: camera is blocked or disconnected. Enable your webcam and try again.');
+        return;
+      }
+    }
     // Enter fullscreen directly inside user click gesture
     try {
       if (!document.fullscreenElement && document.documentElement.requestFullscreen) {
@@ -511,6 +531,43 @@ export default function InstructionsPage() {
               </>
             ) : (
               <>
+                {cameraBlockedMsg && !startError && (
+                  <div
+                    style={{
+                      background: 'rgba(245,158,11,0.14)',
+                      border: '1px solid rgba(245,158,11,0.45)',
+                      color: '#FCD34D',
+                      borderRadius: 8,
+                      padding: '10px 16px',
+                      marginBottom: 14,
+                      fontSize: '0.86rem',
+                      fontWeight: 600,
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                      gap: 10,
+                      flexWrap: 'wrap',
+                    }}
+                  >
+                    <span>{cameraBlockedMsg}</span>
+                    <button
+                      type="button"
+                      onClick={() => { checkCameraAccess(); }}
+                      style={{
+                        background: 'rgba(245,158,11,0.2)',
+                        border: '1px solid rgba(245,158,11,0.5)',
+                        color: '#FEF3C7',
+                        borderRadius: 6,
+                        padding: '4px 12px',
+                        fontSize: '0.78rem',
+                        fontWeight: 700,
+                        cursor: 'pointer',
+                      }}
+                    >
+                      Retry Camera Check
+                    </button>
+                  </div>
+                )}
                 {startError && (
                   <div
                     style={{

@@ -221,7 +221,20 @@ export default function QuizPage() {
   }, [])
 
   useEffect(() => {
+    // Track all global video/audio tracks across the page so nothing stays running on exit
+    const stopAllTracksOnHide = () => {
+      try {
+        document.querySelectorAll('video, audio').forEach((el) => {
+          const ms = (el as HTMLMediaElement).srcObject as MediaStream | null
+          if (ms && typeof ms.getTracks === 'function') {
+            ms.getTracks().forEach((t) => { try { t.stop() } catch { } })
+            ;(el as HTMLMediaElement).srcObject = null
+          }
+        })
+      } catch { }
+    }
     return () => {
+      stopAllTracksOnHide()
       stopAllMediaStreams()
     }
   }, [stopAllMediaStreams])
@@ -274,6 +287,8 @@ export default function QuizPage() {
   const [showReconnectedAlert, setShowReconnectedAlert] = useState(false)
   const [pendingSyncCount, setPendingSyncCount] = useState(0)
 
+  const syncRetryCountRef = useRef(0)
+  const syncRetryTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   const syncPendingAnswers = useCallback(async () => {
     if (!examCode || !hallTicket) return
     try {
@@ -294,8 +309,9 @@ export default function QuizPage() {
         session_token: sessionTokenRef.current,
         current_question_index: currentQRef.current,
         items,
-      })
+      }, { timeout: 12000 })
       if (data?.success) {
+        syncRetryCountRef.current = 0
         await markAnswersSynced(pending.map(p => p.id))
         setPendingSyncCount(0)
         setLastAutoSavedAt(new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' }))
@@ -307,7 +323,17 @@ export default function QuizPage() {
         setIsTerminated(true)
         return
       }
-      console.warn('[SyncQueue] Sync deferred:', err)
+      // Exponential backoff auto-retry so queued answers never stay stuck after transient network drops
+      const nextRetry = syncRetryCountRef.current + 1
+      if (nextRetry <= 4 && navigator.onLine) {
+        syncRetryCountRef.current = nextRetry
+        if (syncRetryTimerRef.current) clearTimeout(syncRetryTimerRef.current)
+        const delayMs = Math.min(15000, 1200 * Math.pow(2, nextRetry - 1))
+        syncRetryTimerRef.current = setTimeout(() => {
+          syncPendingAnswers().catch(() => { })
+        }, delayMs)
+      }
+      console.warn('[SyncQueue] Sync deferred (queued safely offline):', err?.message || err)
     }
   }, [examCode, hallTicket, navigate])
 
@@ -383,7 +409,7 @@ export default function QuizPage() {
 
       // If the server has already deterministically shuffled questions and options for this candidate,
       // use them directly to guarantee 100% accurate option key evaluation mapping!
-      const isServerShuffled = Boolean(data.server_shuffled || data.questions_shuffled)
+      const isServerShuffled = Boolean(data.server_shuffled || data.questions_shuffled || (data as any).options_shuffled)
       const randomizedQuestions: ExamQuestion[] = isServerShuffled
         ? questions
         : questions.map(q => {
@@ -1262,6 +1288,7 @@ export default function QuizPage() {
     isUnloadingRef.current = false
     const handleBeforeUnload = () => {
       isUnloadingRef.current = true
+      stopAllMediaStreams()
     }
     const handlePageShow = () => {
       isUnloadingRef.current = false
@@ -1951,6 +1978,7 @@ export default function QuizPage() {
       currentQuestion.option_items?.[optionIdx]?.id ||
       currentQuestion.options?.[optionIdx] ||
       String(optionIdx)
+    hasManualNavRef.current = true
     setAnswers(prev => ({ ...prev, [currentQuestion.id]: resolvedOptionId }))
     if (examCode && hallTicket) {
       bufferAnswer(examCode, hallTicket, currentQuestion.id, resolvedOptionId, 'mcq')
@@ -1969,6 +1997,7 @@ export default function QuizPage() {
       setSectionLockNotice(`Section "${secLabel}" time has expired — answers are locked.`)
       return
     }
+    hasManualNavRef.current = true
     setCodeAnswers(prev => ({ ...prev, [currentQuestion.id]: code }))
     if (examCode && hallTicket) {
       bufferAnswer(examCode, hallTicket, currentQuestion.id, code, currentQuestion.type === 'essay' ? 'essay' : 'code')
@@ -2089,6 +2118,7 @@ export default function QuizPage() {
       setSectionLockNotice(`Section "${secLabel}" is locked and cannot be cleared.`)
       return
     }
+    hasManualNavRef.current = true
     setAnswers(prev => {
       const next = { ...prev }
       delete next[currentQuestion.id]
@@ -2117,6 +2147,7 @@ export default function QuizPage() {
         const sec = getSectionLabelForQuestion(session.questions[idx])
         const secSt = sectionTimersRef.current[sec]
         if (sec === activeSec && !secSt?.expired && secSt?.status !== 'pending' && secSt?.status !== 'locked' && secSt?.status !== 'completed') {
+          hasManualNavRef.current = true
           currentQRef.current = idx
           setCurrentQ(idx)
           break

@@ -45,17 +45,22 @@ const DEFAULT_PIN_TEXT_PATTERNS = [
 ];
 
 /**
- * Deterministic Fisher-Yates shuffle seeded by arbitrary string.
+ * Deterministic Fisher-Yates shuffle seeded by SHA-256 + Mulberry32 PRNG.
+ * Guarantees strong statistical independence even for sequential hall tickets
+ * (e.g. 24HU1A0501 vs 24HU1A0502) while remaining 100% stable across refreshes.
  */
 export function deterministicSeededShuffle<T>(arr: T[], seedStr: string): T[] {
   const copy = [...arr];
-  let seed = 0;
-  for (let i = 0; i < seedStr.length; i++) {
-    seed = ((seed << 5) - seed + seedStr.charCodeAt(i)) | 0;
-  }
+  const hash = crypto.createHash('sha256').update(String(seedStr || '')).digest();
+  let state = hash.readUInt32LE(0) || 1;
+  const nextRand = () => {
+    state = (state + 0x6d2b79f5) | 0;
+    let t = Math.imul(state ^ (state >>> 15), 1 | state);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
   for (let i = copy.length - 1; i > 0; i--) {
-    seed = (seed * 9301 + 49297) % 233280;
-    const j = Math.floor((Math.abs(seed) / 233280) * (i + 1));
+    const j = Math.floor(nextRand() * (i + 1));
     [copy[i], copy[j]] = [copy[j], copy[i]];
   }
   return copy;
@@ -288,9 +293,14 @@ export function syncServerSectionTimers(
       ? existingRaw.__meta
       : undefined;
 
+  const prevSectionsNormalized = new Map<string, ServerSectionTimerEntry>();
+  for (const [k, v] of Object.entries(prevSections)) {
+    prevSectionsNormalized.set(String(k).trim().toLowerCase(), v);
+  }
+
   const sections: Record<string, ServerSectionTimerEntry> = {};
   secOrder.forEach((sec, idx) => {
-    const prev = prevSections[sec.name];
+    const prev = prevSections[sec.name] || prevSectionsNormalized.get(sec.name.trim().toLowerCase());
     if (prev && typeof prev.duration_seconds === 'number' && prev.status) {
       sections[sec.name] = {
         name: sec.name,
@@ -334,7 +344,11 @@ export function syncServerSectionTimers(
 
   // Handle explicit "advance" (complete & lock current section -> open next pending with NO time carry-forward)
   if (action?.type === 'advance') {
-    const targetToLock = action.fromSection && sections[action.fromSection] ? action.fromSection : activeName;
+    const fromKeyLower = String(action.fromSection || '').trim().toLowerCase();
+    const matchedFromName = fromKeyLower
+      ? orderedNames.find((n) => n.trim().toLowerCase() === fromKeyLower)
+      : undefined;
+    const targetToLock = matchedFromName || activeName;
     if (targetToLock && sections[targetToLock]) {
       sections[targetToLock].status = 'completed';
       sections[targetToLock].remaining_seconds = 0;

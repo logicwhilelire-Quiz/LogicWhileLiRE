@@ -64,6 +64,7 @@ import {
   rejectStudentEntry,
   blockStudentEntry,
   resetStudentAttempt,
+  bulkRestartExamStudents,
   getAdminMonitorSnapshot,
   getExamSubmissionsForEvaluation,
   evaluateSubjectiveAttempt,
@@ -543,6 +544,8 @@ router.post('/exam-code/:code/block-student', adminAuth, requireRole('super_admi
 router.post('/admin/exam-codes/:code/reset-attempt', adminAuth, requireRole('super_admin', 'inspector'), auditLog('RESET_STUDENT_ATTEMPT', 'exam_code_attempts'), resetStudentAttempt);
 router.post('/exam-code/:code/reset-attempt', adminAuth, requireRole('super_admin', 'inspector'), auditLog('RESET_STUDENT_ATTEMPT', 'exam_code_attempts'), resetStudentAttempt);
 router.post('/admin/exam-codes/:code/restart-student', adminAuth, requireRole('super_admin', 'inspector'), auditLog('RESTART_VIOLATED_ATTEMPT', 'exam_code_attempts'), (req, res) => { req.body = { ...(req.body || {}), preserveAnswers: true }; return resetStudentAttempt(req, res); });
+router.post('/admin/exam-codes/:code/bulk-restart-students', adminAuth, requireRole('super_admin', 'admin', 'inspector'), auditLog('BULK_RESTART_ATTEMPTS', 'exam_code_attempts'), bulkRestartExamStudents);
+router.post('/exam-code/:code/bulk-restart-students', adminAuth, requireRole('super_admin', 'admin', 'inspector'), auditLog('BULK_RESTART_ATTEMPTS', 'exam_code_attempts'), bulkRestartExamStudents);
 router.post('/exam-code/:code/restart-student', adminAuth, requireRole('super_admin', 'inspector'), auditLog('RESTART_VIOLATED_ATTEMPT', 'exam_code_attempts'), (req, res) => { req.body = { ...(req.body || {}), preserveAnswers: true }; return resetStudentAttempt(req, res); });
 
 // ─── ADMIN ROUTES (require adminAuth) ─────────────────────────

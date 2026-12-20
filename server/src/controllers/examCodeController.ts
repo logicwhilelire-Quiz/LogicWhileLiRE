@@ -6733,6 +6733,100 @@ export async function resetStudentAttempt(req: Request, res: Response): Promise<
 }
 
 /**
+ * POST /api/admin/exam-codes/:code/bulk-restart-students
+ * Bulk Restart / Allow re-entry for terminated or disrupted students with mandatory reason and full audit log.
+ */
+export async function bulkRestartExamStudents(req: Request, res: Response): Promise<void> {
+  const code = String(req.params.code || '').toUpperCase().trim();
+  const { hallTickets, attemptIds, reason, restoreTime = 'preserve' } = req.body || {};
+  const restartReason = String(reason || '').trim();
+  if (!code) {
+    res.status(400).json({ success: false, error: 'Exam code is required' });
+    return;
+  }
+  if (restartReason.length < 3) {
+    res.status(400).json({ success: false, error: 'A restart reason (at least 3 characters) is required for audit logging.' });
+    return;
+  }
+  const htList: string[] = Array.isArray(hallTickets) ? hallTickets.map((h: any) => String(h || '').toUpperCase().trim()).filter(Boolean) : [];
+  const idList: string[] = Array.isArray(attemptIds) ? attemptIds.map((i: any) => String(i || '').trim()).filter(Boolean) : [];
+  if (htList.length === 0 && idList.length === 0) {
+    res.status(400).json({ success: false, error: 'Provide hallTickets or attemptIds array' });
+    return;
+  }
+
+  let q = supabase.from('exam_code_attempts').select('*').eq('exam_code', code);
+  q = idList.length > 0 ? q.in('id', idList) : q.in('hall_ticket_no', htList);
+  const { data: targets, error: fetchErr } = await q;
+  if (fetchErr) {
+    res.status(500).json({ success: false, error: fetchErr.message });
+    return;
+  }
+
+  const nowMs = Date.now();
+  const restarted: string[] = [];
+  const failed: Array<{ id: string; error: string }> = [];
+
+  for (const existing of targets || []) {
+    let restoredTimers = existing.section_timers || null;
+    if (restoreTime === 'reset' && restoredTimers?.sections) {
+      const cloned = JSON.parse(JSON.stringify(restoredTimers));
+      for (const sec of Object.values(cloned.sections) as any[]) {
+        if (sec.status === 'active') {
+          sec.remaining_seconds = Number(sec.duration_seconds || 300);
+          sec.started_at_ms = nowMs;
+        }
+      }
+      restoredTimers = cloned;
+    } else if (restoreTime === 'preserve' && restoredTimers?.sections) {
+      const cloned = JSON.parse(JSON.stringify(restoredTimers));
+      for (const sec of Object.values(cloned.sections) as any[]) {
+        if (sec.status === 'active') {
+          const rem = Math.max(30, Number(sec.remaining_seconds || sec.duration_seconds || 300));
+          sec.started_at_ms = nowMs - (Math.max(0, Number(sec.duration_seconds || rem) - rem) * 1000);
+        }
+      }
+      restoredTimers = cloned;
+    }
+
+    const { error: updErr } = await supabase
+      .from('exam_code_attempts')
+      .update({
+        status: 'released',
+        override_reason: `status:released | Bulk Restart (${restoreTime}): ${restartReason}`,
+        end_time: null,
+        violation_count: 0,
+        ...(restoredTimers ? { section_timers: restoredTimers } : {}),
+      })
+      .eq('id', existing.id);
+
+    if (updErr) {
+      failed.push({ id: String(existing.id), error: updErr.message });
+    } else {
+      restarted.push(String(existing.hall_ticket_no || existing.id));
+      broadcastAttemptReset({ examCode: code, hallTicket: existing.hall_ticket_no });
+    }
+  }
+
+  recordAuditLog(
+    (req as any).admin,
+    'BULK_RESTART_ATTEMPTS',
+    'exam_code_attempts',
+    code,
+    { exam_code: code, count: restarted.length, restore_time: restoreTime, reason: restartReason, restarted },
+    req
+  );
+
+  res.json({
+    success: true,
+    restarted_count: restarted.length,
+    failed_count: failed.length,
+    restarted,
+    failed,
+  });
+}
+
+/**
  * GET /api/admin/monitor/:code/snapshot
  * Authoritative live telemetry snapshot combining exam metadata, college-scoped roster,
  * exam_code_attempts (including waiting lobby), Socket.IO waiting queue, and proctor_logs.
@@ -6854,6 +6948,20 @@ export async function getAdminMonitorSnapshot(req: Request, res: Response): Prom
       const completedSecCount = secEntries.filter((s: any) => s.status === 'completed' || s.status === 'locked').length;
       const answeredCount = a.answers && typeof a.answers === 'object' ? Object.keys(a.answers).length : 0;
 
+      const isDisconnected =
+        (rawStatus === 'in_progress' || rawStatus === 'active') &&
+        a.updated_at &&
+        Date.now() - new Date(a.updated_at).getTime() > 90_000;
+      const displayStatus = isWaiting
+        ? 'Not started'
+        : rawStatus === 'terminated'
+          ? 'Terminated'
+          : rawStatus === 'submitted' || rawStatus === 'completed'
+            ? 'Submitted'
+            : isDisconnected
+              ? 'Disconnected'
+              : 'In progress';
+
       return {
         id: a.id,
         hall_ticket: ht,
@@ -6866,6 +6974,7 @@ export async function getAdminMonitorSnapshot(req: Request, res: Response): Prom
         batch: stu?.batch || (stu?.year_of_passing ? `Batch ${stu.year_of_passing}` : 'Batch 1'),
         passout_year: stu?.year_of_passing || examMeta?.passout_year || null,
         status: isWaiting ? 'waiting' : rawStatus,
+        display_status: displayStatus,
         score: pct,
         raw_score: a.score ?? 0,
         max_score: a.max_score ?? 0,

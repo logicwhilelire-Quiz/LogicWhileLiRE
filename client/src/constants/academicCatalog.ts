@@ -127,15 +127,11 @@ export const DEFAULT_SECTION_PRESETS = ['A', 'B', 'C', 'D', 'E', 'F', 'G', 'H', 
 
 export function getActivePassoutYears(currentDate: Date = new Date()): number[] {
   const currentCalYear = currentDate.getFullYear();
-  const currentMonth = currentDate.getMonth();
-  const active4thYearPassout = currentMonth >= 6 ? currentCalYear + 1 : currentCalYear;
-  return [
-    active4thYearPassout,
-    active4thYearPassout + 1,
-    active4thYearPassout + 2,
-    active4thYearPassout + 3,
-    active4thYearPassout + 4,
-  ];
+  const years = new Set<number>([2026, 2027, 2028, 2029, 2030, 2031, 2032]);
+  for (let y = currentCalYear; y <= currentCalYear + 5; y++) {
+    years.add(y);
+  }
+  return Array.from(years).sort((a, b) => a - b);
 }
 
 export function getCourseOption(courseCode?: string | null): CourseOption | undefined {

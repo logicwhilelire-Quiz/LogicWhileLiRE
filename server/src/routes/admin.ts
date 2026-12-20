@@ -82,6 +82,7 @@ import {
   listMailLogsController,
   getMailQueueStatusController,
   retryMailQueueJobController,
+  exportStudentsFilteredController,
   resendMailLogController,
   dispatchAdminEmailController,
   bulkExamMailDispatchController,
@@ -400,6 +401,7 @@ router.get('/hierarchy/overview', requireRole('super_admin', 'inspector', 'facul
 
 // ——— Student Management (super_admin full CRUD; faculty read-only roster) ———
 router.get('/students', requireRole('super_admin', 'inspector', 'faculty'), listStudents);
+router.get('/students/export', requireRole('super_admin', 'admin', 'inspector', 'faculty'), exportStudentsFilteredController);
 router.post('/students', requireRole('super_admin'), auditLog('CREATE_STUDENT', 'students'), createStudent);
 router.patch('/students/:id', requireRole('super_admin'), auditLog('UPDATE_STUDENT', 'students'), updateStudent);
 router.put('/students/:id', requireRole('super_admin'), auditLog('UPDATE_STUDENT', 'students'), updateStudent);
