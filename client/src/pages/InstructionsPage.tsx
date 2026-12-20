@@ -358,7 +358,16 @@ export default function InstructionsPage() {
           backdropFilter: 'blur(12px)',
         }}
       >
-        <BrandLogo size="sm" showTagline />
+        <a
+          href="https://logicwhile.com"
+          target="_blank"
+          rel="noopener noreferrer"
+          aria-label="LogicWhile — Visit logicwhile.com"
+          title="Visit LogicWhile (logicwhile.com)"
+          style={{ textDecoration: 'none', display: 'inline-flex', alignItems: 'center', filter: 'drop-shadow(0 0 6px rgba(255, 180, 0, 0.35))' }}
+        >
+          <BrandLogo size="sm" showTagline />
+        </a>
 
         <div style={{ display: 'flex', alignItems: 'center', gap: 14 }}>
           <ThemeToggle />

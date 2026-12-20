@@ -900,8 +900,8 @@ router.get('/leaderboard/:examCode', async (req: Request, res: Response) => {
     const examCode = String(req.params.examCode || '').toUpperCase().trim();
     const staffUser = verifyOptionalAdmin(req);
     const role = String(staffUser?.role || '').toLowerCase();
-    if (!staffUser) { return res.status(401).json({ success: false, published: false, is_leaderboard_public: false, error: 'Authentication required. Only Inspector login can access the leaderboard.', code: 'LEADERBOARD_INSPECTOR_ONLY' }); }
-    if (role !== 'inspector') { return res.status(403).json({ success: false, published: false, is_leaderboard_public: false, error: 'Access denied. Leaderboard is visible exclusively to the Inspector login.', code: 'LEADERBOARD_FORBIDDEN' }); }
+    if (!staffUser) { return res.status(401).json({ success: false, published: false, is_leaderboard_public: false, error: 'Authentication required. Only Admin and Inspector logins can access the leaderboard.', code: 'LEADERBOARD_ADMIN_INSPECTOR_ONLY' }); }
+    if (!['super_admin', 'admin', 'inspector'].includes(role)) { return res.status(403).json({ success: false, published: false, is_leaderboard_public: false, error: 'Access denied. Leaderboard is visible exclusively to Admin and Inspector logins.', code: 'LEADERBOARD_FORBIDDEN' }); }
     const isGlobalStaff = true;
 
     const [{ data: ecMeta }, { data: exMeta }] = await Promise.all([
@@ -1003,7 +1003,7 @@ router.get('/leaderboard/:examCode', async (req: Request, res: Response) => {
 router.get('/live-leaderboard', async (req: Request, res: Response) => {
   try {
     const staffUser = verifyOptionalAdmin(req);
-    const allowedRoles = new Set(['inspector']);
+    const allowedRoles = new Set(['super_admin', 'admin', 'inspector']);
     if (!staffUser) {
       return res.status(401).json({
         success: false,

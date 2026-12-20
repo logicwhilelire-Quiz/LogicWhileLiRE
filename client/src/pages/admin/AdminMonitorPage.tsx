@@ -370,7 +370,7 @@ export default function AdminMonitorPage() {
             params: { examCode: cleanCode },
             headers: adminHeaders(),
           }),
-          currentRole === 'inspector'
+          ['super_admin', 'admin', 'inspector'].includes(currentRole)
             ? axios.get(`${BASE_URL}/api/live-leaderboard`, {
                 params: { examCode: cleanCode },
                 headers: adminHeaders(),
@@ -435,8 +435,14 @@ export default function AdminMonitorPage() {
 
     sock.on('connect', () => {
       setSocketConnected(true)
-      sock.emit('monitor:join', { examCode: cleanCode })
-      sock.emit('leaderboard:join', { examCode: cleanCode })
+      const staffTok =
+        localStorage.getItem('inspector_token') ||
+        sessionStorage.getItem('inspector_token') ||
+        localStorage.getItem('admin_token') ||
+        sessionStorage.getItem('admin_token') ||
+        undefined
+      sock.emit('monitor:join', { examCode: cleanCode, token: staffTok })
+      sock.emit('leaderboard:join', { examCode: cleanCode, token: staffTok })
       sock.emit('lobby:join', { examCode: cleanCode })
     })
     sock.on('disconnect', () => setSocketConnected(false))

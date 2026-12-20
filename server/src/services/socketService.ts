@@ -60,7 +60,8 @@ const examPauseMeta = new Map<string, { pausedAtMs: number | null; accumulatedPa
 export function getAuthoritativeExamClock(
   examCode: string,
   fallbackDurationSec = 3600,
-  fallbackStartedAtMs?: number | null
+  fallbackStartedAtMs?: number | null,
+  extraExtensionSeconds = 0
 ): AuthoritativeExamClock {
   const code = String(examCode || '').toUpperCase().trim();
   const started = examStartedState.get(code);
@@ -68,7 +69,8 @@ export function getAuthoritativeExamClock(
   const pauseMeta = examPauseMeta.get(code) || { pausedAtMs: null, accumulatedPausedMs: 0 };
   const nowMs = Date.now();
   const startedAtMs = started?.server_start_time ?? fallbackStartedAtMs ?? null;
-  const durationSeconds = Math.max(1, Number(started?.duration_seconds || fallbackDurationSec || 3600));
+  const baseDurationSeconds = Math.max(1, Number(started?.duration_seconds || fallbackDurationSec || 3600));
+  const durationSeconds = Math.max(1, baseDurationSeconds + Math.max(0, Number(extraExtensionSeconds || 0)));
   const paused = controlState === 'paused';
   const stopped = controlState === 'stopped';
 
@@ -574,37 +576,61 @@ export function initSocketIO(httpServer: HttpServer): IOServer {
       }
     });
 
-    // Live monitor room for inspectors
-    socket.on('monitor:join', async ({ examCode }: { examCode: string }) => {
-      if (!examCode) return;
-      const code = examCode.toUpperCase();
-      socket.join(`monitor:${code}`);
-      scheduleThrottledRoomUpdate(code);
-    });
-
-    // Leaderboard room (strictly restricted to verified Inspector login)
-    socket.on('leaderboard:join', async (payload: { examCode: string; token?: string }) => {
-      if (!payload?.examCode) return;
+    // Helper: verify Admin or Inspector identity from socket payload, auth, header, or HttpOnly cookie
+    const verifyAdminOrInspectorSocket = async (payloadToken?: string): Promise<{ role: string; email?: string } | null> => {
       try {
-        const jwt = await import('jsonwebtoken');
-        const { getAdminJwtSecret } = await import('../middleware/adminAuth');
+        const cookieHeader = String(socket.handshake.headers?.cookie || '');
+        const cookieMatch = cookieHeader.match(/(?:^|;\s*)(?:admin_token|inspector_token)=([^;]+)/i);
+        const cookieToken = cookieMatch ? decodeURIComponent(cookieMatch[1]) : '';
         const authTok =
-          payload.token ||
+          payloadToken ||
           (socket.handshake.auth as any)?.token ||
           (typeof socket.handshake.headers?.authorization === 'string'
             ? socket.handshake.headers.authorization.replace(/^Bearer\s+/i, '')
-            : '');
-        if (!authTok) {
-          socket.emit('leaderboard:error', { error: 'Inspector authentication required.' });
-          return;
+            : '') ||
+          cookieToken;
+        if (!authTok) return null;
+
+        if (process.env.DEMO_MODE === 'true' && process.env.NODE_ENV !== 'production') {
+          if (['demo-admin-token-2026', 'demo-super-admin-token', 'demo-admin-token'].includes(authTok)) {
+            return { role: 'super_admin' };
+          }
+          if (authTok === 'demo-inspector-token-2026') {
+            return { role: 'inspector' };
+          }
         }
+
+        const jwt = await import('jsonwebtoken');
+        const { getAdminJwtSecret } = await import('../middleware/adminAuth');
         const decoded: any = jwt.default.verify(authTok, getAdminJwtSecret());
-        if (String(decoded?.role || '').toLowerCase() !== 'inspector') {
-          socket.emit('leaderboard:error', { error: 'Leaderboard is visible exclusively to the Inspector login.' });
-          return;
-        }
+        const role = String(decoded?.role || '').toLowerCase();
+        if (!['super_admin', 'admin', 'inspector'].includes(role)) return null;
+        return { role, email: decoded?.email };
       } catch {
-        socket.emit('leaderboard:error', { error: 'Invalid or expired Inspector token.' });
+        return null;
+      }
+    };
+
+    // Live monitor room — STRICTLY Admin & Inspector only
+    socket.on('monitor:join', async (payload: { examCode: string; token?: string }) => {
+      if (!payload?.examCode) return;
+      const staff = await verifyAdminOrInspectorSocket(payload.token);
+      if (!staff) {
+        socket.emit('monitor:error', { error: 'Admin or Inspector authentication required for Live Monitoring.' });
+        return;
+      }
+      const code = payload.examCode.toUpperCase();
+      socket.join(`monitor:${code}`);
+      socket.join('staff:monitors');
+      scheduleThrottledRoomUpdate(code);
+    });
+
+    // Leaderboard room — STRICTLY Admin & Inspector only
+    socket.on('leaderboard:join', async (payload: { examCode: string; token?: string }) => {
+      if (!payload?.examCode) return;
+      const staff = await verifyAdminOrInspectorSocket(payload.token);
+      if (!staff) {
+        socket.emit('leaderboard:error', { error: 'Leaderboard is visible exclusively to Admin and Inspector logins.' });
         return;
       }
       const code = payload.examCode.toUpperCase();
@@ -612,11 +638,16 @@ export function initSocketIO(httpServer: HttpServer): IOServer {
       scheduleThrottledRoomUpdate(code);
     });
 
-    // Admin config updates (e.g. max violations / tab strikes policy)
-    socket.on('admin:exam_config', async (data: { examCode: string; maxViolations: number }) => {
+    // Admin config updates (e.g. max violations / tab strikes policy) — STRICTLY Admin & Inspector only
+    socket.on('admin:exam_config', async (data: { examCode: string; maxViolations: number; token?: string }) => {
       if (!data?.examCode) return;
+      const staff = await verifyAdminOrInspectorSocket(data.token);
+      if (!staff) {
+        socket.emit('admin:error', { error: 'Admin or Inspector authentication required.' });
+        return;
+      }
       const code = data.examCode.toUpperCase();
-      const limit = Number(data.maxViolations) || 3;
+      const limit = Math.max(1, Math.min(20, Number(data.maxViolations) || 3));
       try {
         await supabase.from('exam_codes').update({ max_violations: limit }).eq('exam_code', code);
       } catch {}

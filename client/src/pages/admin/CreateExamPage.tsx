@@ -51,35 +51,42 @@ import {
 
 const BASE = API_BASE_URL
 
-/* ── Dynamic Study Year Derivation (Zero Hardcoding) ── */
+/* ── Dynamic Study Year Derivation (Zero Hardcoding, supports > 4th year & Pre-Junior) ── */
 export function deriveStudyYearClient(passoutYear: number, currentDate: Date = new Date()) {
   const currentMonth = currentDate.getMonth() // 0-11
   const currentCalYear = currentDate.getFullYear()
   const academicStartYear = currentMonth >= 6 ? currentCalYear : currentCalYear - 1
   const academicEndYear = academicStartYear + 1
   const academicYearStr = `${academicStartYear}-${String(academicEndYear).slice(-2)}`
-  
+
   const yearsRemaining = passoutYear - academicEndYear
   const rawStudyYear = 4 - yearsRemaining
 
-  if (rawStudyYear > 4) {
-    return { studyYear: 5, academicYearStr, label: 'Alumni / Graduated', yearsRemaining }
+  if (rawStudyYear === 5) {
+    return { studyYear: 5, academicYearStr, label: `Previous Year (${passoutYear})`, yearsRemaining }
   }
-  if (rawStudyYear < 1) {
-    return { studyYear: 0, academicYearStr, label: 'Prospective / Incoming', yearsRemaining }
+  if (rawStudyYear === 6) {
+    return { studyYear: 6, academicYearStr, label: `Previous-to-Previous Year (${passoutYear})`, yearsRemaining }
+  }
+  if (rawStudyYear > 6) {
+    return { studyYear: rawStudyYear, academicYearStr, label: `Alumni / Graduated (${passoutYear})`, yearsRemaining }
+  }
+  if (rawStudyYear === 0) {
+    return { studyYear: 0, academicYearStr, label: `Pre-Junior (${passoutYear})`, yearsRemaining }
+  }
+  if (rawStudyYear < 0) {
+    return { studyYear: rawStudyYear, academicYearStr, label: `Incoming / Next Batch (${passoutYear})`, yearsRemaining }
   }
 
-  const studyYear = Math.min(Math.max(rawStudyYear, 1), 4)
-  
   const labels: Record<number, string> = {
     1: '1st Year (Freshman)',
     2: '2nd Year (Sophomore)',
     3: '3rd Year (Junior)',
     4: '4th Year (Final / Senior)',
   }
-  const label = labels[studyYear] || `Year ${studyYear}`
-  
-  return { studyYear, academicYearStr, label, yearsRemaining }
+  const label = labels[rawStudyYear] || `Year ${rawStudyYear}`
+
+  return { studyYear: rawStudyYear, academicYearStr, label, yearsRemaining }
 }
 
 /* ── Types ─────────────────────────────────────────── */
@@ -186,8 +193,8 @@ const STANDARD_BRANCHES = [
   { code: 'MBA', name: 'Master of Business Administration', icon: <IconChart size={18} color="#14B8A6" /> },
 ]
 
-const STANDARD_SECTIONS = ['A', 'B', 'C', 'D', 'E']
-const STANDARD_BATCHES = ['All Batches', 'Batch 1', 'Batch 2', 'Batch 3']
+const STANDARD_SECTIONS = ['A', 'B', 'C', 'D', 'E', 'F', 'G', 'H', 'I', 'J', 'K', 'L', 'M', 'N', 'O', 'P']
+const STANDARD_BATCHES = ['All Batches', 'Batch 1', 'Batch 2', 'Batch 3', 'Batch 4']
 
 /* ── Step Indicator ───────────────────────────────── */
 function WizardSteps({ current }: { current: number }) {
@@ -534,13 +541,16 @@ function Step3PassoutYear({
   const currentCalYear = new Date().getFullYear()
   const currentMonth = new Date().getMonth()
   const active4thYearPassout = currentMonth >= 6 ? currentCalYear + 1 : currentCalYear
-  // Active cohorts (4th, 3rd, 2nd, 1st year + upcoming incoming cohort)
+  // Dynamic cohorts: Previous-to-Previous, Previous Year, 4th–1st Year, Pre-Junior, and Next Batch
   const candidateYears = [
+    active4thYearPassout - 2,
+    active4thYearPassout - 1,
     active4thYearPassout,
     active4thYearPassout + 1,
     active4thYearPassout + 2,
     active4thYearPassout + 3,
     active4thYearPassout + 4,
+    active4thYearPassout + 5,
   ]
   const derived = deriveStudyYearClient(passoutYear)
 

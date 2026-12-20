@@ -803,13 +803,22 @@ export default function WaitingLobbyPage() {
           }}
         >
           <div style={{ display: "flex", alignItems: "center", gap: 14 }}>
-            <BrandLogo size="sm" variant="standard" />
+            <a
+              href="https://logicwhile.com"
+              target="_blank"
+              rel="noopener noreferrer"
+              aria-label="LogicWhile — Visit logicwhile.com"
+              title="Visit LogicWhile (logicwhile.com)"
+              style={{ textDecoration: 'none', display: 'inline-flex', alignItems: 'center', filter: 'drop-shadow(0 0 6px rgba(255, 180, 0, 0.35))' }}
+            >
+              <BrandLogo size="sm" variant="standard" />
+            </a>
             <div style={{ borderLeft: "1px solid rgba(255,255,255,0.2)", paddingLeft: 12 }}>
               <div style={{ fontSize: "0.92rem", fontWeight: 800, color: "#FFFFFF", letterSpacing: "0.02em" }}>
                 SYNCHRONOUS ASSESSMENT LOBBY
               </div>
               <div style={{ fontSize: "0.72rem", color: "#EAA812", fontWeight: 600 }}>
-                {examMeta.exam_name ? `${examMeta.exam_name} • ` : ''}Room: {contestId.toUpperCase()} • PRD v1.0 Engine
+                {examMeta.exam_name ? `${examMeta.exam_name} • ` : ''}Room: {contestId.toUpperCase()} • LogicWhile LiRE
               </div>
             </div>
           </div>

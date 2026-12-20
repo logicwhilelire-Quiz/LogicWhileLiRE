@@ -233,7 +233,7 @@ export default function CandidateRegisterGatePage() {
         ? adminCatalogSections
         : allSections.filter((s) => !s.college_id).map((s) => String(s.name || '').trim())
     );
-    const fallbackSecs = adminBase.length > 0 ? adminBase : dedupe(DEFAULT_SECTION_PRESETS.slice(0, 4));
+    const fallbackSecs = adminBase.length > 0 ? adminBase : dedupe(DEFAULT_SECTION_PRESETS);
     const unified = configured.length > 0 ? dedupe([...configured, ...fallbackSecs]) : fallbackSecs;
 
     return {

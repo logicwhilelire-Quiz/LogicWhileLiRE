@@ -2695,7 +2695,8 @@ export async function getExamCodeQuestions(req: Request, res: Response): Promise
     const examClock = getAuthoritativeExamClock(
       effectiveCode,
       totalDurSecs,
-      exam?.started_at ? new Date(exam.started_at).getTime() : null
+      exam?.started_at ? new Date(exam.started_at).getTime() : null,
+      Math.max(0, Number(activeAttemptRecord?.time_extended_seconds || 0))
     );
     const syncedTimers = syncServerSectionTimers(
       activeAttemptRecord?.section_timers,
@@ -2717,10 +2718,20 @@ export async function getExamCodeQuestions(req: Request, res: Response): Promise
 
     if (activeAttemptRecord?.id) {
       try {
-        await supabase
+        const { error: stErr } = await supabase
           .from('exam_code_attempts')
           .update({ section_timers: syncedTimers })
           .eq('id', activeAttemptRecord.id);
+        if (stErr) {
+          const prevTb =
+            activeAttemptRecord.topic_breakdown && typeof activeAttemptRecord.topic_breakdown === 'object'
+              ? activeAttemptRecord.topic_breakdown
+              : {};
+          await supabase
+            .from('exam_code_attempts')
+            .update({ topic_breakdown: { ...prevTb, __section_timers: syncedTimers } })
+            .eq('id', activeAttemptRecord.id);
+        }
       } catch { /* best-effort persist */ }
     }
 
@@ -2963,6 +2974,8 @@ export async function submitExamCodeAttempt(req: Request, res: Response): Promis
     ? (req.body.termination_reason || req.body.notes || 'Exam security lockdown violation')
     : null;
 
+  // Server-authoritative duration: NEVER trust client-supplied time_taken_seconds
+  const serverTimeTakenSeconds = Math.max(0, Math.round((Date.now() - startTime) / 1000));
   // Update attempt record
   const { error: updateError } = await supabase
     .from('exam_code_attempts')
@@ -2976,7 +2989,7 @@ export async function submitExamCodeAttempt(req: Request, res: Response): Promis
       wrong_count: wrongCount,
       answers: finalAnswers,
       code_answers: codeAnswers || {},
-      time_taken_seconds: timeTakenSeconds || Math.round((Date.now() - startTime) / 1000),
+      time_taken_seconds: serverTimeTakenSeconds,
       topic_breakdown: topicBreakdown,
       violation_count: vCount,
       session_token: isTerminatedViolation ? null : attempt.session_token,
@@ -3031,7 +3044,7 @@ export async function submitExamCodeAttempt(req: Request, res: Response): Promis
       percentage: maxScore > 0 ? Math.round((totalScore / maxScore) * 100) : 0,
       status: finalStatus,
       answers: finalAnswers,
-      time_taken_seconds: timeTakenSeconds || Math.round((Date.now() - startTime) / 1000),
+      time_taken_seconds: serverTimeTakenSeconds,
       submitted_at: new Date().toISOString(),
     });
   } catch { }
@@ -4052,7 +4065,8 @@ export async function getExamCodeResumeState(req: Request, res: Response): Promi
   const examClockResume = getAuthoritativeExamClock(
     code,
     totalDurSecsResume,
-    exam?.started_at ? new Date(exam.started_at).getTime() : null
+    exam?.started_at ? new Date(exam.started_at).getTime() : null,
+    Math.max(0, Number(attempt?.time_extended_seconds || 0))
   );
   try {
     const examQuestions = await getQuestionsForExamCached(code);
@@ -4216,7 +4230,7 @@ const LEADERBOARD_CACHE_TTL_MS = 5000;
 
 /**
  * GET /api/exam-code/:code/leaderboard
- * Public leaderboard for an exam code (college-scoped)
+ * Strictly restricted to Admin and Inspector logins.
  */
 export async function getExamCodeLeaderboard(req: Request, res: Response): Promise<void> {
   const { code } = req.params;
@@ -4227,13 +4241,13 @@ export async function getExamCodeLeaderboard(req: Request, res: Response): Promi
       success: false,
       published: false,
       is_leaderboard_public: false,
-      error: 'Authentication required. Only Inspector login can access the leaderboard.',
-      code: 'LEADERBOARD_INSPECTOR_ONLY',
+      error: 'Authentication required. Only Admin and Inspector logins can access the leaderboard.',
+      code: 'LEADERBOARD_ADMIN_INSPECTOR_ONLY',
     });
     return;
   }
   const role = String(staffUser.role || '').toLowerCase();
-  if (role !== 'inspector') {
+  if (!['super_admin', 'admin', 'inspector'].includes(role)) {
     res.status(403).json({
       success: false,
       published: false,
@@ -5041,7 +5055,19 @@ export async function validateAndPreviewQuestions(req: Request, res: Response): 
         category = String(normTrim['category'] || normTrim['module'] || normTrim['modulename'] || normTrim['domain'] || row['Category'] || '').trim();
         topic = String(normTrim['topic'] || normTrim['subject'] || normTrim['subtopic'] || row['Topic'] || category || 'General').trim() || 'General';
         section = String(normTrim['section'] || normTrim['sectionname'] || normTrim['sectionid'] || row['Section'] || topic || 'General').trim() || 'General';
-        const secDurRaw = normTrim['sectionduration'] || normTrim['sectiontime'] || normTrim['durationminutes'] || normTrim['duration'] || row['Section Duration'] || '';
+        const secDurRaw =
+          normTrim['sectionduration'] ||
+          normTrim['sectiondurationminutes'] ||
+          normTrim['sectiontimer'] ||
+          normTrim['sectiontimerminutes'] ||
+          normTrim['sectiontimer(minutes)'] ||
+          normTrim['sectiontimermin'] ||
+          normTrim['sectiontime'] ||
+          normTrim['durationminutes'] ||
+          normTrim['duration'] ||
+          row['Section Duration'] ||
+          row['Section Timer (minutes)'] ||
+          '';
         if (secDurRaw !== '' && !isNaN(Number(secDurRaw)) && Number(secDurRaw) > 0) {
           sectionDuration = Math.round(Number(secDurRaw));
         }
@@ -5054,11 +5080,14 @@ export async function validateAndPreviewQuestions(req: Request, res: Response): 
           normTrim['diagramurl'] ||
           normTrim['imagereference'] ||
           normTrim['imageref'] ||
+          normTrim['image/diagram'] ||
+          normTrim['imagediagram'] ||
           normTrim['diagram'] ||
           normTrim['imageurl'] ||
           normTrim['image'] ||
           row['Diagram URL'] ||
           row['Image Reference'] ||
+          row['Image/Diagram'] ||
           ''
         ).trim();
         testCases = preserveFormattedText(normRaw['testcases'] || normRaw['testcase'] || row['Test Cases'] || '');
@@ -5869,17 +5898,33 @@ export async function extendAttemptTime(req: Request, res: Response): Promise<vo
     return;
   }
 
-  const extendedSec = (attempt.time_extended_seconds || 0) + mins * 60;
+  const extendedSec = Math.max(0, (attempt.time_extended_seconds || 0) + mins * 60);
   await supabase
     .from('exam_code_attempts')
     .update({ time_extended_seconds: extendedSec })
     .eq('id', id);
+
+  try {
+    const { io: extIo } = await import('../services/socketService');
+    if (extIo) {
+      const codeUpper = String(attempt.exam_code || '').toUpperCase().trim();
+      const htUpper = String(attempt.hall_ticket_no || '').toUpperCase().trim();
+      extIo.to(`exam:${codeUpper}`).emit('EXAM_TIME_EXTENDED', {
+        examCode: codeUpper,
+        hallTicket: htUpper,
+        attemptId: id,
+        added_seconds: mins * 60,
+        total_extended_seconds: extendedSec,
+      });
+    }
+  } catch { }
 
   res.json({
     success: true,
     message: `Extended time by ${mins} minutes.`,
     attempt_id: id,
     total_extended_minutes: Math.round(extendedSec / 60),
+    total_extended_seconds: extendedSec,
   });
 }
 
@@ -6321,8 +6366,22 @@ export async function startStudentAttempt(req: Request, res: Response): Promise<
   }
 
   const examStartTime = startedState ? startedState.server_start_time : (attempt?.start_time ? new Date(attempt.start_time).getTime() : Date.now());
-  const examDuration = startedState ? startedState.duration_seconds : 3600;
-  const startClock = getAuthoritativeExamClock(code, examDuration, examStartTime);
+  let fallbackDurationSec = 3600;
+  if (!startedState) {
+    try {
+      const { data: examMeta } = await supabase
+        .from('exam_codes')
+        .select('duration_minutes')
+        .eq('exam_code', code)
+        .maybeSingle();
+      if (examMeta?.duration_minutes && Number(examMeta.duration_minutes) > 0) {
+        fallbackDurationSec = Number(examMeta.duration_minutes) * 60;
+      }
+    } catch { }
+  }
+  const examDuration = startedState ? startedState.duration_seconds : fallbackDurationSec;
+  const extraExtSec = Math.max(0, Number(attempt?.time_extended_seconds || 0));
+  const startClock = getAuthoritativeExamClock(code, examDuration, examStartTime, extraExtSec);
 
   // Ensure attempt status is in_progress
   if (attempt?.id) {

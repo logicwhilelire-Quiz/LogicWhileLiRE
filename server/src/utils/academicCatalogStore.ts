@@ -49,6 +49,11 @@ export const DEFAULT_ACADEMIC_CATALOG: AcademicDropdownCatalog = {
 };
 
 let memoryCatalog: AcademicDropdownCatalog | null = null;
+let catalogRevision = 1;
+
+export function getAcademicCatalogRevision(): number {
+  return catalogRevision;
+}
 
 function sanitizeCatalog(input: Partial<AcademicDropdownCatalog>): AcademicDropdownCatalog {
   const courses = Array.from(
@@ -141,6 +146,7 @@ export async function saveAcademicDropdownCatalog(
   });
 
   memoryCatalog = sanitized;
+  catalogRevision += 1;
 
   try {
     await supabase.from('platform_settings').upsert(

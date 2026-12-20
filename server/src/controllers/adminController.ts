@@ -1177,7 +1177,7 @@ export function getBulkEnrollTemplate(_req: Request, res: Response): void {
 
 /**
  * GET /api/exam/:examId/leaderboard
- * Public endpoint (no auth required). Cached for 30s.
+ * Strictly restricted to Admin and Inspector logins.
  */
 export async function getLeaderboard(req: Request, res: Response): Promise<void> {
   const { examId } = req.params;
@@ -1185,16 +1185,16 @@ export async function getLeaderboard(req: Request, res: Response): Promise<void>
   if (!staffUser) {
     res.status(401).json({
       success: false,
-      error: 'Authentication required. Only Inspector login can access the leaderboard.',
-      code: 'LEADERBOARD_INSPECTOR_ONLY',
+      error: 'Authentication required. Only Admin and Inspector logins can access the leaderboard.',
+      code: 'LEADERBOARD_ADMIN_INSPECTOR_ONLY',
     });
     return;
   }
   const role = String(staffUser.role || '').toLowerCase();
-  if (role !== 'inspector') {
+  if (!['super_admin', 'admin', 'inspector'].includes(role)) {
     res.status(403).json({
       success: false,
-      error: 'Access denied. Leaderboard is visible exclusively to the Inspector login.',
+      error: 'Access denied. Leaderboard is visible exclusively to Admin and Inspector logins.',
       code: 'LEADERBOARD_FORBIDDEN',
     });
     return;

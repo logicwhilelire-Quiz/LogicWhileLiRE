@@ -610,9 +610,9 @@ router.get('/admin/exam-codes/:code/student-preview', adminAuth, getAdminStudent
 router.get('/admin/attempts/:id/violations', adminAuth, getAttemptViolations);
 router.patch('/admin/attempts/:id/violations/:violationId/review', adminAuth, requireRole('super_admin', 'inspector'), auditLog('REVIEW_VIOLATION', 'proctor_logs'), reviewAttemptViolation);
 
-// Phase 3: Live Monitor, Analytics & Results Vault
-router.get('/admin/monitor/:code/snapshot', adminAuth, requireRole('super_admin', 'inspector', 'faculty'), getAdminMonitorSnapshot);
-router.get('/admin/exam-codes/:code/monitor-snapshot', adminAuth, requireRole('super_admin', 'inspector', 'faculty'), getAdminMonitorSnapshot);
+// Phase 3: Live Monitor, Analytics & Results Vault (strictly Admin & Inspector only)
+router.get('/admin/monitor/:code/snapshot', adminAuth, requireRole('super_admin', 'admin', 'inspector'), getAdminMonitorSnapshot);
+router.get('/admin/exam-codes/:code/monitor-snapshot', adminAuth, requireRole('super_admin', 'admin', 'inspector'), getAdminMonitorSnapshot);
 router.post('/admin/attempts/:id/extend-time', adminAuth, requireRole('super_admin', 'inspector'), auditLog('EXTEND_ATTEMPT_TIME', 'exam_code_attempts'), extendAttemptTime);
 router.post('/admin/attempts/:id/force-submit', adminAuth, requireRole('super_admin', 'inspector'), auditLog('FORCE_SUBMIT_ATTEMPT', 'exam_code_attempts'), forceSubmitAttempt);
 

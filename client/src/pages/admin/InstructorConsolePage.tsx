@@ -178,7 +178,13 @@ export default function InstructorConsolePage() {
         { headers: { Authorization: `Bearer ${adminToken}` } }
       );
       if (socketRef.current?.connected) {
-        socketRef.current.emit('admin:exam_config', { examCode: currentCode, maxViolations: newLimit });
+        const staffTok =
+          localStorage.getItem('inspector_token') ||
+          sessionStorage.getItem('inspector_token') ||
+          localStorage.getItem('admin_token') ||
+          sessionStorage.getItem('admin_token') ||
+          undefined;
+        socketRef.current.emit('admin:exam_config', { examCode: currentCode, maxViolations: newLimit, token: staffTok });
       }
       addLog(`[POLICY] Tab violation limit adjusted to ${newLimit} strikes for ${currentCode}`);
     } catch (err: any) {
@@ -287,8 +293,14 @@ export default function InstructorConsolePage() {
       addLog(`Inspector connected (${socket.id?.slice(0, 8)}...)`);
       // Join lobby, monitor, and leaderboard rooms
       socket.emit("lobby:join", { examCode: currentCode });
-      socket.emit("monitor:join", { examCode: currentCode });
-      socket.emit("leaderboard:join", { examCode: currentCode });
+      const staffTok =
+        localStorage.getItem('inspector_token') ||
+        sessionStorage.getItem('inspector_token') ||
+        localStorage.getItem('admin_token') ||
+        sessionStorage.getItem('admin_token') ||
+        undefined;
+      socket.emit("monitor:join", { examCode: currentCode, token: staffTok });
+      socket.emit("leaderboard:join", { examCode: currentCode, token: staffTok });
       addLog(`Subscribed to rooms for ${currentCode}`);
     });
 

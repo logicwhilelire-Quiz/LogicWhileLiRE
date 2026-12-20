@@ -54,21 +54,24 @@ async function main() {
     });
     assert.ok(rStudent.status === 401 || rStudent.status === 403, `Expected 401/403 for student on ${ep}, got ${rStudent.status}`);
 
-    // non-inspector staff roles -> 403
-    for (const blockedRole of ['faculty', 'admin', 'super_admin', 'college_admin']) {
+    // non-allowed staff roles -> 403 (faculty & college_admin blocked)
+    for (const blockedRole of ['faculty', 'college_admin']) {
       const rBlocked = await fetch(`${baseUrl}${ep}`, {
         headers: { Authorization: `Bearer ${makeToken(blockedRole)}` },
       });
       assert.strictEqual(rBlocked.status, 403, `Expected 403 for ${blockedRole} on ${ep}, got ${rBlocked.status}`);
     }
 
-    const rInsp = await fetch(`${baseUrl}${ep}`, {
-      headers: { Authorization: `Bearer ${makeToken('inspector')}` },
-    });
-    assert.ok(rInsp.status !== 401 && rInsp.status !== 403, `Inspector unexpectedly denied on ${ep}: ${rInsp.status}`);
+    // Phase 7: Admin & Inspector logins -> allowed
+    for (const allowedRole of ['inspector', 'admin', 'super_admin']) {
+      const rAllowed = await fetch(`${baseUrl}${ep}`, {
+        headers: { Authorization: `Bearer ${makeToken(allowedRole)}` },
+      });
+      assert.ok(rAllowed.status !== 401 && rAllowed.status !== 403, `${allowedRole} unexpectedly denied on ${ep}: ${rAllowed.status}`);
+    }
   }
 
-  console.log('✅ Phase 4 Leaderboard RBAC Test PASSED (4 endpoints × 7 auth states = 28 assertions verified)');
+  console.log('✅ Phase 7 Leaderboard RBAC Test PASSED (4 endpoints × 7 auth states: Admin+Inspector allowed, Student/Faculty/CollegeAdmin/Anon blocked)');
   if (ownedServer) ownedServer.close();
   if (httpServer && httpServer.close) httpServer.close();
   process.exit(0);

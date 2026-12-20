@@ -1447,7 +1447,8 @@ export default function QuizPage() {
       .on('broadcast', { event: 'admin_extend_time' }, payload => {
         const data = payload.payload as { hallTicket?: string; seconds?: number }
         if (!data?.hallTicket || data.hallTicket === hallTicket) {
-          const addSecs = data?.seconds || 300
+          const addSecs = Math.max(0, Number(data?.seconds || 300))
+          setSession(prev => prev && prev.endTimeMs ? { ...prev, endTimeMs: prev.endTimeMs + addSecs * 1000 } : prev)
           setTimeLeft(prev => prev + addSecs)
           setTimeExtensionNotice(`⏱️ +${Math.round(addSecs / 60)} minutes extended by Exam Invigilator!`)
           soundFx.playTimeExtensionChime()
@@ -2836,11 +2837,33 @@ export default function QuizPage() {
           overflowX: 'auto',
         }}
       >
-        {/* Left: Compact Brand + Exam Info (zero overlap via flexShrink: 0 on logo wrapper) */}
+        {/* Left: Compact Brand + Exam Info (protected external link with confirmation) */}
         <div style={{ display: 'flex', alignItems: 'center', gap: 10, minWidth: 0, flex: '0 1 auto' }}>
-          <div style={{ flexShrink: 0, display: 'flex', alignItems: 'center' }}>
+          <button
+            type="button"
+            onClick={() => {
+              const ok = window.confirm(
+                'Your LogicWhile LiRE exam is currently in progress. Switching away from this window may trigger a proctoring violation. Open https://logicwhile.com in a new tab anyway?'
+              );
+              if (ok) {
+                window.open('https://logicwhile.com', '_blank', 'noopener,noreferrer');
+              }
+            }}
+            aria-label="LogicWhile (exam protected)"
+            title="LogicWhile — confirmation required during live exam"
+            style={{
+              flexShrink: 0,
+              display: 'flex',
+              alignItems: 'center',
+              background: 'none',
+              border: 'none',
+              padding: 0,
+              cursor: 'pointer',
+              filter: 'drop-shadow(0 0 6px rgba(255, 180, 0, 0.35))',
+            }}
+          >
             <BrandLogo size="xs" showTagline={false} />
-          </div>
+          </button>
           <div style={{ height: 22, width: 1, background: 'rgba(255, 255, 255, 0.16)', flexShrink: 0 }} />
           <div style={{ minWidth: 0, flexShrink: 1 }}>
             <div

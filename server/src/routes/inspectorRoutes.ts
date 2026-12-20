@@ -323,10 +323,11 @@ router.post('/report-issue', mailDispatchRateLimit, async (req: Request, res: Re
           details: resolvedDetails,
           is_student_issue: true,
         };
+        // Strictly deliver student issue alerts ONLY to authenticated Admin & Inspector rooms
         io.to(`monitor:${issueRecord.examCode}`).emit('student:issue', socketPayload);
         io.to(`monitor:${issueRecord.examCode}`).emit('proctor:violation', socketPayload);
-        io.emit('student:issue', socketPayload);
-        io.emit('violation:new', socketPayload);
+        io.to('staff:monitors').emit('student:issue', socketPayload);
+        io.to('staff:monitors').emit('violation:new', socketPayload);
       }
     } catch {
       /* non-blocking socket emit */

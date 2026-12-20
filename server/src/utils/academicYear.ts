@@ -8,8 +8,8 @@
  */
 
 export interface DerivedStudyYear {
-  studyYear: number;       // 1, 2, 3, or 4
-  label: string;           // "1st Year", "2nd Year", "3rd Year", "4th Year"
+  studyYear: number;       // 1..4 for active UG, 0/-1 for Pre-Junior/Incoming, 5 = Previous Year, 6 = Previous-to-Previous Year, 7+ = Alumni
+  label: string;           // e.g. "Pre-Junior", "1st Year".."4th Year", "Previous Year", "Previous-to-Previous Year"
   academicYear: string;    // e.g. "2026-27"
   isGraduated: boolean;
   isUpcoming: boolean;
@@ -19,12 +19,13 @@ export interface DerivedStudyYear {
  * Derives the current academic year and study year from the candidate's graduation (passout) year.
  * Academic cycle in Indian & collegiate engineering institutions starts around July (month index >= 6).
  *
- * Example:
- * If current date is Oct 2026 (Academic Year 2026-2027):
- * - Passout 2027 -> 4th Year (Final Year)
- * - Passout 2028 -> 3rd Year (Pre-final Year)
- * - Passout 2029 -> 2nd Year
- * - Passout 2030 -> 1st Year
+ * Dynamic labels support more than 4 years:
+ * - rawStudyYear === 0       -> "Pre-Junior" (Incoming cohort)
+ * - rawStudyYear < 0         -> "Incoming / Next Batch (YYYY)"
+ * - rawStudyYear === 1..4    -> "1st Year" .. "4th Year"
+ * - rawStudyYear === 5       -> "Previous Year (YYYY)"
+ * - rawStudyYear === 6       -> "Previous-to-Previous Year (YYYY)"
+ * - rawStudyYear > 6         -> "Alumni / Graduated (YYYY)"
  */
 export function deriveStudyYear(passoutYear: number, currentDate: Date = new Date()): DerivedStudyYear {
   const currentCalYear = currentDate.getFullYear();
@@ -36,27 +37,35 @@ export function deriveStudyYear(passoutYear: number, currentDate: Date = new Dat
   const academicEndYear = academicStartYear + 1;
   const academicYear = `${academicStartYear}-${String(academicEndYear).slice(-2)}`;
 
-  // Standard 4-year undergraduate engineering degree:
-  // Students graduating in academicEndYear (e.g. 2027 in 2026-27) are in 4th Year.
-  // formula: 4 - (passoutYear - academicEndYear)
-  const rawStudyYear = 4 - (Number(passoutYear) - academicEndYear);
+  const yr = Number(passoutYear);
+  const rawStudyYear = 4 - (yr - academicEndYear);
 
   const isGraduated = rawStudyYear > 4;
   const isUpcoming = rawStudyYear < 1;
 
-  const clamped = Math.max(1, Math.min(4, rawStudyYear));
-
   let label: string;
-  if (isGraduated) {
-    label = 'Alumni / Graduated';
-  } else if (isUpcoming) {
-    label = 'Incoming / Next Batch';
+  if (rawStudyYear === 0) {
+    label = 'Pre-Junior';
+  } else if (rawStudyYear < 0) {
+    label = `Incoming / Next Batch (${yr})`;
+  } else if (rawStudyYear === 1) {
+    label = '1st Year';
+  } else if (rawStudyYear === 2) {
+    label = '2nd Year';
+  } else if (rawStudyYear === 3) {
+    label = '3rd Year';
+  } else if (rawStudyYear === 4) {
+    label = '4th Year';
+  } else if (rawStudyYear === 5) {
+    label = `Previous Year (${yr})`;
+  } else if (rawStudyYear === 6) {
+    label = `Previous-to-Previous Year (${yr})`;
   } else {
-    label = clamped === 1 ? '1st Year' : clamped === 2 ? '2nd Year' : clamped === 3 ? '3rd Year' : '4th Year';
+    label = `Alumni / Graduated (${yr})`;
   }
 
   return {
-    studyYear: clamped,
+    studyYear: rawStudyYear,
     label,
     academicYear,
     isGraduated,
