@@ -308,9 +308,18 @@ export async function sendWithRetry(payload: EmailPayload, maxAttempts: number =
   const toStr = toList.join(', ');
 
   // 0. Anti-Spam & Placeholder Filter: Prevent fake / demo / loop emails from triggering real mail dispatch
+  const allowlistRaw = String(process.env.OUTBOUND_EMAIL_ALLOWLIST || '').trim();
+  const allowlist = allowlistRaw
+    ? new Set(allowlistRaw.split(',').map((e) => e.trim().toLowerCase()).filter(Boolean))
+    : null;
+
   const realRecipients = toList.filter((email) => {
     const lower = String(email || '').toLowerCase().trim();
     if (!lower || !lower.includes('@') || !lower.includes('.')) return false;
+    if (allowlist && !allowlist.has(lower)) {
+      console.info(`[EmailService] 🛡️ Blocked by OUTBOUND_EMAIL_ALLOWLIST: ${lower}`);
+      return false;
+    }
     if (
       lower.endsWith('@example.com') ||
       lower.endsWith('@test.com') ||

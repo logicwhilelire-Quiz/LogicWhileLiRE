@@ -370,10 +370,23 @@ export async function sendMail(options: SendMailOptions): Promise<SendMailResult
     });
   }
 
-  // 0b. Anti-Spam & Placeholder Filter: Prevent fake / demo / loop emails from triggering real mail dispatch
-  const realRecipients = filterRealEmails(toList);
-  const realCc = filterRealEmails(Array.from(new Set(ccListRaw)));
-  const realBcc = filterRealEmails(Array.from(new Set(bccListRaw))).filter((b) => !realRecipients.includes(b));
+  // 0b. Anti-Spam & Placeholder Filter + Optional Staging OUTBOUND_EMAIL_ALLOWLIST
+  const allowlistRaw = String(process.env.OUTBOUND_EMAIL_ALLOWLIST || '').trim();
+  const allowlist = allowlistRaw
+    ? new Set(allowlistRaw.split(',').map((e) => e.trim().toLowerCase()).filter(Boolean))
+    : null;
+  const applyAllowlist = (arr: string[]) =>
+    allowlist
+      ? arr.filter((e) => {
+          const ok = allowlist.has(String(e || '').trim().toLowerCase());
+          if (!ok) console.info(`[MailService] 🛡️ Blocked by OUTBOUND_EMAIL_ALLOWLIST: ${e}`);
+          return ok;
+        })
+      : arr;
+
+  const realRecipients = applyAllowlist(filterRealEmails(toList));
+  const realCc = applyAllowlist(filterRealEmails(Array.from(new Set(ccListRaw))));
+  const realBcc = applyAllowlist(filterRealEmails(Array.from(new Set(bccListRaw))).filter((b) => !realRecipients.includes(b)));
 
   if (realRecipients.length === 0) {
     console.info(`[MailService] 🛡️ Shielded simulated/test recipient(s) (${toStr}) — suppressed outbound spam.`);

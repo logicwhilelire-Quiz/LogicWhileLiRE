@@ -138,7 +138,7 @@ async function main() {
   console.log('=== PER-TABLE RESET PLAN ===');
   console.log(`  colleges              : ${colleges.length} -> KEEP ALL (CSK id=${cskCollege?.id ?? 'MISSING'})`);
   console.log(`  students              : ${students.length} -> KEEP ${keepStudents.length} | DELETE ${removeStudents.length} (${removeStudents.map((s) => s.hall_ticket || s.roll_number).join(', ') || 'none'})`);
-  console.log(`  exam_codes            : ${examCodes.length} -> KEEP ${examCodes.length - removeExamCodes.length} | DELETE ${removeExamCodes.length}${removeExamCodes.length ? ` (${removeExamCodes.map((e) => e.exam_code).join(', ')})` : ''}`);
+  console.log(`  exam_codes            : ${examCodes.length} -> KEEP ${examCodes.length - removeExamCodes.length} (reset to clean idle state) | DELETE ${removeExamCodes.length} + all children (questions_ec, attempts, sessions, proctor_logs)${removeExamCodes.length ? ` (${removeExamCodes.map((e) => e.exam_code).join(', ')})` : ''}`);
   console.log(`  questions             : ${cQuestions.count ?? '?'} -> KEEP ALL`);
   console.log(`  questions_ec          : ${cQuestionsEc.count ?? '?'} -> KEEP ALL${removeExamCodes.length ? ' (except removed exam_codes)' : ''}`);
   console.log(`  question_papers       : ${cPapers.count ?? '?'} -> KEEP ALL`);
@@ -211,11 +211,37 @@ async function main() {
 
   if (removeExamCodes.length > 0) {
     const codes = removeExamCodes.map((e) => e.exam_code);
+    // Clean up all child tables for removed codes explicitly (zero orphans; idempotent)
+    await sb.from('exam_code_attempts').delete().in('exam_code', codes);
+    await sb.from('exam_sessions').delete().in('exam_code', codes);
+    await sb.from('proctor_logs').delete().in('exam_code', codes);
+    if (cGatePass.exists) {
+      await sb.from('student_gate_passes').delete().in('exam_code', codes);
+    }
     const { error: qErr } = await sb.from('questions_ec').delete().in('exam_code', codes);
     if (qErr) throw new Error(`Failed deleting questions_ec for removed codes: ${qErr.message}`);
     const { error: eErr } = await sb.from('exam_codes').delete().in('exam_code', codes);
     if (eErr) throw new Error(`Failed deleting exam_codes: ${eErr.message}`);
-    console.log(`  [DEL]  exam_codes & questions_ec for: ${codes.join(', ')}`);
+    console.log(`  [DEL]  exam_codes + all children (questions_ec, attempts, sessions, proctor_logs): ${codes.join(', ')}`);
+  }
+
+  // Ensure all KEPT exam_codes are in a clean idle state (no stale launched/active lobby clock)
+  const keptCodes = examCodes
+    .filter((e) => !OPTIONAL_REMOVE_CODES.has(String(e.exam_code || '').toUpperCase()))
+    .map((e) => e.exam_code);
+  if (keptCodes.length > 0) {
+    const { error: resetErr } = await sb
+      .from('exam_codes')
+      .update({
+        is_launched: false,
+        is_active: false,
+        started_at: null,
+        server_start_time: null,
+        server_end_time: null,
+      })
+      .in('exam_code', keptCodes);
+    if (resetErr) throw new Error(`Failed resetting kept exam_codes to idle state: ${resetErr.message}`);
+    console.log(`  [CLEAN] kept exam_codes reset to idle (is_launched=false, is_active=false): ${keptCodes.join(', ')}`);
   }
 
   if (removeStudents.length > 0) {
@@ -243,8 +269,13 @@ async function main() {
     safeCount(sb, 'staff'),
     safeCount(sb, 'audit_log'),
   ]);
+  const { count: staleLaunched } = await sb
+    .from('exam_codes')
+    .select('id', { count: 'exact', head: true })
+    .or('is_launched.eq.true,is_active.eq.true');
   console.log('\n=== POST-RESET VERIFICATION ===');
   console.log(`  students           : ${fStudents.count} (expected 2)`);
+  console.log(`  exam_codes stale   : ${staleLaunched ?? 0} launched/active (expected 0)`);
   console.log(`  exam_code_attempts : ${fAttempts.count} (expected 0)`);
   console.log(`  exam_sessions      : ${fSessions.count} (expected 0)`);
   console.log(`  proctor_logs       : ${fProctor.count} (expected 0)`);
