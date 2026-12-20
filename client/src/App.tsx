@@ -6,7 +6,7 @@ import PageLoader from './components/PageLoader';
 import RequireStaffRoute from './components/RequireStaffRoute';
 
 const ADMIN_INSPECTOR_ROLES = ['super_admin', 'admin', 'inspector', 'college_admin'];
-const MASTER_GOVERNANCE_ROLES = ['super_admin', 'admin', 'inspector'];
+const MASTER_GOVERNANCE_ROLES = ['super_admin', 'admin'];
 const FACULTY_WORKSPACE_ROLES = ['super_admin', 'admin', 'inspector', 'college_admin', 'faculty'];
 
 // Resilient lazy loader: automatically purges stale cache and reloads on deployment chunk hash changes

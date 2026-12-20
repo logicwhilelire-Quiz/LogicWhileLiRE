@@ -347,12 +347,12 @@ async function run() {
       });
     });
 
-    // Test: Inspector shares Admin backup access with super_admin (equal rights)
+    // Test: Backups are strictly Admin-only (Inspector must be rejected with 403)
     const inspBackupRes = await request('GET', '/api/admin/backup', null, {
       Authorization: `Bearer ${inspectorToken}`,
     });
-    assert.strictEqual(inspBackupRes.status, 200, 'Inspector must have equal rights on backup endpoint');
-    pass(8, 'Role check: Inspector shares backup endpoint access with Super Admin');
+    assert.strictEqual(inspBackupRes.status, 403, 'Inspector must receive 403 on admin-only backup endpoint');
+    pass(8, 'Role check: Inspector denied (403) on admin-only backup endpoint');
 
     // Test: Super Admin runs backup via JSON API
     const superBackupRes = await request('GET', '/api/admin/backup', null, {

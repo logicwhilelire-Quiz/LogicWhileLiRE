@@ -76,9 +76,9 @@ export default function AdminSidebar({ activeTab }: AdminSidebarProps) {
     { id: 'mail-logs', label: 'Email Dispatch Logs', path: '/admin/mail-logs', icon: <IconMail size={16} />, roles: ['super_admin', 'admin', 'inspector', 'college_admin'] },
 
     // Master Governance
-    { id: 'staff', label: 'Staff & Permissions', path: '/admin/staff', icon: <IconShield size={16} />, roles: ['super_admin', 'admin', 'inspector'] },
+    { id: 'staff', label: 'Staff & Permissions', path: '/admin/staff', icon: <IconShield size={16} />, roles: ['super_admin', 'admin'] },
     { id: 'health', label: 'System Health & Errors', path: '/admin/health', icon: <IconCpu size={16} />, roles: ['super_admin', 'admin', 'inspector', 'college_admin'] },
-    { id: 'settings', label: 'System & Backups', path: '/admin/settings', icon: <IconLock size={16} />, roles: ['super_admin', 'admin', 'inspector'] },
+    { id: 'settings', label: 'System & Backups', path: '/admin/settings', icon: <IconLock size={16} />, roles: ['super_admin', 'admin'] },
   ];
 
   const navItems = allNavItems.filter((item) => item.roles.includes(role));

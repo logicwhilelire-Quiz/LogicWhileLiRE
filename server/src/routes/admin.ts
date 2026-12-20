@@ -619,7 +619,7 @@ router.get('/backup', requireRole('super_admin'), auditLog('RUN_SYSTEM_BACKUP', 
 router.post('/backup', requireRole('super_admin'), auditLog('RUN_SYSTEM_BACKUP', 'system'), runSystemBackup);
 router.get('/backup/download', requireRole('super_admin'), auditLog('DOWNLOAD_SYSTEM_BACKUP', 'system'), downloadSystemBackup);
 router.get('/backup/history', requireRole('super_admin'), getBackupHistory);
-router.post('/backup/restore-test', requireRole('super_admin', 'inspector'), auditLog('BACKUP_RESTORE_TEST', 'system'), testBackupRestoreHandler);
+router.post('/backup/restore-test', requireRole('super_admin'), auditLog('BACKUP_RESTORE_TEST', 'system'), testBackupRestoreHandler);
 router.get('/backup/drive-status', requireRole('super_admin'), getGoogleDriveStatusHandler);
 router.get('/backup/google/auth-url', requireRole('super_admin'), getGoogleDriveAuthUrl);
 router.post('/backup/google/disconnect', requireRole('super_admin'), auditLog('DISCONNECT_GOOGLE_DRIVE_OAUTH', 'system'), disconnectGoogleDriveHandler);

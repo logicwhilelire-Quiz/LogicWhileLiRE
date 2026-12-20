@@ -2442,15 +2442,11 @@ export default function CreateExamPage() {
               {step > 1 ? '← Back' : 'Cancel'}
             </MagneticButton>
 
-            <div style={{ display: 'flex', gap: 10 }}>
-              {step === 5 && questions.length === 0 && (
-                <MagneticButton
-                  className="btn btn-ghost btn-sm"
-                  onClick={() => setStep(6)}
-                  style={{ color: 'var(--color-text-faint, #64748b)' }}
-                >
-                  Skip Questions (Draft Paper) →
-                </MagneticButton>
+            <div style={{ display: 'flex', gap: 10, alignItems: 'center' }}>
+              {step === 6 && questions.filter(q => q.valid !== false).length === 0 && (
+                <span style={{ fontSize: '0.78rem', color: '#fca5a5', fontWeight: 700 }}>
+                  Add at least 1 valid question before launching this exam.
+                </span>
               )}
               {step < 6 ? (
                 <MagneticButton
@@ -2464,7 +2460,8 @@ export default function CreateExamPage() {
                 <MagneticButton
                   className="btn btn-success btn-lg"
                   onClick={handleLaunch}
-                  disabled={submitting || !form.exam_name || !form.code}
+                  disabled={submitting || !form.exam_name || !form.code || questions.filter(q => q.valid !== false).length === 0}
+                  title={questions.filter(q => q.valid !== false).length === 0 ? 'Add at least 1 valid question before launching' : undefined}
                 >
                   {submitting
                     ? <><span className="btn-spinner" /> Launching Exam<TypingDots /></>
