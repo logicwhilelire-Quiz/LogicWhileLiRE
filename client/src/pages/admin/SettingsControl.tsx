@@ -1154,7 +1154,7 @@ export default function SettingsControl() {
                     Sample Data Pack (Testing Only) &amp; Official Guides
                   </h2>
                   <span style={{
-                    fontSize: '0.68rem', fontWeight: 800, padding: '2px 8px', borderRadius: 999,
+                    fontSize: '0.74rem', fontWeight: 800, padding: '3px 9px', borderRadius: 999,
                     background: sampleStatus?.sample_loaded ? 'rgba(251, 191, 36, 0.2)' : 'rgba(148, 163, 184, 0.14)',
                     color: sampleStatus?.sample_loaded ? '#FDE047' : '#CBD5E1',
                     border: `1px solid ${sampleStatus?.sample_loaded ? 'rgba(251,191,36,0.4)' : 'rgba(148,163,184,0.28)'}`,

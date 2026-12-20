@@ -325,6 +325,40 @@ export default function StaffManagementPage() {
           {error && <div className="alert alert-error mb-2" style={{ display: 'flex', alignItems: 'center', gap: 8 }}><IconAlert size={14} /> {error}</div>}
           {successMsg && <div className="alert alert-success mb-2" style={{ display: 'flex', alignItems: 'center', gap: 8 }}><IconCheck size={14} color="#10B981" /> {successMsg}</div>}
 
+          {/* Super Admin 2FA Governance Policy Banner */}
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 12, padding: '12px 16px', marginBottom: 20, borderRadius: 12, background: 'linear-gradient(135deg, rgba(99,102,241,0.14), rgba(15,23,42,0.85))', border: '1px solid rgba(99,102,241,0.38)' }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+              <IconShield size={18} color="#818cf8" />
+              <div>
+                <div style={{ fontSize: '0.86rem', fontWeight: 700, color: '#F8FAFC' }}>
+                  Super Admin 2FA Policy: <span style={{ color: '#34D399' }}>Recommended &amp; Enforced via TOTP</span>
+                </div>
+                <div style={{ fontSize: '0.78rem', color: '#CBD5E1' }}>
+                  Admin-only page (Inspector &amp; Faculty receive HTTP 403). Manage per-role permissions, active status, password resets, and audit trail below.
+                </div>
+              </div>
+            </div>
+            <a href="/admin/activity" className="btn btn-sm btn-outline" style={{ textDecoration: 'none', fontSize: '0.76rem', fontWeight: 700 }}>
+              Open Security Audit Log →
+            </a>
+          </div>
+
+          {/* Role Capabilities Summary Cards */}
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(230px, 1fr))', gap: 12, marginBottom: 20 }}>
+            <div className="card card-sm" style={{ borderLeft: '3px solid #6366f1', padding: '12px 14px' }}>
+              <div style={{ fontSize: '0.78rem', fontWeight: 800, color: '#A5B4FC', marginBottom: 4 }}>SUPER ADMIN / ADMIN</div>
+              <div style={{ fontSize: '0.76rem', color: '#CBD5E1', lineHeight: 1.45 }}>Full access: Staff CRUD, Backups, Settings, Colleges, Hierarchy, Exams, Monitor, Leaderboard &amp; Mail Logs.</div>
+            </div>
+            <div className="card card-sm" style={{ borderLeft: '3px solid #EAB308', padding: '12px 14px' }}>
+              <div style={{ fontSize: '0.78rem', fontWeight: 800, color: '#FDE047', marginBottom: 4 }}>INSPECTOR (OPS)</div>
+              <div style={{ fontSize: '0.76rem', color: '#CBD5E1', lineHeight: 1.45 }}>Lobby, Start/Stop, Monitor, Leaderboard, Issues, Results Publish &amp; Restart. Blocked (403) from Staff, Settings &amp; Backups.</div>
+            </div>
+            <div className="card card-sm" style={{ borderLeft: '3px solid #10B981', padding: '12px 14px' }}>
+              <div style={{ fontSize: '0.78rem', fontWeight: 800, color: '#6EE7B7', marginBottom: 4 }}>FACULTY (SCOPED)</div>
+              <div style={{ fontSize: '0.76rem', color: '#CBD5E1', lineHeight: 1.45 }}>Question Bank, Assigned Exams &amp; Scoped Results. Blocked (403) from Leaderboard, Monitor, Mail, Staff &amp; Backups.</div>
+            </div>
+          </div>
+
           {/* Metric cards */}
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: 16, marginBottom: 28 }}>
             <div className="card card-sm">
@@ -424,8 +458,9 @@ export default function StaffManagementPage() {
                 <thead>
                   <tr style={{ borderBottom: '1px solid var(--color-border)', textAlign: 'left' }}>
                     <th style={{ padding: '12px' }}>Staff Name & Email</th>
-                    <th style={{ padding: '12px' }}>Role & Scope</th>
+                    <th style={{ padding: '12px' }}>Role &amp; Scope</th>
                     <th style={{ padding: '12px' }}>2FA Security</th>
+                    <th style={{ padding: '12px' }}>Last Login / Device</th>
                     <th style={{ padding: '12px' }}>Status</th>
                     <th style={{ padding: '12px' }}>Created</th>
                     <th style={{ padding: '12px', textAlign: 'right' }}>Actions</th>
@@ -488,11 +523,21 @@ export default function StaffManagementPage() {
                             <span style={{ fontSize: '0.74rem', color: '#34D399', fontWeight: 700, display: 'inline-flex', alignItems: 'center', gap: 4 }}>
                               <IconKey size={12} color="#34D399" /> 2FA Active (TOTP)
                             </span>
+                          ) : (member.role === 'super_admin' || member.role === 'admin') ? (
+                            <span style={{ fontSize: '0.74rem', color: '#FBBF24', fontWeight: 700, display: 'inline-flex', alignItems: 'center', gap: 4 }}>
+                              <IconAlert size={12} color="#FBBF24" /> 2FA Required
+                            </span>
                           ) : (
-                            <span style={{ fontSize: '0.74rem', color: 'var(--color-text-faint)' }}>
+                            <span style={{ fontSize: '0.74rem', color: '#94A3B8' }}>
                               Standard Password
                             </span>
                           )}
+                        </td>
+                        <td style={{ padding: '12px', fontSize: '0.76rem', color: '#CBD5E1' }}>
+                          <div>{(member as any).last_login_at ? new Date((member as any).last_login_at).toLocaleString() : '—'}</div>
+                          <div style={{ fontSize: '0.7rem', color: '#94A3B8' }}>
+                            {(member as any).last_device || (member as any).last_ip || 'Session telemetry recorded on login'}
+                          </div>
                         </td>
                         <td style={{ padding: '12px' }}>
                           <span className={`badge ${member.is_active ? 'badge-success' : 'badge-danger'}`}>

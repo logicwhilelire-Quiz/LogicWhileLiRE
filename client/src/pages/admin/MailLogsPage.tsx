@@ -879,7 +879,7 @@ export default function MailLogsPage() {
                       }}
                     >
                       <div style={{ fontSize: '0.74rem', fontWeight: 800, color: node.color }}>{node.label}</div>
-                      <div style={{ fontSize: '0.66rem', color: '#94A3B8', marginTop: 2 }}>{node.sub}</div>
+                      <div style={{ fontSize: '0.74rem', color: '#94A3B8', marginTop: 2 }}>{node.sub}</div>
                     </motion.div>
                   );
                   if (idx === arr.length - 1) return [nodeEl];
@@ -1146,7 +1146,7 @@ export default function MailLogsPage() {
                                 <span style={{ fontSize: '0.72rem', fontWeight: 800, padding: '2px 7px', borderRadius: 6, ...getTemplateBadgeStyle(tpl.key) }}>
                                   {tpl.key}
                                 </span>
-                                <span style={{ fontSize: '0.68rem', fontWeight: 700, color: '#94A3B8' }}>
+                                <span style={{ fontSize: '0.76rem', fontWeight: 700, color: '#94A3B8' }}>
                                   {tpl.categoryLabel}
                                 </span>
                               </div>
@@ -1156,10 +1156,10 @@ export default function MailLogsPage() {
                               <p style={{ margin: '0 0 6px', fontSize: '0.75rem', color: '#94A3B8', lineHeight: 1.45 }}>
                                 {tpl.description}
                               </p>
-                              <div style={{ fontSize: '0.68rem', fontFamily: 'monospace', color: '#38BDF8', opacity: 0.9, wordBreak: 'break-word' }}>
+                              <div style={{ fontSize: '0.76rem', fontFamily: 'monospace', color: '#38BDF8', opacity: 0.9, wordBreak: 'break-word' }}>
                                 Event: {tpl.triggerEvent}
                               </div>
-                              <div style={{ fontSize: '0.68rem', color: '#A78BFA', marginTop: 2 }}>
+                              <div style={{ fontSize: '0.76rem', color: '#A78BFA', marginTop: 2 }}>
                                 Audience: {tpl.audience}
                               </div>
                             </div>
@@ -1343,7 +1343,7 @@ export default function MailLogsPage() {
                                     )}
                                     <div style={{ fontFamily: 'monospace', fontSize: '0.76rem', color: '#38BDF8' }}>{rec.email}</div>
                                   </div>
-                                  <span style={{ fontSize: '0.68rem', fontWeight: 700, padding: '2px 7px', borderRadius: 6, background: 'rgba(56,189,248,0.12)', color: '#94A3B8', textTransform: 'uppercase' }}>
+                                  <span style={{ fontSize: '0.76rem', fontWeight: 700, padding: '2px 7px', borderRadius: 6, background: 'rgba(56,189,248,0.12)', color: '#94A3B8', textTransform: 'uppercase' }}>
                                     {rec.role} {rec.completedTestsCount > 0 ? `• ${rec.completedTestsCount} tests` : ''}
                                   </span>
                                 </div>
@@ -1353,7 +1353,7 @@ export default function MailLogsPage() {
                                     type="button"
                                     onClick={() => handleOpenQuickDraft('forgot_password_draft', rec)}
                                     className="btn btn-xs btn-secondary"
-                                    style={{ fontSize: '0.68rem', color: '#FBBF24' }}
+                                    style={{ fontSize: '0.76rem', color: '#FBBF24' }}
                                   >
                                     Forgot Password Draft
                                   </button>
@@ -1361,7 +1361,7 @@ export default function MailLogsPage() {
                                     type="button"
                                     onClick={() => handleOpenQuickDraft('platform_update_draft', rec)}
                                     className="btn btn-xs btn-secondary"
-                                    style={{ fontSize: '0.68rem', color: '#38BDF8' }}
+                                    style={{ fontSize: '0.76rem', color: '#38BDF8' }}
                                   >
                                     Updates Draft
                                   </button>
@@ -1369,7 +1369,7 @@ export default function MailLogsPage() {
                                     type="button"
                                     onClick={() => handleOpenQuickDraft('test_completion_draft', rec)}
                                     className="btn btn-xs btn-secondary"
-                                    style={{ fontSize: '0.68rem', color: '#34D399' }}
+                                    style={{ fontSize: '0.76rem', color: '#34D399' }}
                                   >
                                     Tests Done Draft
                                   </button>
@@ -1428,10 +1428,10 @@ export default function MailLogsPage() {
                                 <div style={{ minWidth: 160, flex: 1 }}>
                                   <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
                                     <span style={{ fontWeight: 800, fontSize: '0.82rem', color: '#F8FAFC' }}>{d.title}</span>
-                                    <span style={{ fontSize: '0.68rem', fontWeight: 700, padding: '1px 6px', borderRadius: 5, ...getTemplateBadgeStyle(d.templateKey) }}>
+                                    <span style={{ fontSize: '0.76rem', fontWeight: 700, padding: '1px 6px', borderRadius: 5, ...getTemplateBadgeStyle(d.templateKey) }}>
                                       {d.templateKey}
                                     </span>
-                                    <span style={{ fontSize: '0.68rem', fontWeight: 700, color: d.status === 'dispatched' ? '#34D399' : '#FBBF24' }}>
+                                    <span style={{ fontSize: '0.76rem', fontWeight: 700, color: d.status === 'dispatched' ? '#34D399' : '#FBBF24' }}>
                                       {d.status === 'dispatched' ? 'Sent' : 'Draft'}
                                     </span>
                                   </div>
@@ -2050,7 +2050,7 @@ export default function MailLogsPage() {
                     <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(170px, 1fr))', gap: 8 }}>
                       {activeTpl.variables.map((vSpec) => (
                         <div key={vSpec.key}>
-                          <label style={{ display: 'block', fontSize: '0.68rem', color: '#94A3B8', marginBottom: 3 }}>{vSpec.label}</label>
+                          <label style={{ display: 'block', fontSize: '0.76rem', color: '#94A3B8', marginBottom: 3 }}>{vSpec.label}</label>
                           <input
                             type="text"
                             className="form-input form-input-sm"
@@ -2086,7 +2086,7 @@ export default function MailLogsPage() {
                         type="button"
                         onClick={() => handleAppendRecentRecipient(rec.email)}
                         className="btn btn-xs btn-secondary"
-                        style={{ fontSize: '0.68rem', padding: '2px 7px', color: '#38BDF8', borderColor: 'rgba(56,189,248,0.28)' }}
+                        style={{ fontSize: '0.76rem', padding: '2px 7px', color: '#38BDF8', borderColor: 'rgba(56,189,248,0.28)' }}
                         title={`${rec.name}${rec.hallTicket ? ` (${rec.hallTicket})` : ''}`}
                       >
                         + {rec.email}

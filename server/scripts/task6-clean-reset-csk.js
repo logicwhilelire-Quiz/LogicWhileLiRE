@@ -71,8 +71,10 @@ async function main() {
   console.log(`Old attempts to remove (non-kept students): ${removeAttempts.length}`);
   console.log(`Mail logs total: ${mails.length} (will clear all historical logs on apply)`);
 
-  // Write pre-change JSON backup always
-  const backupDir = path.resolve(__dirname, '../backups/task6_pre_reset');
+  // Write pre-change JSON backup always (supports custom OneDrive BACKUP_OUT_DIR)
+  const backupDir = process.env.BACKUP_OUT_DIR
+    ? path.resolve(process.env.BACKUP_OUT_DIR)
+    : path.resolve(__dirname, '../backups/task6_pre_reset');
   fs.mkdirSync(backupDir, { recursive: true });
   const stamp = new Date().toISOString().replace(/[:.]/g, '-');
   const backupFile = path.join(backupDir, `pre_reset_backup_${stamp}.json`);
