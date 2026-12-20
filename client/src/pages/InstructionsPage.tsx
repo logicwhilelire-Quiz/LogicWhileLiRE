@@ -118,7 +118,10 @@ export default function InstructionsPage() {
       } catch {}
     };
     poll();
-    const interval = setInterval(poll, 3000);
+    const interval = setInterval(() => {
+      if (typeof document !== 'undefined' && document.hidden) return;
+      poll();
+    }, 8000);
     return () => clearInterval(interval);
   }, [examCode, examLiveDispatched]);
 

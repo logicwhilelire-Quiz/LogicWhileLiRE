@@ -6826,6 +6826,8 @@ export async function bulkRestartExamStudents(req: Request, res: Response): Prom
   });
 }
 
+const monitorSnapshotCache = new Map<string, { payload: any; ts: number }>();
+
 /**
  * GET /api/admin/monitor/:code/snapshot
  * Authoritative live telemetry snapshot combining exam metadata, college-scoped roster,
@@ -6840,6 +6842,17 @@ export async function getAdminMonitorSnapshot(req: Request, res: Response): Prom
 
   try {
     const admin = (req as any).admin;
+    const reqLimitKey = String(req.query.limit || '250');
+    const pageKey = String(req.query.page || '1');
+    const snapCacheKey = `${code}:${admin?.role || ''}:${admin?.college_id || ''}:${reqLimitKey}:${pageKey}`;
+    if (String(req.query.fresh || '') !== '1') {
+      const cachedSnap = monitorSnapshotCache.get(snapCacheKey);
+      if (cachedSnap && Date.now() - cachedSnap.ts < 3000) {
+        res.setHeader('X-Cache', 'HIT');
+        res.json(cachedSnap.payload);
+        return;
+      }
+    }
 
     const [{ data: examCodeRow }, { data: legacyExamRow }] = await Promise.all([
       supabase
@@ -7100,7 +7113,7 @@ export async function getAdminMonitorSnapshot(req: Request, res: Response): Prom
       terminated: attempts.filter((a: any) => a.status === 'terminated').length,
     };
 
-    res.json({
+    const snapPayload = {
       success: true,
       exam_code: code,
       exam: examMeta
@@ -7134,7 +7147,10 @@ export async function getAdminMonitorSnapshot(req: Request, res: Response): Prom
       attempts: attempts.slice(sliceStart, sliceStart + rowLimit),
       eligible_roster: eligibleRoster.slice(sliceStart, sliceStart + rowLimit),
       violations: mergedViolations,
-    });
+    };
+    monitorSnapshotCache.set(snapCacheKey, { payload: snapPayload, ts: Date.now() });
+    res.setHeader('X-Cache', 'MISS');
+    res.json(snapPayload);
   } catch (err: any) {
     res.status(500).json({ success: false, error: err?.message || 'Failed to load monitor snapshot' });
   }

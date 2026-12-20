@@ -1556,7 +1556,12 @@ export default function QuizPage() {
     }
 
     syncFromServerClock()
-    const interval = setInterval(syncFromServerClock, 3000)
+    // Socket.IO handles real-time ticks; HTTP fallback runs every 15s (paused when tab is hidden)
+    // to cut live-exam server load by ~80% for 1,000+ concurrent candidates.
+    const interval = setInterval(() => {
+      if (typeof document !== 'undefined' && document.hidden) return
+      syncFromServerClock()
+    }, 15000)
     const handleNetworkOrFocus = () => { syncFromServerClock() }
     window.addEventListener('online', handleNetworkOrFocus)
     window.addEventListener('focus', handleNetworkOrFocus)

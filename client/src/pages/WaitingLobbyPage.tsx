@@ -370,7 +370,10 @@ export default function WaitingLobbyPage() {
     };
 
     checkAdminCommand();
-    const interval = setInterval(checkAdminCommand, 5000);
+    const interval = setInterval(() => {
+      if (typeof document !== 'undefined' && document.hidden) return;
+      checkAdminCommand();
+    }, 12000);
 
     let bc: BroadcastChannel | null = null;
     if (typeof BroadcastChannel !== 'undefined') {

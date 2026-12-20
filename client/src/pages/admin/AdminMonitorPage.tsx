@@ -654,7 +654,10 @@ export default function AdminMonitorPage() {
   useEffect(() => {
     if (!examCode) return
     subscribe(examCode)
-    const poll = setInterval(() => loadSnapshot(examCode, true), 6000)
+    const poll = setInterval(() => {
+      if (typeof document !== 'undefined' && document.hidden) return
+      loadSnapshot(examCode, true)
+    }, 12000)
     return () => {
       clearInterval(poll)
       if (channelRef.current) supabase.removeChannel(channelRef.current)
