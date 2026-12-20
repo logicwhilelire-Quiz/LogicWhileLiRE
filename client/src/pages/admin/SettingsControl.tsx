@@ -260,7 +260,7 @@ export default function SettingsControl() {
       platformName: 'LogicWhile LiRE',
       tagline: 'Elevating Coding Knowledge',
       engineBrand: 'LI: Live • R: Rank • E: Engine',
-      institutionName: 'Aerospace Engineering & Tech Partner',
+      institutionName: 'LogicWhile LiRE Institutional Assessment Platform',
       primaryColor: '#FFBE00',
       electricBlue: '#2B7FFF',
       midnightNavy: '#050814',
@@ -1166,6 +1166,7 @@ export default function SettingsControl() {
                   Optional admin-triggered SAMPLE pack: 1 sample college (SAMPLE-LIT), 5 SAMPLE students, Infosys-style 7-section 60-question paper, and SAMPLE-INFOSYS-01 allocation. Removable in one click.
                 </p>
               </div>
+              {import.meta.env.DEV && (
               <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
                 <button
                   type="button"
@@ -1186,6 +1187,7 @@ export default function SettingsControl() {
                   Remove SAMPLE Data (1-Click)
                 </button>
               </div>
+              )}
             </div>
 
             {sampleNotice && (

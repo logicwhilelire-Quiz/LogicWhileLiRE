@@ -710,7 +710,7 @@ export default function LandingPage() {
                 }}
               >
                 <div style={{ fontSize: '0.74rem', fontWeight: 800, color: '#FFB400', textTransform: 'uppercase', letterSpacing: '0.08em', marginBottom: 6 }}>
-                  Restricted · Inspector Login Only
+                  Restricted · Admin &amp; Inspector Login Only
                 </div>
                 <div style={{ fontSize: '0.95rem', fontWeight: 700, color: '#F8FAFC', marginBottom: 6 }}>
                   Application Leaderboard is Protected
@@ -732,7 +732,7 @@ export default function LandingPage() {
                       textDecoration: 'none',
                     }}
                   >
-                    Inspector Leaderboard Access →
+                    Admin &amp; Inspector Access →
                   </Link>
                   
                 </div>

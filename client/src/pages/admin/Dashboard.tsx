@@ -482,7 +482,7 @@ export default function Dashboard() {
               },
               {
                 title: 'Mail Drafts & Forwarders Hub',
-                desc: 'Dispatch all 28 branded templates, draft Forgot Password / Updates / Test reports, and manage auto-forwarders.',
+                desc: 'Dispatch branded templates, Quick Drafts (Welcome, Reset, Exam, Report, Schedule), and manage auto-forwarders.',
                 action: 'Open Mail Studio',
                 route: '/admin/mail-logs',
                 color: '#34D399',

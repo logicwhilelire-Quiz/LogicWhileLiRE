@@ -1501,16 +1501,47 @@ router.get('/health-telemetry', requireRole('super_admin', 'admin', 'inspector')
       .order('created_at', { ascending: false })
       .limit(20);
     const mem = process.memoryUsage();
+    const { emailQueue } = await import('../services/emailQueue');
+    const qStats = typeof emailQueue.getStats === 'function' ? emailQueue.getStats() : null;
+    const mailProviderConfigured = Boolean(
+      process.env.RESEND_API_KEY || process.env.BREVO_API_KEY || process.env.SMTP_HOST
+    );
+    const mailProviderName = process.env.RESEND_API_KEY
+      ? 'Resend API'
+      : process.env.BREVO_API_KEY
+      ? 'Brevo API'
+      : process.env.SMTP_HOST
+      ? 'SMTP'
+      : 'Unconfigured';
+    const driveConfigured = Boolean(
+      process.env.GOOGLE_CLIENT_ID && process.env.GOOGLE_CLIENT_SECRET && process.env.GOOGLE_REDIRECT_URI
+    );
+    const isHealthy = Boolean(dbCheck?.connected);
     res.json({
       success: true,
+      status: isHealthy ? 'ok' : 'degraded',
+      demo_mode: process.env.DEMO_MODE === 'true',
       service: 'LogicWhile LiRE Assessment Engine',
       uptime_seconds: Math.round(process.uptime()),
       memory_rss_mb: Math.round(mem.rss / (1024 * 1024)),
       heap_used_mb: Math.round(mem.heapUsed / (1024 * 1024)),
       database: dbCheck,
+      mail_provider: {
+        configured: mailProviderConfigured,
+        provider: mailProviderName,
+        from: process.env.EMAIL_FROM || `noreply@${process.env.MAIL_DOMAIN || 'logicwhilelire.com'}`,
+        queue: qStats,
+      },
+      google_drive: {
+        configured: driveConfigured,
+        mode: driveConfigured ? 'OAuth Ready' : 'Local Mode',
+      },
       automations: {
+        lobby_cleanup_cron: 'active (every 5m)',
         auto_submit_cron: 'active (every 30s)',
         nightly_drive_backup_cron: process.env.BACKUP_CRON_SCHEDULE || '0 2 * * *',
+        mail_retry_worker: 'active (exponential backoff)',
+        stale_session_cleanup_cron: 'active (every 5m)',
         alert_agent: 'active',
       },
       recent_errors: recentAlerts,
@@ -1518,7 +1549,7 @@ router.get('/health-telemetry', requireRole('super_admin', 'admin', 'inspector')
       timestamp: new Date().toISOString(),
     });
   } catch (err: any) {
-    res.status(500).json({ success: false, error: err?.message || 'Health telemetry failed' });
+    res.status(500).json({ success: false, status: 'degraded', error: err?.message || 'Health telemetry failed' });
   }
 });
 
