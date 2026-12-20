@@ -760,6 +760,7 @@ export default function PracticeArenaPage() {
   }, [sectorFilter]);
 
   const [studentUser, setStudentUser] = useState<any>(null);
+  const [authChecked, setAuthChecked] = useState(false);
 
   // Strict Student Authentication Gate: 5 Sectors is for logged-in students ONLY
   useEffect(() => {
@@ -767,7 +768,8 @@ export default function PracticeArenaPage() {
     const userStr = localStorage.getItem('student_user');
 
     if (!token || !userStr) {
-      navigate('/login?redirect=/practice&notice=student_login_required');
+      setStudentUser(null);
+      setAuthChecked(true);
       return;
     }
     try {
@@ -775,7 +777,8 @@ export default function PracticeArenaPage() {
     } catch {
       setStudentUser(null);
     }
-  }, [navigate]);
+    setAuthChecked(true);
+  }, []);
 
   // Filtered challenges based on sector, difficulty, and search query
   const filteredChallenges = DAILY_CHALLENGES.filter((ch) => {
@@ -899,6 +902,32 @@ export default function PracticeArenaPage() {
       setTimeout(() => setXpBanner(null), 5000);
     }
   };
+
+  if (authChecked && !studentUser) {
+    return (
+      <div style={{ minHeight: '100vh', display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 24, background: 'radial-gradient(ellipse 90% 60% at 50% -10%, #0d1b3e 0%, #050814 100%)', fontFamily: "'Inter', sans-serif", color: '#F0F4FF' }}>
+        <div style={{ maxWidth: 480, width: '100%', padding: 32, borderRadius: 16, border: '1px solid rgba(255,180,0,0.32)', background: 'rgba(11,18,38,0.92)', textAlign: 'center', boxShadow: '0 20px 50px rgba(0,0,0,0.5)' }}>
+          <div style={{ fontSize: '0.74rem', fontWeight: 800, color: '#FFB400', textTransform: 'uppercase', letterSpacing: '0.08em', marginBottom: 8 }}>
+            LogicWhile LiRE &bull; 5-Sector Practice Arena
+          </div>
+          <h1 style={{ fontSize: '1.45rem', fontWeight: 800, color: '#FFFFFF', margin: '0 0 10px' }}>
+            Student Sign-In Required
+          </h1>
+          <p style={{ fontSize: '0.88rem', color: '#CBD5E1', lineHeight: 1.55, margin: '0 0 22px' }}>
+            The Practice Arena (Aptitude, Logical Reasoning, Core CS, DSA &amp; Full-Stack drills) is exclusively for logged-in students so your progress and scores are saved securely.
+          </p>
+          <div style={{ display: 'flex', gap: 10, justifyContent: 'center', flexWrap: 'wrap' }}>
+            <button type="button" onClick={() => navigate('/login?redirect=/practice&notice=student_login_required')} className="btn btn-primary" style={{ fontWeight: 700 }}>
+              Go to Student Login →
+            </button>
+            <button type="button" onClick={() => navigate('/')} className="btn btn-outline">
+              Back to Home
+            </button>
+          </div>
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div

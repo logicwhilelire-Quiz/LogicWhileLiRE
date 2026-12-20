@@ -633,8 +633,39 @@ export async function autoSaveExamPaperSnapshot(params: {
       const { college_id: _c, ...withoutCol } = row;
       insErr = (await supabase.from('question_papers').insert(withoutCol)).error;
     }
+    if (insErr && (String(insErr.code || '') === '42703' || String(insErr.code || '') === 'PGRST204')) {
+      const { source_exam_code: _s, section_meta: _sm, duration_minutes: _d, ...minimalRow } = row;
+      insErr = (await supabase.from('question_papers').insert(minimalRow)).error;
+    }
     if (!insErr) {
       await supabase.from('question_paper_items').insert(items.map((it) => ({ ...it, paper_id: paperId })));
+    } else {
+      console.warn('[AutoSaveExamPaper] DB insert failed, storing in fallback library:', insErr.message);
+      const list = await loadFallbackPapers();
+      const idx = list.findIndex((p) => String(p.source_exam_code || '').toUpperCase() === codeUpper);
+      const record: SavedPaperRecord = {
+        id: idx >= 0 ? list[idx].id : paperId,
+        title: paperTitle,
+        description: `Auto-saved paper from exam ${codeUpper}`,
+        college_id: params.collegeId ? String(params.collegeId) : null,
+        department: params.department ? String(params.department).toUpperCase() : null,
+        category: params.category || 'Exam Paper',
+        source_exam_code: codeUpper,
+        section: items[0]?.section || 'General',
+        topic: items[0]?.topic || 'Mixed',
+        total_questions: items.length,
+        total_marks: totalMarks,
+        duration_minutes: Number(params.durationMinutes || 60),
+        section_meta: Array.isArray(params.sectionMeta) ? params.sectionMeta : [],
+        is_archived: false,
+        created_by: params.createdBy || 'admin',
+        created_at: nowIso,
+        updated_at: nowIso,
+        items: items.map((it) => ({ ...it, paper_id: idx >= 0 ? list[idx].id : paperId })),
+      };
+      if (idx >= 0) list[idx] = record;
+      else list.unshift(record);
+      await saveFallbackPapers(list);
     }
   } catch (err: any) {
     console.warn('[AutoSaveExamPaper] Non-fatal notice:', err?.message);

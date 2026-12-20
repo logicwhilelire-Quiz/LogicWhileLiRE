@@ -1,6 +1,7 @@
 import cron from 'node-cron';
 import { supabase } from '../db/supabase';
 import { autoSubmitExpiredSessions } from '../services/autoSubmitService';
+import { recordCronRun } from '../utils/cronTelemetry';
 
 export async function runScheduleAndCleanupPass(): Promise<{ openedCount: number; closedCount: number; cleanedAttempts: number }> {
   const nowIso = new Date().toISOString();
@@ -42,8 +43,13 @@ export async function runScheduleAndCleanupPass(): Promise<{ openedCount: number
     cleanedAttempts = Array.isArray(cleaned) ? cleaned.length : 0;
   } catch (err) {
     console.warn('[SessionCron] Schedule/cleanup pass notice:', (err as any)?.message);
+    recordCronRun('lobby_cleanup_cron', 'error', (err as any)?.message || 'Cleanup error');
+    recordCronRun('stale_session_cleanup_cron', 'error', (err as any)?.message || 'Cleanup error');
+    return { openedCount, closedCount, cleanedAttempts };
   }
 
+  recordCronRun('lobby_cleanup_cron', 'ok', `opened=${openedCount}, closed=${closedCount}`);
+  recordCronRun('stale_session_cleanup_cron', 'ok', `cleaned=${cleanedAttempts}`);
   return { openedCount, closedCount, cleanedAttempts };
 }
 
@@ -56,8 +62,10 @@ export function startSessionCron(): void {
   cron.schedule('*/30 * * * * *', async () => {
     try {
       await autoSubmitExpiredSessions();
+      recordCronRun('auto_submit_cron', 'ok', 'Checked expired sessions');
     } catch (err) {
       console.error('[SessionCron] Unhandled error:', err);
+      recordCronRun('auto_submit_cron', 'error', (err as any)?.message || 'Auto-submit error');
     }
   });
 

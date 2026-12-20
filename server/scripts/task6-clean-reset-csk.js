@@ -119,7 +119,12 @@ async function main() {
   }
   if (removeHts.length > 0) {
     await sb.from('student_gate_passes').delete().in('hall_ticket', removeHts).catch(() => {});
+    await sb.from('proctor_logs').delete().in('hall_ticket', removeHts).catch(() => {});
+    await sb.from('exam_sessions').delete().in('hall_ticket', removeHts).catch(() => {});
   }
+  // Clear historical mail logs & queued mail records (never leave old student mail queued)
+  await sb.from('mail_logs').delete().neq('id', '00000000-0000-0000-0000-000000000000').catch(() => {});
+  await sb.from('email_queue').delete().neq('id', '00000000-0000-0000-0000-000000000000').catch(() => {});
   if (demoColleges.length > 0) {
     await sb.from('colleges').delete().in('id', demoColleges.map((c) => c.id));
   }
@@ -128,8 +133,13 @@ async function main() {
     await sb.from('students').update({ college_id: cskCollege.id, college_code: 'CSK' }).eq('id', ks.id);
   }
 
-  const { count: finalCount } = await sb.from('students').select('id', { count: 'exact', head: true });
-  console.log(`\n✅ RESET COMPLETE! Remaining students: ${finalCount} (kept: ${keepStudents.length} in CSK, backup: ${backupFile})`);
+  const [{ count: finalCount }, { count: orphanAttempts }, { count: leftoverQueue }, { count: leftoverLogs }] = await Promise.all([
+    sb.from('students').select('id', { count: 'exact', head: true }),
+    sb.from('exam_code_attempts').select('id', { count: 'exact', head: true }).not('hall_ticket_no', 'in', '("07R11A0584","24HU1A05F9")'),
+    sb.from('email_queue').select('id', { count: 'exact', head: true }),
+    sb.from('mail_logs').select('id', { count: 'exact', head: true }),
+  ]);
+  console.log(`\n✅ RESET COMPLETE! Roster=${finalCount} (expected 2) | Orphan attempts=${orphanAttempts ?? 0} | Queued mail=${leftoverQueue ?? 0} | Mail logs=${leftoverLogs ?? 0} | Backup=${backupFile}`);
 }
 
 main().catch((e) => {

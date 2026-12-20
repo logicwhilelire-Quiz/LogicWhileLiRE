@@ -149,15 +149,29 @@ export async function saveAcademicDropdownCatalog(
   catalogRevision += 1;
 
   try {
-    await supabase.from('platform_settings').upsert(
-      {
+    const { data: existingRow } = await supabase
+      .from('platform_settings')
+      .select('setting_key')
+      .eq('setting_key', CATALOG_SETTINGS_KEY)
+      .maybeSingle();
+
+    if (existingRow) {
+      await supabase
+        .from('platform_settings')
+        .update({
+          setting_value: sanitized,
+          value: sanitized,
+          updated_at: sanitized.updated_at,
+        })
+        .eq('setting_key', CATALOG_SETTINGS_KEY);
+    } else {
+      await supabase.from('platform_settings').insert({
         setting_key: CATALOG_SETTINGS_KEY,
         setting_value: sanitized,
         value: sanitized,
         updated_at: sanitized.updated_at,
-      },
-      { onConflict: 'setting_key' }
-    );
+      });
+    }
   } catch {
     // fallback keeps memoryCatalog
   }

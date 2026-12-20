@@ -129,6 +129,44 @@ export default function SystemHealthPage() {
               </div>
             </div>
 
+            {telemetry?.cron_jobs && (
+              <div className="card" style={{ padding: 20, borderRadius: 12, border: '1px solid rgba(255,255,255,0.08)', background: 'rgba(11,18,38,0.8)' }}>
+                <h2 style={{ fontSize: '1rem', fontWeight: 700, color: '#FFFFFF', margin: '0 0 12px' }}>
+                  Scheduled Jobs &amp; Last-Run Telemetry
+                </h2>
+                <div style={{ overflowX: 'auto' }}>
+                  <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '0.82rem' }}>
+                    <thead>
+                      <tr style={{ borderBottom: '1px solid rgba(255,255,255,0.08)', color: '#94A3B8', textAlign: 'left' }}>
+                        <th style={{ padding: '7px 10px' }}>Job</th>
+                        <th style={{ padding: '7px 10px' }}>Schedule</th>
+                        <th style={{ padding: '7px 10px' }}>Status</th>
+                        <th style={{ padding: '7px 10px' }}>Runs</th>
+                        <th style={{ padding: '7px 10px' }}>Last Run</th>
+                        <th style={{ padding: '7px 10px' }}>Detail</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {Object.values(telemetry.cron_jobs).map((job: any) => (
+                        <tr key={job.name} style={{ borderBottom: '1px solid rgba(255,255,255,0.04)' }}>
+                          <td style={{ padding: '8px 10px', fontWeight: 600, color: '#E2E8F0' }}>{job.name}</td>
+                          <td style={{ padding: '8px 10px', fontFamily: 'monospace', color: '#93C5FD' }}>{job.schedule}</td>
+                          <td style={{ padding: '8px 10px', fontWeight: 700, color: job.last_status === 'ok' ? '#10B981' : job.last_status === 'error' ? '#EF4444' : '#F59E0B' }}>
+                            {String(job.last_status || 'waiting').toUpperCase()}
+                          </td>
+                          <td style={{ padding: '8px 10px', fontFamily: 'monospace', color: '#CBD5E1' }}>{job.run_count ?? 0}</td>
+                          <td style={{ padding: '8px 10px', fontFamily: 'monospace', color: '#CBD5E1' }}>
+                            {job.last_run_at ? new Date(job.last_run_at).toLocaleString() : 'Awaiting first run'}
+                          </td>
+                          <td style={{ padding: '8px 10px', color: '#94A3B8' }}>{job.last_detail || '—'}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            )}
+
             <div className="card" style={{ padding: 20, borderRadius: 12, border: '1px solid rgba(255,255,255,0.08)', background: 'rgba(11,18,38,0.8)' }}>
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 14 }}>
                 <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>

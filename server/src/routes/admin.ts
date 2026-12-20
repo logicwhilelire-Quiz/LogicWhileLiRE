@@ -1502,6 +1502,8 @@ router.get('/health-telemetry', requireRole('super_admin', 'admin', 'inspector')
       .limit(20);
     const mem = process.memoryUsage();
     const { emailQueue } = await import('../services/emailQueue');
+    const { getAllCronStatuses } = await import('../utils/cronTelemetry');
+    const { MAIL_TEMPLATE_CATALOG } = await import('../services/mailService');
     const qStats = typeof emailQueue.getStats === 'function' ? emailQueue.getStats() : null;
     const mailProviderConfigured = Boolean(
       process.env.RESEND_API_KEY || process.env.BREVO_API_KEY || process.env.SMTP_HOST
@@ -1521,6 +1523,7 @@ router.get('/health-telemetry', requireRole('super_admin', 'admin', 'inspector')
       success: true,
       status: isHealthy ? 'ok' : 'degraded',
       demo_mode: process.env.DEMO_MODE === 'true',
+      template_count: Array.isArray(MAIL_TEMPLATE_CATALOG) ? MAIL_TEMPLATE_CATALOG.length : 0,
       service: 'LogicWhile LiRE Assessment Engine',
       uptime_seconds: Math.round(process.uptime()),
       memory_rss_mb: Math.round(mem.rss / (1024 * 1024)),
@@ -1536,6 +1539,7 @@ router.get('/health-telemetry', requireRole('super_admin', 'admin', 'inspector')
         configured: driveConfigured,
         mode: driveConfigured ? 'OAuth Ready' : 'Local Mode',
       },
+      cron_jobs: getAllCronStatuses(),
       automations: {
         lobby_cleanup_cron: 'active (every 5m)',
         auto_submit_cron: 'active (every 30s)',

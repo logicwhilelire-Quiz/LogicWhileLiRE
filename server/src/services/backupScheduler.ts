@@ -2,6 +2,7 @@ import cron from 'node-cron';
 import { executeGoogleDriveBackup } from './driveBackupService';
 import { sendAdminAlert } from './mailService';
 import { systemAlertAgent } from './systemAlertService';
+import { recordCronRun } from '../utils/cronTelemetry';
 
 let scheduledTask: any = null;
 
@@ -26,6 +27,7 @@ export function startBackupScheduler(): void {
     console.log(`[BackupScheduler] ⏰ Nightly backup job triggered automatically (${validExpr})...`);
     try {
       const result = await executeGoogleDriveBackup({ trigger: 'scheduled' });
+      recordCronRun('nightly_backup_cron', 'ok', `backup=${result.id}, drive=${result.drive_status}`);
       console.log(`[BackupScheduler] ✅ Nightly backup completed: ID=${result.id}, Files=${result.file_count}, DriveStatus=${result.drive_status}`);
       sendAdminAlert({
         alertType: 'daily_backup_completed',
@@ -40,6 +42,7 @@ export function startBackupScheduler(): void {
       }).catch((e) => console.warn('[BackupScheduler] Failed to dispatch admin_alert email:', e));
     } catch (err: any) {
       console.error('[BackupScheduler] ❌ Nightly backup failed:', err?.message || err);
+      recordCronRun('nightly_backup_cron', 'error', err?.message || 'Backup failed');
       systemAlertAgent.recordFailedBackup({ backupType: 'scheduled_google_drive', error: err }).catch(() => {});
     }
   });
