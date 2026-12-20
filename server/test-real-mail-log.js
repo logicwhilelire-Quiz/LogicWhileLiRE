@@ -10,6 +10,19 @@ if (!SUPABASE_URL || !SUPABASE_KEY) {
   process.exit(1);
 }
 
+// Mandatory allowlist guard — standalone script calls Resend directly
+const ALLOWLIST_RAW = String(process.env.OUTBOUND_EMAIL_ALLOWLIST || '').trim();
+if (!ALLOWLIST_RAW) {
+  console.error('❌ SAFETY ABORT: Refusing to run standalone Resend script without OUTBOUND_EMAIL_ALLOWLIST set.');
+  process.exit(1);
+}
+const ALLOWLIST = new Set(ALLOWLIST_RAW.split(',').map((e) => e.trim().toLowerCase()).filter(Boolean));
+const TARGET_RECIPIENT = String(process.env.TEST_RECIPIENT_EMAIL || 'logicwhilelire@gmail.com').trim().toLowerCase();
+if (!ALLOWLIST.has(TARGET_RECIPIENT)) {
+  console.error(`❌ SAFETY ABORT: Recipient "${TARGET_RECIPIENT}" is not in OUTBOUND_EMAIL_ALLOWLIST.`);
+  process.exit(1);
+}
+
 const supabase = createClient(SUPABASE_URL, SUPABASE_KEY);
 
 async function testLiveMail() {
@@ -33,7 +46,7 @@ async function testLiveMail() {
 
   // 2. Dispatch real email via Resend
   console.log('2. Dispatching real email via Resend API...');
-  const recipient = 'logicwhilelire@gmail.com';
+  const recipient = TARGET_RECIPIENT;
   let resendId = null;
   let status = 'sent';
   let errorMessage = null;
