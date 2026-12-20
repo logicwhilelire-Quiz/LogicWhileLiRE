@@ -577,10 +577,10 @@ export default function QuizPage() {
         })
         sectionTimersRef.current = builtTimers
         setSectionTimers(builtTimers)
-        const serverActiveSec = data.section_timers?.active_section || data.active_section
+        const serverActiveSec = String(data.section_timers?.active_section || data.active_section || '').trim().toLowerCase()
         const firstActiveIdx = randomizedQuestions.findIndex((q) => {
           const sl = (q.section || q.module_name || q.topic || 'General').trim() || 'General'
-          if (serverActiveSec) return sl === serverActiveSec
+          if (serverActiveSec) return sl.toLowerCase() === serverActiveSec
           return !builtTimers[sl]?.expired && builtTimers[sl]?.status !== 'pending'
         })
         if (firstActiveIdx >= 0) {
@@ -1980,7 +1980,10 @@ export default function QuizPage() {
   const handleAnswer = (optionIdx: number) => {
     if (!currentQuestion) return
     const secLabel = (currentQuestion.section || currentQuestion.module_name || currentQuestion.topic || 'General').trim() || 'General'
-    const secState = sectionTimersRef.current[secLabel]
+    const secLabelLow = secLabel.toLowerCase()
+    const secState =
+      sectionTimersRef.current[secLabel] ||
+      Object.entries(sectionTimersRef.current).find(([k]) => k.trim().toLowerCase() === secLabelLow)?.[1]
     if (secState?.expired || secState?.status === 'locked' || secState?.status === 'completed') {
       setSectionLockNotice(`Section "${secLabel}" is locked and cannot be edited.`)
       return
