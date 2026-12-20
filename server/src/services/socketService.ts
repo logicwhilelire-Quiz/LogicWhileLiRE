@@ -822,7 +822,10 @@ export async function broadcastExamStarted(params: {
     alreadyStarted = true;
     console.log(`[Socket.io] EXAM_STARTED re-sync for active exam ${code} (start_time=${state.server_start_time})`);
   } else {
-    const serverStartTime = params.serverStartTime ?? Date.now();
+    const serverStartTime =
+      typeof params.serverStartTime === 'number' && Number.isFinite(params.serverStartTime) && params.serverStartTime > 0
+        ? params.serverStartTime
+        : Date.now();
     state = {
       exam_id: code,
       server_start_time: serverStartTime,

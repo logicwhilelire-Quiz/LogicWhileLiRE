@@ -2486,7 +2486,8 @@ router.get('/v1/exams/:examCode/lobby-stats', async (req: Request, res: Response
           (examRow.data?.is_launched || examRow.data?.started_at)
         );
         if (!startedState && wasStartedInDb && examRow.data) {
-          const dbStartMs = examRow.data.started_at ? new Date(examRow.data.started_at).getTime() : new Date(examRow.data.start_time).getTime();
+          const rawStartMs = examRow.data.started_at ? new Date(examRow.data.started_at).getTime() : new Date(examRow.data.start_time).getTime();
+          const dbStartMs = Number.isFinite(rawStartMs) ? rawStartMs : Date.now();
           const { broadcastExamStarted } = await import('../services/socketService');
           await broadcastExamStarted({
             examCode: code,

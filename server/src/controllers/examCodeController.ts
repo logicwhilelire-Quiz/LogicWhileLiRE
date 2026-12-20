@@ -7011,7 +7011,7 @@ export async function getAdminMonitorSnapshot(req: Request, res: Response): Prom
             max_violations: Number(examMeta.max_violations || 5),
             is_active: Boolean(examMeta.is_active),
             is_launched: Boolean(examMeta.is_launched || startedState),
-            started_at: examMeta.started_at || (startedState ? new Date(startedState.server_start_time).toISOString() : null),
+            started_at: examMeta.started_at || (startedState && Number.isFinite(startedState.server_start_time) ? new Date(startedState.server_start_time).toISOString() : null),
           }
         : null,
       lobby_stats: {

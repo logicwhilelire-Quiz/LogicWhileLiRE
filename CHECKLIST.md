@@ -73,4 +73,20 @@ Present keys verified (values redacted):
 - **Phase 6**: Fixed/Completed — Chunked 250-row bulk enrollment with college/branch/section/batch mapping and field-level error reporting, verified in `server/test-bulk-enrollment-validation.js`.
 - **Phase 7**: Fixed/Completed — Extracted 5 images from `Infosys_Completed_Test_Paper_1.docx` into `/question-images` & `/client/public/question-images`, generated `Infosys_Question_Import_Template.xlsx` (60 valid rows, 0 errors), added download button in `ImportQuestionsPage.tsx`, removed silent coercion in `questionImportService.ts`, verified in `server/test-question-import-validation.js`.
 - **Phase 8**: Fixed/Completed — Fixed lobby section grouping (`q.section || q.module_name || q.topic`), singular/plural marks label, updated `.env.example`, and updated `docs/LogicWhile_LiRE_HR_Report.md`.
-- **Phase 9**: Fixed/Completed — Full server/client builds green, Phases 3–7 tests + 300-user concurrency load test passed, README & docs updated, committed cleanly on branch `fix/master-audit-phases-1-9`. Note: Playwright browser console check requires live backend running and is noted in the final report as pending external staging verification.
+- **Phase 9**: Fixed/Completed — Full server/client builds green, Phases 3–7 tests + 300-user concurrency load test passed, **18/18 live Playwright browser routes passed with 0 console/page/network errors**, and **2 real test emails sent via Resend API** to `logicwhilelire@gmail.com`. Staging deploy checklist created at `STAGING_DEPLOY_CHECKLIST.md`.
+
+## 5. Live Continuation Verification Log
+- **Real Email Delivery (Resend API → `logicwhilelire@gmail.com`):**
+  - `exam_scheduled`: `sent` — ID `01a290ca-c3d7-7843-941f-576d8f01cd8c`
+  - `result_report` (with section-wise marks, score `58/75`, `77%`, no cohort leaderboard): `sent` — ID `01a290ca-c640-72ae-8541-8eb81a841e8b`
+- **Playwright Live Browser Walkthrough (Chrome headless, `http://localhost:5173` → `http://localhost:3001` isolated demo mode):**
+  - Initial run: `16/18` passed, caught 2 real runtime issues:
+    1. `ResultECPage.tsx`: fired `400 GET /api/exam-code/DEMO123/result?hallTicket=` when `hallTicket` was empty → **Fixed** (guarded request on non-empty `hallTicket`).
+    2. `ultraRoutes.ts` / `socketService.ts` / `examCodeController.ts`: `new Date(NaN).toISOString()` threw `500` on `GET /api/admin/monitor/LW-VRSEC-2026/snapshot` when `started_at`/`start_time` was missing/invalid → **Fixed** (`Number.isFinite` guards before emitting/serializing).
+  - Re-run after fixes: **`18/18` routes PASSED with 0 console errors, 0 page errors, and 0 failed network requests.**
+  - Static assets verified: `/question-images/image1.png` (`200`), `/templates/Infosys_Question_Import_Template.xlsx` (`200`).
+- **Staging Readiness:** Created `STAGING_DEPLOY_CHECKLIST.md` (env vars, additive migrations, smoke checks, rollback steps). Branch **not pushed** and no deployed services renamed.
+- **Still Pending (requires human/staging access):**
+  - Visually verify the 2 delivered emails in Gmail (`logicwhilelire@gmail.com`) and inspect a few rows/images in `Infosys_Question_Import_Template.xlsx` against `Infosys_Completed_Test_Paper_1.docx`.
+  - Push & deploy `fix/master-audit-phases-1-9` to staging after approval, then run `server/test-load-staging-1000.js` against staging PostgreSQL.
+  - Perform the manual two-student shuffle check and live exam end-to-end email check on staging.
