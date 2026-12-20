@@ -226,7 +226,7 @@ export default function WaitingLobbyPage() {
       examDetails: {
         exam_name: contestId.toUpperCase(),
         duration_minutes: Math.round(dSec / 60),
-        total_questions: 15,
+        total_questions: examMeta.total_questions || 0,
       },
     };
     try {

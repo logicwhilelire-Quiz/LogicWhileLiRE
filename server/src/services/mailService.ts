@@ -2725,22 +2725,38 @@ export function renderSubmissionReceiptTemplate(data: {
   answeredCount: number;
   totalQuestions: number;
   submissionHash: string;
+  examCode?: string;
 }): { subject: string; html: string; text: string } {
+  const safeTotal = Math.max(0, Number(data.totalQuestions || 0));
+  const safeAnswered = Math.max(0, Math.min(Number(data.answeredCount || 0), safeTotal || Number(data.answeredCount || 0)));
+  const unanswered = Math.max(0, safeTotal - safeAnswered);
+  const pct = safeTotal > 0 ? Math.round((safeAnswered / safeTotal) * 100) : 0;
+  const submittedIst = new Date().toLocaleString('en-IN', {
+    timeZone: 'Asia/Kolkata',
+    dateStyle: 'medium',
+    timeStyle: 'medium',
+  }) + ' IST';
+  const portalUrl = data.examCode ? `${FRONTEND_URL}/result-ec/${data.examCode}` : `${FRONTEND_URL}/student/dashboard`;
   const subject = `✅ Exam Submission Confirmed: ${data.examTitle} (${data.hallTicket})`;
   const contentHtml = `
     ${renderBadgeHeader('✅ DIGITAL SUBMISSION AUDIT RECEIPT', '#10b981', 'rgba(16,185,129,0.12)')}
-    <h2 style="margin:0 0 12px; font-size:20px; font-weight:700; color:#10b981;">Exam Submission Recorded Successfully</h2>
-    <p style="margin:0 0 18px; font-size:14px; line-height:1.6; color:#cbd5e1;">Dear <strong style="color:#f8fafc;">${data.recipientName}</strong>, your responses for <strong>${data.examTitle}</strong> are sealed in the server audit ledger.</p>
+    <h2 style="margin:0 0 10px; font-size:20px; font-weight:800; color:#10b981;">Exam Submission Recorded Successfully</h2>
+    <p style="margin:0 0 16px; font-size:14px; line-height:1.6; color:#cbd5e1;">Dear <strong style="color:#f8fafc;">${data.recipientName}</strong>, your responses for <strong style="color:#f8fafc;">${data.examTitle}</strong> are securely sealed in the server audit ledger.</p>
     ${renderKeyValueCard([
     { label: 'Hall Ticket', value: data.hallTicket, valueColor: '#38bdf8', mono: true },
-    { label: 'Questions Answered', value: `${data.answeredCount} / ${data.totalQuestions}`, valueColor: '#10b981' },
-    { label: 'Audit Hash', value: data.submissionHash, valueColor: '#a78bfa', mono: true },
+    { label: 'Submitted At', value: submittedIst, valueColor: '#e2e8f0' },
+    { label: 'Completion', value: `${safeAnswered}${safeTotal > 0 ? ` / ${safeTotal} (${pct}%)` : ''} answered${safeTotal > 0 ? ` · ${unanswered} skipped` : ''}`, valueColor: '#10b981' },
   ], 'rgba(16,185,129,0.3)')}
+    <div style="background:rgba(255,255,255,0.03); border:1px solid rgba(167,139,250,0.3); border-radius:10px; padding:12px 16px; margin-bottom:20px;">
+      <div style="font-size:11px; color:#94a3b8; text-transform:uppercase; letter-spacing:0.6px; margin-bottom:4px;">Digital Audit Hash (Tamper-Proof Receipt)</div>
+      <div style="font-size:12px; font-family:'Courier New', monospace; font-weight:700; color:#c4b5fd; overflow-wrap:anywhere;">${data.submissionHash}</div>
+    </div>
+    ${renderCtaButton('View Result / Student Portal →', portalUrl, 'linear-gradient(135deg, #2563eb 0%, #1d4ed8 100%)')}
   `;
   return {
     subject,
-    html: getSharedEmailLayout({ title: subject, preheader: `Submission receipt for ${data.examTitle}`, contentHtml }),
-    text: `Submission Confirmed: ${data.examTitle}\nCandidate: ${data.recipientName} (${data.hallTicket})\nAnswered: ${data.answeredCount}/${data.totalQuestions}\nHash: ${data.submissionHash}`,
+    html: getSharedEmailLayout({ title: subject, preheader: `Submission receipt for ${data.examTitle} (${pct}% answered)`, contentHtml }),
+    text: `Submission Confirmed: ${data.examTitle}\nCandidate: ${data.recipientName} (${data.hallTicket})\nSubmitted At: ${submittedIst}\nAnswered: ${safeAnswered}${safeTotal > 0 ? `/${safeTotal} (${pct}%)` : ''}\nHash: ${data.submissionHash}\nPortal: ${portalUrl}`,
   };
 }
 
