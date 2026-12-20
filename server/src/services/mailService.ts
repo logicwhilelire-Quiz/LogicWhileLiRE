@@ -72,7 +72,7 @@ export interface SendMailResult {
   success: boolean;
   id?: string;
   resend_id?: string;
-  status: 'sent' | 'delivered' | 'failed' | 'resending' | 'skipped_duplicate' | 'cooldown';
+  status: 'sent' | 'delivered' | 'failed' | 'resending' | 'skipped_duplicate' | 'cooldown' | 'skipped';
   retry_after_seconds?: number;
   error?: string;
   log_id?: string;
@@ -389,12 +389,13 @@ export async function sendMail(options: SendMailOptions): Promise<SendMailResult
   const realBcc = applyAllowlist(filterRealEmails(Array.from(new Set(bccListRaw))).filter((b) => !realRecipients.includes(b)));
 
   if (realRecipients.length === 0) {
-    console.info(`[MailService] 🛡️ Shielded simulated/test recipient(s) (${toStr}) — suppressed outbound spam.`);
+    const reason = allowlist ? 'OUTBOUND_EMAIL_ALLOWLIST' : 'anti-spam/placeholder filter';
+    console.info(`[MailService] 🛡️ Skipped (${reason}) for (${toStr}) — will not retry.`);
     return {
       success: true,
-      status: 'delivered',
-      resend_id: `sim_${Date.now()}`,
-      log_id: `log_sim_${Date.now()}`,
+      status: 'skipped',
+      resend_id: `skipped_${Date.now()}`,
+      log_id: `log_skipped_${Date.now()}`,
     };
   }
 

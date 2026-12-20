@@ -335,8 +335,8 @@ export async function sendWithRetry(payload: EmailPayload, maxAttempts: number =
   });
 
   if (realRecipients.length === 0) {
-    console.info(`[EmailService] 🛡️ Shielded simulated/test recipient(s) (${toStr}) — suppressed outbound spam.`);
-    dailyEmailQuota.recordSent();
+    const reason = allowlist ? 'OUTBOUND_EMAIL_ALLOWLIST' : 'anti-spam/placeholder filter';
+    console.info(`[EmailService] 🛡️ Skipped (${reason}) for (${toStr}) — marked done, will not retry.`);
     return true;
   }
 
