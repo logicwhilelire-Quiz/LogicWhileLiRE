@@ -824,7 +824,7 @@ export function getSharedEmailLayout(options: {
           <tr>
             <td style="padding:32px 32px 22px; text-align:center; background:linear-gradient(180deg, rgba(27,95,181,0.22) 0%, rgba(13,24,53,0) 100%); border-bottom:1px solid rgba(255,255,255,0.06);">
               <div style="margin-bottom:14px; text-align:center;">
-                <img src="${logoUrl}" alt="LogicWhile LIRE" width="54" height="54" style="display:inline-block; border-radius:12px; border:1px solid rgba(56,189,248,0.35); background-color:#070d1e;" />
+                <img src="${logoUrl}" alt="LogicWhile LIRE" width="60" height="60" style="display:inline-block; padding:6px; box-sizing:border-box; object-fit:contain; border-radius:14px; border:1px solid rgba(56,189,248,0.4); background-color:#ffffff;" />
               </div>
               <h1 style="margin:0 0 6px; font-size:22px; font-weight:800; color:#f8fafc; letter-spacing:-0.5px;">
                 LogicWhile LIRE

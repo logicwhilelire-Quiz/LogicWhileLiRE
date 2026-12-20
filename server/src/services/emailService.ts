@@ -573,7 +573,7 @@ export function wrapBrandTemplate(title: string, innerHtml: string): string {
           <tr>
             <td style="padding:32px 32px 24px; text-align:center; background:linear-gradient(180deg, rgba(27,95,181,0.2) 0%, rgba(16,29,63,0) 100%); border-bottom:1px solid rgba(255,255,255,0.06);">
               <div style="margin-bottom:14px; text-align:center;">
-                <img src="${logoUrl}" alt="LogicWhile LiRE Logo" width="56" height="56" style="display:inline-block; border-radius:12px; border:1px solid rgba(56,189,248,0.3); background-color:#0b1329;" />
+                <img src="${logoUrl}" alt="LogicWhile LiRE Logo" width="60" height="60" style="display:inline-block; padding:6px; box-sizing:border-box; object-fit:contain; border-radius:14px; border:1px solid rgba(56,189,248,0.4); background-color:#ffffff;" />
               </div>
               <h1 style="margin:0 0 6px; font-size:24px; font-weight:800; color:#f0f4f8; letter-spacing:-0.5px;">
                 LogicWhile LiRE
@@ -1495,8 +1495,10 @@ export async function sendCandidateSubmissionReceiptEmail(
         <td style="padding:14px 18px; border-bottom:1px solid rgba(255,255,255,0.06); font-size:14px; font-weight:800; color:#10b981;">${answeredCount} / ${totalQuestions} answered</td>
       </tr>
       <tr>
-        <td style="padding:14px 18px; font-size:14px; color:#94a3b8;">Digital Audit Hash:</td>
-        <td style="padding:14px 18px; font-size:12px; font-family:monospace; color:#a78bfa; word-break:break-all;">${submissionHash}</td>
+        <td colspan="2" style="padding:12px 18px;">
+          <div style="font-size:12px; color:#94a3b8; margin-bottom:4px;">Digital Audit Hash</div>
+          <div style="font-size:12px; font-family:'Courier New', monospace; font-weight:700; color:#c4b5fd; letter-spacing:0.3px; overflow-wrap:anywhere;">${submissionHash}</div>
+        </td>
       </tr>
     </table>
   `;

@@ -2649,7 +2649,11 @@ export default function AdminMonitorPage() {
                 </div>
                 <div style={{ background: 'rgba(255,255,255,0.03)', border: '1px solid rgba(255,255,255,0.08)', borderRadius: 8, padding: '10px 14px' }}>
                   <div style={{ fontSize: '0.7rem', color: 'var(--color-text-faint)', textTransform: 'uppercase' }}>Delivery Rate</div>
-                  <div style={{ fontSize: '1.2rem', fontWeight: 800, color: '#10B981', marginTop: 2 }}>100% Verified</div>
+                  <div style={{ fontSize: '1.1rem', fontWeight: 800, color: emailLogs.length === 0 ? '#94A3B8' : '#10B981', marginTop: 2 }}>
+                    {emailLogs.length === 0
+                      ? 'No dispatches yet'
+                      : `${Math.round((emailLogs.filter((l: any) => l.status !== 'failed').length / emailLogs.length) * 100)}% Delivered`}
+                  </div>
                 </div>
                 <div style={{ background: 'rgba(255,255,255,0.03)', border: '1px solid rgba(255,255,255,0.08)', borderRadius: 8, padding: '10px 14px' }}>
                   <div style={{ fontSize: '0.7rem', color: 'var(--color-text-faint)', textTransform: 'uppercase' }}>Exam Room</div>
@@ -2665,8 +2669,8 @@ export default function AdminMonitorPage() {
                 </div>
                 <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>
                   <input
-                    type="email"
-                    placeholder="Recipient email (e.g. proctor@university.edu)..."
+                    type="text"
+                    placeholder="Recipient email(s), comma-separated..."
                     value={testEmailRecipient}
                     onChange={e => setTestEmailRecipient(e.target.value)}
                     style={{
