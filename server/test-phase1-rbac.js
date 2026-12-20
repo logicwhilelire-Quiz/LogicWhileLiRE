@@ -112,14 +112,15 @@ async function runPhase1Tests() {
     assert.ok(res.jsonData.error.includes('Insufficient privileges'));
   });
 
-  await test('requireRole grants inspector equal rights with admin/super_admin routes', async () => {
+  await test('requireRole denies inspector on super_admin-only routes (approved least-privilege policy)', async () => {
     const { req, res } = createMockReqRes({ role: 'inspector' });
     req.admin = { role: 'inspector', staff_id: 'insp-1' };
     const middleware = requireRole('super_admin');
     let nextCalled = false;
     middleware(req, res, () => { nextCalled = true; });
-    assert.strictEqual(nextCalled, true);
-    assert.strictEqual(res.statusCode, 200);
+    assert.strictEqual(nextCalled, false);
+    assert.strictEqual(res.statusCode, 403);
+    assert.ok(res.jsonData.error.includes('Insufficient privileges'));
   });
 
   // ─────────────────────────────────────────────
@@ -470,18 +471,20 @@ async function runPhase1Tests() {
     assert.strictEqual(nextCalled, true);
   });
 
-  await test('Inspector can access system backup, audit logs, and admin settings (equal rights)', async () => {
+  await test('Inspector is blocked (403) from system backup, audit logs, staff CRUD, and admin settings', async () => {
     const { req, res } = createMockReqRes({ role: 'inspector' });
     req.admin = { role: 'inspector', staff_id: 'insp-1' };
 
     const superAdminOnly = requireRole('super_admin');
     let nextCalled = false;
     superAdminOnly(req, res, () => { nextCalled = true; });
-    assert.strictEqual(nextCalled, true);
+    assert.strictEqual(nextCalled, false);
+    assert.strictEqual(res.statusCode, 403);
   });
 
   console.log('\n================================================================');
-  console.log(`🎉 PHASE 1 RESULTS: ${passed}/${total} TESTS PASSED (100%)`);
+  const pct = total ? Math.round((passed / total) * 100) : 0;
+  console.log(`🎉 PHASE 1 RESULTS: ${passed}/${total} TESTS PASSED (${pct}%)`);
   console.log('================================================================\n');
 
   if (passed !== total) {
