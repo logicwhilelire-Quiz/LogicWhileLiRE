@@ -202,69 +202,93 @@ async function callGeminiEssayEvaluator(input: AiEssayEvaluationInput, apiKey: s
     let lastStatus = 0;
 
     for (const model of candidateModels) {
-      if (useInteractionsApi) {
-        const resp = await fetch('https://generativelanguage.googleapis.com/v1beta/interactions', {
-          method: 'POST',
-          signal: controller.signal,
-          headers: {
-            'Content-Type': 'application/json',
-            'x-goog-api-key': apiKey,
-          },
-          body: JSON.stringify({
-            model,
-            input: `${systemPrompt}\n\n${userPrompt}`,
-          }),
-        });
-        lastStatus = resp.status;
-        if (resp.ok) {
-          usedModel = model;
-          const data: any = await resp.json();
-          const outputsArr = Array.isArray(data?.outputs) ? data.outputs : [];
-          rawContent =
-            data?.output_text ||
-            outputsArr
-              .map((o: any) =>
-                typeof o?.text === 'string'
-                  ? o.text
-                  : Array.isArray(o?.content)
-                  ? o.content.map((c: any) => c?.text || '').join('')
+      const attemptController = new AbortController();
+      const attemptTimer = setTimeout(() => attemptController.abort(), 12000);
+      try {
+        if (useInteractionsApi) {
+          const resp = await fetch('https://generativelanguage.googleapis.com/v1beta/interactions', {
+            method: 'POST',
+            signal: attemptController.signal,
+            headers: {
+              'Content-Type': 'application/json',
+              'x-goog-api-key': apiKey,
+            },
+            body: JSON.stringify({
+              model,
+              input: `${systemPrompt}\n\n${userPrompt}`,
+            }),
+          });
+          lastStatus = resp.status;
+          if (resp.ok) {
+            usedModel = model;
+            const data: any = await resp.json();
+            const stepsArr = Array.isArray(data?.steps) ? data.steps : [];
+            const modelStepText = stepsArr
+              .filter((s: any) => s?.type === 'model_output' || (!s?.type && Array.isArray(s?.content)))
+              .map((s: any) =>
+                Array.isArray(s?.content)
+                  ? s.content.map((c: any) => (typeof c?.text === 'string' ? c.text : '')).join('')
+                  : typeof s?.text === 'string'
+                  ? s.text
                   : ''
               )
               .filter(Boolean)
-              .pop() ||
-            data?.candidates?.[0]?.content?.parts?.[0]?.text ||
-            data?.text ||
-            '{}';
-          break;
+              .pop();
+            const outputsArr = Array.isArray(data?.outputs) ? data.outputs : [];
+            rawContent =
+              modelStepText ||
+              data?.output_text ||
+              outputsArr
+                .map((o: any) =>
+                  typeof o?.text === 'string'
+                    ? o.text
+                    : Array.isArray(o?.content)
+                    ? o.content.map((c: any) => c?.text || '').join('')
+                    : ''
+                )
+                .filter(Boolean)
+                .pop() ||
+              data?.candidates?.[0]?.content?.parts?.[0]?.text ||
+              data?.text ||
+              '{}';
+            break;
+          }
+          if (resp.status !== 503 && resp.status !== 429 && resp.status !== 404) {
+            throw new Error(`Gemini Interactions HTTP ${resp.status}`);
+          }
+        } else {
+          const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`;
+          const resp = await fetch(url, {
+            method: 'POST',
+            signal: attemptController.signal,
+            headers: {
+              'Content-Type': 'application/json',
+              'x-goog-api-key': apiKey,
+            },
+            body: JSON.stringify({
+              systemInstruction: { parts: [{ text: systemPrompt }] },
+              contents: [{ role: 'user', parts: [{ text: userPrompt }] }],
+              generationConfig: { responseMimeType: 'application/json', temperature: 0.2 },
+            }),
+          });
+          lastStatus = resp.status;
+          if (resp.ok) {
+            usedModel = model;
+            const data: any = await resp.json();
+            rawContent = data?.candidates?.[0]?.content?.parts?.[0]?.text || '{}';
+            break;
+          }
+          if (resp.status !== 503 && resp.status !== 429 && resp.status !== 404) {
+            throw new Error(`Gemini HTTP ${resp.status}`);
+          }
         }
-        if (resp.status !== 503 && resp.status !== 429 && resp.status !== 404) {
-          throw new Error(`Gemini Interactions HTTP ${resp.status}`);
+      } catch (attemptErr: any) {
+        if (model === candidateModels[candidateModels.length - 1]) {
+          throw attemptErr;
         }
-      } else {
-        const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`;
-        const resp = await fetch(url, {
-          method: 'POST',
-          signal: controller.signal,
-          headers: {
-            'Content-Type': 'application/json',
-            'x-goog-api-key': apiKey,
-          },
-          body: JSON.stringify({
-            systemInstruction: { parts: [{ text: systemPrompt }] },
-            contents: [{ role: 'user', parts: [{ text: userPrompt }] }],
-            generationConfig: { responseMimeType: 'application/json', temperature: 0.2 },
-          }),
-        });
-        lastStatus = resp.status;
-        if (resp.ok) {
-          usedModel = model;
-          const data: any = await resp.json();
-          rawContent = data?.candidates?.[0]?.content?.parts?.[0]?.text || '{}';
-          break;
-        }
-        if (resp.status !== 503 && resp.status !== 429 && resp.status !== 404) {
-          throw new Error(`Gemini HTTP ${resp.status}`);
-        }
+        // Retry cleanly on fallback model after timeout / transient abort
+      } finally {
+        clearTimeout(attemptTimer);
       }
     }
 
