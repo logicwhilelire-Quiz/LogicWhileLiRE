@@ -132,7 +132,7 @@ export default function InstructionsPage() {
       const attemptId = canonicalAttemptId;
       const hallTicket = canonicalHt;
       if (!attemptId && (!hallTicket || hallTicket === 'CANDIDATE')) {
-        navigate(`/waiting-lobby/${examCode}`, { replace: true });
+        navigate(`/contest/${encodeURIComponent(examCode)}/waiting-lobby`, { replace: true });
         return;
       }
       try {
