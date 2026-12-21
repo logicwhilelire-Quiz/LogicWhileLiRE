@@ -429,13 +429,14 @@ export function resolveMasterLetterForStudentAnswer(
     { key: 'D', text: q.option_d },
   ].filter((o) => o.text !== undefined && o.text !== null && String(o.text).trim().length > 0);
 
+  const trimmedLower = trimmed.toLowerCase();
   for (const o of origOpts) {
-    if (makeOptionId(examCode, candidateKey, String(q.id), o.key) === trimmed) {
+    if (makeOptionId(examCode, candidateKey, String(q.id), o.key).toLowerCase() === trimmedLower) {
       return o.key;
     }
   }
 
-  if (trimmed.startsWith('opt_')) {
+  if (trimmedLower.startsWith('opt_')) {
     return '';
   }
 
@@ -3253,9 +3254,20 @@ export async function submitExamCodeAttempt(req: Request, res: Response): Promis
     || (topicBreakdown as any)?.__section_timers?.sections;
   if (rawSecTimers && typeof rawSecTimers === 'object') {
     for (const [secName, info] of Object.entries(rawSecTimers) as Array<[string, any]>) {
-      const totalS = Number(info?.total_seconds ?? info?.total ?? 0);
+      const totalS = Number(info?.duration_seconds ?? info?.total_seconds ?? info?.total ?? 0);
       const remS = Number(info?.remaining_seconds ?? info?.remaining ?? 0);
-      const elapsedS = Number(info?.elapsed_seconds ?? Math.max(0, totalS - remS));
+      let elapsedS = Number(info?.elapsed_seconds ?? NaN);
+      if (!Number.isFinite(elapsedS)) {
+        if (totalS > 0 && Number.isFinite(remS)) {
+          elapsedS = Math.max(0, totalS - remS);
+        } else if (info?.started_at) {
+          const sMs = new Date(info.started_at).getTime();
+          const eMs = info?.locked_at ? new Date(info.locked_at).getTime() : info?.completed_at ? new Date(info.completed_at).getTime() : Date.now();
+          elapsedS = Number.isFinite(sMs) && Number.isFinite(eMs) ? Math.max(0, (eMs - sMs) / 1000) : 0;
+        } else {
+          elapsedS = 0;
+        }
+      }
       sectionTimesSummary[secName] = {
         elapsed_seconds: Math.max(0, Math.round(elapsedS)),
         allocated_seconds: Math.max(0, Math.round(totalS)),
@@ -3313,13 +3325,23 @@ export async function submitExamCodeAttempt(req: Request, res: Response): Promis
 
     let resolvedKey = givenRaw !== undefined && givenRaw !== null ? String(givenRaw).trim() : '';
     const optOrder = optOrdersForReview?.[q.id];
-    if (resolvedKey && Array.isArray(optOrder) && resolvedKey.startsWith('opt_')) {
-      const matched = optOrder.find((o: any) => String(o.option_id || '') === resolvedKey);
-      if (matched?.origKey) resolvedKey = String(matched.origKey);
+    if (resolvedKey && resolvedKey.toLowerCase().startsWith('opt_')) {
+      const rkLower = resolvedKey.toLowerCase();
+      if (Array.isArray(optOrder)) {
+        const matched = optOrder.find((o: any) => String(o.option_id || '').toLowerCase() === rkLower);
+        if (matched?.origKey) resolvedKey = String(matched.origKey);
+      }
+      // Fallback: deterministically recompute option IDs if option_orders snapshot was absent
+      if (resolvedKey.toLowerCase().startsWith('opt_')) {
+        const candKeyForReview = String(attempt.hall_ticket_no || (attempt as any).hall_ticket || attempt.id || 'GUEST').toUpperCase().trim();
+        const recomputed = resolveMasterLetterForStudentAnswer(q, resolvedKey, effectiveCode, candKeyForReview);
+        if (recomputed) resolvedKey = recomputed;
+      }
     }
     const keyUpper = resolvedKey.toUpperCase();
+    const isRawOptFallback = keyUpper.startsWith('OPT_');
     const isUnanswered = !keyUpper;
-    const isCorrect = !isUnanswered && Boolean(expectedKey) && keyUpper === expectedKey.toUpperCase();
+    const isCorrect = !isUnanswered && !isRawOptFallback && Boolean(expectedKey) && keyUpper === expectedKey.toUpperCase();
     const status = isUnanswered ? 'unanswered' : isCorrect ? 'correct' : 'wrong';
     const optTextMap: Record<string, string> = { A: opts.a, B: opts.b, C: opts.c, D: opts.d };
 
@@ -3331,8 +3353,12 @@ export async function submitExamCodeAttempt(req: Request, res: Response): Promis
       question_text: q.question_text || q.question || '',
       options: opts,
       marks: Number(q.marks || 1),
-      student_answer: isUnanswered ? null : `${keyUpper}${optTextMap[keyUpper] ? ` — ${optTextMap[keyUpper]}` : ''}`,
-      student_answer_key: isUnanswered ? null : keyUpper,
+      student_answer: isUnanswered
+        ? null
+        : isRawOptFallback
+          ? 'Selected option (recorded)'
+          : `${keyUpper}${optTextMap[keyUpper] ? ` — ${optTextMap[keyUpper]}` : ''}`,
+      student_answer_key: isUnanswered || isRawOptFallback ? null : keyUpper,
       status,
     };
     if (answerRevealEnabled) {
@@ -4183,6 +4209,36 @@ export async function advanceExamSection(req: Request, res: Response): Promise<v
   const totalDurSecs = Number(exam?.duration_minutes || exam?.duration || 60) * 60;
   const { getAuthoritativeExamClock } = await import('../services/socketService');
   const advClk = getAuthoritativeExamClock(code, totalDurSecs, exam?.started_at ? new Date(exam.started_at).getTime() : null);
+
+  // Server-authoritative section lock: reject premature manual advance while the active section still has time remaining.
+  // Allow 3s tolerance for clock skew / network latency on auto-advance at 00:00.
+  const preCheckTimers = syncServerSectionTimers(
+    attempt.section_timers,
+    orderedQuestions,
+    sectionSummary,
+    totalDurSecs,
+    Date.now(),
+    undefined,
+    {
+      isPaused: advClk.paused,
+      pausedAtMs: advClk.paused_at_ms,
+      accumulatedPausedMs: advClk.accumulated_paused_ms,
+    }
+  );
+  const currentServerSec = String(preCheckTimers.active_section || fromSection || '').trim();
+  const currentSecInfo = currentServerSec ? preCheckTimers.sections?.[currentServerSec] : null;
+  const currentRemSec = Number(currentSecInfo?.remaining_seconds ?? 0);
+  const allowEarlyByPolicy = (exam as any)?.strict_section_lock === false || req.body?.force_expiry === true;
+  if (!allowEarlyByPolicy && currentSecInfo && currentSecInfo.status === 'active' && currentRemSec > 3) {
+    res.status(409).json({
+      success: false,
+      code: 'SECTION_TIMER_ACTIVE',
+      remaining_seconds: currentRemSec,
+      active_section: currentServerSec,
+      error: `Section "${currentServerSec}" is locked until its timer reaches 00:00 (${Math.ceil(currentRemSec)}s remaining).`,
+    });
+    return;
+  }
 
   const updatedTimers = syncServerSectionTimers(
     attempt.section_timers,

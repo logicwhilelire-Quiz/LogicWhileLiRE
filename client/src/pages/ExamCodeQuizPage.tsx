@@ -1687,24 +1687,29 @@ export default function QuizPage() {
         const curSec = (currQObj.section || currQObj.module_name || currQObj.topic || 'General').trim() || 'General'
         const prevMap = sectionTimersRef.current
         const curEntry = prevMap[curSec]
-        if (curEntry && !curEntry.expired) {
-          const nextRem = Math.max(0, curEntry.remaining - 1)
+        if (curEntry) {
+          const nextRem = curEntry.expired ? 0 : Math.max(0, curEntry.remaining - 1)
           const nowExpired = nextRem <= 0
-          const updatedMap = {
-            ...prevMap,
-            [curSec]: {
-              ...curEntry,
-              remaining: nextRem,
-              expired: nowExpired,
-              status: (nowExpired ? 'locked' : 'active') as 'pending' | 'active' | 'locked' | 'completed',
-            },
+          const updatedMap = curEntry.expired
+            ? prevMap
+            : {
+                ...prevMap,
+                [curSec]: {
+                  ...curEntry,
+                  remaining: nextRem,
+                  expired: nowExpired,
+                  status: (nowExpired ? 'locked' : 'active') as 'pending' | 'active' | 'locked' | 'completed',
+                },
+              }
+          if (!curEntry.expired) {
+            sectionTimersRef.current = updatedMap
+            setSectionTimers(updatedMap)
           }
-          sectionTimersRef.current = updatedMap
-          setSectionTimers(updatedMap)
 
+          // Auto-advance whenever timer reaches 00:00 (and retry if still stuck on an expired section)
           if (nowExpired && !sectionAdvancingRef.current) {
             sectionAdvancingRef.current = true
-            setSectionLockNotice(`Time for section "${curSec}" ended. Answers saved and section locked.`)
+            setSectionLockNotice(`Time for section "${curSec}" ended. Answers saved and advancing...`)
             setTimeout(() => setSectionLockNotice(''), 6000)
 
               ; (async () => {
@@ -1735,25 +1740,27 @@ export default function QuizPage() {
                       return
                     }
                     const targetActive = String(advData.active_section || '').trim().toLowerCase()
-                    const nextIdx = session.questions.findIndex((q) => {
-                      const sl = ((q.section || q.module_name || q.topic || 'General').trim() || 'General').toLowerCase()
-                      return sl === targetActive
-                    })
-                    if (nextIdx >= 0) {
-                      currentQRef.current = nextIdx
-                      setCurrentQ(nextIdx)
-                      const nextSm = (session.sectionSummary || []).find((m) => String(m?.name || m?.title || '').trim().toLowerCase() === String(targetActive).toLowerCase())
-                      setSectionGuideModal({
-                        sectionName: targetActive,
-                        instructions: nextSm?.instructions,
-                        questionsCount: nextSm?.total_questions,
-                        marks: nextSm?.total_marks ?? 0,
-                        durationMinutes: nextSm?.duration_minutes,
+                    if (targetActive && targetActive !== curSec.toLowerCase()) {
+                      const nextIdx = session.questions.findIndex((q) => {
+                        const sl = ((q.section || q.module_name || q.topic || 'General').trim() || 'General').toLowerCase()
+                        return sl === targetActive
                       })
+                      if (nextIdx >= 0) {
+                        currentQRef.current = nextIdx
+                        setCurrentQ(nextIdx)
+                        const nextSm = (session.sectionSummary || []).find((m) => String(m?.name || m?.title || '').trim().toLowerCase() === targetActive)
+                        setSectionGuideModal({
+                          sectionName: String(advData.active_section),
+                          instructions: nextSm?.instructions,
+                          questionsCount: nextSm?.total_questions,
+                          marks: nextSm?.total_marks ?? 0,
+                          durationMinutes: nextSm?.duration_minutes,
+                        })
+                        return
+                      }
                     }
-                    return
                   }
-                } catch { /* fallback to local advance */ }
+                } catch { /* fallback to local advance so student is never stuck at 00:00 */ }
 
                 const nextIdx = session.questions.findIndex((q) => {
                   const sl = (q.section || q.module_name || q.topic || 'General').trim() || 'General'
@@ -2991,18 +2998,7 @@ export default function QuizPage() {
 
             {sectionTimers[sectionGroups.activeSec] && (() => {
               const secT = sectionTimers[sectionGroups.activeSec]
-              const secQCount = Math.max(
-                1,
-                (session?.questions || []).filter(q => ((q.section || q.module_name || q.topic || 'General').trim() || 'General') === sectionGroups.activeSec).length
-              )
-              const secMetaMatch = (session?.sectionSummary || []).find(
-                m => String(m?.name || m?.title || '').trim().toLowerCase() === sectionGroups.activeSec.trim().toLowerCase()
-              ) as any
-              const qPaceTotal = Math.max(
-                15,
-                Number(secMetaMatch?.question_timer_seconds) || Math.round((secT.total || 600) / secQCount)
-              )
-              const qPaceLeft = Math.max(0, qPaceTotal - questionElapsedSec)
+              // Priority 1 #3: Section timers only (per-question timer pill disabled)
               return (
                 <>
                   <span style={{ color: 'rgba(148, 163, 184, 0.35)', fontSize: '0.7rem' }}>|</span>
@@ -3010,30 +3006,17 @@ export default function QuizPage() {
                     data-testid="active-section-timer"
                     style={{
                       color: secT.remaining <= 60 ? '#FCA5A5' : '#FDE047',
-                      fontSize: '0.7rem',
+                      fontSize: '0.74rem',
                       fontWeight: 800,
                       fontFamily: 'monospace',
+                      padding: '1px 6px',
+                      borderRadius: 5,
+                      background: secT.remaining <= 60 ? 'rgba(239, 68, 68, 0.16)' : 'rgba(250, 204, 21, 0.12)',
+                      border: secT.remaining <= 60 ? '1px solid rgba(239, 68, 68, 0.38)' : '1px solid rgba(250, 204, 21, 0.3)',
                     }}
-                    title={`Section timer for ${sectionGroups.activeSec}`}
+                    title={`Section timer for ${sectionGroups.activeSec} — auto-advances at 00:00`}
                   >
                     Sec {formatTime(secT.remaining)}
-                  </span>
-                  <span style={{ color: 'rgba(148, 163, 184, 0.35)', fontSize: '0.7rem' }}>|</span>
-                  <span
-                    data-testid="active-question-timer"
-                    style={{
-                      color: qPaceLeft <= 15 ? '#FCA5A5' : '#7DD3FC',
-                      fontSize: '0.7rem',
-                      fontWeight: 800,
-                      fontFamily: 'monospace',
-                      padding: '1px 5px',
-                      borderRadius: 5,
-                      background: qPaceLeft <= 15 ? 'rgba(239, 68, 68, 0.16)' : 'rgba(56, 189, 248, 0.12)',
-                      border: qPaceLeft <= 15 ? '1px solid rgba(239, 68, 68, 0.35)' : '1px solid rgba(56, 189, 248, 0.3)',
-                    }}
-                    title={`Question pace timer (~${qPaceTotal}s per question for ${sectionGroups.activeSec})`}
-                  >
-                    Q {formatTime(qPaceLeft)}
                   </span>
                 </>
               )
@@ -3186,21 +3169,32 @@ export default function QuizPage() {
             {soundEnabled ? 'Sound On' : 'Muted'}
           </button>
 
-          <button
-            id="open-submit-modal-btn"
-            className="btn btn-primary btn-sm"
-            onClick={() => setShowSubmitModal(true)}
-            style={{
-              fontWeight: 800,
-              padding: '7px 22px',
-              minWidth: 126,
-              fontSize: '0.82rem',
-              whiteSpace: 'nowrap',
-              boxShadow: '0 4px 16px rgba(255, 122, 0, 0.35)',
-            }}
-          >
-            Submit Exam
-          </button>
+          {(() => {
+            const activeSecTimer = sectionTimers[sectionGroups.activeSec]
+            const anySectionPending = Object.values(sectionTimers).some((st) => st && !st.expired && st.remaining > 0)
+            const lockedEarly = Boolean((activeSecTimer && activeSecTimer.remaining > 0) || anySectionPending)
+            return (
+              <button
+                id="open-submit-modal-btn"
+                className="btn btn-primary btn-sm"
+                disabled={lockedEarly}
+                onClick={() => { if (!lockedEarly) setShowSubmitModal(true) }}
+                title={lockedEarly ? 'Submission unlocks after the current section timer reaches 00:00' : 'Submit Exam'}
+                style={{
+                  fontWeight: 800,
+                  padding: '7px 22px',
+                  minWidth: 126,
+                  fontSize: '0.82rem',
+                  whiteSpace: 'nowrap',
+                  opacity: lockedEarly ? 0.5 : 1,
+                  cursor: lockedEarly ? 'not-allowed' : 'pointer',
+                  boxShadow: lockedEarly ? 'none' : '0 4px 16px rgba(255, 122, 0, 0.35)',
+                }}
+              >
+                {lockedEarly && activeSecTimer ? `Locked (${formatTime(activeSecTimer.remaining)})` : 'Submit Exam'}
+              </button>
+            )
+          })()}
         </div>
       </div>
 
@@ -3578,27 +3572,36 @@ export default function QuizPage() {
                         )
                       }
                       if (hasNextSection) {
+                        const curRem = sectionTimers[sectionGroups.activeSec]?.remaining ?? 0
+                        const secLocked = curRem > 0
                         return (
                           <button
                             type="button"
                             className="btn btn-primary"
-                            onClick={handleCompleteAndNextSection}
-                            style={{ display: 'flex', alignItems: 'center', gap: 6, fontWeight: 800, padding: '8px 18px' }}
-                            title="Complete current section (locks section) and open next section"
+                            disabled={secLocked}
+                            onClick={() => { if (!secLocked) handleCompleteAndNextSection() }}
+                            style={{ display: 'flex', alignItems: 'center', gap: 6, fontWeight: 800, padding: '8px 18px', opacity: secLocked ? 0.55 : 1, cursor: secLocked ? 'not-allowed' : 'pointer' }}
+                            title={secLocked ? `Locked until section timer reaches 00:00 (${formatTime(curRem)} left)` : 'Advance to next section'}
                           >
-                            Complete Section &amp; Next →
+                            {secLocked ? `Next Section in ${formatTime(curRem)}` : 'Complete Section & Next →'}
                           </button>
                         )
                       }
-                      return (
-                        <button
-                          className="btn btn-success"
-                          onClick={() => setShowSubmitModal(true)}
-                          style={{ fontWeight: 800, padding: '8px 22px' }}
-                        >
-                          Review &amp; Submit
-                        </button>
-                      )
+                      {
+                        const curRem = sectionTimers[sectionGroups.activeSec]?.remaining ?? 0
+                        const submitLocked = curRem > 0
+                        return (
+                          <button
+                            className="btn btn-success"
+                            disabled={submitLocked}
+                            onClick={() => { if (!submitLocked) setShowSubmitModal(true) }}
+                            style={{ fontWeight: 800, padding: '8px 22px', opacity: submitLocked ? 0.55 : 1, cursor: submitLocked ? 'not-allowed' : 'pointer' }}
+                            title={submitLocked ? `Wait until final section timer reaches 00:00 (${formatTime(curRem)} left)` : 'Review & Submit'}
+                          >
+                            {submitLocked ? `Auto-Submits in ${formatTime(curRem)}` : 'Review & Submit'}
+                          </button>
+                        )
+                      }
                     })()}
                   </div>
                 </div>
@@ -3702,14 +3705,20 @@ export default function QuizPage() {
                       >
                         Next Question →
                       </button>
-                    ) : (
-                      <button
-                        className="btn btn-success"
-                        onClick={() => setShowSubmitModal(true)}
-                      >
-                        Submit Exam
-                      </button>
-                    )}
+                    ) : (() => {
+                      const curRem = sectionTimers[sectionGroups.activeSec]?.remaining ?? 0
+                      const submitLocked = curRem > 0
+                      return (
+                        <button
+                          className="btn btn-success"
+                          disabled={submitLocked}
+                          onClick={() => { if (!submitLocked) setShowSubmitModal(true) }}
+                          style={{ opacity: submitLocked ? 0.55 : 1, cursor: submitLocked ? 'not-allowed' : 'pointer' }}
+                        >
+                          {submitLocked ? `Auto-Submits in ${formatTime(curRem)}` : 'Submit Exam'}
+                        </button>
+                      )
+                    })()}
                   </div>
                 </div>
               </div>
