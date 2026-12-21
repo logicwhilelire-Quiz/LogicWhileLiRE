@@ -375,8 +375,8 @@ export default function LandingPage() {
             </span>
           </div>
 
-          <p style={{ fontSize: '0.98rem', color: '#A3A9B8', maxWidth: 580, margin: '0 auto 22px', lineHeight: 1.6 }}>
-            Live, proctored institutional examinations for students, faculty, inspectors, and administrators.
+          <p style={{ fontSize: '1.02rem', color: '#CBD5E1', maxWidth: 620, margin: '0 auto 24px', lineHeight: 1.65 }}>
+            Secure, section-timed institutional examinations with live server clocks, deterministic shuffling, and verified scorecards.
           </p>
 
           <div style={{ display: 'flex', gap: 12, justifyContent: 'center', flexWrap: 'wrap', marginBottom: 26 }}>
@@ -387,14 +387,15 @@ export default function LandingPage() {
                 display: 'inline-flex',
                 alignItems: 'center',
                 gap: 8,
-                height: 44,
-                background: '#FFB400',
+                height: 46,
+                background: 'linear-gradient(135deg, #FF9500 0%, #FFB400 100%)',
                 color: '#050B22',
-                fontWeight: 700,
-                fontSize: '0.94rem',
-                padding: '0 22px',
-                borderRadius: 8,
+                fontWeight: 800,
+                fontSize: '0.95rem',
+                padding: '0 24px',
+                borderRadius: 10,
                 textDecoration: 'none',
+                boxShadow: '0 6px 20px rgba(255, 180, 0, 0.28)',
               }}
             >
               <IconLaunch size={18} color="#050B22" /> Enter Exam Code
@@ -406,18 +407,38 @@ export default function LandingPage() {
                 display: 'inline-flex',
                 alignItems: 'center',
                 gap: 8,
-                height: 44,
+                height: 46,
                 background: '#0D1942',
                 color: '#FFFFFF',
-                fontWeight: 600,
-                fontSize: '0.94rem',
+                fontWeight: 700,
+                fontSize: '0.95rem',
                 padding: '0 22px',
-                borderRadius: 8,
+                borderRadius: 10,
                 textDecoration: 'none',
-                border: '1px solid rgba(255,255,255,0.16)',
+                border: '1px solid rgba(255,255,255,0.2)',
               }}
             >
-              <IconGraduation size={18} color="#FFB400" /> Student Login
+              <IconGraduation size={18} color="#FFB400" /> Student Sign In
+            </Link>
+            <Link
+              to="/staff"
+              id="hero-staff-portal-btn"
+              style={{
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: 8,
+                height: 46,
+                background: 'rgba(15, 23, 42, 0.72)',
+                color: '#CBD5E1',
+                fontWeight: 600,
+                fontSize: '0.92rem',
+                padding: '0 20px',
+                borderRadius: 10,
+                textDecoration: 'none',
+                border: '1px solid rgba(148, 163, 184, 0.28)',
+              }}
+            >
+              <IconShield size={16} color="#94A3B8" /> Staff Portal
             </Link>
           </div>
 

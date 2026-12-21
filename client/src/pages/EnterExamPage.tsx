@@ -130,9 +130,14 @@ export default function EnterExamPage() {
       }
 
       const BASE = API_BASE_URL
+      const entryToken = localStorage.getItem('student_token') || ''
       const { data } = await axios.get(
         `${BASE}/api/exam-code/${encodeURIComponent(form.examCode.trim())}/verify`,
-        { params: { hallTicket: form.hallTicket.trim() } }
+        {
+          params: { hallTicket: form.hallTicket.trim() },
+          withCredentials: true,
+          headers: entryToken ? { Authorization: `Bearer ${entryToken}` } : {},
+        }
       )
       if (data.success || data.valid) {
         const canonicalHt = data.hallTicket || form.hallTicket.trim()

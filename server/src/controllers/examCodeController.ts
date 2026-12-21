@@ -1,4 +1,5 @@
 import { Request, Response } from 'express';
+import jwt from 'jsonwebtoken';
 import QRCode from 'qrcode';
 import * as XLSX from 'xlsx';
 import crypto from 'crypto';
@@ -2046,6 +2047,33 @@ export async function verifyExamEntry(req: Request, res: Response): Promise<void
   const ht = hallTicket.trim().toUpperCase();
   const ec = examCode.trim().toUpperCase();
 
+  // 0. Server-enforced password login check (Phase 3 #15 / Security #3):
+  // Require a valid authenticated student JWT (from password/OTP login) or staff JWT.
+  {
+    const authHeader = String(req.headers.authorization || '');
+    const bearerTok = authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : '';
+    const cookieStu = (req as any).cookies?.student_token || '';
+    const cookieAdm = (req as any).cookies?.admin_token || '';
+    const candidateTok = bearerTok || cookieStu || cookieAdm;
+    let verifiedUser: any = null;
+    if (candidateTok) {
+      for (const secretCandidate of [process.env.JWT_SECRET, process.env.ADMIN_JWT_SECRET].filter(Boolean) as string[]) {
+        try {
+          verifiedUser = jwt.verify(candidateTok, secretCandidate);
+          break;
+        } catch { /* try next */ }
+      }
+    }
+    if (!verifiedUser && !(req as any).admin) {
+      res.status(401).json({
+        success: false,
+        code: 'AUTH_REQUIRED',
+        error: 'Password login is required before entering an exam. Please sign in with your student account.',
+      });
+      return;
+    }
+  }
+
   // 1. High-speed in-memory cache lookup
   const cached = examMetadataCache.get(ec);
   let exam: any = cached && Date.now() - cached.timestamp < EXAM_METADATA_CACHE_TTL_MS ? cached.exam : null;
@@ -2966,14 +2994,12 @@ export async function submitExamCodeAttempt(req: Request, res: Response): Promis
   const codingQuestionsList = evalSummary.codingQuestions;
   const topicBreakdown = evalSummary.topicBreakdown;
 
-  const vCount = violationCount !== undefined ? violationCount : (attempt.violation_count || 0);
+  const vCount = Number(attempt.violation_count || 0);
   const adminMaxViolations = Number((exam as any)?.max_violations) > 0 ? Number((exam as any).max_violations) : 5;
+  // Server-only termination determination: NEVER trust client req.body.is_terminated / auto_submit / force_submit flags.
   const isTerminatedViolation =
-    req.body.status === 'terminated' ||
-    req.body.status === 'terminated_cheating' ||
-    req.body.status === 'terminated_violation' ||
-    req.body.status === 'Terminated - violation' ||
-    req.body.is_terminated ||
+    attempt.status === 'terminated_cheating' ||
+    attempt.status === 'terminated_violation' ||
     vCount >= adminMaxViolations;
 
   const finalStatus = isTerminatedViolation
@@ -2982,15 +3008,22 @@ export async function submitExamCodeAttempt(req: Request, res: Response): Promis
       ? 'auto_submitted_expired'
       : 'completed';
 
-  // Server-authoritative section-lock check on /submit (Phase 1 #1):
-  // Block premature manual submission if strict_section_lock is active and any section timer still has > 3s left.
-  // Always allow: violation termination, exam window expiry, explicit auto_submit/force_submit.
+  // Server-authoritative section-lock check on /submit (#1):
+  // Decided STRICTLY from server timer state, server-recorded violations, exam window expiry, or verified staff role.
+  const verifiedStaffCaller = Boolean(
+    (req as any).admin && ['super_admin', 'admin', 'inspector'].includes(String((req as any).admin.role || ''))
+  );
+  const examEndCheckMs = (exam as any)?.server_end_time
+    ? new Date((exam as any).server_end_time).getTime()
+    : (exam as any)?.end_time
+      ? new Date((exam as any).end_time).getTime()
+      : NaN;
+  const isExamWindowClosed = Number.isFinite(examEndCheckMs) && Date.now() >= examEndCheckMs;
   const isBypassSubmit = Boolean(
     isTerminatedViolation ||
     isGraceExpired ||
-    req.body?.auto_submit === true ||
-    req.body?.autoSubmit === true ||
-    req.body?.force_submit === true ||
+    isExamWindowClosed ||
+    verifiedStaffCaller ||
     (exam as any)?.strict_section_lock === false
   );
   if (!isBypassSubmit && attempt.section_timers && typeof attempt.section_timers === 'object' && (attempt.section_timers as any).sections) {
@@ -3340,7 +3373,7 @@ export async function submitExamCodeAttempt(req: Request, res: Response): Promis
     answerRevealEnabled = false;
   }
 
-  const optOrdersForReview = (attempt.option_orders && typeof attempt.option_orders === 'object')
+  const optOrdersForReview = (attempt.option_orders && typeof attempt.option_orders === 'object' && Object.keys(attempt.option_orders).length > 0)
     ? attempt.option_orders
     : (attempt.section_timers?.__meta?.option_orders || {});
 
@@ -3380,6 +3413,14 @@ export async function submitExamCodeAttempt(req: Request, res: Response): Promis
       if (Array.isArray(optOrder)) {
         const matched = optOrder.find((o: any) => String(o.option_id || '').toLowerCase() === rkLower);
         if (matched?.origKey) resolvedKey = String(matched.origKey);
+      } else if (optOrder && typeof optOrder === 'object') {
+        // Production format: { "opt_12d11b8d5841": "D", ... }
+        const directMatch = Object.entries(optOrder).find(([k, v]) =>
+          k.toLowerCase() === rkLower || String(v).toLowerCase() === rkLower
+        );
+        if (directMatch) {
+          resolvedKey = directMatch[0].toLowerCase() === rkLower ? String(directMatch[1]) : String(directMatch[0]);
+        }
       }
       // Fallback: deterministically recompute option IDs if option_orders snapshot was absent
       if (resolvedKey.toLowerCase().startsWith('opt_')) {
@@ -3941,6 +3982,35 @@ export async function saveExamCodeAnswer(req: Request, res: Response): Promise<v
   let codeDirty = false;
   const reqType = String(req.body?.type || '').toLowerCase();
 
+  // Enforce closed-exam lock on answer saving (#2): bypass stale metadata cache with a live DB status/end_time read
+  let liveExamRow: any = exam;
+  try {
+    const { data: freshEc } = await supabase
+      .from('exam_codes')
+      .select('is_active, end_time, server_end_time')
+      .eq('exam_code', code)
+      .maybeSingle();
+    if (freshEc) liveExamRow = { ...exam, ...freshEc };
+  } catch { /* fallback to cached row */ }
+  const saveExamEndMs = liveExamRow?.server_end_time
+    ? new Date(liveExamRow.server_end_time).getTime()
+    : liveExamRow?.end_time
+      ? new Date(liveExamRow.end_time).getTime()
+      : NaN;
+  const saveExamClosed = Boolean(
+    liveExamRow?.is_active === false ||
+    (Number.isFinite(saveExamEndMs) && Date.now() > saveExamEndMs + 30_000) ||
+    ['completed', 'submitted', 'auto_submitted_expired', 'terminated_cheating'].includes(String(attempt.status || ''))
+  );
+  if (saveExamClosed) {
+    res.status(403).json({
+      success: false,
+      code: 'EXAM_CLOSED',
+      error: 'This exam window is closed and answers can no longer be saved.',
+    });
+    return;
+  }
+
   // Enforce server-side section lock: reject saves for questions in completed/locked sections
   let syncedTimersForSave = attempt.section_timers || null;
   let lockedIds = new Set<string>();
@@ -4278,7 +4348,7 @@ export async function advanceExamSection(req: Request, res: Response): Promise<v
   const currentServerSec = String(preCheckTimers.active_section || fromSection || '').trim();
   const currentSecInfo = currentServerSec ? preCheckTimers.sections?.[currentServerSec] : null;
   const currentRemSec = Number(currentSecInfo?.remaining_seconds ?? 0);
-  const allowEarlyByPolicy = (exam as any)?.strict_section_lock === false || req.body?.force_expiry === true;
+  const allowEarlyByPolicy = (exam as any)?.strict_section_lock === false;
   if (!allowEarlyByPolicy && currentSecInfo && currentSecInfo.status === 'active' && currentRemSec > 3) {
     res.status(409).json({
       success: false,
