@@ -101,7 +101,7 @@ interface ExamSession {
   violationAction?: 'terminate' | 'auto_submit' | 'warn'
 }
 
-type FaceStatus = 'ok' | 'no_face' | 'multiple' | 'looking_away' | 'camera_covered' | 'camera_disabled' | 'loading'
+type FaceStatus = 'ok' | 'no_face' | 'multiple' | 'looking_away' | 'camera_covered' | 'camera_disabled' | 'detector_error' | 'loading'
 
 const BASE = API_BASE_URL
 
@@ -1822,7 +1822,7 @@ export default function QuizPage() {
   const handleFaceStatus = useCallback((status: FaceStatus) => {
     setTimeout(() => {
       setFaceStatus(status)
-      if (status === 'ok' || status === 'loading') {
+      if (status === 'ok' || status === 'loading' || status === 'detector_error') {
         faceAnomalyStartRef.current = null
         return
       }
@@ -3257,6 +3257,62 @@ export default function QuizPage() {
           </motion.div>
         )}
       </AnimatePresence>
+
+      {/* ─── FACE DETECTOR LOAD FAILURE SHIELD (FAIL-CLOSED: NEVER REPORT OK) ─── */}
+      {faceStatus === 'detector_error' && !isTerminated && !submitting && (
+        <div
+          data-testid="detector-error-shield"
+          style={{
+            position: 'fixed',
+            inset: 0,
+            zIndex: 99999,
+            background: 'rgba(10, 14, 28, 0.96)',
+            backdropFilter: 'blur(12px)',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            padding: 24,
+          }}
+        >
+          <div
+            style={{
+              maxWidth: 480,
+              width: '100%',
+              borderRadius: 16,
+              border: '2px solid rgba(239, 68, 68, 0.6)',
+              background: '#0F172A',
+              padding: 28,
+              textAlign: 'center',
+              boxShadow: '0 24px 64px rgba(0,0,0,0.55)',
+            }}
+          >
+            <div style={{ fontSize: '0.72rem', fontWeight: 800, letterSpacing: '0.08em', color: '#FCA5A5', textTransform: 'uppercase', marginBottom: 8 }}>
+              Proctoring Required
+            </div>
+            <h2 style={{ fontSize: '1.35rem', fontWeight: 800, color: '#FFFFFF', marginBottom: 10 }}>
+              Face Detection Could Not Load
+            </h2>
+            <p style={{ fontSize: '0.9rem', color: '#CBD5E1', lineHeight: 1.55, marginBottom: 20 }}>
+              The exam cannot start or continue until face detection initializes successfully. Disable ad/script blockers if active, ensure WebAssembly is enabled in Chrome/Edge, and reload the page.
+            </p>
+            <button
+              type="button"
+              onClick={() => window.location.reload()}
+              style={{
+                background: '#EF4444',
+                color: '#FFFFFF',
+                border: 'none',
+                borderRadius: 10,
+                padding: '11px 22px',
+                fontWeight: 700,
+                cursor: 'pointer',
+              }}
+            >
+              Reload &amp; Retry
+            </button>
+          </div>
+        </div>
+      )}
 
       {/* ─── CAMERA BLOCKING SHIELD (COVERED OR DISABLED) ─── */}
       {(faceStatus === 'camera_covered' || faceStatus === 'camera_disabled') && !isTerminated && !submitting && (

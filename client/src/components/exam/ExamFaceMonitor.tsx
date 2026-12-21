@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { motion, AnimatePresence } from 'framer-motion'
+import { FilesetResolver, FaceDetector as MpFaceDetector } from '@mediapipe/tasks-vision'
 
 export type FaceStatus =
   | 'ok'
@@ -8,6 +9,7 @@ export type FaceStatus =
   | 'looking_away'
   | 'camera_covered'
   | 'camera_disabled'
+  | 'detector_error'
   | 'loading'
 
 interface ExamFaceMonitorProps {
@@ -61,6 +63,8 @@ export default function ExamFaceMonitor({
         return { color: '#EF4444', label: 'Camera Covered!', glow: 'rgba(239,68,68,0.55)' }
       case 'camera_disabled':
         return { color: '#EF4444', label: 'Camera Disabled!', glow: 'rgba(239,68,68,0.55)' }
+      case 'detector_error':
+        return { color: '#EF4444', label: 'Face Detection Error', glow: 'rgba(239,68,68,0.6)' }
       case 'loading':
       default:
         return { color: '#2B7FFF', label: 'Camera Active', glow: 'rgba(43,127,255,0.35)' }
@@ -84,10 +88,15 @@ export default function ExamFaceMonitor({
   useEffect(() => {
     let cancelled = false
 
+    let mpDetector: MpFaceDetector | null = null
     const stopStreamNow = () => {
       if (animRef.current) {
         cancelAnimationFrame(animRef.current)
         animRef.current = undefined
+      }
+      if (mpDetector) {
+        try { mpDetector.close() } catch { }
+        mpDetector = null
       }
       if (streamRef.current) {
         streamRef.current.getTracks().forEach((t) => {
@@ -168,18 +177,26 @@ export default function ExamFaceMonitor({
           await videoRef.current.play()
         }
 
-        let detector: { estimateFaces: (video: HTMLVideoElement) => Promise<Array<unknown>> } | null = null
         try {
-          // Use browser native FaceDetector API when supported (avoids invalid runtime bare-module import preloads)
-          const NativeFaceDetector = typeof window !== 'undefined' ? (window as any).FaceDetector : undefined
-          if (typeof NativeFaceDetector === 'function') {
-            const nativeFd = new NativeFaceDetector({ fastMode: true, maxDetectedFaces: 5 })
-            detector = {
-              estimateFaces: async (video: HTMLVideoElement) => nativeFd.detect(video),
-            }
-          }
-        } catch {
-          detector = null
+          const vision = await FilesetResolver.forVisionTasks('/mediapipe/wasm')
+          mpDetector = await MpFaceDetector.createFromOptions(vision, {
+            baseOptions: {
+              modelAssetPath: '/mediapipe/models/blaze_face_short_range.tflite',
+            },
+            runningMode: 'VIDEO',
+            minDetectionConfidence: 0.45,
+          })
+        } catch (detErr) {
+          console.error('[ExamFaceMonitor] Bundled MediaPipe FaceDetector failed to load:', detErr)
+          if (!cancelled) setStatus('detector_error')
+          stopStreamNow()
+          return
+        }
+
+        if (cancelled) {
+          try { mpDetector.close() } catch { }
+          stopStreamNow()
+          return
         }
 
         const detectLoop = async () => {
@@ -187,7 +204,7 @@ export default function ExamFaceMonitor({
           frameRef.current++
           const now = Date.now()
 
-          if (now - lastSampleTimeRef.current >= 1200) {
+          if (now - lastSampleTimeRef.current >= 900) {
             lastSampleTimeRef.current = now
 
             const currentTrack = streamRef.current?.getVideoTracks()[0]
@@ -202,31 +219,42 @@ export default function ExamFaceMonitor({
                 }
               } else {
                 darkFramesRef.current = 0
-                if (detector && videoRef.current.readyState === 4) {
+                if (mpDetector && videoRef.current.readyState >= 2) {
                   try {
-                    const faces = await detector.estimateFaces(videoRef.current)
-                    const count = faces.length
+                    const result = mpDetector.detectForVideo(videoRef.current, performance.now())
+                    const detections = result?.detections || []
+                    const count = detections.length
                     let newStatus: FaceStatus = count === 0 ? 'no_face' : count === 1 ? 'ok' : 'multiple'
 
-                    if (count === 1 && (faces[0] as any)?.box) {
-                      const box = (faces[0] as any).box
-                      const centerX = box.xMin + box.width / 2
-                      const videoWidth = videoRef.current.videoWidth || 320
-                      if (Math.abs(centerX - videoWidth / 2) > videoWidth * 0.35) {
+                    if (count === 1) {
+                      const d = detections[0]
+                      const box = d?.boundingBox
+                      const vw = videoRef.current.videoWidth || 320
+                      // Keypoint yaw check: MediaPipe keypoints = [rightEye, leftEye, noseTip, mouth, rightEar, leftEar]
+                      const kps = d?.keypoints || []
+                      let yawAway = false
+                      if (kps.length >= 3) {
+                        const rightEye = kps[0]
+                        const leftEye = kps[1]
+                        const nose = kps[2]
+                        const eyeDist = Math.abs((leftEye.x ?? 0) - (rightEye.x ?? 0))
+                        const eyeMidX = ((rightEye.x ?? 0) + (leftEye.x ?? 0)) / 2
+                        if (eyeDist > 0.02 && Math.abs((nose.x ?? eyeMidX) - eyeMidX) > eyeDist * 0.42) {
+                          yawAway = true
+                        }
+                      }
+                      const boxAway = Boolean(
+                        box && Math.abs((box.originX + box.width / 2) - vw / 2) > vw * 0.30
+                      )
+                      if (yawAway || boxAway) {
                         newStatus = 'looking_away'
                       }
                     }
 
                     setStatus((prev) => (prev !== newStatus ? newStatus : prev))
                   } catch {
-                    setStatus((prev) => (prev === 'camera_covered' || prev === 'camera_disabled' ? 'ok' : prev))
+                    setStatus('detector_error')
                   }
-                } else {
-                  setStatus((s) =>
-                    s === 'loading' || s === 'camera_covered' || s === 'camera_disabled'
-                      ? (frameRef.current > 20 ? 'ok' : s)
-                      : s
-                  )
                 }
               }
             }

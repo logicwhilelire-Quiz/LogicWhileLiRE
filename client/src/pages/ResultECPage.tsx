@@ -830,7 +830,11 @@ export default function ResultECPage() {
             { icon: <IconCross size={28} color="#EF4444" />, label: hasCodingQuestions ? 'Wrong (MCQ)' : 'Wrong',   value: resolvedWrong !== undefined ? Math.round(animatedWrong) : 0,   color: '#EF4444', bg: 'rgba(239, 68, 68, 0.12)' },
             { icon: <span style={{ width: 22, height: 22, border: '2px solid #F59E0B', borderRadius: 4, display: 'inline-block' }} />, label: 'Skipped', value: activeResult.unanswered ?? 0,     color: '#F59E0B', bg: 'rgba(245, 158, 11, 0.12)' },
             { icon: <IconClock size={28} color="#2563EB" />, label: 'Time Taken',
-              value: resolvedTimeTaken > 0 ? (resolvedTimeTaken >= 60 ? `${Math.floor(resolvedTimeTaken / 60)}m` : `${resolvedTimeTaken}s`) : '—',
+              value: resolvedTimeTaken > 0
+                ? (resolvedTimeTaken >= 60
+                    ? `${Math.floor(resolvedTimeTaken / 60)}m${resolvedTimeTaken % 60 > 0 ? ` ${resolvedTimeTaken % 60}s` : ''}`
+                    : `${resolvedTimeTaken}s`)
+                : '—',
               color: '#2563EB', bg: 'rgba(37, 99, 235, 0.12)' },
           ].map((s, i) => (
             <motion.div key={i}
