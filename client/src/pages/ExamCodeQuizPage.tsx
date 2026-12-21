@@ -101,7 +101,7 @@ interface ExamSession {
   violationAction?: 'terminate' | 'auto_submit' | 'warn'
 }
 
-type FaceStatus = 'ok' | 'no_face' | 'multiple' | 'looking_away' | 'camera_covered' | 'camera_disabled' | 'loading'
+type FaceStatus = 'ok' | 'no_face' | 'multiple' | 'looking_away' | 'camera_covered' | 'camera_disabled' | 'detector_error' | 'loading'
 
 const BASE = API_BASE_URL
 
@@ -222,6 +222,8 @@ export default function QuizPage() {
   }, [])
 
   useEffect(() => {
+    // Reset exited flag on mount (prevents React 18 StrictMode double-mount cleanup from permanently killing camera)
+    setHasExitedExam(false)
     // Track all global video/audio tracks across the page so nothing stays running on exit
     const stopAllTracksOnHide = () => {
       try {
@@ -236,9 +238,12 @@ export default function QuizPage() {
     }
     return () => {
       stopAllTracksOnHide()
-      stopAllMediaStreams()
+      if (screenStreamRef.current) {
+        try { screenStreamRef.current.getTracks().forEach(t => t.stop()) } catch { }
+        screenStreamRef.current = null
+      }
     }
-  }, [stopAllMediaStreams])
+  }, [])
 
   /* ── Inspector Remote Actions & Integrity State ── */
   const [broadcastBanner, setBroadcastBanner] = useState('')
@@ -1035,17 +1040,15 @@ export default function QuizPage() {
     } catch { }
   }, [examCode, hallTicket, session, answers, codeAnswers, submitting])
 
-  /* ── Forensic Violation Logger & Anomaly Telemetry (Two-Strike Strict Lockdown) ── */
+  /* ── Forensic Violation Logger (Server is the ONLY source of truth!) ── */
   const logViolation = useCallback(async (
     type: string,
     msg: string,
-    metadata?: { duration_seconds?: number; exitCount?: number; peak_db?: number; isSevere?: boolean }
+    metadata?: { duration_seconds?: number; exitCount?: number; peak_db?: number; isSevere?: boolean; countAsStrike?: boolean }
   ) => {
     if (hasTerminatedRef.current || isTerminated || submitting || isUnloadingRef.current) return
 
-    violationRef.current++
-    const count = violationRef.current
-    setViolationCount(count)
+    const countAsStrike = metadata?.countAsStrike !== false && type !== 'looking_away'
 
     // Capture low-res snapshot thumbnail for audit evidence
     let snapshotThumb: string | null = null
@@ -1063,7 +1066,51 @@ export default function QuizPage() {
       }
     } catch { /* ignore capture error */ }
 
-    // Broadcast over Realtime WebSocket for instant sub-100ms invigilator alert
+    const idempotencyKey = `${Date.now()}-${Math.random().toString(36).slice(2, 9)}`
+    const violationPayload = {
+      candidateId: session?.candidateId || hallTicket,
+      examCode,
+      violationType: type,
+      notes: msg,
+      count_as_strike: countAsStrike,
+      idempotency_key: idempotencyKey,
+      snapshot_thumb: snapshotThumb,
+      duration_seconds: metadata?.duration_seconds,
+      exitCount: metadata?.exitCount,
+      peak_db: metadata?.peak_db,
+    }
+
+    let serverData: any = null
+    try {
+      const res = await axios.post(`${BASE}/api/exam-code/${examCode}/violation`, violationPayload)
+      serverData = res?.data
+    } catch {
+      // Offline / transient 5xx: queue with idempotency_key to flush ONCE on reconnect.
+      // NEVER invent a local strike or locally terminate without server confirmation.
+      try {
+        const qKey = `lw_pending_violations_${String(examCode || '').toUpperCase()}_${String(hallTicket || '').toUpperCase()}`
+        const prevQ = JSON.parse(localStorage.getItem(qKey) || '[]')
+        const nextQ = Array.isArray(prevQ) ? [...prevQ.slice(-19), violationPayload] : [violationPayload]
+        localStorage.setItem(qKey, JSON.stringify(nextQ))
+      } catch { }
+      setSecurityBlockNotice(`Network issue while syncing proctoring alert (${msg}). Queued for automatic sync on reconnect.`)
+      setTimeout(() => setSecurityBlockNotice(''), 4000)
+      return
+    }
+
+    if (!serverData || serverData.success === false) {
+      return
+    }
+
+    const serverCount = Number(serverData.violation_count ?? serverData.count ?? violationRef.current)
+    const maxStrikes = Number(serverData.max_violations ?? session?.violationThreshold ?? 5)
+    const serverTerminated = serverData.terminated === true
+    const serverAutoSubmitted = serverData.auto_submitted === true
+
+    violationRef.current = serverCount
+    setViolationCount(serverCount)
+
+    // Broadcast authoritative server count over Realtime WebSocket for invigilator alert
     if (realtimeChannelRef.current) {
       realtimeChannelRef.current.send({
         type: 'broadcast',
@@ -1072,7 +1119,7 @@ export default function QuizPage() {
           hallTicket,
           eventType: type,
           message: msg,
-          violationCount: count,
+          violationCount: serverCount,
           snapshotThumb,
           metadata,
           timestamp: Date.now(),
@@ -1080,39 +1127,33 @@ export default function QuizPage() {
       })
     }
 
-    try {
-      await axios.post(`${BASE}/api/exam-code/${examCode}/violation`, {
-        candidateId: session?.candidateId || hallTicket,
-        examCode,
-        violationType: type,
-        notes: msg,
-        snapshot_thumb: snapshotThumb,
-        duration_seconds: metadata?.duration_seconds,
-        exitCount: metadata?.exitCount,
-        peak_db: metadata?.peak_db,
-      })
-    } catch { /* non-blocking */ }
-
-    const isSevere = metadata?.isSevere === true
-    const maxStrikes = session?.violationThreshold || 5
-
-    if (count < maxStrikes && !isSevere) {
-      // VIOLATION WARNING: Show reminder to the student
-      setSecurityBlockNotice(`INTEGRITY REMINDER (Warning ${count} of ${maxStrikes}): ${msg}`)
-      setViolationMsg(`Warning ${count} of ${maxStrikes}: ${msg}. Attention: Exceeding ${maxStrikes} violations will immediately auto-terminate your exam and log you out.`)
-      setShowViolationModal(true)
-      soundFx.playSecurityAlertTone()
-      setTimeout(() => setShowViolationModal(false), 5000)
-      setTimeout(() => setSecurityBlockNotice(''), 5000)
-    } else {
-      // REPEAT OR SEVERE VIOLATION: Auto-terminate the exam and log student out
+    if (serverTerminated) {
       handleForceTermination(
-        isSevere
-          ? `Severe security lockdown breach: ${msg}`
-          : `Integrity threshold reached (${count}/${maxStrikes} strikes): ${msg}. Exam auto-terminated.`
+        serverData.message || `Integrity threshold reached (${serverCount}/${maxStrikes} strikes): ${msg}. Exam auto-terminated.`
       )
+      return
     }
-  }, [session, examCode, hallTicket, isTerminated, submitting, handleForceTermination])
+
+    if (serverAutoSubmitted) {
+      handleSubmit()
+      return
+    }
+
+    if (!countAsStrike) {
+      // Advisory warning only (e.g., looking_away) — never increments strikes or terminates
+      setSecurityBlockNotice(`FOCUS REMINDER (No strike): ${msg}`)
+      setTimeout(() => setSecurityBlockNotice(''), 4000)
+      return
+    }
+
+    // Non-terminal strike warning confirmed by server
+    setSecurityBlockNotice(`INTEGRITY REMINDER (Warning ${serverCount} of ${maxStrikes}): ${msg}`)
+    setViolationMsg(`Warning ${serverCount} of ${maxStrikes}: ${msg}. Attention: Reaching ${maxStrikes} violations will immediately auto-terminate your exam and log you out.`)
+    setShowViolationModal(true)
+    soundFx.playSecurityAlertTone()
+    setTimeout(() => setShowViolationModal(false), 5000)
+    setTimeout(() => setSecurityBlockNotice(''), 5000)
+  }, [session, examCode, hallTicket, isTerminated, submitting, handleForceTermination, handleSubmit])
 
   /* ── Strict Exam Security Listeners (Phase 1 Comprehensive Lockdown) ── */
   useEffect(() => {
@@ -1582,6 +1623,38 @@ export default function QuizPage() {
           examCode: examCode.toUpperCase(),
         })
         syncFromServerClock()
+        // Flush any offline-queued violations ONCE on reconnect (deduplicated via idempotency_key on server)
+        try {
+          const qKey = `lw_pending_violations_${String(examCode || '').toUpperCase()}_${String(hallTicket || '').toUpperCase()}`
+          const rawQ = localStorage.getItem(qKey)
+          if (rawQ) {
+            const list = JSON.parse(rawQ)
+            if (Array.isArray(list) && list.length > 0) {
+              localStorage.removeItem(qKey)
+              ;(async () => {
+                for (const vPayload of list) {
+                  try {
+                    const r = await axios.post(`${BASE}/api/exam-code/${examCode}/violation`, vPayload)
+                    if (r?.data?.violation_count !== undefined) {
+                      violationRef.current = Number(r.data.violation_count)
+                      setViolationCount(Number(r.data.violation_count))
+                    }
+                    if (r?.data?.terminated === true) {
+                      handleForceTermination(r.data.message || 'Exam terminated after syncing offline violations.')
+                      break
+                    }
+                  } catch {
+                    // Re-queue remaining failed item
+                    try {
+                      const cur = JSON.parse(localStorage.getItem(qKey) || '[]')
+                      localStorage.setItem(qKey, JSON.stringify([...(Array.isArray(cur) ? cur : []), vPayload]))
+                    } catch { }
+                  }
+                }
+              })()
+            }
+          }
+        } catch { }
       })
       activeSocket.on('EXAM_PAUSED', (evt: any) => {
         if (!isExamPausedRef.current) {
@@ -1631,8 +1704,35 @@ export default function QuizPage() {
       })
     } catch { }
 
+      // Periodic ephemeral camera snapshot (120x90 JPEG every 8s — zero recording stored anywhere)
+      const camSnapTimer = setInterval(() => {
+        if (!activeSocket?.connected || hasTerminatedRef.current || submitting) return
+        try {
+          const videoEl = document.querySelector('video')
+          if (!videoEl || videoEl.videoWidth <= 0) return
+          const c = document.createElement('canvas')
+          c.width = 120
+          c.height = 90
+          const ctx = c.getContext('2d')
+          if (!ctx) return
+          ctx.drawImage(videoEl, 0, 0, 120, 90)
+          const dataUrl = c.toDataURL('image/jpeg', 0.4)
+          const faceEl = document.querySelector('[data-face-status]')
+          const fStatus = faceEl?.getAttribute('data-face-status') || 'ok'
+          activeSocket.emit('cam:snapshot', {
+            examCode: examCode.toUpperCase(),
+            hallTicket: String(hallTicket || '').toUpperCase(),
+            studentName: session?.candidateName || hallTicket,
+            faceStatus: fStatus,
+            violationCount: violationRef.current || 0,
+            dataUrl,
+          })
+        } catch { }
+      }, 8000)
+
     return () => {
       clearInterval(interval)
+      clearInterval(camSnapTimer)
       window.removeEventListener('online', handleNetworkOrFocus)
       window.removeEventListener('focus', handleNetworkOrFocus)
       activeSocket?.disconnect()
@@ -1687,36 +1787,45 @@ export default function QuizPage() {
         const curSec = (currQObj.section || currQObj.module_name || currQObj.topic || 'General').trim() || 'General'
         const prevMap = sectionTimersRef.current
         const curEntry = prevMap[curSec]
-        if (curEntry && !curEntry.expired) {
-          const nextRem = Math.max(0, curEntry.remaining - 1)
+        if (curEntry) {
+          const nextRem = curEntry.expired ? 0 : Math.max(0, curEntry.remaining - 1)
           const nowExpired = nextRem <= 0
-          const updatedMap = {
-            ...prevMap,
-            [curSec]: {
-              ...curEntry,
-              remaining: nextRem,
-              expired: nowExpired,
-              status: (nowExpired ? 'locked' : 'active') as 'pending' | 'active' | 'locked' | 'completed',
-            },
+          const updatedMap = curEntry.expired
+            ? prevMap
+            : {
+                ...prevMap,
+                [curSec]: {
+                  ...curEntry,
+                  remaining: nextRem,
+                  expired: nowExpired,
+                  status: (nowExpired ? 'locked' : 'active') as 'pending' | 'active' | 'locked' | 'completed',
+                },
+              }
+          if (!curEntry.expired) {
+            sectionTimersRef.current = updatedMap
+            setSectionTimers(updatedMap)
           }
-          sectionTimersRef.current = updatedMap
-          setSectionTimers(updatedMap)
 
+          // Auto-advance whenever timer reaches 00:00 (and retry if still stuck on an expired section)
           if (nowExpired && !sectionAdvancingRef.current) {
             sectionAdvancingRef.current = true
-            setSectionLockNotice(`Time for section "${curSec}" ended. Answers saved and section locked.`)
+            setSectionLockNotice(`Time for section "${curSec}" ended. Answers saved and advancing...`)
             setTimeout(() => setSectionLockNotice(''), 6000)
 
               ; (async () => {
                 try {
-                  await syncPendingAnswers().catch(() => { })
+                  // Bound answer flush to 1.2s so slow/flaky sync NEVER stalls next-section loading (50s–2m bug)
+                  await Promise.race([
+                    syncPendingAnswers().catch(() => { }),
+                    new Promise((r) => setTimeout(r, 1200)),
+                  ])
                   const { data: advData } = await axios.post(`${BASE}/api/exam-code/${examCode}/section-advance`, {
                     attemptId: attemptIdRef.current,
                     candidateId: hallTicket,
                     session_token: sessionTokenRef.current,
                     fromSection: curSec,
                     answers,
-                  })
+                  }, { timeout: 4000 })
                   if (advData?.section_timers?.sections) {
                     const syncedMap: Record<string, { remaining: number; total: number; expired: boolean; status?: 'pending' | 'active' | 'locked' | 'completed' }> = {}
                     for (const [sn, srv] of Object.entries(advData.section_timers.sections) as Array<[string, any]>) {
@@ -1735,33 +1844,45 @@ export default function QuizPage() {
                       return
                     }
                     const targetActive = String(advData.active_section || '').trim().toLowerCase()
-                    const nextIdx = session.questions.findIndex((q) => {
-                      const sl = ((q.section || q.module_name || q.topic || 'General').trim() || 'General').toLowerCase()
-                      return sl === targetActive
-                    })
-                    if (nextIdx >= 0) {
-                      currentQRef.current = nextIdx
-                      setCurrentQ(nextIdx)
-                      const nextSm = (session.sectionSummary || []).find((m) => String(m?.name || m?.title || '').trim().toLowerCase() === String(targetActive).toLowerCase())
-                      setSectionGuideModal({
-                        sectionName: targetActive,
-                        instructions: nextSm?.instructions,
-                        questionsCount: nextSm?.total_questions,
-                        marks: nextSm?.total_marks ?? 0,
-                        durationMinutes: nextSm?.duration_minutes,
+                    if (targetActive && targetActive !== curSec.toLowerCase()) {
+                      const nextIdx = session.questions.findIndex((q) => {
+                        const sl = ((q.section || q.module_name || q.topic || 'General').trim() || 'General').toLowerCase()
+                        return sl === targetActive
                       })
+                      if (nextIdx >= 0) {
+                        currentQRef.current = nextIdx
+                        setCurrentQ(nextIdx)
+                        const nextSm = (session.sectionSummary || []).find((m) => String(m?.name || m?.title || '').trim().toLowerCase() === targetActive)
+                        setSectionGuideModal({
+                          sectionName: String(advData.active_section),
+                          instructions: nextSm?.instructions,
+                          questionsCount: nextSm?.total_questions,
+                          marks: nextSm?.total_marks ?? 0,
+                          durationMinutes: nextSm?.duration_minutes,
+                        })
+                        return
+                      }
                     }
-                    return
                   }
-                } catch { /* fallback to local advance */ }
+                } catch { /* fallback to local advance so student is never stuck at 00:00 */ }
 
                 const nextIdx = session.questions.findIndex((q) => {
                   const sl = (q.section || q.module_name || q.topic || 'General').trim() || 'General'
                   return sl !== curSec && !updatedMap[sl]?.expired
                 })
                 if (nextIdx >= 0) {
+                  const nextQ = session.questions[nextIdx]
+                  const nextSecName = (nextQ.section || nextQ.module_name || nextQ.topic || 'General').trim() || 'General'
+                  const nextSm = (session.sectionSummary || []).find((m) => String(m?.name || m?.title || '').trim().toLowerCase() === nextSecName.toLowerCase())
                   currentQRef.current = nextIdx
                   setCurrentQ(nextIdx)
+                  setSectionGuideModal({
+                    sectionName: nextSecName,
+                    instructions: nextSm?.instructions,
+                    questionsCount: nextSm?.total_questions,
+                    marks: nextSm?.total_marks ?? 0,
+                    durationMinutes: nextSm?.duration_minutes,
+                  })
                 } else {
                   handleSubmit()
                 }
@@ -1800,13 +1921,29 @@ export default function QuizPage() {
   const handleFaceStatus = useCallback((status: FaceStatus) => {
     setTimeout(() => {
       setFaceStatus(status)
-      if (status === 'ok' || status === 'loading') {
+      if (status === 'ok' || status === 'loading' || status === 'detector_error') {
         faceAnomalyStartRef.current = null
         return
       }
 
       const now = Date.now()
-      const persistMs = ((session?.cameraPersistenceSeconds || 4) * 1000)
+      // Per-state sustained persistence rules:
+      //   multiple:        5s -> strike (cooldown 15s)
+      //   camera_covered:  6s -> strike (watchdog 12s)
+      //   camera_disabled: 6s -> strike (watchdog 12s)
+      //   no_face:        10s -> strike (cooldown 15s)
+      //   looking_away:   15s -> advisory warning ONLY (NO strike, never terminates; cooldown 30s)
+      const persistMs =
+        status === 'multiple'
+          ? 5000
+          : status === 'camera_covered' || status === 'camera_disabled'
+          ? 6000
+          : status === 'no_face'
+          ? 10000
+          : status === 'looking_away'
+          ? 15000
+          : 10000
+      const cooldownMs = status === 'looking_away' ? 30000 : status === 'camera_covered' || status === 'camera_disabled' ? 12000 : 15000
       const prev = faceAnomalyStartRef.current
       if (!prev || prev.status !== status) {
         faceAnomalyStartRef.current = { status, startedAt: now, lastLoggedAt: 0 }
@@ -1818,8 +1955,8 @@ export default function QuizPage() {
         return
       }
 
-      // Only escalate to a formal server violation once sustained for >= persistMs (and throttle repeats >= 12s)
-      if (now - prev.startedAt < persistMs || (prev.lastLoggedAt > 0 && now - prev.lastLoggedAt < 12000)) {
+      // Only escalate once sustained for >= persistMs (and respect cooldown)
+      if (now - prev.startedAt < persistMs || (prev.lastLoggedAt > 0 && now - prev.lastLoggedAt < cooldownMs)) {
         return
       }
       faceAnomalyStartRef.current = { ...prev, lastLoggedAt: now }
@@ -1841,12 +1978,13 @@ export default function QuizPage() {
         setShowProctoringAlert(true)
         setTimeout(() => setShowProctoringAlert(false), 3000)
       } else if (status === 'looking_away') {
-        logViolation('looking_away', `Candidate looking away continuously for >=${Math.round(persistMs / 1000)}s`)
+        // Advisory warning only — brief glances or looking down never terminate the exam
+        logViolation('looking_away', `Looking away continuously for >=${Math.round(persistMs / 1000)}s (warning only)`, { countAsStrike: false })
         setShowProctoringAlert(true)
         setTimeout(() => setShowProctoringAlert(false), 3000)
       }
     }, 0)
-  }, [logViolation, session?.cameraPersistenceSeconds])
+  }, [logViolation])
 
   // Continuous watchdog: if camera remains covered/disabled for 12s+, record escalating strikes up to admin threshold
   useEffect(() => {
@@ -2991,18 +3129,7 @@ export default function QuizPage() {
 
             {sectionTimers[sectionGroups.activeSec] && (() => {
               const secT = sectionTimers[sectionGroups.activeSec]
-              const secQCount = Math.max(
-                1,
-                (session?.questions || []).filter(q => ((q.section || q.module_name || q.topic || 'General').trim() || 'General') === sectionGroups.activeSec).length
-              )
-              const secMetaMatch = (session?.sectionSummary || []).find(
-                m => String(m?.name || m?.title || '').trim().toLowerCase() === sectionGroups.activeSec.trim().toLowerCase()
-              ) as any
-              const qPaceTotal = Math.max(
-                15,
-                Number(secMetaMatch?.question_timer_seconds) || Math.round((secT.total || 600) / secQCount)
-              )
-              const qPaceLeft = Math.max(0, qPaceTotal - questionElapsedSec)
+              // Priority 1 #3: Section timers only (per-question timer pill disabled)
               return (
                 <>
                   <span style={{ color: 'rgba(148, 163, 184, 0.35)', fontSize: '0.7rem' }}>|</span>
@@ -3010,36 +3137,46 @@ export default function QuizPage() {
                     data-testid="active-section-timer"
                     style={{
                       color: secT.remaining <= 60 ? '#FCA5A5' : '#FDE047',
-                      fontSize: '0.7rem',
+                      fontSize: '0.74rem',
                       fontWeight: 800,
                       fontFamily: 'monospace',
+                      padding: '1px 6px',
+                      borderRadius: 5,
+                      background: secT.remaining <= 60 ? 'rgba(239, 68, 68, 0.16)' : 'rgba(250, 204, 21, 0.12)',
+                      border: secT.remaining <= 60 ? '1px solid rgba(239, 68, 68, 0.38)' : '1px solid rgba(250, 204, 21, 0.3)',
                     }}
-                    title={`Section timer for ${sectionGroups.activeSec}`}
+                    title={`Section timer for ${sectionGroups.activeSec} — auto-advances at 00:00`}
                   >
                     Sec {formatTime(secT.remaining)}
-                  </span>
-                  <span style={{ color: 'rgba(148, 163, 184, 0.35)', fontSize: '0.7rem' }}>|</span>
-                  <span
-                    data-testid="active-question-timer"
-                    style={{
-                      color: qPaceLeft <= 15 ? '#FCA5A5' : '#7DD3FC',
-                      fontSize: '0.7rem',
-                      fontWeight: 800,
-                      fontFamily: 'monospace',
-                      padding: '1px 5px',
-                      borderRadius: 5,
-                      background: qPaceLeft <= 15 ? 'rgba(239, 68, 68, 0.16)' : 'rgba(56, 189, 248, 0.12)',
-                      border: qPaceLeft <= 15 ? '1px solid rgba(239, 68, 68, 0.35)' : '1px solid rgba(56, 189, 248, 0.3)',
-                    }}
-                    title={`Question pace timer (~${qPaceTotal}s per question for ${sectionGroups.activeSec})`}
-                  >
-                    Q {formatTime(qPaceLeft)}
                   </span>
                 </>
               )
             })()}
           </div>
 
+          {(session?.proctoringMode === 'webcam' || (session as any)?.proctoringEnabled !== false) ? (
+            <div
+              data-testid="live-camera-badge"
+              style={{
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: 5,
+                padding: '4px 9px',
+                borderRadius: 999,
+                fontSize: '0.68rem',
+                fontWeight: 800,
+                letterSpacing: '0.06em',
+                background: 'rgba(239, 68, 68, 0.16)',
+                border: '1px solid rgba(239, 68, 68, 0.45)',
+                color: '#FCA5A5',
+                whiteSpace: 'nowrap',
+              }}
+              title="Live camera proctoring is active (not continuously recorded)"
+            >
+              <span style={{ width: 6, height: 6, borderRadius: '50%', background: '#EF4444', boxShadow: '0 0 6px #EF4444' }} />
+              <span>LIVE</span>
+            </div>
+          ) : null}
           {session?.proctoringMode !== 'webcam' && (
             <div
               style={{
@@ -3186,21 +3323,32 @@ export default function QuizPage() {
             {soundEnabled ? 'Sound On' : 'Muted'}
           </button>
 
-          <button
-            id="open-submit-modal-btn"
-            className="btn btn-primary btn-sm"
-            onClick={() => setShowSubmitModal(true)}
-            style={{
-              fontWeight: 800,
-              padding: '7px 22px',
-              minWidth: 126,
-              fontSize: '0.82rem',
-              whiteSpace: 'nowrap',
-              boxShadow: '0 4px 16px rgba(255, 122, 0, 0.35)',
-            }}
-          >
-            Submit Exam
-          </button>
+          {(() => {
+            const activeSecTimer = sectionTimers[sectionGroups.activeSec]
+            const anySectionPending = Object.values(sectionTimers).some((st) => st && !st.expired && st.remaining > 0)
+            const lockedEarly = Boolean((activeSecTimer && activeSecTimer.remaining > 0) || anySectionPending)
+            return (
+              <button
+                id="open-submit-modal-btn"
+                className="btn btn-primary btn-sm"
+                disabled={lockedEarly}
+                onClick={() => { if (!lockedEarly) setShowSubmitModal(true) }}
+                title={lockedEarly ? 'Submission unlocks after the current section timer reaches 00:00' : 'Submit Exam'}
+                style={{
+                  fontWeight: 800,
+                  padding: '7px 22px',
+                  minWidth: 126,
+                  fontSize: '0.82rem',
+                  whiteSpace: 'nowrap',
+                  opacity: lockedEarly ? 0.5 : 1,
+                  cursor: lockedEarly ? 'not-allowed' : 'pointer',
+                  boxShadow: lockedEarly ? 'none' : '0 4px 16px rgba(255, 122, 0, 0.35)',
+                }}
+              >
+                {lockedEarly && activeSecTimer ? `Locked (${formatTime(activeSecTimer.remaining)})` : 'Submit Exam'}
+              </button>
+            )
+          })()}
         </div>
       </div>
 
@@ -3225,6 +3373,62 @@ export default function QuizPage() {
           </motion.div>
         )}
       </AnimatePresence>
+
+      {/* ─── FACE DETECTOR LOAD FAILURE SHIELD (FAIL-CLOSED: NEVER REPORT OK) ─── */}
+      {faceStatus === 'detector_error' && !isTerminated && !submitting && (
+        <div
+          data-testid="detector-error-shield"
+          style={{
+            position: 'fixed',
+            inset: 0,
+            zIndex: 99999,
+            background: 'rgba(10, 14, 28, 0.96)',
+            backdropFilter: 'blur(12px)',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            padding: 24,
+          }}
+        >
+          <div
+            style={{
+              maxWidth: 480,
+              width: '100%',
+              borderRadius: 16,
+              border: '2px solid rgba(239, 68, 68, 0.6)',
+              background: '#0F172A',
+              padding: 28,
+              textAlign: 'center',
+              boxShadow: '0 24px 64px rgba(0,0,0,0.55)',
+            }}
+          >
+            <div style={{ fontSize: '0.72rem', fontWeight: 800, letterSpacing: '0.08em', color: '#FCA5A5', textTransform: 'uppercase', marginBottom: 8 }}>
+              Proctoring Required
+            </div>
+            <h2 style={{ fontSize: '1.35rem', fontWeight: 800, color: '#FFFFFF', marginBottom: 10 }}>
+              Face Detection Could Not Load
+            </h2>
+            <p style={{ fontSize: '0.9rem', color: '#CBD5E1', lineHeight: 1.55, marginBottom: 20 }}>
+              The exam cannot start or continue until face detection initializes successfully. Disable ad/script blockers if active, ensure WebAssembly is enabled in Chrome/Edge, and reload the page.
+            </p>
+            <button
+              type="button"
+              onClick={() => window.location.reload()}
+              style={{
+                background: '#EF4444',
+                color: '#FFFFFF',
+                border: 'none',
+                borderRadius: 10,
+                padding: '11px 22px',
+                fontWeight: 700,
+                cursor: 'pointer',
+              }}
+            >
+              Reload &amp; Retry
+            </button>
+          </div>
+        </div>
+      )}
 
       {/* ─── CAMERA BLOCKING SHIELD (COVERED OR DISABLED) ─── */}
       {(faceStatus === 'camera_covered' || faceStatus === 'camera_disabled') && !isTerminated && !submitting && (
@@ -3578,27 +3782,36 @@ export default function QuizPage() {
                         )
                       }
                       if (hasNextSection) {
+                        const curRem = sectionTimers[sectionGroups.activeSec]?.remaining ?? 0
+                        const secLocked = curRem > 0
                         return (
                           <button
                             type="button"
                             className="btn btn-primary"
-                            onClick={handleCompleteAndNextSection}
-                            style={{ display: 'flex', alignItems: 'center', gap: 6, fontWeight: 800, padding: '8px 18px' }}
-                            title="Complete current section (locks section) and open next section"
+                            disabled={secLocked}
+                            onClick={() => { if (!secLocked) handleCompleteAndNextSection() }}
+                            style={{ display: 'flex', alignItems: 'center', gap: 6, fontWeight: 800, padding: '8px 18px', opacity: secLocked ? 0.55 : 1, cursor: secLocked ? 'not-allowed' : 'pointer' }}
+                            title={secLocked ? `Locked until section timer reaches 00:00 (${formatTime(curRem)} left)` : 'Advance to next section'}
                           >
-                            Complete Section &amp; Next →
+                            {secLocked ? `Next Section in ${formatTime(curRem)}` : 'Complete Section & Next →'}
                           </button>
                         )
                       }
-                      return (
-                        <button
-                          className="btn btn-success"
-                          onClick={() => setShowSubmitModal(true)}
-                          style={{ fontWeight: 800, padding: '8px 22px' }}
-                        >
-                          Review &amp; Submit
-                        </button>
-                      )
+                      {
+                        const curRem = sectionTimers[sectionGroups.activeSec]?.remaining ?? 0
+                        const submitLocked = curRem > 0
+                        return (
+                          <button
+                            className="btn btn-success"
+                            disabled={submitLocked}
+                            onClick={() => { if (!submitLocked) setShowSubmitModal(true) }}
+                            style={{ fontWeight: 800, padding: '8px 22px', opacity: submitLocked ? 0.55 : 1, cursor: submitLocked ? 'not-allowed' : 'pointer' }}
+                            title={submitLocked ? `Wait until final section timer reaches 00:00 (${formatTime(curRem)} left)` : 'Review & Submit'}
+                          >
+                            {submitLocked ? `Auto-Submits in ${formatTime(curRem)}` : 'Review & Submit'}
+                          </button>
+                        )
+                      }
                     })()}
                   </div>
                 </div>
@@ -3702,14 +3915,20 @@ export default function QuizPage() {
                       >
                         Next Question →
                       </button>
-                    ) : (
-                      <button
-                        className="btn btn-success"
-                        onClick={() => setShowSubmitModal(true)}
-                      >
-                        Submit Exam
-                      </button>
-                    )}
+                    ) : (() => {
+                      const curRem = sectionTimers[sectionGroups.activeSec]?.remaining ?? 0
+                      const submitLocked = curRem > 0
+                      return (
+                        <button
+                          className="btn btn-success"
+                          disabled={submitLocked}
+                          onClick={() => { if (!submitLocked) setShowSubmitModal(true) }}
+                          style={{ opacity: submitLocked ? 0.55 : 1, cursor: submitLocked ? 'not-allowed' : 'pointer' }}
+                        >
+                          {submitLocked ? `Auto-Submits in ${formatTime(curRem)}` : 'Submit Exam'}
+                        </button>
+                      )
+                    })()}
                   </div>
                 </div>
               </div>

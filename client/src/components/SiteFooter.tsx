@@ -136,8 +136,8 @@ export default function SiteFooter() {
               Student Help
             </div>
             <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-              <Link to="/practice" className="footer-link">
-                5-Sector Practice Arena
+              <Link to="/enter-exam" className="footer-link">
+                Enter Exam Portal
               </Link>
               <Link to="/forgot-password" className="footer-link">
                 Forgot User ID / Password

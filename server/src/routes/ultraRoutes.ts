@@ -1591,17 +1591,23 @@ router.get('/exam-code/:code/result', async (req: Request, res: Response) => {
     }
 
     const isTerminated = attempt.status === 'terminated_cheating' || attempt.status === 'terminated' || attempt.status === 'Terminated - violation';
+    const realViolations = Number(attempt.violation_count || 0);
+    const tbUnanswered = (attempt.topic_breakdown as any)?.__counts?.unanswered;
     const unansweredCnt = needsRecompute
       ? recomputed.unansweredCount
-      : (attempt.unanswered !== undefined && attempt.unanswered !== null
-        ? Number(attempt.unanswered)
-        : Math.max(0, (qList || []).length - correctCnt - wrongCnt - codingQList.filter((c) => c.submitted).length));
+      : (attempt.unanswered_count !== undefined && attempt.unanswered_count !== null
+        ? Number(attempt.unanswered_count)
+        : (tbUnanswered !== undefined && tbUnanswered !== null
+          ? Number(tbUnanswered)
+          : (attempt.unanswered !== undefined && attempt.unanswered !== null
+            ? Number(attempt.unanswered)
+            : Math.max(0, (qList || []).length - correctCnt - wrongCnt - codingQList.filter((c) => c.submitted).length))));
 
     const sectionTimes: Record<string, { elapsed_seconds: number; allocated_seconds: number; status: string }> = {};
     const timerSections = (attempt.section_timers as any)?.sections || (attempt.topic_breakdown as any)?.__section_timers?.sections;
     if (timerSections && typeof timerSections === 'object') {
       for (const [section, timer] of Object.entries(timerSections) as Array<[string, any]>) {
-        const allocated = Number(timer?.total_seconds ?? timer?.total ?? 0);
+        const allocated = Number(timer?.duration_seconds ?? timer?.total_seconds ?? timer?.total ?? 0);
         const remaining = Number(timer?.remaining_seconds ?? timer?.remaining ?? 0);
         sectionTimes[section] = { elapsed_seconds: Number(timer?.elapsed_seconds ?? Math.max(0, allocated - remaining)), allocated_seconds: allocated, status: String(timer?.status || 'completed') };
       }
@@ -1637,8 +1643,10 @@ router.get('/exam-code/:code/result', async (req: Request, res: Response) => {
       success: true,
       data: {
         status: attempt.status,
+        violation_count: realViolations,
+        violations: realViolations,
         is_terminated: isTerminated,
-        termination_reason: attempt.termination_reason || attempt.override_reason || (isTerminated ? 'Proctoring security violation' : null),
+        termination_reason: isTerminated ? (attempt.termination_reason || attempt.override_reason || 'Proctoring security violation') : null,
         score: isTerminated ? 0 : mcqScore,
         totalMarks: totalMax,
         percentage: isTerminated ? 0 : overallPct,
@@ -2438,7 +2446,7 @@ router.get('/v1/exams/:examCode/lobby-stats', async (req: Request, res: Response
             .eq('exam_code', code),
           supabase
             .from('exam_codes')
-            .select('id, college_id, exam_code, exam_name, subject, total_questions, total_marks, duration_minutes, start_time, is_active, is_launched, started_at, branch, passout_year, section_id, section_ids, passing_percentage')
+            .select('id, college_id, exam_code, exam_name, subject, total_questions, total_marks, duration_minutes, start_time, is_active, is_launched, started_at, server_start_time, branch, passout_year, section_id, section_ids, passing_percentage')
             .eq('exam_code', code)
             .maybeSingle(),
           supabase
@@ -2484,10 +2492,14 @@ router.get('/v1/exams/:examCode/lobby-stats', async (req: Request, res: Response
         // If exam was started in DB but memory cache was empty (e.g. server restart), restore startedState
         const wasStartedInDb = Boolean(
           examRow.data?.is_active &&
-          (examRow.data?.is_launched || examRow.data?.started_at)
+          (examRow.data?.is_launched || examRow.data?.started_at || (examRow.data as any)?.server_start_time)
         );
         if (!startedState && wasStartedInDb && examRow.data) {
-          const rawStartMs = examRow.data.started_at ? new Date(examRow.data.started_at).getTime() : new Date(examRow.data.start_time).getTime();
+          const rawStartMs = (examRow.data as any).server_start_time
+            ? new Date((examRow.data as any).server_start_time).getTime()
+            : examRow.data.started_at
+              ? new Date(examRow.data.started_at).getTime()
+              : new Date(examRow.data.start_time).getTime();
           const dbStartMs = Number.isFinite(rawStartMs) ? rawStartMs : Date.now();
           const { broadcastExamStarted } = await import('../services/socketService');
           await broadcastExamStarted({
@@ -2528,7 +2540,26 @@ router.get('/v1/exams/:examCode/lobby-stats', async (req: Request, res: Response
     const totalActualQ = sectionBreakdown.reduce((acc, s) => acc + s.questions, 0);
     const totalActualMarks = sectionBreakdown.reduce((acc, s) => acc + s.marks, 0);
 
-    const finalStartedState = getExamStartedState(code) || startedState;
+    const dbStartedFallback = (() => {
+      const r: any = examRowData;
+      if (!r || !r.is_active) return null;
+      if (!r.is_launched && !r.started_at && !r.server_start_time) return null;
+      const ms = r.server_start_time
+        ? new Date(r.server_start_time).getTime()
+        : r.started_at
+          ? new Date(r.started_at).getTime()
+          : r.start_time
+            ? new Date(r.start_time).getTime()
+            : NaN;
+      if (!Number.isFinite(ms)) return null;
+      return {
+        exam_id: code,
+        server_start_time: ms,
+        duration_seconds: durationSec,
+        allow_late_join: true,
+      };
+    })();
+    const finalStartedState = getExamStartedState(code) || startedState || dbStartedFallback;
     const rawSections = (examRowData as any)?.section_ids || ((examRowData as any)?.section_id ? [(examRowData as any)?.section_id] : ['A']);
     const targetSections = Array.isArray(rawSections) && rawSections.length > 0 ? rawSections : ['A'];
 

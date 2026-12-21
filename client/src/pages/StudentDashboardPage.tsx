@@ -5,7 +5,6 @@ import { getStudentDashboard, authLogout } from '../lib/api';
 import { API_BASE_URL } from '../lib/config';
 import BrandLogo from '../components/BrandLogo';
 import AnimatedPage from '../components/AnimatedPage';
-import SectorRadar3D, { type SectorScore } from '../components/3d/SectorRadar3D';
 import ThemeToggle from '../components/ui/ThemeToggle';
 import PortalGuideBanner from '../components/ui/PortalGuideBanner';
 import { sound } from '../lib/soundService';
@@ -19,15 +18,12 @@ import {
   IconKey,
   IconClock,
   IconMail,
-  IconRadar,
   IconFlash,
   IconAlert,
   IconTarget,
   IconShield,
   IconCheck,
 } from '../components/icons/HumanIcons';
-
-const SectorsUniverse3D = lazy(() => import('../components/3d/SectorsUniverse3D'));
 
 interface StudentProfile {
   id: string;
@@ -95,54 +91,6 @@ interface StudentRank {
   exams_completed: number;
 }
 
-const SECTOR_BENCHMARKS = [
-  {
-    id: 'sector-quant',
-    name: 'Sector 1: Quantitative Velocity',
-    short: 'Quant',
-    badge: 'Sector 1 · Math & Speed',
-    color: '#F59E0B',
-    benchmark: 74,
-    desc: 'Arithmetic acceleration, algebraic transformations, geometric logic, probabilistic models.',
-  },
-  {
-    id: 'sector-logic',
-    name: 'Sector 2: Deductive Logic',
-    short: 'Logic',
-    badge: 'Sector 2 · Logic Engine',
-    color: '#8B5CF6',
-    benchmark: 78,
-    desc: 'Constraint satisfaction, inductive sequences, syllogistic deduction, Boolean matrices.',
-  },
-  {
-    id: 'sector-core-cs',
-    name: 'Sector 3: Core CS & Systems',
-    short: 'Core CS',
-    badge: 'Sector 3 · Systems Core',
-    color: '#10B981',
-    benchmark: 70,
-    desc: 'OS scheduling, paging, thread synchronization, TCP/IP handshake, SQL indexing.',
-  },
-  {
-    id: 'sector-dsa',
-    name: 'Sector 4: Data Structures & Algorithms',
-    short: 'DSA',
-    badge: 'Sector 4 · Algorithms',
-    color: '#38BDF8',
-    benchmark: 66,
-    desc: 'Asymptotic complexity, DP transitions, graph traversals, segment trees, recursion.',
-  },
-  {
-    id: 'sector-fullstack',
-    name: 'Sector 5: Full-Stack Architecture',
-    short: 'Full-Stack',
-    badge: 'Sector 5 · Web & Cloud',
-    color: '#F43F5E',
-    benchmark: 72,
-    desc: 'Reactive UI state, RESTful pipelines, WebSockets, microservices, containerization.',
-  },
-];
-
 export default function StudentDashboardPage() {
   const navigate = useNavigate();
   const [loading, setLoading] = useState(true);
@@ -154,7 +102,6 @@ export default function StudentDashboardPage() {
   // Quick Launch Exam Code State
   const [examCodeInput, setExamCodeInput] = useState('');
   const [launchError, setLaunchError] = useState('');
-  const [sectorViewMode, setSectorViewMode] = useState<'galaxy' | 'matrix'>('galaxy');
   const [refreshTrigger, setRefreshTrigger] = useState(0);
   const [diagRunning, setDiagRunning] = useState(false);
   const [diagResult, setDiagResult] = useState<{
@@ -164,7 +111,6 @@ export default function StudentDashboardPage() {
     checkedAt: string;
   } | null>(null);
 
-  const [liveSectors, setLiveSectors] = useState(SECTOR_BENCHMARKS);
   const [myIssues, setMyIssues] = useState<StudentIssueItem[]>([]);
   const [issueExamCode, setIssueExamCode] = useState('');
   const [issueType, setIssueType] = useState('general_support');
@@ -174,20 +120,7 @@ export default function StudentDashboardPage() {
 
   const loadSectorsAndIssues = async () => {
     try {
-      const secRes = await axios.get(`${API_BASE_URL}/api/sectors`);
-      if (secRes.data?.success && Array.isArray(secRes.data.sectors) && secRes.data.sectors.length > 0) {
-        setLiveSectors(
-          secRes.data.sectors.map((s: any, idx: number) => ({
-            id: s.id || SECTOR_BENCHMARKS[idx]?.id || `sector-${idx + 1}`,
-            name: s.name || SECTOR_BENCHMARKS[idx]?.name || `Sector ${idx + 1}`,
-            short: s.shortName || s.short || SECTOR_BENCHMARKS[idx]?.short || `S${idx + 1}`,
-            badge: s.badge || SECTOR_BENCHMARKS[idx]?.badge || `Sector ${idx + 1}`,
-            color: s.color || SECTOR_BENCHMARKS[idx]?.color || '#38BDF8',
-            benchmark: SECTOR_BENCHMARKS[idx]?.benchmark || 70,
-            desc: s.description || SECTOR_BENCHMARKS[idx]?.desc || '',
-          }))
-        );
-      }
+      // 5-Sector arena removed — keep only candidate issue history loader
     } catch { }
 
     try {
@@ -443,39 +376,7 @@ export default function StudentDashboardPage() {
   };
 
   const hasAttempts = pastResults.length > 0;
-
-  const sectorMetrics = liveSectors.map((sec) => {
-    if (!hasAttempts) {
-      return {
-        ...sec,
-        score: 0,
-        scoreDisplay: '—',
-        questionsDone: 0,
-        accuracy: 'Awaiting Assessment',
-        accuracyTarget: `${sec.benchmark}%`,
-        status: 'Pre-Exam Baseline',
-      };
-    }
-    const avgPct = rank?.average_score ?? 75;
-    const sectorScore = Math.min(100, Math.round(avgPct * (sec.benchmark / 70)));
-    return {
-      ...sec,
-      score: sectorScore,
-      scoreDisplay: `${sectorScore}%`,
-      questionsDone: pastResults.length * 10,
-      accuracy: `${Math.max(40, Math.min(99, Math.round(avgPct)))}%`,
-      accuracyTarget: `${sec.benchmark}%`,
-      status: 'Assessed',
-    };
-  });
-
-  const radarScores: SectorScore[] = sectorMetrics.map((s) => ({
-    sector: s.name,
-    short: s.short,
-    score: hasAttempts ? s.score : 0,
-    benchmark: s.benchmark,
-    color: s.color,
-  }));
+  void hasAttempts;
 
   if (loading && !student) {
     return (
@@ -607,26 +508,6 @@ export default function StudentDashboardPage() {
                 />
                 <span style={{ fontWeight: 500 }}>Active session</span>
               </div>
-
-              <Link
-                to="/practice"
-                className="btn text-xs"
-                style={{
-                  padding: '7px 14px',
-                  borderRadius: 8,
-                  display: 'inline-flex',
-                  alignItems: 'center',
-                  gap: 6,
-                  background: 'rgba(255, 122, 0, 0.12)',
-                  border: '1px solid rgba(255, 122, 0, 0.35)',
-                  color: '#FFB400',
-                  fontWeight: 600,
-                  textDecoration: 'none',
-                }}
-              >
-                <IconTarget size={14} color="#FFB400" />
-                <span>5 Sectors Arena</span>
-              </Link>
 
               <ThemeToggle className="ml-2" />
 
@@ -842,13 +723,6 @@ export default function StudentDashboardPage() {
                   style={{ display: 'flex', alignItems: 'center', gap: 6, padding: '8px 16px' }}
                 >
                   <IconFileText size={14} /> View Official Performance Report
-                </Link>
-                <Link
-                  to="/practice"
-                  className="btn btn-outline text-xs"
-                  style={{ display: 'flex', alignItems: 'center', gap: 6, padding: '8px 16px', borderColor: 'rgba(255, 190, 0, 0.4)', color: '#FFBE00' }}
-                >
-                  <IconRadar size={14} color="#FFBE00" /> 5-Sector Practice Arena
                 </Link>
               </div>
             </div>
@@ -1113,7 +987,7 @@ export default function StudentDashboardPage() {
                   <span style={{ fontSize: '0.82rem', fontWeight: 600, color: '#86efac', textTransform: 'uppercase', letterSpacing: '0.5px' }}>
                     Assessments Taken
                   </span>
-                  <IconRadar size={20} color="#4ade80" />
+                  <IconCheck size={20} color="#4ade80" />
                 </div>
                 <div style={{ fontSize: '2rem', fontWeight: 900, color: '#4ade80' }}>
                   {pastResults.length}
@@ -1123,200 +997,6 @@ export default function StudentDashboardPage() {
                 </div>
               </div>
             </div>
-          </section>
-
-          {/* 5-Sector Competency Matrix & Holographic Radar */}
-          <section style={{ marginBottom: 36 }}>
-            <div style={{ display: 'flex', flexWrap: 'wrap', justifyContent: 'space-between', alignItems: 'center', gap: 12, marginBottom: 16 }}>
-              <div>
-                <h2 style={{ fontSize: '1.25rem', fontWeight: 800, margin: 0, color: '#f8fafc' }}>
-                  5-Sector Competency Matrix &amp; 3D Interactive Universe
-                </h2>
-                <p style={{ margin: '4px 0 0 0', fontSize: '0.84rem', color: '#94a3b8' }}>
-                  Live candidate mastery across the 5 technical sectors of <strong style={{ color: '#FF7A00' }}>LogicWhile</strong> <span style={{ color: '#FFD000' }}>› LIRE</span>.
-                </p>
-              </div>
-              <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
-                <button
-                  type="button"
-                  onClick={() => setSectorViewMode('galaxy')}
-                  style={{
-                    padding: '6px 14px',
-                    borderRadius: 6,
-                    fontSize: '0.8rem',
-                    fontWeight: 700,
-                    cursor: 'pointer',
-                    border: sectorViewMode === 'galaxy' ? '1px solid #38BDF8' : '1px solid rgba(255,255,255,0.1)',
-                    background: sectorViewMode === 'galaxy' ? 'rgba(56, 189, 248, 0.15)' : 'rgba(15, 23, 42, 0.6)',
-                    color: sectorViewMode === 'galaxy' ? '#38BDF8' : '#94a3b8',
-                    display: 'inline-flex',
-                    alignItems: 'center',
-                    gap: 6,
-                  }}
-                >
-                  <IconRadar size={14} /> 3D Sectors Galaxy
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setSectorViewMode('matrix')}
-                  style={{
-                    padding: '6px 14px',
-                    borderRadius: 6,
-                    fontSize: '0.8rem',
-                    fontWeight: 700,
-                    cursor: 'pointer',
-                    border: sectorViewMode === 'matrix' ? '1px solid #FFBE00' : '1px solid rgba(255,255,255,0.1)',
-                    background: sectorViewMode === 'matrix' ? 'rgba(255, 190, 0, 0.15)' : 'rgba(15, 23, 42, 0.6)',
-                    color: sectorViewMode === 'matrix' ? '#FFBE00' : '#94a3b8',
-                    display: 'inline-flex',
-                    alignItems: 'center',
-                    gap: 6,
-                  }}
-                >
-                  <IconAnalytics size={14} /> Radar &amp; Breakdown
-                </button>
-                <Link
-                  to="/practice"
-                  className="btn btn-outline text-xs"
-                  style={{ padding: '6px 14px', borderRadius: 6, borderColor: 'rgba(56, 189, 248, 0.4)', color: '#38BDF8', display: 'inline-flex', alignItems: 'center', gap: 6 }}
-                >
-                  <IconFlash size={14} /> Open Sector Arena
-                </Link>
-              </div>
-            </div>
-
-            {sectorViewMode === 'galaxy' ? (
-              <div style={{ borderRadius: 16, overflow: 'hidden', border: '1px solid rgba(56, 189, 248, 0.25)', background: 'rgba(5, 8, 20, 0.85)', padding: 12 }}>
-                <Suspense
-                  fallback={
-                    <div style={{ height: 480, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-                      <div className="btn-spinner" style={{ width: 32, height: 32 }} />
-                    </div>
-                  }
-                >
-                  <SectorsUniverse3D
-                    onSelectSector={(sec) => {
-                      navigate('/practice', { state: { selectedSectorId: sec.id } });
-                    }}
-                  />
-                </Suspense>
-              </div>
-            ) : (
-              <div style={{ display: 'grid', gridTemplateColumns: 'minmax(300px, 380px) 1fr', gap: 24, alignItems: 'center' }}>
-              {/* 3D Holographic Radar */}
-              <div
-                style={{
-                  background: 'rgba(15, 23, 42, 0.75)',
-                  border: '1px solid rgba(56, 189, 248, 0.25)',
-                  borderRadius: 14,
-                  padding: '16px',
-                  display: 'flex',
-                  flexDirection: 'column',
-                  alignItems: 'center',
-                  justifyContent: 'center',
-                  boxShadow: '0 8px 24px rgba(0,0,0,0.3)',
-                }}
-              >
-                <div style={{ fontSize: '0.75rem', fontWeight: 700, color: '#38BDF8', textTransform: 'uppercase', letterSpacing: '0.1em', marginBottom: 6 }}>
-                  Holographic 5-Axis Radar
-                </div>
-                <SectorRadar3D scores={radarScores} width={340} height={300} showBenchmark={true} isBaseline={!hasAttempts} />
-                <div style={{ display: 'flex', gap: 16, fontSize: '0.75rem', color: '#94a3b8', marginTop: 8 }}>
-                  <span style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-                    <span style={{ width: 10, height: 10, background: '#38BDF8', borderRadius: 2, opacity: hasAttempts ? 1 : 0.5 }} />
-                    {hasAttempts ? 'Candidate Mastery' : 'Candidate (Baseline)'}
-                  </span>
-                  <span style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-                    <span style={{ width: 10, height: 10, background: '#94A3B8', borderRadius: 2, opacity: 0.5 }} />
-                    Cohort Benchmark
-                  </span>
-                </div>
-              </div>
-
-              {/* 5-Sector Breakdown List */}
-              <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
-                {sectorMetrics.map((sec) => (
-                  <div
-                    key={sec.id}
-                    style={{
-                      background: 'rgba(15, 23, 42, 0.65)',
-                      border: `1px solid ${sec.color}35`,
-                      borderLeft: `4px solid ${sec.color}`,
-                      borderRadius: 10,
-                      padding: '14px 18px',
-                      display: 'flex',
-                      flexWrap: 'wrap',
-                      alignItems: 'center',
-                      justifyContent: 'space-between',
-                      gap: 14,
-                    }}
-                  >
-                    <div style={{ flex: '1 1 240px' }}>
-                      <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 4 }}>
-                        <span style={{ fontSize: '0.98rem', fontWeight: 800, color: '#f8fafc' }}>
-                          {sec.name}
-                        </span>
-                        <span
-                          style={{
-                            fontSize: '0.7rem',
-                            fontWeight: 700,
-                            padding: '1px 6px',
-                            borderRadius: 4,
-                            background: `${sec.color}15`,
-                            color: sec.color,
-                            border: `1px solid ${sec.color}30`,
-                          }}
-                        >
-                          {sec.badge}
-                        </span>
-                        {!hasAttempts && (
-                          <span
-                            style={{
-                              fontSize: '0.65rem',
-                              fontWeight: 700,
-                              padding: '1px 6px',
-                              borderRadius: 4,
-                              background: 'rgba(148, 163, 184, 0.15)',
-                              color: '#94a3b8',
-                              border: '1px solid rgba(148, 163, 184, 0.25)',
-                            }}
-                          >
-                            Baseline
-                          </span>
-                        )}
-                      </div>
-                      <p style={{ margin: 0, fontSize: '0.78rem', color: '#94a3b8' }}>
-                        {sec.desc}
-                      </p>
-                    </div>
-
-                    <div style={{ display: 'flex', alignItems: 'center', gap: 18 }}>
-                      <div style={{ textAlign: 'right' }}>
-                        <div style={{ fontSize: '1.25rem', fontWeight: 900, color: hasAttempts ? sec.color : '#94a3b8' }}>
-                          {sec.scoreDisplay}
-                        </div>
-                        <div style={{ fontSize: '0.72rem', color: '#64748b' }}>
-                          {hasAttempts ? `Accuracy: ${sec.accuracy}` : `Target: ${sec.accuracyTarget}`}
-                        </div>
-                      </div>
-
-                      <button
-                        type="button"
-                        onClick={() => {
-                          sound.playClick();
-                          navigate('/practice', { state: { selectedSectorId: sec.id } });
-                        }}
-                        className="btn btn-outline text-xs"
-                        style={{ padding: '6px 12px', borderColor: `${sec.color}50`, color: sec.color, cursor: 'pointer', display: 'inline-flex', alignItems: 'center', gap: 6 }}
-                      >
-                        <IconLaunch size={12} color={sec.color} /> Launch Sprint
-                      </button>
-                    </div>
-                  </div>
-                ))}
-              </div>
-            </div>
-            )}
           </section>
 
           {/* Past Assessment Results & Historical Records */}
@@ -1403,7 +1083,7 @@ export default function StudentDashboardPage() {
                           className="btn btn-outline text-xs"
                           style={{ padding: '6px 12px', borderColor: 'rgba(56,189,248,0.4)', color: '#38BDF8' }}
                         >
-                          Result &amp; Review
+                          View Result
                         </Link>
                       )}
                       <Link

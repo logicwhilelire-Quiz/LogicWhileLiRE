@@ -70,6 +70,7 @@ export default function Dashboard() {
   const [collegesCount, setCollegesCount] = useState<number>(0);
   const [studentsCount, setStudentsCount] = useState<number>(0);
   const [resultsCount, setResultsCount] = useState<number>(0);
+  const [templateCount, setTemplateCount] = useState<number | null>(null);
 
   useEffect(() => {
     try {
@@ -105,6 +106,13 @@ export default function Dashboard() {
             if (typeof w.students_count === 'number') setStudentsCount(w.students_count);
             if (typeof w.results_count === 'number') setResultsCount(w.results_count);
           }
+        })
+        .catch(() => {}),
+      axios
+        .get(`${API_BASE_URL}/api/admin/mail-templates`, { headers })
+        .then((r) => {
+          const list = r.data?.templates || [];
+          if (Array.isArray(list)) setTemplateCount(list.length);
         })
         .catch(() => {}),
     ]).finally(() => setLoading(false));
@@ -482,7 +490,7 @@ export default function Dashboard() {
               },
               {
                 title: 'Mail Drafts & Forwarders Hub',
-                desc: 'Dispatch all 28 branded templates, draft Forgot Password / Updates / Test reports, and manage auto-forwarders.',
+                desc: `Dispatch ${templateCount !== null ? `all ${templateCount} registered` : 'registered'} templates, Quick Drafts (Welcome, Reset, Exam, Report, Schedule), and manage auto-forwarders.`,
                 action: 'Open Mail Studio',
                 route: '/admin/mail-logs',
                 color: '#34D399',

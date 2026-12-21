@@ -348,6 +348,25 @@ initSocketIO(httpServer);
 httpServer.listen(PORT, '0.0.0.0', 2048, async () => {
   console.log(`[Server] Running on port ${PORT} (${process.env.NODE_ENV})`);
   console.log(`[Socket.io] WebSocket server ready on port ${PORT}`);
+
+  // Staging safety guard: hard refusal to boot if a staging instance points at production Supabase
+  const envSignals = [
+    process.env.APP_ENV,
+    process.env.NODE_ENV,
+    process.env.FRONTEND_URL,
+    process.env.CLIENT_ORIGIN,
+    process.env.RENDER_EXTERNAL_URL,
+  ].map((v) => String(v || '').toLowerCase());
+  const looksLikeStaging = envSignals.some((s) => s.includes('staging'));
+  const sbHost = String(process.env.SUPABASE_URL || '').toLowerCase();
+  if (looksLikeStaging && sbHost.includes('xhutjekdbyccscselzdy')) {
+    console.error('====================================================================');
+    console.error('FATAL SAFETY ABORT: STAGING INSTANCE POINTS AT PRODUCTION SUPABASE!');
+    console.error('Host detected: xhutjekdbyccscselzdy.supabase.co');
+    console.error('Refusing to boot. Set SUPABASE_URL/keys to your staging project.');
+    console.error('====================================================================');
+    process.exit(1);
+  }
   startSessionCron();
   startBackupScheduler();
 

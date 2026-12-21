@@ -12,9 +12,25 @@ import path from 'path';
  * Returns an array of error messages (empty if all valid).
  */
 export function validateProductionEnvironment(env: NodeJS.ProcessEnv = process.env): string[] {
-  if (env.NODE_ENV !== 'production') return [];
-
   const errors: string[] = [];
+
+  // 0. Staging MUST NEVER point at the production Supabase project (applies regardless of NODE_ENV)
+  const appEnv = String(env.APP_ENV || '').toLowerCase();
+  const nodeEnv = String(env.NODE_ENV || '').toLowerCase();
+  const sbUrlRaw = String(env.SUPABASE_URL || '').toLowerCase();
+  const stagingSignals = [
+    appEnv,
+    nodeEnv,
+    String(env.FRONTEND_URL || '').toLowerCase(),
+    String(env.CLIENT_ORIGIN || '').toLowerCase(),
+    String(env.RENDER_EXTERNAL_URL || '').toLowerCase(),
+  ];
+  const isStagingContext = stagingSignals.some((s) => s.includes('staging'));
+  if (isStagingContext && sbUrlRaw.includes('xhutjekdbyccscselzdy')) {
+    errors.push('SAFETY ABORT: Staging instance (APP_ENV/URL contains "staging") is pointing at production Supabase host (xhutjekdbyccscselzdy.supabase.co). Refusing to boot.');
+  }
+
+  if (env.NODE_ENV !== 'production') return errors;
 
   // 1. DEMO_MODE must be off in production
   if (env.DEMO_MODE === 'true') {

@@ -1,10 +1,11 @@
 import { Request, Response } from 'express';
+import jwt from 'jsonwebtoken';
 import QRCode from 'qrcode';
 import * as XLSX from 'xlsx';
 import crypto from 'crypto';
 import { supabase } from '../db/supabase';
 import { sanitizePostgrestValue } from '../utils/sanitizeFilter';
-import { isStudentEligibleForExam, deriveStudyYear, hydrateStudentTargeting } from '../utils/academicYear';
+import { isStudentEligibleForExam, explainStudentIneligibility, deriveStudyYear, hydrateStudentTargeting } from '../utils/academicYear';
 import { getPrimaryClientOrigin } from '../utils/url';
 import { verifyOptionalAdmin } from '../utils/requestAuth';
 import { recordAuditLog } from '../middleware/auditLog';
@@ -20,6 +21,9 @@ import {
   isDbColumnMissingError,
   extractMissingDbColumn,
   isDbValueTooLongError,
+  isUuid,
+  parseOptionalNumber,
+  parseOptionalDateString,
 } from '../utils/questionNormalize';
 import { buildExamSectionSummary } from '../utils/examSections';
 import {
@@ -429,13 +433,14 @@ export function resolveMasterLetterForStudentAnswer(
     { key: 'D', text: q.option_d },
   ].filter((o) => o.text !== undefined && o.text !== null && String(o.text).trim().length > 0);
 
+  const trimmedLower = trimmed.toLowerCase();
   for (const o of origOpts) {
-    if (makeOptionId(examCode, candidateKey, String(q.id), o.key) === trimmed) {
+    if (makeOptionId(examCode, candidateKey, String(q.id), o.key).toLowerCase() === trimmedLower) {
       return o.key;
     }
   }
 
-  if (trimmed.startsWith('opt_')) {
+  if (trimmedLower.startsWith('opt_')) {
     return '';
   }
 
@@ -499,7 +504,9 @@ export async function recomputeAttemptCountsFromSavedAnswers(
   ).toUpperCase().trim();
 
   const persistedOptionOrders: Record<string, Record<string, string>> =
-    (attempt?.option_orders && typeof attempt.option_orders === 'object' ? attempt.option_orders : null) ||
+    (attempt?.option_orders && typeof attempt.option_orders === 'object' && Object.keys(attempt.option_orders).length > 0
+      ? attempt.option_orders
+      : null) ||
     (attempt?.section_timers?.__meta?.option_orders && typeof attempt.section_timers.__meta.option_orders === 'object'
       ? attempt.section_timers.__meta.option_orders
       : {});
@@ -2045,6 +2052,33 @@ export async function verifyExamEntry(req: Request, res: Response): Promise<void
   const ht = hallTicket.trim().toUpperCase();
   const ec = examCode.trim().toUpperCase();
 
+  // 0. Server-enforced password login check (Phase 3 #15 / Security #3):
+  // Require a valid authenticated student JWT (from password/OTP login) or staff JWT.
+  {
+    const authHeader = String(req.headers.authorization || '');
+    const bearerTok = authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : '';
+    const cookieStu = (req as any).cookies?.student_token || '';
+    const cookieAdm = (req as any).cookies?.admin_token || '';
+    const candidateTok = bearerTok || cookieStu || cookieAdm;
+    let verifiedUser: any = null;
+    if (candidateTok) {
+      for (const secretCandidate of [process.env.JWT_SECRET, process.env.ADMIN_JWT_SECRET].filter(Boolean) as string[]) {
+        try {
+          verifiedUser = jwt.verify(candidateTok, secretCandidate);
+          break;
+        } catch { /* try next */ }
+      }
+    }
+    if (!verifiedUser && !(req as any).admin) {
+      res.status(401).json({
+        success: false,
+        code: 'AUTH_REQUIRED',
+        error: 'Password login is required before entering an exam. Please sign in with your student account.',
+      });
+      return;
+    }
+  }
+
   // 1. High-speed in-memory cache lookup
   const cached = examMetadataCache.get(ec);
   let exam: any = cached && Date.now() - cached.timestamp < EXAM_METADATA_CACHE_TTL_MS ? cached.exam : null;
@@ -2099,11 +2133,11 @@ export async function verifyExamEntry(req: Request, res: Response): Promise<void
         .eq('exam_code', ec)
         .limit(1);
 
-      const { data: legacyExam } = await supabase
-        .from('exams')
-        .select('*')
-        .or(`id.eq.${sanitizePostgrestValue(ec)},title.eq.${sanitizePostgrestValue(ec)}`)
-        .maybeSingle();
+      const legacyExamQuery = supabase.from('exams').select('*');
+      const { data: legacyExam } = await (isUuid(ec)
+        ? legacyExamQuery.or(`id.eq.${sanitizePostgrestValue(ec)},title.eq.${sanitizePostgrestValue(ec)}`)
+        : legacyExamQuery.eq('title', sanitizePostgrestValue(ec))
+      ).maybeSingle();
 
       if ((qCheck && qCheck.length > 0) || legacyExam) {
         const now = new Date();
@@ -2147,10 +2181,42 @@ export async function verifyExamEntry(req: Request, res: Response): Promise<void
   // 1.1 ENFORCE SECTION-TARGETED ELIGIBILITY (Must return 404, not 403)
   const isEligible = await validateStudentEligibility(exam, ht);
   if (!isEligible) {
-    res.status(404).json({
+    // Look up student profile so we can explain the exact mismatch (college / year / branch / section / batch)
+    const cRoll = extractCandidateRoll(ht);
+    let stuProfile: any = null;
+    try {
+      const { data: sRows } = await supabase
+        .from('students')
+        .select('*')
+        .or(`hall_ticket.eq.${sanitizePostgrestValue(ht)},roll_number.eq.${sanitizePostgrestValue(ht)}${cRoll && cRoll !== ht ? `,hall_ticket.eq.${sanitizePostgrestValue(cRoll)},roll_number.eq.${sanitizePostgrestValue(cRoll)}` : ''}`)
+        .limit(1);
+      if (sRows && sRows.length > 0) {
+        stuProfile = await hydrateStudentTargeting(sRows[0], supabase);
+      } else {
+        const { data: rRows } = await supabase
+          .from('student_roster')
+          .select('*')
+          .or(`roll_number.ilike.${sanitizePostgrestValue(ht)}${cRoll && cRoll !== ht ? `,roll_number.ilike.${sanitizePostgrestValue(cRoll)}` : ''}`)
+          .limit(1);
+        if (rRows && rRows.length > 0) stuProfile = await hydrateStudentTargeting(rRows[0], supabase);
+      }
+    } catch { /* non-fatal diagnostic lookup */ }
+    const detailedReason = explainStudentIneligibility(stuProfile, exam)
+      || 'This exam is not assigned to your batch, branch, or section. Contact your administrator.';
+    res.status(403).json({
       success: false,
-      error: 'Exam not found or unavailable for your section',
-      code: 'EXAM_NOT_FOUND',
+      error: detailedReason,
+      code: 'WRONG_BATCH_OR_SECTION',
+      mismatch_details: {
+        exam_college_id: exam.college_id ?? null,
+        exam_branch: exam.branch ?? null,
+        exam_passout_year: exam.passout_year ?? null,
+        exam_sections: exam.section_ids || (exam.section_id ? [exam.section_id] : []),
+        student_college_id: stuProfile?.college_id ?? null,
+        student_branch: stuProfile?.branch_code || stuProfile?.branch || null,
+        student_passout_year: stuProfile?.year_of_passing || stuProfile?.passout_year || null,
+        student_section: stuProfile?.section || stuProfile?.section_id || null,
+      },
     });
     return;
   }
@@ -2238,18 +2304,20 @@ export async function verifyExamEntry(req: Request, res: Response): Promise<void
   if (now < startTime) {
     const diffMs = startTime.getTime() - now.getTime();
     const diffMins = Math.ceil(diffMs / 60000);
+    const startIst = startTime.toLocaleString('en-IN', { timeZone: 'Asia/Kolkata', dateStyle: 'medium', timeStyle: 'short' });
     res.status(403).json({
       success: false,
-      error: `Exam has not started yet. It begins in ${diffMins} minute(s).`,
+      error: `This exam has not started yet. It opens on ${startIst} IST (in ${diffMins} minute(s)).`,
       code: 'EXAM_NOT_STARTED',
     });
     return;
   }
 
   if (now > endTime) {
+    const endIst = endTime.toLocaleString('en-IN', { timeZone: 'Asia/Kolkata', dateStyle: 'medium', timeStyle: 'short' });
     res.status(403).json({
       success: false,
-      error: 'This exam code has expired. The exam window has closed.',
+      error: `This exam window closed on ${endIst} IST. If the exam should still be open, ask the administrator to extend its closing time.`,
       code: 'EXAM_EXPIRED',
     });
     return;
@@ -2960,19 +3028,26 @@ export async function submitExamCodeAttempt(req: Request, res: Response): Promis
   const maxScore = evalSummary.maxScore;
   const correctCount = evalSummary.correctCount;
   const wrongCount = evalSummary.wrongCount;
+  const unansweredCount = evalSummary.unansweredCount;
   const mcqScore = evalSummary.score;
   const mcqMaxScore = evalSummary.mcqMaxScore;
   const codingQuestionsList = evalSummary.codingQuestions;
-  const topicBreakdown = evalSummary.topicBreakdown;
+  const topicBreakdown: Record<string, any> = {
+    ...evalSummary.topicBreakdown,
+    __counts: {
+      correct: correctCount,
+      wrong: wrongCount,
+      unanswered: unansweredCount,
+      max_score: maxScore,
+    },
+  };
 
-  const vCount = violationCount !== undefined ? violationCount : (attempt.violation_count || 0);
+  const vCount = Number(attempt.violation_count || 0);
   const adminMaxViolations = Number((exam as any)?.max_violations) > 0 ? Number((exam as any).max_violations) : 5;
+  // Server-only termination determination: NEVER trust client req.body.is_terminated / auto_submit / force_submit flags.
   const isTerminatedViolation =
-    req.body.status === 'terminated' ||
-    req.body.status === 'terminated_cheating' ||
-    req.body.status === 'terminated_violation' ||
-    req.body.status === 'Terminated - violation' ||
-    req.body.is_terminated ||
+    attempt.status === 'terminated_cheating' ||
+    attempt.status === 'terminated_violation' ||
     vCount >= adminMaxViolations;
 
   const finalStatus = isTerminatedViolation
@@ -2981,31 +3056,79 @@ export async function submitExamCodeAttempt(req: Request, res: Response): Promis
       ? 'auto_submitted_expired'
       : 'completed';
 
+  // Server-authoritative section-lock check on /submit (#1):
+  // Decided STRICTLY from server timer state, server-recorded violations, exam window expiry, or verified staff role.
+  const verifiedStaffCaller = Boolean(
+    (req as any).admin && ['super_admin', 'admin', 'inspector'].includes(String((req as any).admin.role || ''))
+  );
+  const examEndCheckMs = (exam as any)?.server_end_time
+    ? new Date((exam as any).server_end_time).getTime()
+    : (exam as any)?.end_time
+      ? new Date((exam as any).end_time).getTime()
+      : NaN;
+  const isExamWindowClosed = Number.isFinite(examEndCheckMs) && Date.now() >= examEndCheckMs;
+  const isBypassSubmit = Boolean(
+    isTerminatedViolation ||
+    isGraceExpired ||
+    isExamWindowClosed ||
+    verifiedStaffCaller ||
+    (exam as any)?.strict_section_lock === false
+  );
+  if (!isBypassSubmit && attempt.section_timers && typeof attempt.section_timers === 'object' && (attempt.section_timers as any).sections) {
+    const secs = (attempt.section_timers as any).sections as Record<string, any>;
+    const remainingActiveEntry = Object.entries(secs).find(([, st]) => {
+      if (!st) return false;
+      const status = String(st.status || '').toLowerCase();
+      return (status === 'active' || status === 'pending') && Number(st.remaining_seconds ?? 0) > 3;
+    });
+    if (remainingActiveEntry) {
+      const [secName, st] = remainingActiveEntry;
+      return {
+        statusCode: 409,
+        body: {
+          success: false,
+          code: 'SECTION_TIMER_ACTIVE',
+          active_section: secName,
+          remaining_seconds: Math.ceil(Number(st.remaining_seconds ?? 0)),
+          error: `Cannot submit early while section "${secName}" still has time remaining (${Math.ceil(Number(st.remaining_seconds ?? 0))}s left).`,
+        },
+      };
+    }
+  }
+
   const terminationReason = isTerminatedViolation
     ? (req.body.termination_reason || req.body.notes || 'Exam security lockdown violation')
     : null;
 
   // Server-authoritative duration: NEVER trust client-supplied time_taken_seconds
   const serverTimeTakenSeconds = Math.max(0, Math.round((Date.now() - startTime) / 1000));
-  // Update attempt record
-  const { error: updateError } = await supabase
+  // Update attempt record (persist unanswered_count with safe fallback if column not yet migrated)
+  const baseAttemptUpdate: Record<string, any> = {
+    status: finalStatus,
+    override_reason: terminationReason,
+    end_time: new Date().toISOString(),
+    score: totalScore,
+    max_score: maxScore,
+    correct_count: correctCount,
+    wrong_count: wrongCount,
+    answers: finalAnswers,
+    code_answers: codeAnswers || {},
+    time_taken_seconds: serverTimeTakenSeconds,
+    topic_breakdown: topicBreakdown,
+    violation_count: vCount,
+    session_token: isTerminatedViolation ? null : attempt.session_token,
+  };
+  let { error: updateError } = await supabase
     .from('exam_code_attempts')
-    .update({
-      status: finalStatus,
-      override_reason: terminationReason,
-      end_time: new Date().toISOString(),
-      score: totalScore,
-      max_score: maxScore,
-      correct_count: correctCount,
-      wrong_count: wrongCount,
-      answers: finalAnswers,
-      code_answers: codeAnswers || {},
-      time_taken_seconds: serverTimeTakenSeconds,
-      topic_breakdown: topicBreakdown,
-      violation_count: vCount,
-      session_token: isTerminatedViolation ? null : attempt.session_token,
-    })
+    .update({ ...baseAttemptUpdate, unanswered_count: unansweredCount })
     .eq('id', attempt.id);
+  if (updateError && /unanswered_count/i.test(String(updateError.message || ''))) {
+    const retry = await supabase
+      .from('exam_code_attempts')
+      .update(baseAttemptUpdate)
+      .eq('id', attempt.id);
+    updateError = retry.error;
+  }
 
   if (updateError) { return { statusCode: 500, body: { success: false, error: updateError.message } }; }
 
@@ -3042,7 +3165,7 @@ export async function submitExamCodeAttempt(req: Request, res: Response): Promis
 
   // Persist attempt to results table for institutional record keeping
   try {
-    await supabase.from('results').insert({
+    const baseResultInsert: Record<string, any> = {
       attempt_id: attempt.id,
       exam_id: attempt.exam_code,
       exam_code: attempt.exam_code,
@@ -3057,7 +3180,11 @@ export async function submitExamCodeAttempt(req: Request, res: Response): Promis
       answers: finalAnswers,
       time_taken_seconds: serverTimeTakenSeconds,
       submitted_at: new Date().toISOString(),
-    });
+    };
+    const { error: resErr } = await supabase.from('results').insert({ ...baseResultInsert, unanswered_count: unansweredCount });
+    if (resErr && /unanswered_count/i.test(String(resErr.message || ''))) {
+      await supabase.from('results').insert(baseResultInsert);
+    }
   } catch { }
 
   // Clear leaderboard cache for fresh rank computation
@@ -3210,10 +3337,6 @@ export async function submitExamCodeAttempt(req: Request, res: Response): Promis
   const computedTimeTaken = timeTakenSeconds > 0
     ? Number(timeTakenSeconds)
     : Math.max(1, Math.round((Date.now() - startTime) / 1000));
-  const unansweredCount = Math.max(
-    0,
-    questions.length - correctCount - wrongCount - codingQuestionsList.filter((c) => c.submitted).length
-  );
 
   // Compute live cohort rank & top leaderboard snapshot for this attempt
   let computedRank = 0;
@@ -3253,9 +3376,20 @@ export async function submitExamCodeAttempt(req: Request, res: Response): Promis
     || (topicBreakdown as any)?.__section_timers?.sections;
   if (rawSecTimers && typeof rawSecTimers === 'object') {
     for (const [secName, info] of Object.entries(rawSecTimers) as Array<[string, any]>) {
-      const totalS = Number(info?.total_seconds ?? info?.total ?? 0);
+      const totalS = Number(info?.duration_seconds ?? info?.total_seconds ?? info?.total ?? 0);
       const remS = Number(info?.remaining_seconds ?? info?.remaining ?? 0);
-      const elapsedS = Number(info?.elapsed_seconds ?? Math.max(0, totalS - remS));
+      let elapsedS = Number(info?.elapsed_seconds ?? NaN);
+      if (!Number.isFinite(elapsedS)) {
+        if (totalS > 0 && Number.isFinite(remS)) {
+          elapsedS = Math.max(0, totalS - remS);
+        } else if (info?.started_at) {
+          const sMs = new Date(info.started_at).getTime();
+          const eMs = info?.locked_at ? new Date(info.locked_at).getTime() : info?.completed_at ? new Date(info.completed_at).getTime() : Date.now();
+          elapsedS = Number.isFinite(sMs) && Number.isFinite(eMs) ? Math.max(0, (eMs - sMs) / 1000) : 0;
+        } else {
+          elapsedS = 0;
+        }
+      }
       sectionTimesSummary[secName] = {
         elapsed_seconds: Math.max(0, Math.round(elapsedS)),
         allocated_seconds: Math.max(0, Math.round(totalS)),
@@ -3278,7 +3412,24 @@ export async function submitExamCodeAttempt(req: Request, res: Response): Promis
     } catch { }
   }
 
-  const optOrdersForReview = (attempt.option_orders && typeof attempt.option_orders === 'object')
+  // Phase 2 #7: Students see correct answers ONLY after the exam window closes AND admin releases results.
+  const examEndMs = (exam as any)?.server_end_time
+    ? new Date((exam as any).server_end_time).getTime()
+    : (exam as any)?.end_time
+      ? new Date((exam as any).end_time).getTime()
+      : NaN;
+  const examWindowClosed = Boolean(
+    (Number.isFinite(examEndMs) && Date.now() >= examEndMs) ||
+    (exam as any)?.is_active === false ||
+    (exam as any)?.status === 'completed' ||
+    (exam as any)?.status === 'ended'
+  );
+  const resultsPublished = Boolean((exam as any)?.results_published);
+  if (!(examWindowClosed && resultsPublished)) {
+    answerRevealEnabled = false;
+  }
+
+  const optOrdersForReview = (attempt.option_orders && typeof attempt.option_orders === 'object' && Object.keys(attempt.option_orders).length > 0)
     ? attempt.option_orders
     : (attempt.section_timers?.__meta?.option_orders || {});
 
@@ -3313,13 +3464,31 @@ export async function submitExamCodeAttempt(req: Request, res: Response): Promis
 
     let resolvedKey = givenRaw !== undefined && givenRaw !== null ? String(givenRaw).trim() : '';
     const optOrder = optOrdersForReview?.[q.id];
-    if (resolvedKey && Array.isArray(optOrder) && resolvedKey.startsWith('opt_')) {
-      const matched = optOrder.find((o: any) => String(o.option_id || '') === resolvedKey);
-      if (matched?.origKey) resolvedKey = String(matched.origKey);
+    if (resolvedKey && resolvedKey.toLowerCase().startsWith('opt_')) {
+      const rkLower = resolvedKey.toLowerCase();
+      if (Array.isArray(optOrder)) {
+        const matched = optOrder.find((o: any) => String(o.option_id || '').toLowerCase() === rkLower);
+        if (matched?.origKey) resolvedKey = String(matched.origKey);
+      } else if (optOrder && typeof optOrder === 'object') {
+        // Production format: { "opt_12d11b8d5841": "D", ... }
+        const directMatch = Object.entries(optOrder).find(([k, v]) =>
+          k.toLowerCase() === rkLower || String(v).toLowerCase() === rkLower
+        );
+        if (directMatch) {
+          resolvedKey = directMatch[0].toLowerCase() === rkLower ? String(directMatch[1]) : String(directMatch[0]);
+        }
+      }
+      // Fallback: deterministically recompute option IDs if option_orders snapshot was absent
+      if (resolvedKey.toLowerCase().startsWith('opt_')) {
+        const candKeyForReview = String(attempt.hall_ticket_no || (attempt as any).hall_ticket || attempt.id || 'GUEST').toUpperCase().trim();
+        const recomputed = resolveMasterLetterForStudentAnswer(q, resolvedKey, effectiveCode, candKeyForReview);
+        if (recomputed) resolvedKey = recomputed;
+      }
     }
     const keyUpper = resolvedKey.toUpperCase();
+    const isRawOptFallback = keyUpper.startsWith('OPT_');
     const isUnanswered = !keyUpper;
-    const isCorrect = !isUnanswered && Boolean(expectedKey) && keyUpper === expectedKey.toUpperCase();
+    const isCorrect = !isUnanswered && !isRawOptFallback && Boolean(expectedKey) && keyUpper === expectedKey.toUpperCase();
     const status = isUnanswered ? 'unanswered' : isCorrect ? 'correct' : 'wrong';
     const optTextMap: Record<string, string> = { A: opts.a, B: opts.b, C: opts.c, D: opts.d };
 
@@ -3331,8 +3500,12 @@ export async function submitExamCodeAttempt(req: Request, res: Response): Promis
       question_text: q.question_text || q.question || '',
       options: opts,
       marks: Number(q.marks || 1),
-      student_answer: isUnanswered ? null : `${keyUpper}${optTextMap[keyUpper] ? ` — ${optTextMap[keyUpper]}` : ''}`,
-      student_answer_key: isUnanswered ? null : keyUpper,
+      student_answer: isUnanswered
+        ? null
+        : isRawOptFallback
+          ? 'Selected option (recorded)'
+          : `${keyUpper}${optTextMap[keyUpper] ? ` — ${optTextMap[keyUpper]}` : ''}`,
+      student_answer_key: isUnanswered || isRawOptFallback ? null : keyUpper,
       status,
     };
     if (answerRevealEnabled) {
@@ -3447,6 +3620,8 @@ export async function submitExamCodeAttempt(req: Request, res: Response): Promis
         topicBreakdown,
         topic_breakdown: topicBreakdown,
         status: finalStatus,
+        violation_count: vCount,
+        violations: vCount,
         is_terminated: isTerminatedViolation,
         termination_reason: terminationReason,
         expired_grace: isGraceExpired,
@@ -3472,6 +3647,9 @@ export async function submitExamCodeAttempt(req: Request, res: Response): Promis
   res.status(outcome.statusCode).json(outcome.body);
 }
 
+// Per-attempt mutex so rapid concurrent POST /violation calls serialize cleanly (zero lost increments)
+const inFlightViolationLocks = new Map<string, Promise<void>>();
+
 /**
  * POST /api/exam-code/:code/violation
  * Phase 2: Logs violation with snapshot thumbnail, timestamps, configurable thresholds,
@@ -3480,15 +3658,39 @@ export async function submitExamCodeAttempt(req: Request, res: Response): Promis
 export async function logExamCodeViolation(req: Request, res: Response): Promise<void> {
   const code = (req.params.code || req.body.examCode || '').toUpperCase();
   const attemptId = req.body.attemptId || req.body.candidateId;
+  const lockKey = `${code}:${String(attemptId || '').toUpperCase().trim()}`;
+
+  const prev = inFlightViolationLocks.get(lockKey) || Promise.resolve();
+  let release!: () => void;
+  const next = new Promise<void>((resolve) => { release = resolve; });
+  inFlightViolationLocks.set(lockKey, prev.then(() => next));
+
+  await prev;
+  try {
+    await logExamCodeViolationLocked(req, res, code, attemptId);
+  } finally {
+    release();
+    if (inFlightViolationLocks.get(lockKey) === next) {
+      inFlightViolationLocks.delete(lockKey);
+    }
+  }
+}
+
+async function logExamCodeViolationLocked(req: Request, res: Response, code: string, attemptId: any): Promise<void> {
   const violationType = req.body.violationType || req.body.eventType || 'tab_switch';
   const notes = req.body.notes || req.body.metadata?.message || req.body.message || '';
   const snapshot_thumb = req.body.snapshot_thumb || req.body.snapshot || null;
+  const countAsStrike = req.body.count_as_strike !== false && violationType !== 'looking_away';
 
   // 1. Look up attempt
   let query = supabase.from('exam_code_attempts').select('*');
   if (attemptId) {
     const safeAttemptId = sanitizePostgrestValue(attemptId);
-    query = (query as any).or(`id.eq.${safeAttemptId},hall_ticket_no.eq.${safeAttemptId},hall_ticket.eq.${safeAttemptId}`);
+    if (isUuid(attemptId)) {
+      query = (query as any).or(`id.eq.${safeAttemptId},hall_ticket_no.eq.${safeAttemptId},hall_ticket.eq.${safeAttemptId}`);
+    } else {
+      query = (query as any).or(`hall_ticket_no.eq.${safeAttemptId},hall_ticket.eq.${safeAttemptId}`);
+    }
   }
   if (code) {
     query = (query as any).eq('exam_code', code);
@@ -3518,11 +3720,27 @@ export async function logExamCodeViolation(req: Request, res: Response): Promise
   const isGrace = elapsedSec < gracePeriodSec;
 
   const currentTimeline = Array.isArray(attempt.violation_timeline) ? attempt.violation_timeline : [];
+  const clientIdemKey = typeof req.body?.idempotency_key === 'string' && req.body.idempotency_key.trim()
+    ? req.body.idempotency_key.trim().slice(0, 80)
+    : null;
+  if (clientIdemKey && currentTimeline.some((it: any) => it?.idempotency_key === clientIdemKey)) {
+    res.json({
+      success: true,
+      duplicate: true,
+      violation_count: Number(attempt.violation_count) || 0,
+      count: Number(attempt.violation_count) || 0,
+      max_violations: maxViolations,
+      terminated: attempt.status === 'terminated_cheating' || attempt.status === 'terminated_violation',
+      auto_submitted: attempt.status === 'auto_submitted_violation',
+    });
+    return;
+  }
   const currentCount = Number(attempt.violation_count) || 0;
-  const newCount = isGrace ? currentCount : currentCount + 1;
+  const newCount = isGrace || !countAsStrike ? currentCount : currentCount + 1;
 
   const vItem = {
     id: crypto.randomUUID(),
+    idempotency_key: clientIdemKey,
     type: violationType,
     message: notes || `${violationType} detected`,
     timestamp: new Date().toISOString(),
@@ -3531,6 +3749,8 @@ export async function logExamCodeViolation(req: Request, res: Response): Promise
     duration_seconds: req.body.duration_seconds || req.body.duration || null,
     exit_number: req.body.exitCount || req.body.exit_count || null,
     peak_db: req.body.peak_db || req.body.peakDb || null,
+    severity: countAsStrike ? 'high' : 'low',
+    count_as_strike: countAsStrike,
     in_grace_period: isGrace,
     is_false_positive: false,
     reviewed_by: null,
@@ -3538,7 +3758,7 @@ export async function logExamCodeViolation(req: Request, res: Response): Promise
   };
 
   const isForceBreach = violationType === 'EXAM_FORCE_TERMINATED_BREACH' || req.body.is_terminated === true;
-  const thresholdReached = newCount >= maxViolations;
+  const thresholdReached = countAsStrike && newCount >= maxViolations;
   const shouldTerminate = (autoTerminate && violationAction === 'terminate' && thresholdReached) || isForceBreach;
   const shouldAutoSubmit = !shouldTerminate && violationAction === 'auto_submit' && thresholdReached;
   const terminationReason = isForceBreach
@@ -3865,6 +4085,35 @@ export async function saveExamCodeAnswer(req: Request, res: Response): Promise<v
   let codeDirty = false;
   const reqType = String(req.body?.type || '').toLowerCase();
 
+  // Enforce closed-exam lock on answer saving (#2): bypass stale metadata cache with a live DB status/end_time read
+  let liveExamRow: any = exam;
+  try {
+    const { data: freshEc } = await supabase
+      .from('exam_codes')
+      .select('is_active, end_time, server_end_time')
+      .eq('exam_code', code)
+      .maybeSingle();
+    if (freshEc) liveExamRow = { ...exam, ...freshEc };
+  } catch { /* fallback to cached row */ }
+  const saveExamEndMs = liveExamRow?.server_end_time
+    ? new Date(liveExamRow.server_end_time).getTime()
+    : liveExamRow?.end_time
+      ? new Date(liveExamRow.end_time).getTime()
+      : NaN;
+  const saveExamClosed = Boolean(
+    liveExamRow?.is_active === false ||
+    (Number.isFinite(saveExamEndMs) && Date.now() > saveExamEndMs + 30_000) ||
+    ['completed', 'submitted', 'auto_submitted_expired', 'terminated_cheating'].includes(String(attempt.status || ''))
+  );
+  if (saveExamClosed) {
+    res.status(403).json({
+      success: false,
+      code: 'EXAM_CLOSED',
+      error: 'This exam window is closed and answers can no longer be saved.',
+    });
+    return;
+  }
+
   // Enforce server-side section lock: reject saves for questions in completed/locked sections
   let syncedTimersForSave = attempt.section_timers || null;
   let lockedIds = new Set<string>();
@@ -3891,7 +4140,7 @@ export async function saveExamCodeAnswer(req: Request, res: Response): Promise<v
       for (const qRow of examQuestions) {
         const qSec = resolveQuestionSectionName(qRow);
         const secState = syncedTimersForSave?.sections?.[qSec];
-        if (secState && (secState.status === 'locked' || secState.status === 'completed')) {
+        if (secState && (secState.status === 'locked' || secState.status === 'completed' || secState.status === 'pending')) {
           lockedIds.add(String(qRow.id));
         }
       }
@@ -4183,6 +4432,57 @@ export async function advanceExamSection(req: Request, res: Response): Promise<v
   const totalDurSecs = Number(exam?.duration_minutes || exam?.duration || 60) * 60;
   const { getAuthoritativeExamClock } = await import('../services/socketService');
   const advClk = getAuthoritativeExamClock(code, totalDurSecs, exam?.started_at ? new Date(exam.started_at).getTime() : null);
+
+  // Server-authoritative section lock: reject premature manual advance while the active section still has time remaining.
+  // Allow 3s tolerance for clock skew / network latency on auto-advance at 00:00.
+  const preCheckTimers = syncServerSectionTimers(
+    attempt.section_timers,
+    orderedQuestions,
+    sectionSummary,
+    totalDurSecs,
+    Date.now(),
+    undefined,
+    {
+      isPaused: advClk.paused,
+      pausedAtMs: advClk.paused_at_ms,
+      accumulatedPausedMs: advClk.accumulated_paused_ms,
+    }
+  );
+  const currentServerSec = String(preCheckTimers.active_section || fromSection || '').trim();
+  const reqFromSec = fromSection ? String(fromSection).trim() : '';
+  // Idempotent race guard: if the server already auto-advanced past `fromSection`
+  // (e.g. via resume-state right as the timer hit 00:00), return 200 with the new active section
+  // instead of falsely rejecting the client with 409 SECTION_TIMER_ACTIVE for the next section.
+  if (
+    reqFromSec &&
+    preCheckTimers.sections?.[reqFromSec] &&
+    reqFromSec !== currentServerSec &&
+    (preCheckTimers.sections[reqFromSec].status === 'locked' ||
+      preCheckTimers.sections[reqFromSec].status === 'completed')
+  ) {
+    res.json({
+      success: true,
+      already_advanced: true,
+      section_timers: preCheckTimers,
+      active_section: preCheckTimers.active_section,
+      all_expired: preCheckTimers.all_expired,
+    });
+    return;
+  }
+
+  const currentSecInfo = currentServerSec ? preCheckTimers.sections?.[currentServerSec] : null;
+  const currentRemSec = Number(currentSecInfo?.remaining_seconds ?? 0);
+  const allowEarlyByPolicy = (exam as any)?.strict_section_lock === false;
+  if (!allowEarlyByPolicy && currentSecInfo && currentSecInfo.status === 'active' && currentRemSec > 3) {
+    res.status(409).json({
+      success: false,
+      code: 'SECTION_TIMER_ACTIVE',
+      remaining_seconds: currentRemSec,
+      active_section: currentServerSec,
+      error: `Section "${currentServerSec}" is locked until its timer reaches 00:00 (${Math.ceil(currentRemSec)}s remaining).`,
+    });
+    return;
+  }
 
   const updatedTimers = syncServerSectionTimers(
     attempt.section_timers,
@@ -5331,25 +5631,17 @@ export async function validateAndPreviewQuestions(req: Request, res: Response): 
       });
     }
 
-    type SecDurRow = { section: string; duration_minutes: number; question_timer_seconds: number; question_count: number; total_marks: number };
+    type SecDurRow = { section: string; duration_minutes: number; question_count: number; total_marks: number };
     const secDurMap = new Map<string, SecDurRow>();
     for (const row of preview) {
       const sName = String(row.section || 'General');
-      const cur: SecDurRow = secDurMap.get(sName) || { section: sName, duration_minutes: 0, question_timer_seconds: 0, question_count: 0, total_marks: 0 };
+      const cur: SecDurRow = secDurMap.get(sName) || { section: sName, duration_minutes: 0, question_count: 0, total_marks: 0 };
       cur.question_count += 1;
       cur.total_marks += Number(row.marks || 1);
       if (row.section_duration && !cur.duration_minutes) cur.duration_minutes = Number(row.section_duration);
-      if (row.question_timer_seconds && !cur.question_timer_seconds) cur.question_timer_seconds = Number(row.question_timer_seconds);
       secDurMap.set(sName, cur);
     }
-    const secDurationSummary = Array.from(secDurMap.values()).map((s) => ({
-      ...s,
-      avg_question_seconds: s.question_timer_seconds > 0
-        ? s.question_timer_seconds
-        : s.duration_minutes > 0 && s.question_count > 0
-        ? Math.round((s.duration_minutes * 60) / s.question_count)
-        : 0,
-    }));
+    const secDurationSummary = Array.from(secDurMap.values());
 
     res.json({
       success: true,
@@ -6320,9 +6612,21 @@ export async function getAttemptStatus(req: Request, res: Response): Promise<voi
     return;
   }
 
-  // Released if marked released OR if the whole exam has already started
+  // Released if marked released OR if the whole exam has already started (memory OR DB fallback)
+  let dbExamLaunched = false;
+  if (!startedState && !memoryReleased && attempt.status !== 'blocked' && attempt.status !== 'rejected') {
+    const { data: ecRow } = await supabase
+      .from('exam_codes')
+      .select('is_active, is_launched, started_at, server_start_time')
+      .eq('exam_code', code)
+      .maybeSingle();
+    dbExamLaunched = Boolean(
+      ecRow?.is_active && (ecRow?.is_launched || ecRow?.started_at || (ecRow as any)?.server_start_time)
+    );
+  }
   const isReleased = Boolean(
     startedState ||
+    dbExamLaunched ||
     memoryReleased ||
     attempt.status === 'released' ||
     attempt.override_reason === 'status:released' ||
@@ -7319,14 +7623,45 @@ export async function updateExamCodeSettings(req: Request, res: Response): Promi
     ecUpdates.exam_name = body.title;
   }
 
+  // Sanitize numeric & date inputs to prevent Postgres 22P02 invalid input syntax
+  for (const numKey of ['duration_minutes', 'passing_percentage', 'max_violations', 'grace_period_seconds', 'camera_persistence_seconds', 'watermark_opacity', 'passout_year']) {
+    if (ecUpdates[numKey] !== undefined) {
+      const parsedNum = parseOptionalNumber(ecUpdates[numKey]);
+      if (parsedNum === null) {
+        if (numKey === 'passout_year') ecUpdates[numKey] = null;
+        else delete ecUpdates[numKey];
+      } else if (Number.isNaN(parsedNum)) {
+        res.status(400).json({ success: false, error: `Invalid numeric value for ${numKey}. Enter a valid number.` });
+        return;
+      } else {
+        ecUpdates[numKey] = parsedNum;
+      }
+    }
+  }
+  for (const dateKey of ['start_time', 'end_time']) {
+    if (ecUpdates[dateKey] !== undefined) {
+      const parsedDate = parseOptionalDateString(ecUpdates[dateKey]);
+      if (parsedDate === 'INVALID') {
+        res.status(400).json({ success: false, error: `Invalid date/time value for ${dateKey}.` });
+        return;
+      }
+      if (parsedDate === null) delete ecUpdates[dateKey];
+      else ecUpdates[dateKey] = parsedDate;
+    }
+  }
+
   const callerRole = (req as any).admin?.role;
   const callerCollegeId = (req as any).admin?.college_id;
 
-  const { data: existingRows, error: findErr } = await supabase
+  let findQ = supabase
     .from('exam_codes')
-    .select('id, exam_code, college_id, is_launched, started_at, start_time')
-    .or(`exam_code.eq.${sanitizePostgrestValue(upperCode)},id.eq.${sanitizePostgrestValue(codeOrId)}`)
-    .limit(1);
+    .select('id, exam_code, college_id, is_launched, started_at, start_time');
+  if (isUuid(codeOrId)) {
+    findQ = findQ.or(`exam_code.eq.${sanitizePostgrestValue(upperCode)},id.eq.${sanitizePostgrestValue(codeOrId)}`);
+  } else {
+    findQ = findQ.eq('exam_code', sanitizePostgrestValue(upperCode));
+  }
+  const { data: existingRows, error: findErr } = await findQ.limit(1);
   if (findErr) {
     res.status(500).json({ success: false, error: findErr.message });
     return;

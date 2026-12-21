@@ -260,7 +260,7 @@ export default function SettingsControl() {
       platformName: 'LogicWhile LiRE',
       tagline: 'Elevating Coding Knowledge',
       engineBrand: 'LI: Live • R: Rank • E: Engine',
-      institutionName: 'Aerospace Engineering & Tech Partner',
+      institutionName: 'LogicWhile LiRE Institutional Assessment Platform',
       primaryColor: '#FFBE00',
       electricBlue: '#2B7FFF',
       midnightNavy: '#050814',
@@ -364,7 +364,7 @@ export default function SettingsControl() {
         );
       }
     } catch {}
-    setSavedMsg('All administrative platform options, OTP & login mail templates, 5-sector matrix, proctoring rules, and branding successfully persisted!');
+    setSavedMsg('All administrative platform options, OTP & login mail templates, assessment matrix, proctoring rules, and branding successfully persisted!');
     setTimeout(() => setSavedMsg(''), 4000);
   };
 
@@ -399,7 +399,7 @@ export default function SettingsControl() {
                 Platform Control & Master Options
               </h1>
               <p style={{ color: 'var(--color-text-muted)', fontSize: '0.88rem', margin: '4px 0 0 0' }}>
-                Manage Branding, 5-Sector Parameters, Student Portal Access, Proctoring Policies, Code Engine, and Backups.
+                Manage Branding, Assessment Parameters, Student Portal Access, Proctoring Policies, Code Engine, and Backups.
               </p>
             </div>
 
@@ -559,7 +559,7 @@ export default function SettingsControl() {
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 18, flexWrap: 'wrap', gap: 12 }}>
               <div>
                 <h2 style={{ fontSize: '1.2rem', fontWeight: 800, color: '#FFFFFF', margin: 0, display: 'flex', alignItems: 'center', gap: 8 }}>
-                  <IconTarget size={18} color="#FFBE00" /> 5-Sector Technical Matrix Calibration
+                  <IconTarget size={18} color="#FFBE00" /> Section &amp; Assessment Matrix Calibration
                 </h2>
                 <p style={{ margin: '4px 0 0 0', fontSize: '0.84rem', color: '#94a3b8' }}>
                   Administer question weight allocations, pass cut-offs, and naming across all 5 sectors.
@@ -1154,7 +1154,7 @@ export default function SettingsControl() {
                     Sample Data Pack (Testing Only) &amp; Official Guides
                   </h2>
                   <span style={{
-                    fontSize: '0.68rem', fontWeight: 800, padding: '2px 8px', borderRadius: 999,
+                    fontSize: '0.74rem', fontWeight: 800, padding: '3px 9px', borderRadius: 999,
                     background: sampleStatus?.sample_loaded ? 'rgba(251, 191, 36, 0.2)' : 'rgba(148, 163, 184, 0.14)',
                     color: sampleStatus?.sample_loaded ? '#FDE047' : '#CBD5E1',
                     border: `1px solid ${sampleStatus?.sample_loaded ? 'rgba(251,191,36,0.4)' : 'rgba(148,163,184,0.28)'}`,
@@ -1166,6 +1166,7 @@ export default function SettingsControl() {
                   Optional admin-triggered SAMPLE pack: 1 sample college (SAMPLE-LIT), 5 SAMPLE students, Infosys-style 7-section 60-question paper, and SAMPLE-INFOSYS-01 allocation. Removable in one click.
                 </p>
               </div>
+              {import.meta.env.DEV && (
               <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
                 <button
                   type="button"
@@ -1186,6 +1187,7 @@ export default function SettingsControl() {
                   Remove SAMPLE Data (1-Click)
                 </button>
               </div>
+              )}
             </div>
 
             {sampleNotice && (

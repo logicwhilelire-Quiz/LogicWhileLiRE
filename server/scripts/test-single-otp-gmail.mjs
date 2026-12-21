@@ -63,6 +63,18 @@ async function sendSingleOtpMail() {
     process.exit(1);
   }
 
+  // Mandatory allowlist guard — standalone script calls Resend directly
+  const allowlistRaw = String(process.env.OUTBOUND_EMAIL_ALLOWLIST || '').trim();
+  if (!allowlistRaw) {
+    console.error('❌ SAFETY ABORT: Refusing to run standalone Resend script without OUTBOUND_EMAIL_ALLOWLIST set.');
+    process.exit(1);
+  }
+  const allowlist = new Set(allowlistRaw.split(',').map((e) => e.trim().toLowerCase()).filter(Boolean));
+  if (!allowlist.has(targetEmail.trim().toLowerCase())) {
+    console.error(`❌ SAFETY ABORT: Recipient "${targetEmail}" is not in OUTBOUND_EMAIL_ALLOWLIST.`);
+    process.exit(1);
+  }
+
   const resendApiKey = process.env.RESEND_API_KEY;
   if (!resendApiKey) {
     console.error('❌ Error: RESEND_API_KEY is not defined in environment or .env file.');

@@ -318,11 +318,16 @@ export function requireExamOwnership(paramKey: 'examId' | 'id' | 'sessionId' = '
     }
 
     // Check ownership in database (check exams table, then exam_codes table)
-    const { data: exam } = await supabase
-      .from('exams')
-      .select('id, created_by_staff_id, assigned_faculty_id, college_id, section_id, section_ids')
-      .eq('id', examId)
-      .maybeSingle();
+    const isUuidId = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(String(examId).trim());
+    let exam: any = null;
+    if (isUuidId) {
+      const { data } = await supabase
+        .from('exams')
+        .select('id, created_by_staff_id, assigned_faculty_id, college_id, section_id, section_ids')
+        .eq('id', examId)
+        .maybeSingle();
+      exam = data;
+    }
 
     let examRecord: any = exam;
     if (!examRecord) {
@@ -330,10 +335,10 @@ export function requireExamOwnership(paramKey: 'examId' | 'id' | 'sessionId' = '
       let ecQuery = supabase
         .from('exam_codes')
         .select('id, created_by_staff_id, assigned_faculty_id, college_id, section_id');
-      if (isNumeric) {
-        ecQuery = ecQuery.or(`id.eq.${examId},exam_code.eq.${examId}`);
+      if (isUuidId || isNumeric) {
+        ecQuery = ecQuery.or(`id.eq.${examId},exam_code.eq.${String(examId).toUpperCase()}`);
       } else {
-        ecQuery = ecQuery.eq('exam_code', examId);
+        ecQuery = ecQuery.eq('exam_code', String(examId).toUpperCase());
       }
       const { data: ec } = await ecQuery.maybeSingle();
       examRecord = ec;

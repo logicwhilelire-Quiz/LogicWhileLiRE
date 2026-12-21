@@ -76,6 +76,7 @@ interface ExamCode {
   is_active: boolean;
   is_launched?: boolean;
   is_archived?: boolean;
+  paper_id?: string | null;
   proctoring_enabled?: boolean;
   negative_marking?: number;
   max_violations?: number;
@@ -636,8 +637,78 @@ export default function ExamCodesPage() {
                             }
                           };
 
+                          const downloadPaperXlsx = async () => {
+                            setError('');
+                            try {
+                              const token = localStorage.getItem('admin_token') || sessionStorage.getItem('admin_token') || '';
+                              const res = await axios.get(`${BASE_URL}/api/admin/exam-codes/${encodeURIComponent(ec.exam_code)}/export-paper`, {
+                                headers: token ? { Authorization: `Bearer ${token}` } : {},
+                                responseType: 'blob',
+                              });
+                              const blob = new Blob([res.data], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
+                              const url = URL.createObjectURL(blob);
+                              const a = document.createElement('a');
+                              a.href = url;
+                              a.download = `${ec.exam_code}_Question_Paper.xlsx`;
+                              a.click();
+                              URL.revokeObjectURL(url);
+                              setSuccess(`Downloaded question paper for "${ec.exam_code}".`);
+                            } catch (err: any) {
+                              setError(err?.response?.data?.error || `No questions available to download for "${ec.exam_code}".`);
+                            }
+                          };
+
+                          const reusePaperInNewExam = async () => {
+                            setError('');
+                            try {
+                              if (ec.paper_id) {
+                                navigate(`/admin/create-exam?paperId=${encodeURIComponent(ec.paper_id)}`);
+                                return;
+                              }
+                              const token = localStorage.getItem('admin_token') || sessionStorage.getItem('admin_token') || '';
+                              const res = await axios.post(
+                                `${BASE_URL}/api/admin/exam-codes/${encodeURIComponent(ec.exam_code)}/save-to-library`,
+                                {},
+                                { headers: token ? { Authorization: `Bearer ${token}` } : {} }
+                              );
+                              const savedId = res.data?.paper_id;
+                              if (savedId) {
+                                navigate(`/admin/create-exam?paperId=${encodeURIComponent(savedId)}`);
+                              } else {
+                                setSuccess(res.data?.message || `Saved "${ec.exam_code}" to Paper Library.`);
+                              }
+                            } catch (err: any) {
+                              setError(err?.response?.data?.error || `Failed to save "${ec.exam_code}" to Paper Library.`);
+                            }
+                          };
+
                           return (
                             <>
+                              {ec.paper_id && (
+                                <span style={{ display: 'inline-block', marginTop: 3, marginRight: 4, fontSize: '0.67rem', fontWeight: 700, padding: '1px 6px', borderRadius: 4, background: 'rgba(16,185,129,0.16)', color: '#34D399' }}>
+                                  Library Paper
+                                </span>
+                              )}
+                              {ec.total_questions > 0 && (
+                                <div style={{ display: 'flex', gap: 5, marginTop: 4, flexWrap: 'wrap' }}>
+                                  <button
+                                    type="button"
+                                    onClick={() => void downloadPaperXlsx()}
+                                    title="Download this exam's question paper as Excel (.xlsx)"
+                                    style={{ fontSize: '0.68rem', fontWeight: 700, padding: '2px 7px', borderRadius: 4, border: '1px solid rgba(56,189,248,0.4)', background: 'rgba(56,189,248,0.1)', color: '#38BDF8', cursor: 'pointer', display: 'inline-flex', alignItems: 'center', gap: 3 }}
+                                  >
+                                    <IconDownload size={10} /> Paper (.xlsx)
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => void reusePaperInNewExam()}
+                                    title="Save to Paper Library & reuse in a new exam for any college or section"
+                                    style={{ fontSize: '0.68rem', fontWeight: 700, padding: '2px 7px', borderRadius: 4, border: '1px solid rgba(16,185,129,0.4)', background: 'rgba(16,185,129,0.1)', color: '#34D399', cursor: 'pointer' }}
+                                  >
+                                    Reuse Paper ↗
+                                  </button>
+                                </div>
+                              )}
                               {(ec.branch || ec.passout_year || allocatedSections.length > 0) && (
                                 <div style={{ display: 'flex', flexWrap: 'wrap', gap: 4, marginTop: 4 }}>
                                   {ec.branch && (

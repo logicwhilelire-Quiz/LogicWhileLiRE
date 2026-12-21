@@ -1206,11 +1206,20 @@ router.get('/results/export', requireRole('super_admin', 'admin', 'inspector', '
         const totalQ = Number(ex?.total_questions || (Number(r.correct_count || 0) + Number(r.wrong_count || 0)));
         const correct = Number(r.correct_count || 0);
         const wrong = Number(r.wrong_count || 0);
-        const skipped = Math.max(0, totalQ - correct - wrong);
+        const hasPersistedSkipped = r.unanswered_count !== null && r.unanswered_count !== undefined && Number.isFinite(Number(r.unanswered_count));
+        const hasTbCountsSkipped = r.topic_breakdown?.__counts?.unanswered !== null && r.topic_breakdown?.__counts?.unanswered !== undefined && Number.isFinite(Number(r.topic_breakdown.__counts.unanswered));
+        const skipped = hasPersistedSkipped
+          ? Math.max(0, Number(r.unanswered_count))
+          : hasTbCountsSkipped
+            ? Math.max(0, Number(r.topic_breakdown.__counts.unanswered))
+            : Math.max(0, totalQ - correct - wrong);
         const score = (r.score_override !== null && r.score_override !== undefined ? Number(r.score_override) : Number(r.score || 0)) + Number(r.grace_marks || 0);
         const maxScore = Number(r.max_score || 100);
         const tb = r.topic_breakdown && typeof r.topic_breakdown === 'object'
-          ? Object.entries(r.topic_breakdown).map(([k, v]: [string, any]) => `${k}:${v?.score ?? 0}/${v?.maxScore ?? 0}`).join('; ')
+          ? Object.entries(r.topic_breakdown)
+              .filter(([k]) => !k.startsWith('__'))
+              .map(([k, v]: [string, any]) => `${k}:${v?.score ?? 0}/${v?.maxScore ?? 0}`)
+              .join('; ')
           : '';
         return {
           exam_code: r.exam_code,
@@ -1401,6 +1410,7 @@ router.get('/results/:attemptId/answer-sheet', requireRole('super_admin', 'admin
       const hasAns = rawAns !== undefined && rawAns !== null && String(rawAns).trim() !== '';
 
       if (isManual) {
+        const isEssayQ = qt === 'essay' || qt === 'writing' || qt === 'subjective';
         return {
           index: idx + 1,
           question_id: q.id,
@@ -1408,10 +1418,11 @@ router.get('/results/:attemptId/answer-sheet', requireRole('super_admin', 'admin
           question_type: qt,
           section: q.section || q.topic || 'General',
           student_answer: hasAns ? String(rawAns) : null,
-          correct_answer: 'Manual Review',
+          correct_answer: isEssayQ ? '5-Level Rubric Rating (Marks NA)' : 'Manual Review',
           status: hasAns ? 'manual_review' : 'skipped',
-          marks_awarded: Number(attempt.subjective_grades?.[q.id]?.marks ?? 0),
-          max_marks: Number(q.marks || 1),
+          marks_awarded: isEssayQ ? 0 : Number(attempt.subjective_grades?.[q.id]?.marks ?? 0),
+          max_marks: isEssayQ ? 0 : Number(q.marks || 1),
+          marks_display: isEssayQ ? 'NA' : undefined,
         };
       }
 
@@ -1501,16 +1512,51 @@ router.get('/health-telemetry', requireRole('super_admin', 'admin', 'inspector')
       .order('created_at', { ascending: false })
       .limit(20);
     const mem = process.memoryUsage();
+    const { emailQueue } = await import('../services/emailQueue');
+    const { getAllCronStatuses } = await import('../utils/cronTelemetry');
+    const { MAIL_TEMPLATE_CATALOG } = await import('../services/mailService');
+    const qStats = typeof emailQueue.getStats === 'function' ? emailQueue.getStats() : null;
+    const mailProviderConfigured = Boolean(
+      process.env.RESEND_API_KEY || process.env.BREVO_API_KEY || process.env.SMTP_HOST
+    );
+    const mailProviderName = process.env.RESEND_API_KEY
+      ? 'Resend API'
+      : process.env.BREVO_API_KEY
+      ? 'Brevo API'
+      : process.env.SMTP_HOST
+      ? 'SMTP'
+      : 'Unconfigured';
+    const driveConfigured = Boolean(
+      process.env.GOOGLE_CLIENT_ID && process.env.GOOGLE_CLIENT_SECRET && process.env.GOOGLE_REDIRECT_URI
+    );
+    const isHealthy = Boolean(dbCheck?.connected);
     res.json({
       success: true,
+      status: isHealthy ? 'ok' : 'degraded',
+      demo_mode: process.env.DEMO_MODE === 'true',
+      template_count: Array.isArray(MAIL_TEMPLATE_CATALOG) ? MAIL_TEMPLATE_CATALOG.length : 0,
       service: 'LogicWhile LiRE Assessment Engine',
       uptime_seconds: Math.round(process.uptime()),
       memory_rss_mb: Math.round(mem.rss / (1024 * 1024)),
       heap_used_mb: Math.round(mem.heapUsed / (1024 * 1024)),
       database: dbCheck,
+      mail_provider: {
+        configured: mailProviderConfigured,
+        provider: mailProviderName,
+        from: process.env.EMAIL_FROM || `noreply@${process.env.MAIL_DOMAIN || 'logicwhilelire.com'}`,
+        queue: qStats,
+      },
+      google_drive: {
+        configured: driveConfigured,
+        mode: driveConfigured ? 'OAuth Ready' : 'Local Mode',
+      },
+      cron_jobs: getAllCronStatuses(),
       automations: {
+        lobby_cleanup_cron: 'active (every 5m)',
         auto_submit_cron: 'active (every 30s)',
         nightly_drive_backup_cron: process.env.BACKUP_CRON_SCHEDULE || '0 2 * * *',
+        mail_retry_worker: 'active (exponential backoff)',
+        stale_session_cleanup_cron: 'active (every 5m)',
         alert_agent: 'active',
       },
       recent_errors: recentAlerts,
@@ -1518,7 +1564,7 @@ router.get('/health-telemetry', requireRole('super_admin', 'admin', 'inspector')
       timestamp: new Date().toISOString(),
     });
   } catch (err: any) {
-    res.status(500).json({ success: false, error: err?.message || 'Health telemetry failed' });
+    res.status(500).json({ success: false, status: 'degraded', error: err?.message || 'Health telemetry failed' });
   }
 });
 

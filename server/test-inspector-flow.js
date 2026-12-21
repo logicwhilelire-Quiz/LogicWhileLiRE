@@ -691,12 +691,17 @@ async function runTests() {
     // ── 6. DATABASE PERSISTENCE ON EVERY ANSWER & NEGATIVE MARKING ─
     console.log('\n--- 6. DB Persistence on Every Answer & Negative Marking Scoring ---');
 
-    // Student 1 enters exam to establish attempt record
+    // Student 1 enters exam with authenticated student JWT (login enforced on server)
+    const stuToken1 = jwt.sign(
+      { studentId: 'stu-ht2026101', hallTicket: 'HT2026101', role: 'student', email: 'ht2026101@vrsec.ac.in' },
+      process.env.JWT_SECRET || 'demo-jwt-secret',
+      { expiresIn: '1h' }
+    );
     const entryRes = await request('POST', '/api/verify-exam-entry', {
       examCode: testExamCode,
       hallTicket: 'HT2026101',
       candidateName: 'Aarav Reddy',
-    });
+    }, { Authorization: `Bearer ${stuToken1}` });
     assert.strictEqual(entryRes.status, 200, 'Verify entry must succeed');
     const attemptId1 = entryRes.body?.attempt_id;
     const sessionToken1 = entryRes.body?.session_token;
@@ -740,6 +745,25 @@ async function runTests() {
     // Q2: WRONG ("Application Layer") -> Marks: -0.25 (penalty)
     // Q3: Unattempted -> 0
     // Net expected score: 2 - 0.25 = 1.75
+    // Verify early student submit is strictly blocked while section timer is active (409 SECTION_TIMER_ACTIVE)
+    const earlySubmitRes = await request('POST', `/api/exam-code/${testExamCode}/submit`, {
+      examCode: testExamCode,
+      attemptId: attemptId1,
+      session_token: sessionToken1,
+      answers: {
+        [qQuick.id]: 'O(N log N)',
+        [qTcp.id]: 'Application Layer', // Wrong! Master is 'Transport Layer'
+      },
+      timeTakenSeconds: 120,
+    });
+    assert.strictEqual(earlySubmitRes.status, 409, 'Early student submit must be blocked while section timer is active');
+
+    // Advance clock/unlock section for negative-marking grading verification
+    const { supabase: supabaseDb } = require('./dist/db/supabase');
+    await supabaseDb.from('exam_codes').update({ strict_section_lock: false }).eq('exam_code', testExamCode);
+    const { invalidateExamCaches } = require('./dist/controllers/examCodeController');
+    invalidateExamCaches(testExamCode);
+
     const submitRes = await request('POST', `/api/exam-code/${testExamCode}/submit`, {
       examCode: testExamCode,
       attemptId: attemptId1,

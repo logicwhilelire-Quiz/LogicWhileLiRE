@@ -1,5 +1,6 @@
 import { Request, Response } from 'express';
 import { supabase } from '../db/supabase';
+import { isUuid } from './questionNormalize';
 
 export interface LiveExamScope {
   collegeId?: string | number | null;
@@ -112,7 +113,7 @@ export async function findAffectedLiveExams(scope: LiveExamScope): Promise<LiveE
   }
 
   let resolvedQuestionCode = scope.examCode ? String(scope.examCode).toUpperCase() : null;
-  if (!resolvedQuestionCode && scope.questionId) {
+  if (!resolvedQuestionCode && scope.questionId && isUuid(scope.questionId)) {
     const { data: qEc } = await supabase
       .from('questions_ec')
       .select('exam_code')

@@ -71,9 +71,9 @@ export default function SystemHealthPage() {
             <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(210px, 1fr))', gap: 14 }}>
               <div className="card" style={{ padding: 16, borderRadius: 12, border: '1px solid rgba(255,255,255,0.08)', background: 'rgba(11,18,38,0.8)' }}>
                 <div style={{ fontSize: '0.72rem', color: '#94A3B8', textTransform: 'uppercase' }}>Overall Service</div>
-                <div style={{ fontSize: '1.15rem', fontWeight: 800, color: telemetry?.status === 'ok' ? '#10B981' : '#F59E0B', marginTop: 6, display: 'flex', alignItems: 'center', gap: 6 }}>
-                  {telemetry?.status === 'ok' ? <IconCheck size={16} color="#10B981" /> : <IconAlert size={16} color="#F59E0B" />}
-                  {(telemetry?.status || 'checking').toUpperCase()}
+                <div style={{ fontSize: '1.15rem', fontWeight: 800, color: loading && !telemetry ? '#94A3B8' : telemetry?.status === 'ok' ? '#10B981' : '#EF4444', marginTop: 6, display: 'flex', alignItems: 'center', gap: 6 }}>
+                  {telemetry?.status === 'ok' ? <IconCheck size={16} color="#10B981" /> : <IconAlert size={16} color={loading && !telemetry ? '#94A3B8' : '#EF4444'} />}
+                  {loading && !telemetry ? 'CHECKING...' : telemetry?.status === 'ok' ? 'HEALTHY' : 'DEGRADED'}
                 </div>
                 <div style={{ fontSize: '0.75rem', color: '#64748B', marginTop: 4 }}>
                   Uptime: {telemetry ? `${Math.round(telemetry.uptime_seconds || 0)}s` : '—'}
@@ -83,9 +83,29 @@ export default function SystemHealthPage() {
               <div className="card" style={{ padding: 16, borderRadius: 12, border: '1px solid rgba(255,255,255,0.08)', background: 'rgba(11,18,38,0.8)' }}>
                 <div style={{ fontSize: '0.72rem', color: '#94A3B8', textTransform: 'uppercase' }}>Database Latency</div>
                 <div style={{ fontSize: '1.15rem', fontWeight: 800, color: telemetry?.database?.connected ? '#10B981' : '#EF4444', marginTop: 6 }}>
-                  {telemetry?.database?.connected ? `Connected (${telemetry.database.latencyMs ?? 0}ms)` : 'Disconnected'}
+                  {telemetry?.database?.connected ? `Connected (${telemetry.database.latencyMs ?? telemetry.database.latency_ms ?? 0}ms)` : 'Disconnected'}
                 </div>
                 <div style={{ fontSize: '0.75rem', color: '#64748B', marginTop: 4 }}>Supabase PostgreSQL</div>
+              </div>
+
+              <div className="card" style={{ padding: 16, borderRadius: 12, border: '1px solid rgba(255,255,255,0.08)', background: 'rgba(11,18,38,0.8)' }}>
+                <div style={{ fontSize: '0.72rem', color: '#94A3B8', textTransform: 'uppercase' }}>Mail Provider</div>
+                <div style={{ fontSize: '1.1rem', fontWeight: 800, color: telemetry?.mail_provider?.configured ? '#10B981' : '#EF4444', marginTop: 6 }}>
+                  {telemetry?.mail_provider ? `${telemetry.mail_provider.provider}${telemetry.mail_provider.configured ? ' (Ready)' : ''}` : '—'}
+                </div>
+                <div style={{ fontSize: '0.75rem', color: '#64748B', marginTop: 4 }}>
+                  {telemetry?.mail_provider?.from || 'noreply@logicwhilelire.com'}
+                </div>
+              </div>
+
+              <div className="card" style={{ padding: 16, borderRadius: 12, border: '1px solid rgba(255,255,255,0.08)', background: 'rgba(11,18,38,0.8)' }}>
+                <div style={{ fontSize: '0.72rem', color: '#94A3B8', textTransform: 'uppercase' }}>Backup &amp; Drive Sync</div>
+                <div style={{ fontSize: '1.05rem', fontWeight: 800, color: telemetry?.google_drive?.configured ? '#10B981' : '#F59E0B', marginTop: 6 }}>
+                  {telemetry?.google_drive?.mode || 'Local Mode'}
+                </div>
+                <div style={{ fontSize: '0.75rem', color: '#64748B', marginTop: 4 }}>
+                  Nightly: {telemetry?.automations?.nightly_drive_backup_cron || '0 2 * * *'} (30d)
+                </div>
               </div>
 
               <div className="card" style={{ padding: 16, borderRadius: 12, border: '1px solid rgba(255,255,255,0.08)', background: 'rgba(11,18,38,0.8)' }}>
@@ -99,15 +119,53 @@ export default function SystemHealthPage() {
               </div>
 
               <div className="card" style={{ padding: 16, borderRadius: 12, border: '1px solid rgba(255,255,255,0.08)', background: 'rgba(11,18,38,0.8)' }}>
-                <div style={{ fontSize: '0.72rem', color: '#94A3B8', textTransform: 'uppercase' }}>Automated Crons</div>
-                <div style={{ fontSize: '1.0rem', fontWeight: 800, color: '#34D399', marginTop: 6 }}>
-                  Auto-Submit · Lobby · Cleanup
+                <div style={{ fontSize: '0.72rem', color: '#94A3B8', textTransform: 'uppercase' }}>Automated Crons (6)</div>
+                <div style={{ fontSize: '0.92rem', fontWeight: 800, color: '#34D399', marginTop: 6 }}>
+                  All Workers Active
                 </div>
-                <div style={{ fontSize: '0.75rem', color: '#64748B', marginTop: 4 }}>
-                  {telemetry?.automations?.auto_submit_cron || '30s submit · 5m schedule'}
+                <div style={{ fontSize: '0.72rem', color: '#94A3B8', marginTop: 4, lineHeight: 1.4 }}>
+                  Auto-Submit (30s) · Lobby/Stale (5m) · Mail Retry · Backup (02:00) · Health Alerts
                 </div>
               </div>
             </div>
+
+            {telemetry?.cron_jobs && (
+              <div className="card" style={{ padding: 20, borderRadius: 12, border: '1px solid rgba(255,255,255,0.08)', background: 'rgba(11,18,38,0.8)' }}>
+                <h2 style={{ fontSize: '1rem', fontWeight: 700, color: '#FFFFFF', margin: '0 0 12px' }}>
+                  Scheduled Jobs &amp; Last-Run Telemetry
+                </h2>
+                <div style={{ overflowX: 'auto' }}>
+                  <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '0.82rem' }}>
+                    <thead>
+                      <tr style={{ borderBottom: '1px solid rgba(255,255,255,0.08)', color: '#94A3B8', textAlign: 'left' }}>
+                        <th style={{ padding: '7px 10px' }}>Job</th>
+                        <th style={{ padding: '7px 10px' }}>Schedule</th>
+                        <th style={{ padding: '7px 10px' }}>Status</th>
+                        <th style={{ padding: '7px 10px' }}>Runs</th>
+                        <th style={{ padding: '7px 10px' }}>Last Run</th>
+                        <th style={{ padding: '7px 10px' }}>Detail</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {Object.values(telemetry.cron_jobs).map((job: any) => (
+                        <tr key={job.name} style={{ borderBottom: '1px solid rgba(255,255,255,0.04)' }}>
+                          <td style={{ padding: '8px 10px', fontWeight: 600, color: '#E2E8F0' }}>{job.name}</td>
+                          <td style={{ padding: '8px 10px', fontFamily: 'monospace', color: '#93C5FD' }}>{job.schedule}</td>
+                          <td style={{ padding: '8px 10px', fontWeight: 700, color: job.last_status === 'ok' ? '#10B981' : job.last_status === 'error' ? '#EF4444' : '#F59E0B' }}>
+                            {String(job.last_status || 'waiting').toUpperCase()}
+                          </td>
+                          <td style={{ padding: '8px 10px', fontFamily: 'monospace', color: '#CBD5E1' }}>{job.run_count ?? 0}</td>
+                          <td style={{ padding: '8px 10px', fontFamily: 'monospace', color: '#CBD5E1' }}>
+                            {job.last_run_at ? new Date(job.last_run_at).toLocaleString() : 'Awaiting first run'}
+                          </td>
+                          <td style={{ padding: '8px 10px', color: '#94A3B8' }}>{job.last_detail || '—'}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            )}
 
             <div className="card" style={{ padding: 20, borderRadius: 12, border: '1px solid rgba(255,255,255,0.08)', background: 'rgba(11,18,38,0.8)' }}>
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 14 }}>

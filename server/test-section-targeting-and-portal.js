@@ -455,11 +455,14 @@ async function runTests() {
     { expiresIn: '1h' }
   );
 
+  const studentSecret = process.env.JWT_SECRET || 'demo-jwt-secret';
+  const makeStuAuth = (ht, id) => ({ Authorization: `Bearer ${jwt.sign({ studentId: id, hallTicket: ht, role: 'student', email: `${ht.toLowerCase()}@example.com` }, studentSecret, { expiresIn: '1h' })}` });
+
   let studentAttemptId = '';
   let studentSessionToken = '';
 
   await test('Section A student (HT2026001) gets 403 EXAM_NOT_STARTED_BY_INSPECTOR on verify before inspector start', async () => {
-    const res = await request('GET', '/api/exam-code/TARGET-VRSEC-A/verify?hallTicket=HT2026001');
+    const res = await request('GET', '/api/exam-code/TARGET-VRSEC-A/verify?hallTicket=HT2026001', undefined, makeStuAuth('HT2026001', 's1000000-0000-0000-0000-000000000001'));
     assert.strictEqual(res.status, 403, `Expected 403, got ${res.status}`);
     assert.strictEqual(res.data.code, 'EXAM_NOT_STARTED_BY_INSPECTOR');
   })();
@@ -482,7 +485,7 @@ async function runTests() {
   })();
 
   await test('Section A student (HT2026001) successfully verifies exam after inspector start (200 OK)', async () => {
-    const res = await request('GET', '/api/exam-code/TARGET-VRSEC-A/verify?hallTicket=HT2026001');
+    const res = await request('GET', '/api/exam-code/TARGET-VRSEC-A/verify?hallTicket=HT2026001', undefined, makeStuAuth('HT2026001', 's1000000-0000-0000-0000-000000000001'));
     assert.strictEqual(res.status, 200, `Expected 200, got ${res.status}`);
     assert(res.data.success || res.data.valid, 'Expected success or valid true');
     studentAttemptId = res.data.attempt_id;
@@ -505,9 +508,10 @@ async function runTests() {
     assert(Array.isArray(res.data.questions), 'Expected questions array');
   })();
 
-  await test('Section B student (HT2026003) gets 404 (NOT 403) on verifyExamEntry', async () => {
-    const res = await request('GET', '/api/exam-code/TARGET-VRSEC-A/verify?hallTicket=HT2026003');
-    assert.strictEqual(res.status, 404, `Expected 404 Not Found, got ${res.status}`);
+  await test('Section B student (HT2026003) gets 403 WRONG_BATCH_OR_SECTION with clear reason on verifyExamEntry', async () => {
+    const res = await request('GET', '/api/exam-code/TARGET-VRSEC-A/verify?hallTicket=HT2026003', undefined, makeStuAuth('HT2026003', 's3000000-0000-0000-0000-000000000003'));
+    assert.strictEqual(res.status, 403, `Expected 403 WRONG_BATCH_OR_SECTION, got ${res.status}`);
+    assert.strictEqual(res.data.code, 'WRONG_BATCH_OR_SECTION');
   })();
 
   await test('Section B student (HT2026003) gets 404 on start session', async () => {
@@ -544,30 +548,30 @@ async function runTests() {
     assert.strictEqual(res.status, 404, `Expected 404, got ${res.status}`);
   })();
 
-  await test('Other college student (HT2026002) gets 404 on verify and questions', async () => {
-    const vRes = await request('GET', '/api/exam-code/TARGET-VRSEC-A/verify?hallTicket=HT2026002');
-    assert.strictEqual(vRes.status, 404);
+  await test('Other college student (HT2026002) gets 403 on verify and 404 on questions', async () => {
+    const vRes = await request('GET', '/api/exam-code/TARGET-VRSEC-A/verify?hallTicket=HT2026002', undefined, makeStuAuth('HT2026002', 's2000000-0000-0000-0000-000000000002'));
+    assert.strictEqual(vRes.status, 403);
     const qRes = await request('GET', '/api/exam-code/TARGET-VRSEC-A/questions?hallTicket=HT2026002');
     assert.strictEqual(qRes.status, 404);
   })();
 
-  await test('Other branch student (HT2026004) gets 404 on verify and questions', async () => {
-    const vRes = await request('GET', '/api/exam-code/TARGET-VRSEC-A/verify?hallTicket=HT2026004');
-    assert.strictEqual(vRes.status, 404);
+  await test('Other branch student (HT2026004) gets 403 on verify and 404 on questions', async () => {
+    const vRes = await request('GET', '/api/exam-code/TARGET-VRSEC-A/verify?hallTicket=HT2026004', undefined, makeStuAuth('HT2026004', 's4000000-0000-0000-0000-000000000004'));
+    assert.strictEqual(vRes.status, 403);
     const qRes = await request('GET', '/api/exam-code/TARGET-VRSEC-A/questions?hallTicket=HT2026004');
     assert.strictEqual(qRes.status, 404);
   })();
 
-  await test('Other passout year student (HT2027005) gets 404 on verify and questions', async () => {
-    const vRes = await request('GET', '/api/exam-code/TARGET-VRSEC-A/verify?hallTicket=HT2027005');
-    assert.strictEqual(vRes.status, 404);
+  await test('Other passout year student (HT2027005) gets 403 on verify and 404 on questions', async () => {
+    const vRes = await request('GET', '/api/exam-code/TARGET-VRSEC-A/verify?hallTicket=HT2027005', undefined, makeStuAuth('HT2027005', 's5000000-0000-0000-0000-000000000005'));
+    assert.strictEqual(vRes.status, 403);
     const qRes = await request('GET', '/api/exam-code/TARGET-VRSEC-A/questions?hallTicket=HT2027005');
     assert.strictEqual(qRes.status, 404);
   })();
 
-  await test('Unauthenticated / non-existent student gets 404 on verify and questions', async () => {
+  await test('Unauthenticated / non-existent student gets 401 on verify and 404 on questions', async () => {
     const vRes = await request('GET', '/api/exam-code/TARGET-VRSEC-A/verify?hallTicket=UNKNOWN9999');
-    assert.strictEqual(vRes.status, 404);
+    assert.strictEqual(vRes.status, 401);
     const qRes = await request('GET', '/api/exam-code/TARGET-VRSEC-A/questions');
     assert.strictEqual(qRes.status, 404);
   })();

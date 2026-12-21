@@ -132,7 +132,7 @@ export default function InstructionsPage() {
       const attemptId = canonicalAttemptId;
       const hallTicket = canonicalHt;
       if (!attemptId && (!hallTicket || hallTicket === 'CANDIDATE')) {
-        navigate(`/waiting-lobby/${examCode}`, { replace: true });
+        navigate(`/contest/${encodeURIComponent(examCode)}/waiting-lobby`, { replace: true });
         return;
       }
       try {
@@ -142,6 +142,23 @@ export default function InstructionsPage() {
         ]);
         const serverStartedAt = lobbyRes.data?.exam_started?.server_start_time;
         if (!serverStartedAt) {
+          // Avoid ping-pong loop when /lobby-stats returns a brief cached null right after EXAM_STARTED.
+          // If the student arrived with a valid serverStartTime from EXAM_STARTED, re-check once after 2.5s before redirecting.
+          if (routerState.serverStartTime || liveServerStart) {
+            await new Promise((r) => setTimeout(r, 2500));
+            const retryRes = await getExamLobbyStats(examCode).catch(() => null);
+            const retryStart = retryRes?.data?.exam_started?.server_start_time;
+            if (retryStart) {
+              setExamLiveDispatched(true);
+              setLiveServerStart(retryStart);
+              if (retryRes?.data?.exam_started?.duration_seconds) {
+                setLiveDuration(retryRes.data.exam_started.duration_seconds);
+              }
+              setCanProceed(true);
+              setCountdown(0);
+              return;
+            }
+          }
           setExamLiveDispatched(false);
           setCanProceed(false);
           navigate(`/contest/${encodeURIComponent(examCode)}/waiting-lobby`, {

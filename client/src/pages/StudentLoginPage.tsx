@@ -191,7 +191,7 @@ export default function StudentLoginPage() {
       badgeText="Candidate Assessment Portal"
       title="Student Sign In"
       subtitle="Enter with Hall Ticket number or registered institutional email"
-      capabilities={['Single-Session Lock', '5-Sector Arena', 'Performance Dossiers']}
+      capabilities={['Single-Session Lock', 'Live Exam Schedule', 'Performance Dossiers']}
       accentColor="#60A5FA"
       accentGlow="rgba(37, 99, 235, 0.28)"
     >

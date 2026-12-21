@@ -39,6 +39,15 @@ export default function SiteHeader() {
   }, [location.pathname]);
 
   const handleLogout = () => {
+    try {
+      document.querySelectorAll('video, audio').forEach((el) => {
+        const ms = (el as HTMLMediaElement).srcObject as MediaStream | null;
+        if (ms && typeof ms.getTracks === 'function') {
+          ms.getTracks().forEach((t) => { try { t.stop(); } catch { } });
+          (el as HTMLMediaElement).srcObject = null;
+        }
+      });
+    } catch { }
     localStorage.removeItem('student_token');
     localStorage.removeItem('student_user');
     localStorage.removeItem('logicwhilelire_attempt');
@@ -71,7 +80,7 @@ export default function SiteHeader() {
 
   return (
     <div
-      className="site-header-fixed-wrap"
+      className="site-header-fixed-wrap print-hide"
       style={{
         position: 'sticky',
         top: 0,

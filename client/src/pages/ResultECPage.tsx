@@ -8,11 +8,9 @@ import SiteHeader from '../components/SiteHeader'
 import SiteFooter from '../components/SiteFooter'
 import GlowCard from '../components/3d/GlowCard'
 import MagneticButton from '../components/3d/MagneticButton'
-import LeaderboardPodium from '../components/3d/LeaderboardPodium'
 import ShimmerText from '../components/3d/ShimmerText'
 import Confetti from '../components/Confetti'
 import LogicWhileLiRELoader from '../components/LogicWhileLiRELoader'
-import SectorRadar3D from '../components/3d/SectorRadar3D'
 import {
   IconClipboard,
   IconProhibit,
@@ -26,7 +24,6 @@ import {
   IconCode,
 } from '../components/icons/HumanIcons'
 
-const RadarChart3D  = lazy(() => import('../components/3d/RadarChart3D'))
 const StarField     = lazy(() => import('../components/3d/StarField'))
 
 const BASE = API_BASE_URL
@@ -181,7 +178,6 @@ export default function ResultECPage() {
   const [lbPublished, setLbPublished] = useState<boolean>(false)
   const [loading, setLoading] = useState(!result)
   const [mousePos, setMousePos] = useState({ x: 0, y: 0 })
-  const [reviewFilter, setReviewFilter] = useState<'all' | 'correct' | 'wrong' | 'unanswered'>('all')
   const staffUser = getStaffSessionUser()
   const isLeaderboardStaff = hasStaffToken() && String(staffUser.role || '').toLowerCase() === 'inspector'
   const leaderboardRoute = examCode ? `/leaderboard/${examCode}` : '/leaderboard'
@@ -405,28 +401,11 @@ export default function ResultECPage() {
   };
 
   return (
-    <div style={{ minHeight: '100vh', background: 'var(--color-bg)', position: 'relative', overflow: 'hidden' }}>
+    <div className="print-scorecard-root" style={{ minHeight: '100vh', background: 'var(--color-bg)', position: 'relative', overflow: 'hidden' }}>
       <style>{`
         @media print {
-          header, footer, nav, .site-header, .site-footer, #print-scorecard-btn, button {
-            display: none !important;
-          }
-          body, .page-content, div {
-            background: #ffffff !important;
-            color: #000000 !important;
-          }
-          .page-content {
-            padding-top: 10px !important;
-          }
-          div[style*="box-shadow"], div[style*="border"] {
-            box-shadow: none !important;
-            background: #ffffff !important;
-            color: #000000 !important;
-          }
-          h1, h2, h3, h4, span, div, p, strong {
-            color: #000000 !important;
-            text-shadow: none !important;
-          }
+          .print-scorecard-root { overflow: visible !important; }
+          .print-scorecard-root .page-content { padding-top: 8px !important; }
         }
       `}</style>
       {/* Celebration Confetti when qualified (never on terminated attempts) */}
@@ -614,7 +593,11 @@ export default function ResultECPage() {
                       textTransform: 'uppercase',
                       letterSpacing: '0.06em',
                     }}>
-                      Coding Questions
+                      {resolvedCodingQuestions.every((cq) => Number(cq.marks) === 0)
+                        ? 'Essay / Writing'
+                        : resolvedCodingQuestions.some((cq) => Number(cq.marks) === 0)
+                          ? 'Essay & Coding Review'
+                          : 'Coding Questions'}
                     </span>
                     <span style={{ fontSize: '0.75rem', color: 'var(--color-text-faint)' }}>
                       Faculty Manual Review
@@ -831,7 +814,11 @@ export default function ResultECPage() {
             { icon: <IconCross size={28} color="#EF4444" />, label: hasCodingQuestions ? 'Wrong (MCQ)' : 'Wrong',   value: resolvedWrong !== undefined ? Math.round(animatedWrong) : 0,   color: '#EF4444', bg: 'rgba(239, 68, 68, 0.12)' },
             { icon: <span style={{ width: 22, height: 22, border: '2px solid #F59E0B', borderRadius: 4, display: 'inline-block' }} />, label: 'Skipped', value: activeResult.unanswered ?? 0,     color: '#F59E0B', bg: 'rgba(245, 158, 11, 0.12)' },
             { icon: <IconClock size={28} color="#2563EB" />, label: 'Time Taken',
-              value: resolvedTimeTaken > 0 ? (resolvedTimeTaken >= 60 ? `${Math.floor(resolvedTimeTaken / 60)}m` : `${resolvedTimeTaken}s`) : '—',
+              value: resolvedTimeTaken > 0
+                ? (resolvedTimeTaken >= 60
+                    ? `${Math.floor(resolvedTimeTaken / 60)}m${resolvedTimeTaken % 60 > 0 ? ` ${resolvedTimeTaken % 60}s` : ''}`
+                    : `${resolvedTimeTaken}s`)
+                : '—',
               color: '#2563EB', bg: 'rgba(37, 99, 235, 0.12)' },
           ].map((s, i) => (
             <motion.div key={i}
@@ -861,94 +848,19 @@ export default function ResultECPage() {
           ))}
         </div>
 
-        {/* ─── MAIN GRID: Radar + Telemetry (Solid Surfaces) ─── */}
-        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 24, marginBottom: 48 }}>
+        {/* ─── MAIN GRID: Integrity & Verification Telemetry ─── */}
+        <div style={{ display: 'grid', gridTemplateColumns: '1fr', gap: 24, marginBottom: 48 }}>
 
-          {/* 5-Sector Technical Competency Radar */}
-          <div style={{
-            background: 'var(--color-surface)',
-            border: '1px solid var(--color-border)',
-            borderRadius: 'var(--radius-lg)',
-            padding: 24,
-            boxShadow: '0 1px 4px rgba(0,0,0,0.06)'
-          }}>
-            <h3 style={{ fontFamily: 'var(--font-display)', fontSize: '1.1rem', fontWeight: 700, marginBottom: 16 }}>
-              5-Sector Competency Radar
-            </h3>
-            <SectorRadar3D
-              scores={[
-                {
-                  sector: 'Quantitative Aptitude',
-                  short: 'Quant',
-                  score: TOPICS['Quantitative Aptitude'] ?? TOPICS['Sector 1: Quant'] ?? TOPICS['Quantitative Velocity'] ?? 0,
-                  benchmark: 72,
-                  color: '#F59E0B'
-                },
-                {
-                  sector: 'Logical Reasoning',
-                  short: 'Logic',
-                  score: TOPICS['Logical Reasoning'] ?? TOPICS['Sector 2: Logic'] ?? TOPICS['Deductive Logic'] ?? 0,
-                  benchmark: 76,
-                  color: '#8B5CF6'
-                },
-                {
-                  sector: 'Core Computer Science',
-                  short: 'Core CS',
-                  score: TOPICS['Core Computer Science'] ?? TOPICS['Sector 3: Core CS'] ?? TOPICS['Systems & OS'] ?? 0,
-                  benchmark: 68,
-                  color: '#10B981'
-                },
-                {
-                  sector: 'Data Structures & Algorithms',
-                  short: 'DSA',
-                  score: TOPICS['Data Structures & Algorithms'] ?? TOPICS['Sector 4: DSA'] ?? TOPICS['Algorithms & Structures'] ?? 0,
-                  benchmark: 64,
-                  color: '#38BDF8'
-                },
-                {
-                  sector: 'Full-Stack & Systems',
-                  short: 'Full-Stack',
-                  score: TOPICS['Full-Stack & Systems'] ?? TOPICS['Sector 5: Cloud'] ?? TOPICS['Full-Stack Architecture'] ?? 0,
-                  benchmark: 71,
-                  color: '#F43F5E'
-                },
-              ]}
-              width={340}
-              height={280}
-            />
-
-            {/* Topic breakdown bars */}
-            <div style={{ marginTop: 16, display: 'flex', flexDirection: 'column', gap: 10 }}>
-              {Object.entries(TOPICS).map(([topic, score]) => (
-                <div key={topic}>
-                  <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: 4, fontSize: '0.82rem' }}>
-                    <span style={{ color: 'var(--color-text-muted)' }}>{topic}</span>
-                    <span style={{ fontWeight: 700, color: score >= 75 ? '#10B981' : score >= 50 ? '#F59E0B' : '#EF4444' }}>
-                      {score}%
-                    </span>
-                  </div>
-                  <div className="progress-bar-wrap">
-                    <motion.div
-                      className="progress-bar-fill"
-                      initial={{ width: 0 }}
-                      whileInView={{ width: `${score}%` }}
-                      viewport={{ once: true }}
-                      transition={{ duration: 1, delay: 0.2, ease: [0.16, 1, 0.3, 1] }}
-                      style={{
-                        background: score >= 75
-                          ? '#10B981'
-                          : score >= 50
-                            ? '#F59E0B'
-                            : '#EF4444',
-                      }}
-                    />
-                  </div>
-                </div>
-              ))}
-            </div>
-          </div>
-
-          {/* Integrity & Performance Telemetry Card */}
+          {/* Integrity & Performance Telemetry Card (real server violation counts) */}
+          {(() => {
+            const vCount = Number((activeResult as any).violation_count ?? (activeResult as any).violations ?? 0)
+            const isTerm = isTerminated || String(activeResult.status || '').includes('terminated')
+            const integrityScore = isTerm ? 0 : Math.max(0, 100 - vCount * 20)
+            const badgeColor = isTerm ? '#EF4444' : vCount > 0 ? '#F59E0B' : '#10B981'
+            const badgeBg = isTerm ? 'rgba(239,68,68,0.14)' : vCount > 0 ? 'rgba(245,158,11,0.14)' : 'rgba(16,185,129,0.12)'
+            const badgeLabel = isTerm ? 'TERMINATED' : vCount > 0 ? `${vCount} VIOLATION${vCount === 1 ? '' : 'S'}` : 'VERIFIED'
+            const logLabel = isTerm ? `Terminated (${vCount} flag${vCount === 1 ? '' : 's'})` : vCount > 0 ? `${vCount} Recorded Flag${vCount === 1 ? '' : 's'}` : 'No Violations Recorded'
+            return (
           <div style={{
             background: 'var(--color-surface)',
             border: '1px solid var(--color-border)',
@@ -962,11 +874,11 @@ export default function ResultECPage() {
               </h3>
               <span style={{
                 fontSize: '0.72rem', fontWeight: 700, padding: '4px 10px',
-                borderRadius: 999, background: 'rgba(16,185,129,0.12)',
-                color: '#10B981', border: '1px solid rgba(16,185,129,0.25)',
+                borderRadius: 999, background: badgeBg,
+                color: badgeColor, border: `1px solid ${badgeColor}44`,
                 letterSpacing: '0.04em'
               }}>
-                100% VERIFIED
+                {badgeLabel}
               </span>
             </div>
 
@@ -978,11 +890,11 @@ export default function ResultECPage() {
                 <div style={{ fontSize: '0.72rem', color: 'var(--color-text-muted)', marginBottom: 4 }}>
                   INTEGRITY INDEX
                 </div>
-                <div style={{ fontSize: '1.3rem', fontWeight: 800, color: '#10B981', fontFamily: 'var(--font-display)' }}>
-                  100%
+                <div style={{ fontSize: '1.3rem', fontWeight: 800, color: badgeColor, fontFamily: 'var(--font-display)' }}>
+                  {integrityScore}%
                 </div>
                 <div style={{ fontSize: '0.7rem', color: 'var(--color-text-faint)', marginTop: 2 }}>
-                  Zero anti-cheat flags
+                  {vCount === 0 && !isTerm ? 'Zero anti-cheat flags' : `${vCount} violation event${vCount === 1 ? '' : 's'} logged`}
                 </div>
               </div>
 
@@ -994,10 +906,10 @@ export default function ResultECPage() {
                   SERVER TIME SYNC
                 </div>
                 <div style={{ fontSize: '1.3rem', fontWeight: 800, color: '#2563EB', fontFamily: 'var(--font-display)' }}>
-                  ±0.00s
+                  Authoritative
                 </div>
                 <div style={{ fontSize: '0.7rem', color: 'var(--color-text-faint)', marginTop: 2 }}>
-                  Socket authoritative tick
+                  Server-enforced timing
                 </div>
               </div>
 
@@ -1008,11 +920,11 @@ export default function ResultECPage() {
                 <div style={{ fontSize: '0.72rem', color: 'var(--color-text-muted)', marginBottom: 4 }}>
                   PROCTORING LOG
                 </div>
-                <div style={{ fontSize: '1.05rem', fontWeight: 700, color: 'var(--color-text)', fontFamily: 'var(--font-display)' }}>
-                  Verified — No Flags
+                <div style={{ fontSize: '1.05rem', fontWeight: 700, color: badgeColor, fontFamily: 'var(--font-display)' }}>
+                  {logLabel}
                 </div>
                 <div style={{ fontSize: '0.7rem', color: 'var(--color-text-faint)', marginTop: 2 }}>
-                  Screen &amp; camera validated
+                  Screen &amp; camera telemetry
                 </div>
               </div>
 
@@ -1046,10 +958,12 @@ export default function ResultECPage() {
                 </div>
               </div>
               <div>
-                <IconShield size={24} color="#34D399" />
+                <IconShield size={24} color={badgeColor} />
               </div>
             </div>
           </div>
+          )
+          })()}
         </div>
 
         {/* ─── PER-SECTION TIME BREAKDOWN ─── */}
@@ -1088,111 +1002,7 @@ export default function ResultECPage() {
           </div>
         )}
 
-        {/* ─── QUESTION-WISE REVIEW (Admin-Controlled Answer Reveal) ─── */}
-        {Array.isArray(activeResult.question_review) && activeResult.question_review.length > 0 && (
-          <div style={{
-            background: 'var(--color-surface)',
-            border: '1px solid var(--color-border)',
-            borderRadius: 'var(--radius-lg)',
-            padding: 24,
-            marginBottom: 32,
-            boxShadow: '0 1px 4px rgba(0,0,0,0.06)',
-          }}>
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 12, marginBottom: 16 }}>
-              <div>
-                <h3 style={{ fontFamily: 'var(--font-display)', fontSize: '1.15rem', fontWeight: 700, margin: 0 }}>
-                  Question-Wise Review
-                </h3>
-                <p style={{ margin: '4px 0 0', fontSize: '0.78rem', color: 'var(--color-text-muted)' }}>
-                  {activeResult.answer_reveal_enabled
-                    ? 'Admin enabled answer reveal — correct answers and explanations are shown below.'
-                    : 'Shows answered, missed, and correct vs wrong status. Correct answer reveal is currently disabled by Admin.'}
-                </p>
-              </div>
-              <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
-                {(['all', 'correct', 'wrong', 'unanswered'] as const).map((f) => (
-                  <button
-                    key={f}
-                    type="button"
-                    onClick={() => setReviewFilter(f)}
-                    style={{
-                      padding: '5px 12px',
-                      borderRadius: 999,
-                      border: reviewFilter === f ? '1px solid #38BDF8' : '1px solid var(--color-border)',
-                      background: reviewFilter === f ? 'rgba(56, 189, 248, 0.16)' : 'transparent',
-                      color: reviewFilter === f ? '#38BDF8' : 'var(--color-text-muted)',
-                      fontSize: '0.75rem',
-                      fontWeight: 700,
-                      cursor: 'pointer',
-                      textTransform: 'capitalize',
-                    }}
-                  >
-                    {f}
-                  </button>
-                ))}
-              </div>
-            </div>
-
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
-              {activeResult.question_review
-                .filter((item) => reviewFilter === 'all' || item.status === reviewFilter)
-                .map((item) => {
-                  const statusColor =
-                    item.status === 'correct' || item.status === 'evaluated' ? '#10B981'
-                    : item.status === 'wrong' ? '#EF4444'
-                    : '#F59E0B';
-                  const statusLabel =
-                    item.status === 'correct' ? 'Correct'
-                    : item.status === 'wrong' ? 'Wrong'
-                    : item.status === 'unanswered' ? 'Missed / Unanswered'
-                    : 'Submitted';
-                  return (
-                    <div
-                      key={item.id}
-                      style={{
-                        background: 'var(--color-bg)',
-                        border: `1px solid ${statusColor}40`,
-                        borderLeft: `4px solid ${statusColor}`,
-                        borderRadius: 10,
-                        padding: '14px 16px',
-                      }}
-                    >
-                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, marginBottom: 6, flexWrap: 'wrap' }}>
-                        <span style={{ fontSize: '0.75rem', fontWeight: 700, color: 'var(--color-text-muted)' }}>
-                          Q{item.index} · {item.section} · {item.marks} mark{item.marks === 1 ? '' : 's'}
-                        </span>
-                        <span style={{ fontSize: '0.72rem', fontWeight: 800, padding: '2px 9px', borderRadius: 999, background: `${statusColor}1A`, color: statusColor }}>
-                          {statusLabel}
-                        </span>
-                      </div>
-                      <div style={{ fontSize: '0.9rem', fontWeight: 600, color: 'var(--color-text)', marginBottom: 8, whiteSpace: 'pre-wrap' }}>
-                        {item.question_text}
-                      </div>
-                      <div style={{ fontSize: '0.82rem', color: 'var(--color-text-muted)', display: 'flex', flexDirection: 'column', gap: 4 }}>
-                        <div>
-                          <strong>Your Answer:</strong>{' '}
-                          <span style={{ color: item.student_answer ? statusColor : '#F59E0B', fontWeight: 700 }}>
-                            {item.student_answer || 'Not answered'}
-                          </span>
-                        </div>
-                        {activeResult.answer_reveal_enabled && item.correct_answer && (
-                          <div>
-                            <strong>Correct Answer:</strong>{' '}
-                            <span style={{ color: '#10B981', fontWeight: 700 }}>{item.correct_answer}</span>
-                          </div>
-                        )}
-                        {activeResult.answer_reveal_enabled && item.explanation && (
-                          <div style={{ marginTop: 4, fontSize: '0.78rem', color: '#94A3B8' }}>
-                            <strong>Explanation:</strong> {item.explanation}
-                          </div>
-                        )}
-                      </div>
-                    </div>
-                  );
-                })}
-            </div>
-          </div>
-        )}
+        {/* Question-Wise Review intentionally removed from Student Result Page (§13) */}
 
         {/* ─── PREVIOUS EXAM HISTORY ─── */}
         {Array.isArray(activeResult.history) && activeResult.history.length > 0 && (
@@ -1253,77 +1063,18 @@ export default function ResultECPage() {
           </div>
         )}
 
-        {/* ─── LEADERBOARD PODIUM (Solid Surface) ─── */}
-        {leaderboard.length >= 3 && (
-          <motion.div
-            initial={{ opacity: 0, y: 40 }}
-            whileInView={{ opacity: 1, y: 0 }}
-            viewport={{ once: true }}
-            transition={{ duration: 0.7, ease: [0.16, 1, 0.3, 1] }}
-          >
-            <div style={{
-              background: 'var(--color-surface)',
-              border: '1px solid var(--color-border)',
-              borderRadius: 'var(--radius-lg)',
-              padding: 24,
-              boxShadow: '0 1px 4px rgba(0,0,0,0.06)'
-            }}>
-              <LeaderboardPodium entries={leaderboard.slice(0, 3)} examName={examCode ?? ''} />
-
-              {/* Full leaderboard table */}
-              {leaderboard.length > 3 && (
-                <div style={{ marginTop: 24 }}>
-                  <h4 style={{ fontFamily: 'var(--font-display)', fontSize: '0.85rem', fontWeight: 700, color: 'var(--color-text-muted)', marginBottom: 12, textTransform: 'uppercase', letterSpacing: '0.06em' }}>
-                    Full Rankings
-                  </h4>
-                  <table className="leaderboard-table">
-                    <thead>
-                      <tr>
-                        <th>Rank</th>
-                        <th>Hall Ticket</th>
-                        <th>Department</th>
-                        <th>Score</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {leaderboard.slice(0, 20).map(entry => (
-                        <tr key={entry.rank} style={{ background: entry.hall_ticket === hallTicket ? 'rgba(37,99,235,0.06)' : undefined }}>
-                          <td>
-                            <div className={`rank-badge ${['rank-1','rank-2','rank-3'][entry.rank - 1] || 'rank-other'}`}>
-                              {entry.rank <= 3 ? ['1st', '2nd', '3rd'][entry.rank - 1] : entry.rank}
-                            </div>
-                          </td>
-                          <td style={{ fontFamily: 'var(--font-mono)', fontSize: '0.85rem' }}>
-                            {entry.hall_ticket || entry.name}
-                            {entry.hall_ticket === hallTicket && (
-                              <span style={{ marginLeft: 8, padding: '2px 8px', borderRadius: 999, background: 'rgba(37,99,235,0.12)', color: 'var(--color-primary)', fontSize: '0.7rem', fontWeight: 700 }}>
-                                YOU
-                              </span>
-                            )}
-                          </td>
-                          <td style={{ color: 'var(--color-text-muted)', fontSize: '0.85rem' }}>{entry.department || '-'}</td>
-                          <td style={{ fontWeight: 700, color: entry.score >= 80 ? 'var(--color-success)' : entry.score >= 60 ? 'var(--color-warning)' : 'var(--color-danger)' }}>
-                            {entry.score}%
-                          </td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                </div>
-              )}
-            </div>
-          </motion.div>
-        )}
+        {/* Leaderboard intentionally removed from Student Result Page (§13: Admin & Inspector only) */}
 
         {/* ─── ACTION BUTTONS (Primary CTA keeps gradient, others clean) ─── */}
         <motion.div
+          className="print-hide"
           initial={{ opacity: 0, y: 24 }}
           whileInView={{ opacity: 1, y: 0 }}
           viewport={{ once: true }}
           transition={{ duration: 0.6 }}
           style={{ display: 'flex', gap: 16, justifyContent: 'center', marginTop: 48, marginBottom: 48, flexWrap: 'wrap' }}
         >
-          <Link to="/practice" style={{ textDecoration: 'none' }}>
+          <Link to="/student/dashboard" style={{ textDecoration: 'none' }}>
             <MagneticButton
               className="btn btn-primary btn-lg"
               style={{
@@ -1335,7 +1086,7 @@ export default function ResultECPage() {
                 padding: '14px 28px',
               }}
             >
-              Practice Question Bank
+              Back to Student Dashboard
             </MagneticButton>
           </Link>
           <button

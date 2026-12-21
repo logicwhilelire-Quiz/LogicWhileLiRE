@@ -8,6 +8,7 @@ import { getAssessmentSystemCheck, authLogout, getExamLobbyStats, getAttemptStat
 import { SOCKET_URL } from "../lib/config";
 import HoloProctorDeskModal from "../components/HoloProctorDeskModal";
 import { inferCourseFromBranch } from "../constants/academicCatalog";
+import { preloadFaceDetectorAssets, formatMB, type FacePreloadProgress } from "../utils/faceDetectorPreload";
 import {
   IconClock,
   IconLaunch,
@@ -144,6 +145,18 @@ export default function WaitingLobbyPage() {
   const [showProctorDesk, setShowProctorDesk] = useState(false);
   const [camCheckStatus, setCamCheckStatus] = useState<'pending' | 'checking' | 'verified' | 'denied'>('pending');
   const [camCheckError, setCamCheckError] = useState('');
+  const [facePreload, setFacePreload] = useState<FacePreloadProgress>({
+    status: 'idle',
+    percent: 0,
+    loadedBytes: 0,
+    totalBytes: 0,
+    error: null,
+    cached: false,
+  });
+
+  const runFaceModelPreload = () => {
+    preloadFaceDetectorAssets((progress) => setFacePreload(progress)).catch(() => { });
+  };
   const lobbyCamVideoRef = useRef<HTMLVideoElement | null>(null);
   const lobbyCamStreamRef = useRef<MediaStream | null>(null);
 
@@ -188,6 +201,7 @@ export default function WaitingLobbyPage() {
 
   useEffect(() => {
     runLobbyCameraCheck();
+    runFaceModelPreload();
     return () => {
       stopLobbyCameraPreview();
     };
@@ -332,72 +346,14 @@ export default function WaitingLobbyPage() {
     };
   }, [contestId, examStarted, examDurationSeconds, connected]);
 
-  // Real-time Administrator Command Synchronizer (Cross-Window & Broadcast Channel)
+  // Real-time Administrator Command Synchronizer: never trust stale localStorage flags to bypass the server.
+  // Authoritative launch state comes strictly from getExamLobbyStats() REST sync and Socket.IO EXAM_STARTED.
   useEffect(() => {
-    const checkAdminCommand = () => {
-      try {
-        const state =
-          localStorage.getItem(`admin_exam_state_${contestId}`) ||
-          localStorage.getItem(`admin_exam_state_${contestId.toUpperCase()}`);
-
-        if (state === 'started' && !examStarted) {
-          const startedAtStr =
-            localStorage.getItem(`admin_exam_started_at_${contestId}`) ||
-            localStorage.getItem(`admin_exam_started_at_${contestId.toUpperCase()}`) ||
-            String(Date.now());
-          const rawStartedAt = Number(startedAtStr) || Date.now();
-          // Use the real duration fetched from server; fall back to 3600 only as last resort
-          const durationSec =
-            Number(localStorage.getItem(`admin_exam_duration_${contestId}`)) ||
-            Number(localStorage.getItem(`admin_exam_duration_${contestId.toUpperCase()}`)) ||
-            examDurationSeconds;
-          // Ignore stale timestamps older than full exam duration
-          const startedAt = (Date.now() - rawStartedAt) < durationSec * 1000 && rawStartedAt <= Date.now()
-            ? rawStartedAt
-            : Date.now();
-          setExamStarted(true);
-          setStartPayload({
-            event: 'EXAM_STARTED',
-            exam_id: contestId.toUpperCase(),
-            server_start_time: startedAt,
-            duration_seconds: durationSec,
-            allow_late_join: false,
-          });
-          addEvent('[START] Administrator dispatched live start command! Launching assessment…', 'alert');
-          navigateToInstructions({ serverStartTime: startedAt, durationSeconds: durationSec });
-        }
-      } catch { }
-    };
-
-    checkAdminCommand();
-    const interval = setInterval(() => {
-      if (typeof document !== 'undefined' && document.hidden) return;
-      checkAdminCommand();
-    }, 12000);
-
-    let bc: BroadcastChannel | null = null;
-    if (typeof BroadcastChannel !== 'undefined') {
-      try {
-        bc = new BroadcastChannel('logicwhilelire_admin_exam_commands');
-        bc.onmessage = (e) => {
-          if (
-            e.data?.examCode?.toUpperCase() === contestId.toUpperCase() &&
-            e.data?.state === 'started'
-          ) {
-            checkAdminCommand();
-          }
-        };
-      } catch { }
-    }
-
-    window.addEventListener('storage', checkAdminCommand);
-
-    return () => {
-      clearInterval(interval);
-      window.removeEventListener('storage', checkAdminCommand);
-      bc?.close();
-    };
-  }, [contestId, examStarted, examDurationSeconds]);
+    try {
+      localStorage.removeItem(`admin_exam_state_${contestId}`);
+      localStorage.removeItem(`admin_exam_state_${contestId.toUpperCase()}`);
+    } catch { }
+  }, [contestId]);
 
   useEffect(() => {
     let resolvedCandidate = (location.state as any)?.candidate;
@@ -468,13 +424,23 @@ export default function WaitingLobbyPage() {
     });
 
     // PRIORITY 2: Live release event from Admin or Inspector
+    // IMPORTANT: Do NOT navigate to /instructions until the server has actually started the exam
+    // (otherwise InstructionsPage sees no server_start_time and bounces the student back in a loop).
     socket.on("STUDENT_RELEASED", (data: any) => {
       if (data?.examCode?.toUpperCase() === contestId.toUpperCase()) {
         const myHt = String(effectiveHt || candidate?.roll_number || candidate?.hall_ticket || (location.state as any)?.hallTicket || '').toUpperCase();
         if (data.all || !data.hallTicket || !myHt || data.hallTicket.toUpperCase() === myHt) {
           setIsReleased(true);
-          addEvent("Release granted by supervisor! Proceeding to instructions...", "success");
-          navigateToInstructions({ attemptId: data.attemptId || effectiveAttemptId });
+          if (examStarted && startPayload?.server_start_time) {
+            addEvent("Release granted by supervisor! Proceeding to instructions...", "success");
+            navigateToInstructions({
+              attemptId: data.attemptId || effectiveAttemptId,
+              serverStartTime: startPayload.server_start_time,
+              durationSeconds: startPayload.duration_seconds,
+            });
+          } else {
+            addEvent("Approved by supervisor! Waiting in lobby for the exam start signal...", "success");
+          }
         }
       }
     });
@@ -556,10 +522,14 @@ export default function WaitingLobbyPage() {
         const res = await getAttemptStatus(contestId, { hallTicket: myHt, attemptId });
         if (res.data?.is_released) {
           setIsReleased(true);
-          navigateToInstructions({
-            attemptId: res.data.attempt_id,
-            serverStartTime: res.data.start_time ? new Date(res.data.start_time).getTime() : undefined,
-          });
+          // Only advance to /instructions when the authoritative server exam start is active
+          if (examStarted && startPayload?.server_start_time) {
+            navigateToInstructions({
+              attemptId: res.data.attempt_id,
+              serverStartTime: startPayload.server_start_time,
+              durationSeconds: startPayload.duration_seconds,
+            });
+          }
         } else if (res.data?.status === 'blocked') {
           setIsBlocked(true);
         } else if (res.data?.status === 'rejected') {
@@ -584,9 +554,10 @@ export default function WaitingLobbyPage() {
   }, [examStarted, startPayload]);
 
   const handleManualStart = () => {
+    if (!examStarted || !startPayload?.server_start_time) return;
     navigateToInstructions({
-      serverStartTime: startPayload?.server_start_time,
-      durationSeconds: startPayload?.duration_seconds,
+      serverStartTime: startPayload.server_start_time,
+      durationSeconds: startPayload.duration_seconds,
     });
   };
 
@@ -1000,24 +971,24 @@ export default function WaitingLobbyPage() {
               <button
                 id="start-assessment-now-btn"
                 onClick={handleManualStart}
-                disabled={!examStarted && !isReleased}
+                disabled={!examStarted}
                 style={{
                   width: "100%",
                   background: examStarted
                     ? "linear-gradient(135deg, #10B981, #059669)"
                     : isReleased
-                      ? "linear-gradient(135deg, #2563EB, #1D4ED8)"
+                      ? "rgba(16, 185, 129, 0.14)"
                       : "rgba(255,255,255,0.08)",
-                  boxShadow: (examStarted || isReleased) ? "0 4px 16px rgba(16,185,129,0.35)" : "none",
+                  boxShadow: examStarted ? "0 4px 16px rgba(16,185,129,0.35)" : "none",
                   fontSize: "0.88rem",
                   fontWeight: 800,
                   letterSpacing: "0.04em",
                   textTransform: "uppercase",
                   padding: "13px 18px",
                   borderRadius: 8,
-                  cursor: (examStarted || isReleased) ? "pointer" : "not-allowed",
-                  color: (examStarted || isReleased) ? "#FFFFFF" : "#64748B",
-                  border: (examStarted || isReleased) ? "none" : "1px solid rgba(255,255,255,0.12)",
+                  cursor: examStarted ? "pointer" : "not-allowed",
+                  color: examStarted ? "#FFFFFF" : isReleased ? "#34D399" : "#64748B",
+                  border: examStarted ? "none" : isReleased ? "1px solid rgba(16,185,129,0.38)" : "1px solid rgba(255,255,255,0.12)",
                   transition: "all 0.25s ease",
                   display: "flex",
                   alignItems: "center",
@@ -1032,8 +1003,8 @@ export default function WaitingLobbyPage() {
                   </>
                 ) : isReleased ? (
                   <>
-                    <IconCheck size={16} color="#FFFFFF" />
-                    <span>SUPERVISOR RELEASE GRANTED • PROCEED TO INSTRUCTIONS →</span>
+                    <IconCheck size={16} color="#34D399" />
+                    <span>Approved by Supervisor • Awaiting Start Signal...</span>
                   </>
                 ) : (
                   <>
@@ -1198,6 +1169,78 @@ export default function WaitingLobbyPage() {
                     {camCheckError || "Camera permission is required before entering the exam room."}
                   </div>
                 )}
+
+                {/* Face Detection Model Preload (progress + retry before exam starts) */}
+                <div
+                  data-testid="lobby-face-model-preload"
+                  style={{ marginTop: 10, paddingTop: 10, borderTop: "1px solid rgba(255,255,255,0.08)" }}
+                >
+                  <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 6, gap: 8 }}>
+                    <span
+                      style={{
+                        fontSize: "0.72rem",
+                        fontWeight: 800,
+                        textTransform: "uppercase",
+                        color:
+                          facePreload.status === 'ready'
+                            ? '#34D399'
+                            : facePreload.status === 'error'
+                            ? '#F87171'
+                            : '#38BDF8',
+                      }}
+                    >
+                      {facePreload.status === 'ready'
+                        ? `Face Detection Ready (${formatMB(facePreload.totalBytes)}${facePreload.cached ? ' · Cached' : ''})`
+                        : facePreload.status === 'error'
+                        ? 'Face Detection Download Failed'
+                        : `Loading Face Detection (${facePreload.percent}%)`}
+                    </span>
+                    {facePreload.status === 'error' && (
+                      <button
+                        type="button"
+                        onClick={runFaceModelPreload}
+                        style={{
+                          background: "rgba(239, 68, 68, 0.16)",
+                          border: "1px solid rgba(239, 68, 68, 0.45)",
+                          color: "#FCA5A5",
+                          borderRadius: 6,
+                          padding: "3px 10px",
+                          fontSize: "0.71rem",
+                          fontWeight: 700,
+                          cursor: "pointer",
+                        }}
+                      >
+                        Retry
+                      </button>
+                    )}
+                  </div>
+                  <div style={{ width: "100%", height: 6, borderRadius: 999, background: "rgba(148,163,184,0.18)", overflow: "hidden" }}>
+                    <div
+                      style={{
+                        width: `${facePreload.status === 'ready' ? 100 : facePreload.percent}%`,
+                        height: "100%",
+                        borderRadius: 999,
+                        transition: "width 0.25s ease",
+                        background:
+                          facePreload.status === 'ready'
+                            ? '#10B981'
+                            : facePreload.status === 'error'
+                            ? '#EF4444'
+                            : 'linear-gradient(90deg, #38BDF8, #6366F1)',
+                      }}
+                    />
+                  </div>
+                  {facePreload.status === 'loading' && (
+                    <div style={{ fontSize: "0.68rem", color: "#94A3B8", marginTop: 4 }}>
+                      {formatMB(facePreload.loadedBytes)} / {formatMB(facePreload.totalBytes)} downloaded — cached locally so exam starts instantly
+                    </div>
+                  )}
+                  {facePreload.status === 'error' && (
+                    <div style={{ fontSize: "0.7rem", color: "#FCA5A5", marginTop: 4 }}>
+                      {facePreload.error || 'Unable to download face detection model. Please retry.'}
+                    </div>
+                  )}
+                </div>
               </div>
             </div>
           </div>

@@ -194,7 +194,24 @@ export async function listQuestionPapers(req: Request, res: Response): Promise<v
     return true;
   });
 
-  res.json({ success: true, papers: filtered, total: filtered.length });
+  // Enrich each saved paper with real "used_in_exams_count"
+  let usageCounts = new Map<string, number>();
+  try {
+    const { data: examRows } = await supabase
+      .from('exam_codes')
+      .select('exam_code, source_paper_id, question_paper_id');
+    for (const ex of examRows || []) {
+      const pid = String((ex as any)?.source_paper_id || (ex as any)?.question_paper_id || '').trim();
+      if (pid) usageCounts.set(pid, (usageCounts.get(pid) || 0) + 1);
+    }
+  } catch { /* non-blocking usage count */ }
+
+  const enriched = filtered.map((p) => ({
+    ...p,
+    used_in_exams_count: usageCounts.get(String(p.id)) || (p.source_exam_code ? 1 : 0),
+  }));
+
+  res.json({ success: true, papers: enriched, total: enriched.length });
 }
 
 /**
@@ -616,8 +633,39 @@ export async function autoSaveExamPaperSnapshot(params: {
       const { college_id: _c, ...withoutCol } = row;
       insErr = (await supabase.from('question_papers').insert(withoutCol)).error;
     }
+    if (insErr && (String(insErr.code || '') === '42703' || String(insErr.code || '') === 'PGRST204')) {
+      const { source_exam_code: _s, section_meta: _sm, duration_minutes: _d, ...minimalRow } = row;
+      insErr = (await supabase.from('question_papers').insert(minimalRow)).error;
+    }
     if (!insErr) {
       await supabase.from('question_paper_items').insert(items.map((it) => ({ ...it, paper_id: paperId })));
+    } else {
+      console.warn('[AutoSaveExamPaper] DB insert failed, storing in fallback library:', insErr.message);
+      const list = await loadFallbackPapers();
+      const idx = list.findIndex((p) => String(p.source_exam_code || '').toUpperCase() === codeUpper);
+      const record: SavedPaperRecord = {
+        id: idx >= 0 ? list[idx].id : paperId,
+        title: paperTitle,
+        description: `Auto-saved paper from exam ${codeUpper}`,
+        college_id: params.collegeId ? String(params.collegeId) : null,
+        department: params.department ? String(params.department).toUpperCase() : null,
+        category: params.category || 'Exam Paper',
+        source_exam_code: codeUpper,
+        section: items[0]?.section || 'General',
+        topic: items[0]?.topic || 'Mixed',
+        total_questions: items.length,
+        total_marks: totalMarks,
+        duration_minutes: Number(params.durationMinutes || 60),
+        section_meta: Array.isArray(params.sectionMeta) ? params.sectionMeta : [],
+        is_archived: false,
+        created_by: params.createdBy || 'admin',
+        created_at: nowIso,
+        updated_at: nowIso,
+        items: items.map((it) => ({ ...it, paper_id: idx >= 0 ? list[idx].id : paperId })),
+      };
+      if (idx >= 0) list[idx] = record;
+      else list.unshift(record);
+      await saveFallbackPapers(list);
     }
   } catch (err: any) {
     console.warn('[AutoSaveExamPaper] Non-fatal notice:', err?.message);
@@ -710,14 +758,21 @@ export async function applyQuestionPaperToExam(req: Request, res: Response): Pro
   }
 
   const totalMarks = ecRows.reduce((acc, r) => acc + (r.question_type === 'essay' ? 0 : Number(r.marks || 0)), 0);
-  await supabase
+  const ecMetaUpdate: Record<string, any> = {
+    total_questions: ecRows.length,
+    total_marks: totalMarks,
+    ...(Array.isArray(paper.section_meta) && paper.section_meta.length > 0 ? { section_meta: paper.section_meta } : {}),
+    paper_id: paper.id,
+    source_paper_id: paper.id,
+  };
+  let { error: ecMetaErr } = await supabase
     .from('exam_codes')
-    .update({
-      total_questions: ecRows.length,
-      total_marks: totalMarks,
-      ...(Array.isArray(paper.section_meta) && paper.section_meta.length > 0 ? { section_meta: paper.section_meta } : {}),
-    })
+    .update(ecMetaUpdate)
     .eq('exam_code', examCode);
+  if (ecMetaErr && (String(ecMetaErr.code || '') === '42703' || String(ecMetaErr.code || '') === 'PGRST204' || String(ecMetaErr.code || '') === '22P02')) {
+    const { source_paper_id: _sp, paper_id: _pp, ...minimalMeta } = ecMetaUpdate;
+    await supabase.from('exam_codes').update(minimalMeta).eq('exam_code', examCode);
+  }
 
   invalidateExamCaches(examCode);
   res.json({

@@ -1112,7 +1112,7 @@ export default function ResultControl() {
                               onClick={() => navigate(`/reports/student/${encodeURIComponent(r.hall_ticket)}`)}
                               className="btn btn-ghost btn-sm"
                               style={{ fontSize: '0.75rem', border: '1px solid rgba(16, 185, 129, 0.35)', color: '#34D399' }}
-                              title="Open Full 5-Sector Student Analysis Report"
+                              title="Open Full Student Performance Report"
                             >
                               Dossier
                             </button>

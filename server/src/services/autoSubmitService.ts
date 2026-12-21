@@ -34,18 +34,67 @@ export async function autoSubmitExpiredSessions(): Promise<void> {
   await autoSubmitExpiredExamCodeAttempts(now);
 }
 
-export async function autoSubmitExpiredExamCodeAttempts(now: string = new Date().toISOString()): Promise<void> {
-  const { data: expiredAttempts, error } = await supabase
+export interface AutoSubmitResult {
+  attemptId: string;
+  examCode: string;
+  reason: 'attempt_end_time' | 'exam_window_closed';
+  score: number;
+  maxScore: number;
+  correctCount: number;
+  wrongCount: number;
+  unansweredCount: number;
+}
+
+export async function autoSubmitExpiredExamCodeAttempts(now: string = new Date().toISOString()): Promise<AutoSubmitResult[]> {
+  const nowMs = new Date(now).getTime();
+
+  // Fetch all open in-progress exam_code_attempts (covers both attempt.end_time < now
+  // AND attempts whose parent exam_codes window has closed while attempt.end_time is still open/null).
+  const { data: openAttempts, error } = await supabase
     .from('exam_code_attempts')
-    .select('id, exam_code, hall_ticket_no, hall_ticket, partial_answers, created_at, violation_count')
-    .eq('status', 'in_progress')
-    .lt('end_time', now);
+    .select('id, exam_code, hall_ticket_no, hall_ticket, answers, partial_answers, option_orders, section_timers, end_time, created_at, violation_count')
+    .eq('status', 'in_progress');
 
-  if (error || !expiredAttempts || expiredAttempts.length === 0) return;
+  if (error || !openAttempts || openAttempts.length === 0) return [];
 
-  console.log(`[AutoSubmit Cron] Found ${expiredAttempts.length} expired exam_code_attempt(s). Auto-submitting...`);
+  const uniqueCodes = Array.from(
+    new Set(openAttempts.map((a: any) => String(a.exam_code || '').toUpperCase()).filter(Boolean))
+  );
 
-  for (const attempt of expiredAttempts) {
+  const examWindowMap = new Map<string, { isClosed: boolean; endMs: number | null }>();
+  if (uniqueCodes.length > 0) {
+    const { data: examRows } = await supabase
+      .from('exam_codes')
+      .select('exam_code, is_active, end_time, server_end_time')
+      .in('exam_code', uniqueCodes);
+
+    for (const ex of (examRows || [])) {
+      const code = String(ex.exam_code || '').toUpperCase();
+      const endMsRaw = ex.server_end_time ? new Date(ex.server_end_time).getTime() : (ex.end_time ? new Date(ex.end_time).getTime() : NaN);
+      const hasExpiredEnd = Number.isFinite(endMsRaw) && endMsRaw <= nowMs;
+      const isClosed = ex.is_active === false || hasExpiredEnd;
+      examWindowMap.set(code, { isClosed, endMs: Number.isFinite(endMsRaw) ? endMsRaw : null });
+    }
+  }
+
+  const expiredAttempts: Array<{ attempt: any; reason: 'attempt_end_time' | 'exam_window_closed' }> = [];
+  for (const attempt of openAttempts) {
+    const code = String(attempt.exam_code || '').toUpperCase();
+    const attemptEndMs = attempt.end_time ? new Date(attempt.end_time).getTime() : NaN;
+    const examWin = examWindowMap.get(code);
+    if (examWin?.isClosed) {
+      expiredAttempts.push({ attempt, reason: 'exam_window_closed' });
+    } else if (Number.isFinite(attemptEndMs) && attemptEndMs <= nowMs) {
+      expiredAttempts.push({ attempt, reason: 'attempt_end_time' });
+    }
+  }
+
+  if (expiredAttempts.length === 0) return [];
+
+  console.log(`[AutoSubmit Cron] Found ${expiredAttempts.length} expired/closed exam_code_attempt(s). Auto-submitting...`);
+  const results: AutoSubmitResult[] = [];
+
+  for (const { attempt, reason } of expiredAttempts) {
     try {
       const effectiveCode = String(attempt.exam_code || '').toUpperCase();
       const canonicalCandidate = String(attempt.hall_ticket_no || attempt.hall_ticket || attempt.id || 'GUEST').toUpperCase().trim();
@@ -54,30 +103,53 @@ export async function autoSubmitExpiredExamCodeAttempts(now: string = new Date()
         .select('id, option_a, option_b, option_c, option_d, correct_answer, marks, penalty, negative_marks, topic, question_type')
         .eq('exam_code', effectiveCode);
 
+      const mergedAnswers: Record<string, any> = {
+        ...((attempt.answers && typeof attempt.answers === 'object') ? attempt.answers : {}),
+        ...((attempt.partial_answers && typeof attempt.partial_answers === 'object') ? attempt.partial_answers : {}),
+      };
+
+      const persistedOptionOrders: Record<string, Record<string, string>> =
+        (attempt.option_orders && typeof attempt.option_orders === 'object' && Object.keys(attempt.option_orders).length > 0)
+          ? attempt.option_orders
+          : ((attempt.section_timers?.__meta?.option_orders && typeof attempt.section_timers.__meta.option_orders === 'object')
+              ? attempt.section_timers.__meta.option_orders
+              : {});
+
       let totalScore = 0;
       let maxScore = 0;
       let correctCount = 0;
       let wrongCount = 0;
+      let unansweredCount = 0;
       const topicBreakdown: Record<string, { correct: number; wrong: number; score: number; maxScore: number }> = {};
-      const answers = (attempt.partial_answers as Record<string, any>) || {};
 
       for (const q of (questions || [])) {
-        const qMarks = Number(q.marks || 1);
-        maxScore += qMarks;
+        const qtLower = String(q.question_type || '').toLowerCase();
+        const isEssay = qtLower === 'essay' || qtLower === 'writing' || qtLower === 'subjective';
+        const isCoding = qtLower === 'code' || qtLower === 'coding';
+        const rawMarks = q.marks === null || q.marks === undefined ? 1 : Number(q.marks);
+        const qMarks = Number.isFinite(rawMarks) && rawMarks >= 0 ? rawMarks : 1;
         const topic = q.topic || 'General';
         if (!topicBreakdown[topic]) {
           topicBreakdown[topic] = { correct: 0, wrong: 0, score: 0, maxScore: 0 };
         }
-        topicBreakdown[topic].maxScore += qMarks;
 
-        const qtLower = String(q.question_type || '').toLowerCase();
-        if (qtLower === 'code' || qtLower === 'coding' || qtLower === 'essay' || qtLower === 'writing' || qtLower === 'subjective') {
+        if (isEssay || isCoding) {
           continue;
         }
 
-        const studentAnswer = answers[q.id];
+        maxScore += qMarks;
+        topicBreakdown[topic].maxScore += qMarks;
+
+        const studentAnswer = mergedAnswers[q.id];
         if (studentAnswer !== undefined && studentAnswer !== null && String(studentAnswer).trim() !== '') {
-          const resolvedLetter = resolveMasterLetterForStudentAnswer(q, studentAnswer, effectiveCode, canonicalCandidate);
+          const persistedOrder = persistedOptionOrders[String(q.id)];
+          const resolvedLetter = resolveMasterLetterForStudentAnswer(
+            q,
+            studentAnswer,
+            effectiveCode,
+            canonicalCandidate,
+            persistedOrder
+          );
           const expected = String(q.correct_answer || 'A').trim().toUpperCase();
           const penalty = Number(q.penalty ?? q.negative_marks ?? 0);
 
@@ -91,24 +163,56 @@ export async function autoSubmitExpiredExamCodeAttempts(now: string = new Date()
             if (penalty > 0) totalScore = Math.max(0, totalScore - penalty);
             topicBreakdown[topic].wrong++;
           }
+        } else {
+          unansweredCount++;
         }
       }
 
-      await supabase
-        .from('exam_code_attempts')
-        .update({
-          status: 'completed',
-          end_time: now,
-          score: totalScore,
+      const topicBreakdownWithCounts: Record<string, any> = {
+        ...topicBreakdown,
+        __counts: {
+          correct: correctCount,
+          wrong: wrongCount,
+          unanswered: unansweredCount,
           max_score: maxScore,
-          correct_count: correctCount,
-          wrong_count: wrongCount,
-          answers,
-          topic_breakdown: topicBreakdown,
-        })
+        },
+      };
+      const baseAutoUpdate: Record<string, any> = {
+        status: 'auto_submitted_expired',
+        end_time: now,
+        submitted_at: now,
+        score: totalScore,
+        max_score: maxScore,
+        correct_count: correctCount,
+        wrong_count: wrongCount,
+        answers: mergedAnswers,
+        topic_breakdown: topicBreakdownWithCounts,
+      };
+      const { error: autoErr } = await supabase
+        .from('exam_code_attempts')
+        .update({ ...baseAutoUpdate, unanswered_count: unansweredCount })
         .eq('id', attempt.id);
+      if (autoErr && /unanswered_count/i.test(String(autoErr.message || ''))) {
+        await supabase
+          .from('exam_code_attempts')
+          .update(baseAutoUpdate)
+          .eq('id', attempt.id);
+      }
+
+      results.push({
+        attemptId: String(attempt.id),
+        examCode: effectiveCode,
+        reason,
+        score: totalScore,
+        maxScore,
+        correctCount,
+        wrongCount,
+        unansweredCount,
+      });
     } catch (e) {
       console.error(`[AutoSubmit Cron] Failed for exam_code_attempt ${attempt.id}:`, e);
     }
   }
+
+  return results;
 }

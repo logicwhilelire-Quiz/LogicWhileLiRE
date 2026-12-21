@@ -1957,7 +1957,13 @@ export default function StudentControl() {
                       )}
                     </td>
                     <td style={{ padding: '14px 16px' }}>
-                      <div style={{ fontWeight: 600, color: '#E2E8F0', fontSize: '0.84rem' }}>{s.college_name || 'Unassigned'}</div>
+                      <div style={{ fontWeight: 600, color: '#E2E8F0', fontSize: '0.84rem' }}>
+                        {(() => {
+                          if (s.college_name && s.college_name !== 'Unassigned') return s.college_name;
+                          const matched = colleges.find((c: any) => String(c.id) === String(s.college_id));
+                          return matched?.college_name || s.college_name || 'Unassigned';
+                        })()}
+                      </div>
                       <div style={{ fontSize: '0.76rem', color: 'var(--color-text-faint)' }}>
                         Branch: <strong>{s.branch}</strong> &bull; Sec: <strong>{s.section || 'A'}</strong> &bull; Group: <strong>{s.batch || 'Batch 1'}</strong>
                       </div>

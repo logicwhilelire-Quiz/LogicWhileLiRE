@@ -21,7 +21,9 @@ const resolvedApiUrl = isLocalhostHost
   ? (typeof window !== 'undefined' && window.location.origin ? window.location.origin : 'http://localhost:5173')
   : (rawApiUrl || defaultProductionApiUrl);
 
-const resolvedSocketUrl = rawSocketUrl || defaultProductionApiUrl;
+const resolvedSocketUrl = isLocalhostHost
+  ? (typeof window !== 'undefined' && window.location.origin ? window.location.origin : 'http://localhost:5173')
+  : (rawSocketUrl || resolvedApiUrl);
 
 export const API_BASE_URL: string = resolvedApiUrl.replace(/\/+$/, '');
 export const SOCKET_URL: string = resolvedSocketUrl.replace(/\/+$/, '');

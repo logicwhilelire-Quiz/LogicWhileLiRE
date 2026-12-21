@@ -1518,10 +1518,25 @@ export default function HierarchyManagementPage() {
                 {/* Quick Presets for 2026, 2021, etc. */}
                 <div style={{ marginBottom: 14 }}>
                   <label style={{ display: 'block', fontSize: '0.78rem', color: '#EAA812', fontWeight: 700, marginBottom: 6 }}>
-                    Quick Year Presets (2026, 2021, etc.):
+                    Quick Dynamic Year Presets (Pre-Junior, 1st–4th, Previous, 2026–2032+):
                   </label>
                   <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
-                    {['2026', '2021', '2025-2026', '2026-2027', '2020-2021', '2021-2022'].map((yr) => (
+                    {[
+                      '2025',
+                      '2026',
+                      '2027',
+                      '2028',
+                      '2029',
+                      '2030',
+                      '2031',
+                      '2032',
+                      '2025-2026',
+                      '2026-2027',
+                      '2027-2028',
+                      'Pre-Junior',
+                      'Previous Year',
+                      'Previous-to-Previous Year',
+                    ].map((yr) => (
                       <button
                         key={yr}
                         type="button"
