@@ -1040,17 +1040,15 @@ export default function QuizPage() {
     } catch { }
   }, [examCode, hallTicket, session, answers, codeAnswers, submitting])
 
-  /* ── Forensic Violation Logger & Anomaly Telemetry (Two-Strike Strict Lockdown) ── */
+  /* ── Forensic Violation Logger (Server is the ONLY source of truth!) ── */
   const logViolation = useCallback(async (
     type: string,
     msg: string,
-    metadata?: { duration_seconds?: number; exitCount?: number; peak_db?: number; isSevere?: boolean }
+    metadata?: { duration_seconds?: number; exitCount?: number; peak_db?: number; isSevere?: boolean; countAsStrike?: boolean }
   ) => {
     if (hasTerminatedRef.current || isTerminated || submitting || isUnloadingRef.current) return
 
-    violationRef.current++
-    const count = violationRef.current
-    setViolationCount(count)
+    const countAsStrike = metadata?.countAsStrike !== false && type !== 'looking_away'
 
     // Capture low-res snapshot thumbnail for audit evidence
     let snapshotThumb: string | null = null
@@ -1068,7 +1066,40 @@ export default function QuizPage() {
       }
     } catch { /* ignore capture error */ }
 
-    // Broadcast over Realtime WebSocket for instant sub-100ms invigilator alert
+    let serverData: any = null
+    try {
+      const res = await axios.post(`${BASE}/api/exam-code/${examCode}/violation`, {
+        candidateId: session?.candidateId || hallTicket,
+        examCode,
+        violationType: type,
+        notes: msg,
+        count_as_strike: countAsStrike,
+        snapshot_thumb: snapshotThumb,
+        duration_seconds: metadata?.duration_seconds,
+        exitCount: metadata?.exitCount,
+        peak_db: metadata?.peak_db,
+      })
+      serverData = res?.data
+    } catch {
+      // Server unreachable / transient 5xx: NEVER invent a local strike or locally terminate.
+      setSecurityBlockNotice(`Network issue while syncing proctoring alert (${msg}). Session remains active; server controls strikes.`)
+      setTimeout(() => setSecurityBlockNotice(''), 4000)
+      return
+    }
+
+    if (!serverData || serverData.success === false) {
+      return
+    }
+
+    const serverCount = Number(serverData.violation_count ?? serverData.count ?? violationRef.current)
+    const maxStrikes = Number(serverData.max_violations ?? session?.violationThreshold ?? 5)
+    const serverTerminated = serverData.terminated === true
+    const serverAutoSubmitted = serverData.auto_submitted === true
+
+    violationRef.current = serverCount
+    setViolationCount(serverCount)
+
+    // Broadcast authoritative server count over Realtime WebSocket for invigilator alert
     if (realtimeChannelRef.current) {
       realtimeChannelRef.current.send({
         type: 'broadcast',
@@ -1077,7 +1108,7 @@ export default function QuizPage() {
           hallTicket,
           eventType: type,
           message: msg,
-          violationCount: count,
+          violationCount: serverCount,
           snapshotThumb,
           metadata,
           timestamp: Date.now(),
@@ -1085,39 +1116,33 @@ export default function QuizPage() {
       })
     }
 
-    try {
-      await axios.post(`${BASE}/api/exam-code/${examCode}/violation`, {
-        candidateId: session?.candidateId || hallTicket,
-        examCode,
-        violationType: type,
-        notes: msg,
-        snapshot_thumb: snapshotThumb,
-        duration_seconds: metadata?.duration_seconds,
-        exitCount: metadata?.exitCount,
-        peak_db: metadata?.peak_db,
-      })
-    } catch { /* non-blocking */ }
-
-    const isSevere = metadata?.isSevere === true
-    const maxStrikes = session?.violationThreshold || 5
-
-    if (count < maxStrikes && !isSevere) {
-      // VIOLATION WARNING: Show reminder to the student
-      setSecurityBlockNotice(`INTEGRITY REMINDER (Warning ${count} of ${maxStrikes}): ${msg}`)
-      setViolationMsg(`Warning ${count} of ${maxStrikes}: ${msg}. Attention: Exceeding ${maxStrikes} violations will immediately auto-terminate your exam and log you out.`)
-      setShowViolationModal(true)
-      soundFx.playSecurityAlertTone()
-      setTimeout(() => setShowViolationModal(false), 5000)
-      setTimeout(() => setSecurityBlockNotice(''), 5000)
-    } else {
-      // REPEAT OR SEVERE VIOLATION: Auto-terminate the exam and log student out
+    if (serverTerminated) {
       handleForceTermination(
-        isSevere
-          ? `Severe security lockdown breach: ${msg}`
-          : `Integrity threshold reached (${count}/${maxStrikes} strikes): ${msg}. Exam auto-terminated.`
+        serverData.message || `Integrity threshold reached (${serverCount}/${maxStrikes} strikes): ${msg}. Exam auto-terminated.`
       )
+      return
     }
-  }, [session, examCode, hallTicket, isTerminated, submitting, handleForceTermination])
+
+    if (serverAutoSubmitted) {
+      handleSubmit()
+      return
+    }
+
+    if (!countAsStrike) {
+      // Advisory warning only (e.g., looking_away) — never increments strikes or terminates
+      setSecurityBlockNotice(`FOCUS REMINDER (No strike): ${msg}`)
+      setTimeout(() => setSecurityBlockNotice(''), 4000)
+      return
+    }
+
+    // Non-terminal strike warning confirmed by server
+    setSecurityBlockNotice(`INTEGRITY REMINDER (Warning ${serverCount} of ${maxStrikes}): ${msg}`)
+    setViolationMsg(`Warning ${serverCount} of ${maxStrikes}: ${msg}. Attention: Reaching ${maxStrikes} violations will immediately auto-terminate your exam and log you out.`)
+    setShowViolationModal(true)
+    soundFx.playSecurityAlertTone()
+    setTimeout(() => setShowViolationModal(false), 5000)
+    setTimeout(() => setSecurityBlockNotice(''), 5000)
+  }, [session, examCode, hallTicket, isTerminated, submitting, handleForceTermination, handleSubmit])
 
   /* ── Strict Exam Security Listeners (Phase 1 Comprehensive Lockdown) ── */
   useEffect(() => {
@@ -1828,7 +1853,23 @@ export default function QuizPage() {
       }
 
       const now = Date.now()
-      const persistMs = ((session?.cameraPersistenceSeconds || 4) * 1000)
+      // Per-state sustained persistence rules:
+      //   multiple:        5s -> strike (cooldown 15s)
+      //   camera_covered:  6s -> strike (watchdog 12s)
+      //   camera_disabled: 6s -> strike (watchdog 12s)
+      //   no_face:        10s -> strike (cooldown 15s)
+      //   looking_away:   15s -> advisory warning ONLY (NO strike, never terminates; cooldown 30s)
+      const persistMs =
+        status === 'multiple'
+          ? 5000
+          : status === 'camera_covered' || status === 'camera_disabled'
+          ? 6000
+          : status === 'no_face'
+          ? 10000
+          : status === 'looking_away'
+          ? 15000
+          : 10000
+      const cooldownMs = status === 'looking_away' ? 30000 : status === 'camera_covered' || status === 'camera_disabled' ? 12000 : 15000
       const prev = faceAnomalyStartRef.current
       if (!prev || prev.status !== status) {
         faceAnomalyStartRef.current = { status, startedAt: now, lastLoggedAt: 0 }
@@ -1840,8 +1881,8 @@ export default function QuizPage() {
         return
       }
 
-      // Only escalate to a formal server violation once sustained for >= persistMs (and throttle repeats >= 12s)
-      if (now - prev.startedAt < persistMs || (prev.lastLoggedAt > 0 && now - prev.lastLoggedAt < 12000)) {
+      // Only escalate once sustained for >= persistMs (and respect cooldown)
+      if (now - prev.startedAt < persistMs || (prev.lastLoggedAt > 0 && now - prev.lastLoggedAt < cooldownMs)) {
         return
       }
       faceAnomalyStartRef.current = { ...prev, lastLoggedAt: now }
@@ -1863,12 +1904,13 @@ export default function QuizPage() {
         setShowProctoringAlert(true)
         setTimeout(() => setShowProctoringAlert(false), 3000)
       } else if (status === 'looking_away') {
-        logViolation('looking_away', `Candidate looking away continuously for >=${Math.round(persistMs / 1000)}s`)
+        // Advisory warning only — brief glances or looking down never terminate the exam
+        logViolation('looking_away', `Looking away continuously for >=${Math.round(persistMs / 1000)}s (warning only)`, { countAsStrike: false })
         setShowProctoringAlert(true)
         setTimeout(() => setShowProctoringAlert(false), 3000)
       }
     }, 0)
-  }, [logViolation, session?.cameraPersistenceSeconds])
+  }, [logViolation])
 
   // Continuous watchdog: if camera remains covered/disabled for 12s+, record escalating strikes up to admin threshold
   useEffect(() => {

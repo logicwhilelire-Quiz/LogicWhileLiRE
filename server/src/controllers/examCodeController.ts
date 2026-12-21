@@ -3608,6 +3608,9 @@ export async function submitExamCodeAttempt(req: Request, res: Response): Promis
   res.status(outcome.statusCode).json(outcome.body);
 }
 
+// Per-attempt mutex so rapid concurrent POST /violation calls serialize cleanly (zero lost increments)
+const inFlightViolationLocks = new Map<string, Promise<void>>();
+
 /**
  * POST /api/exam-code/:code/violation
  * Phase 2: Logs violation with snapshot thumbnail, timestamps, configurable thresholds,
@@ -3616,9 +3619,29 @@ export async function submitExamCodeAttempt(req: Request, res: Response): Promis
 export async function logExamCodeViolation(req: Request, res: Response): Promise<void> {
   const code = (req.params.code || req.body.examCode || '').toUpperCase();
   const attemptId = req.body.attemptId || req.body.candidateId;
+  const lockKey = `${code}:${String(attemptId || '').toUpperCase().trim()}`;
+
+  const prev = inFlightViolationLocks.get(lockKey) || Promise.resolve();
+  let release!: () => void;
+  const next = new Promise<void>((resolve) => { release = resolve; });
+  inFlightViolationLocks.set(lockKey, prev.then(() => next));
+
+  await prev;
+  try {
+    await logExamCodeViolationLocked(req, res, code, attemptId);
+  } finally {
+    release();
+    if (inFlightViolationLocks.get(lockKey) === next) {
+      inFlightViolationLocks.delete(lockKey);
+    }
+  }
+}
+
+async function logExamCodeViolationLocked(req: Request, res: Response, code: string, attemptId: any): Promise<void> {
   const violationType = req.body.violationType || req.body.eventType || 'tab_switch';
   const notes = req.body.notes || req.body.metadata?.message || req.body.message || '';
   const snapshot_thumb = req.body.snapshot_thumb || req.body.snapshot || null;
+  const countAsStrike = req.body.count_as_strike !== false && violationType !== 'looking_away';
 
   // 1. Look up attempt
   let query = supabase.from('exam_code_attempts').select('*');
@@ -3655,7 +3678,7 @@ export async function logExamCodeViolation(req: Request, res: Response): Promise
 
   const currentTimeline = Array.isArray(attempt.violation_timeline) ? attempt.violation_timeline : [];
   const currentCount = Number(attempt.violation_count) || 0;
-  const newCount = isGrace ? currentCount : currentCount + 1;
+  const newCount = isGrace || !countAsStrike ? currentCount : currentCount + 1;
 
   const vItem = {
     id: crypto.randomUUID(),
@@ -3667,6 +3690,8 @@ export async function logExamCodeViolation(req: Request, res: Response): Promise
     duration_seconds: req.body.duration_seconds || req.body.duration || null,
     exit_number: req.body.exitCount || req.body.exit_count || null,
     peak_db: req.body.peak_db || req.body.peakDb || null,
+    severity: countAsStrike ? 'high' : 'low',
+    count_as_strike: countAsStrike,
     in_grace_period: isGrace,
     is_false_positive: false,
     reviewed_by: null,
@@ -3674,7 +3699,7 @@ export async function logExamCodeViolation(req: Request, res: Response): Promise
   };
 
   const isForceBreach = violationType === 'EXAM_FORCE_TERMINATED_BREACH' || req.body.is_terminated === true;
-  const thresholdReached = newCount >= maxViolations;
+  const thresholdReached = countAsStrike && newCount >= maxViolations;
   const shouldTerminate = (autoTerminate && violationAction === 'terminate' && thresholdReached) || isForceBreach;
   const shouldAutoSubmit = !shouldTerminate && violationAction === 'auto_submit' && thresholdReached;
   const terminationReason = isForceBreach

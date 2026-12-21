@@ -8,6 +8,7 @@ import { getAssessmentSystemCheck, authLogout, getExamLobbyStats, getAttemptStat
 import { SOCKET_URL } from "../lib/config";
 import HoloProctorDeskModal from "../components/HoloProctorDeskModal";
 import { inferCourseFromBranch } from "../constants/academicCatalog";
+import { preloadFaceDetectorAssets, formatMB, type FacePreloadProgress } from "../utils/faceDetectorPreload";
 import {
   IconClock,
   IconLaunch,
@@ -144,6 +145,18 @@ export default function WaitingLobbyPage() {
   const [showProctorDesk, setShowProctorDesk] = useState(false);
   const [camCheckStatus, setCamCheckStatus] = useState<'pending' | 'checking' | 'verified' | 'denied'>('pending');
   const [camCheckError, setCamCheckError] = useState('');
+  const [facePreload, setFacePreload] = useState<FacePreloadProgress>({
+    status: 'idle',
+    percent: 0,
+    loadedBytes: 0,
+    totalBytes: 0,
+    error: null,
+    cached: false,
+  });
+
+  const runFaceModelPreload = () => {
+    preloadFaceDetectorAssets((progress) => setFacePreload(progress)).catch(() => { });
+  };
   const lobbyCamVideoRef = useRef<HTMLVideoElement | null>(null);
   const lobbyCamStreamRef = useRef<MediaStream | null>(null);
 
@@ -188,6 +201,7 @@ export default function WaitingLobbyPage() {
 
   useEffect(() => {
     runLobbyCameraCheck();
+    runFaceModelPreload();
     return () => {
       stopLobbyCameraPreview();
     };
@@ -1155,6 +1169,78 @@ export default function WaitingLobbyPage() {
                     {camCheckError || "Camera permission is required before entering the exam room."}
                   </div>
                 )}
+
+                {/* Face Detection Model Preload (progress + retry before exam starts) */}
+                <div
+                  data-testid="lobby-face-model-preload"
+                  style={{ marginTop: 10, paddingTop: 10, borderTop: "1px solid rgba(255,255,255,0.08)" }}
+                >
+                  <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 6, gap: 8 }}>
+                    <span
+                      style={{
+                        fontSize: "0.72rem",
+                        fontWeight: 800,
+                        textTransform: "uppercase",
+                        color:
+                          facePreload.status === 'ready'
+                            ? '#34D399'
+                            : facePreload.status === 'error'
+                            ? '#F87171'
+                            : '#38BDF8',
+                      }}
+                    >
+                      {facePreload.status === 'ready'
+                        ? `Face Detection Ready (${formatMB(facePreload.totalBytes)}${facePreload.cached ? ' · Cached' : ''})`
+                        : facePreload.status === 'error'
+                        ? 'Face Detection Download Failed'
+                        : `Loading Face Detection (${facePreload.percent}%)`}
+                    </span>
+                    {facePreload.status === 'error' && (
+                      <button
+                        type="button"
+                        onClick={runFaceModelPreload}
+                        style={{
+                          background: "rgba(239, 68, 68, 0.16)",
+                          border: "1px solid rgba(239, 68, 68, 0.45)",
+                          color: "#FCA5A5",
+                          borderRadius: 6,
+                          padding: "3px 10px",
+                          fontSize: "0.71rem",
+                          fontWeight: 700,
+                          cursor: "pointer",
+                        }}
+                      >
+                        Retry
+                      </button>
+                    )}
+                  </div>
+                  <div style={{ width: "100%", height: 6, borderRadius: 999, background: "rgba(148,163,184,0.18)", overflow: "hidden" }}>
+                    <div
+                      style={{
+                        width: `${facePreload.status === 'ready' ? 100 : facePreload.percent}%`,
+                        height: "100%",
+                        borderRadius: 999,
+                        transition: "width 0.25s ease",
+                        background:
+                          facePreload.status === 'ready'
+                            ? '#10B981'
+                            : facePreload.status === 'error'
+                            ? '#EF4444'
+                            : 'linear-gradient(90deg, #38BDF8, #6366F1)',
+                      }}
+                    />
+                  </div>
+                  {facePreload.status === 'loading' && (
+                    <div style={{ fontSize: "0.68rem", color: "#94A3B8", marginTop: 4 }}>
+                      {formatMB(facePreload.loadedBytes)} / {formatMB(facePreload.totalBytes)} downloaded — cached locally so exam starts instantly
+                    </div>
+                  )}
+                  {facePreload.status === 'error' && (
+                    <div style={{ fontSize: "0.7rem", color: "#FCA5A5", marginTop: 4 }}>
+                      {facePreload.error || 'Unable to download face detection model. Please retry.'}
+                    </div>
+                  )}
+                </div>
               </div>
             </div>
           </div>

@@ -29,7 +29,7 @@ interface ExamQuestionCardProps {
 }
 
 function detectLanguage(code: string): string {
-  if (/\b(Set\s+[a-zA-Z_]|Display\s+|Declare\s+|Integer\s+|End\s+If|End\s+For|End\s+While)\b/i.test(code)) return 'Pseudocode'
+  if (/(?:^|\n)\s*(?:Set\s+[a-zA-Z_]\w*\s*=|Declare\s+[a-zA-Z_]|Integer\s+[a-zA-Z_]|End\s+(?:If|For|While))\b/i.test(code)) return 'Pseudocode'
   if (/\b(def\s+|elif\b|print\(|len\(|range\(|__init__|import\s+numpy)\b/.test(code)) return 'Python'
   if (/\b(console\.log|const\s+|let\s+|function\s*\(|=>)\b/.test(code)) return 'JavaScript'
   if (/\b(public\s+static|System\.out\.println)\b/.test(code)) return 'Java'
@@ -38,11 +38,21 @@ function detectLanguage(code: string): string {
   return 'Python'
 }
 
+function isPseudocodeStartLine(line: string): boolean {
+  const t = line.trim()
+  if (/^Set\s+[a-zA-Z_]\w*\s*(?:,\s*[a-zA-Z_]\w*\s*)*=/i.test(t)) return true
+  if (/^(?:Declare|Integer|Float|Boolean|String)\s+[a-zA-Z_]\w*(?:\s*[,=]|$)/i.test(t)) return true
+  if (/^(?:Print|Display|Output)\s+[a-zA-Z_"\d(']/i.test(t) && !/^(?:Display|Print|Output)\s+(?:the|a|an|this|that|your|all|each|how|what)\b/i.test(t) && !/[.!?]$/.test(t)) return true
+  return false
+}
+
 function looksLikeCode(str: string): boolean {
   if (!str || str.trim().length < 6) return false
   const codePatterns = [
-    /\b(def|class|function|var|let|const|import|from|while|for|if|elif|else|return|print|Set|Display|Declare|Integer|Print|Output|Read)\b/,
+    /\b(def|class|function|var|let|const|import|from|while|for|if|elif|else|return|print)\b/,
     /[a-zA-Z_]\w*\s*=[^=]/,
+    /(?:^|\n)\s*Set\s+[a-zA-Z_]\w*\s*=/i,
+    /(?:^|\n)\s*(?:Display|Output)\s+[a-zA-Z_]\w*(?:\s*,\s*[a-zA-Z_]\w*)*\s*$/im,
     /(\[.*\]|\{.*\}|\(.*\))\s*$/,
     /\/\/|#include|#define|#\s*/,
     /\b(int|float|void|public|static|bool|char)\s+/,
@@ -104,7 +114,8 @@ function parseQuestionContent(text: string, starterCode?: string | null): Parsed
     const candidateCode = lines.slice(i).join('\n').trim()
     const line = lines[i].trim()
     if (
-      /^(def\s+|class\s+|function\s+|let\s+|const\s+|var\s+|import\s+|from\s+|#include|int\s+|void\s+|public\s+|Set\s+|Display\s+|Declare\s+|Integer\s+|Print\s+|Output\s+|Read\s+|[a-zA-Z_]\w*\s*=[^=]|while\s+|for\s+|if\s+)/i.test(line) &&
+      (/^(def\s+|class\s+|function\s+|let\s+|const\s+|var\s+|import\s+|from\s+|#include|int\s+|void\s+|public\s+|[a-zA-Z_]\w*\s*=[^=]|while\s+|for\s+|if\s+)/.test(line) ||
+        isPseudocodeStartLine(line)) &&
       looksLikeCode(candidateCode)
     ) {
       return {
