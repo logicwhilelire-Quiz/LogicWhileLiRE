@@ -1,5 +1,5 @@
 /**
- * LogicWhile LiRE — Stepped Load Capacity & Compiler Verification Script
+ * LogicWhileLiRE — Stepped Load Capacity & Compiler Verification Script
  * Runs locally in TEST_MOCK_ONLY=true mode (never hits live Supabase):
  *   1. Verifies POST /api/execute with Python & JavaScript custom stdin + testCases
  *   2. Benchmarks stepped concurrent waves (100, 300, 600, 1000, 1200, 1500)

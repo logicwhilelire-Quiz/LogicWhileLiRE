@@ -116,7 +116,7 @@ export default function AboutPage() {
                     margin: '4px 0',
                   }}
                 >
-                  LogicWhile › LIRE Engine
+                  LogicWhileLiRE Engine
                 </h2>
                 <p style={{ margin: 0, color: 'var(--color-text-muted)', fontSize: '0.95rem' }}>
                   <strong>LogicWhile</strong> is the parent organization driving engineering innovation; <strong>LIRE</strong> operates as its dedicated Institutional Online Examination &amp; Rank Engine sub-branch.
@@ -149,7 +149,7 @@ export default function AboutPage() {
             </div>
           </motion.div>
 
-          {/* Core Philosophy Section: Official LogicWhile LiRE Triad */}
+          {/* Core Philosophy Section: Official LogicWhileLiRE Triad */}
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(240px, 1fr))', gap: 20, marginBottom: 48 }}>
             <div
               style={{

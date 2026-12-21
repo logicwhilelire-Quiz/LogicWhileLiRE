@@ -1268,7 +1268,7 @@ router.get('/results/export', requireRole('super_admin', 'admin', 'inspector', '
       res.setHeader('Content-Disposition', `attachment; filename="LogicWhileLiRE_Results_${rawExamCode || 'ALL'}.pdf"`);
       const doc = new PDFDocument({ margin: 36, size: 'A4', layout: 'landscape' });
       doc.pipe(res);
-      doc.fontSize(16).fillColor('#0B1120').text(`LogicWhile LiRE — Official Assessment Results (${rawExamCode || 'ALL EXAMS'})`, { align: 'left' });
+      doc.fontSize(16).fillColor('#0B1120').text(`LogicWhileLiRE — Official Assessment Results (${rawExamCode || 'ALL EXAMS'})`, { align: 'left' });
       doc.moveDown(0.3);
       doc.fontSize(9).fillColor('#475569').text(
         `Filters: College=${filterCollegeId} | Course=${filterCourse} | Year=${filterYear} | Section=${filterSection.toUpperCase()} | Candidates=${enriched.length} | Generated=${new Date().toISOString()}`
@@ -1313,7 +1313,7 @@ router.get('/results/export', requireRole('super_admin', 'admin', 'inspector', '
       'Time Taken (s)': row.time_seconds,
       Violations: row.violations,
       Status: row.status,
-      Platform: 'LogicWhile LiRE',
+      Platform: 'LogicWhileLiRE',
     });
 
     const examSorted = [...enriched].sort(
@@ -1535,7 +1535,7 @@ router.get('/health-telemetry', requireRole('super_admin', 'admin', 'inspector')
       status: isHealthy ? 'ok' : 'degraded',
       demo_mode: process.env.DEMO_MODE === 'true',
       template_count: Array.isArray(MAIL_TEMPLATE_CATALOG) ? MAIL_TEMPLATE_CATALOG.length : 0,
-      service: 'LogicWhile LiRE Assessment Engine',
+      service: 'LogicWhileLiRE Assessment Engine',
       uptime_seconds: Math.round(process.uptime()),
       memory_rss_mb: Math.round(mem.rss / (1024 * 1024)),
       heap_used_mb: Math.round(mem.heapUsed / (1024 * 1024)),

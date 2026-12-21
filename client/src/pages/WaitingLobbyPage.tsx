@@ -789,7 +789,7 @@ export default function WaitingLobbyPage() {
                 SYNCHRONOUS ASSESSMENT LOBBY
               </div>
               <div style={{ fontSize: "0.72rem", color: "#EAA812", fontWeight: 600 }}>
-                {examMeta.exam_name ? `${examMeta.exam_name} • ` : ''}Room: {contestId.toUpperCase()} • LogicWhile LiRE
+                {examMeta.exam_name ? `${examMeta.exam_name} • ` : ''}Room: {contestId.toUpperCase()} • LogicWhileLiRE
               </div>
             </div>
           </div>

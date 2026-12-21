@@ -6,7 +6,7 @@ import { autoSaveExamPaperSnapshot } from './questionPaperController';
 /**
  * GET /api/admin/exam-codes/:code/export-paper
  * Downloads all questions of an exam code (`questions_ec`) as a ready-to-reuse .xlsx file
- * matching the LogicWhile LiRE Excel importer columns (section, dual timers, marks, options, answer, diagram, coding).
+ * matching the LogicWhileLiRE Excel importer columns (section, dual timers, marks, options, answer, diagram, coding).
  */
 export async function exportExamCodePaperXlsx(req: Request, res: Response): Promise<void> {
   const code = String(req.params.code || '').trim().toUpperCase();

@@ -71,7 +71,7 @@ function mockReqRes(options = {}) {
 }
 
 console.log('================================================================');
-console.log('🛡️  LOGICWHILE LIRE — ADMIN IS THE ONLY CONTROLLER TEST SUITE');
+console.log('🛡️  LogicWhileLiRE — ADMIN IS THE ONLY CONTROLLER TEST SUITE');
 console.log('================================================================\n');
 
 let passed = 0;

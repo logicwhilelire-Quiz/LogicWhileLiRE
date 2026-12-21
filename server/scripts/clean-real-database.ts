@@ -4,7 +4,7 @@ import { supabase } from '../src/db/supabase.ts';
 
 async function cleanDatabase() {
   console.log('================================================================');
-  console.log('🧹 LOGICWHILE LIRE — MASTER DATABASE PURGE & CLEAN RESET');
+  console.log('🧹 LogicWhileLiRE — MASTER DATABASE PURGE & CLEAN RESET');
   console.log('================================================================\n');
 
   const adminEmail = 'admin@logicwhilelire.com';

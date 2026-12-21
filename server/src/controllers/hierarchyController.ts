@@ -2258,7 +2258,7 @@ export async function changePassword(req: Request, res: Response): Promise<void>
     sendAdminAlert({
       alertType: 'system_alert',
       title: `Security Alert: Password Changed for ${staff.name || staff.username || staff.email}`,
-      message: `The password for your LogicWhile LIRE account (${staff.role}) was changed on ${new Date().toISOString()}. If you did not make this change, please immediately contact your administrator.`,
+      message: `The password for your LogicWhileLiRE account (${staff.role}) was changed on ${new Date().toISOString()}. If you did not make this change, please immediately contact your administrator.`,
       details: {
         role: staff.role,
         username: staff.username,
@@ -3261,7 +3261,7 @@ export async function clearBatchStudents(req: Request, res: Response): Promise<v
   }
 
   const backupSnapshot = {
-    platform: 'LogicWhile LiRE',
+    platform: 'LogicWhileLiRE',
     backup_type: 'pre_clear_batch_snapshot',
     created_at: new Date().toISOString(),
     created_by: (req as any).admin?.email || (req as any).admin?.username || 'admin',

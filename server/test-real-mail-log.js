@@ -61,7 +61,7 @@ async function testLiveMail() {
       body: JSON.stringify({
         from: 'LogicWhileLiRE <onboarding@resend.dev>',
         to: [recipient],
-        subject: '🛡️ LogicWhile LiRE System Verification — mail_logs Test',
+        subject: '🛡️ LogicWhileLiRE System Verification — mail_logs Test',
         html: '<div style="font-family:sans-serif;padding:20px;background:#0f172a;color:#f8fafc;border-radius:8px;"><h2>System Verification</h2><p>This email validates real mail_logs table persistence in live Supabase.</p></div>'
       })
     });
@@ -84,7 +84,7 @@ async function testLiveMail() {
   const insertPayload = {
     to_email: recipient,
     template: 'system_verification',
-    subject: '🛡️ LogicWhile LiRE System Verification — mail_logs Test',
+    subject: '🛡️ LogicWhileLiRE System Verification — mail_logs Test',
     status: status,
     resend_id: resendId,
     error_message: errorMessage,

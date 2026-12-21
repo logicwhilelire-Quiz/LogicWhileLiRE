@@ -1137,7 +1137,7 @@ function Step5QuestionPaper({
           <input
             type="text"
             className="form-input"
-            placeholder="e.g. LogicWhile LiRE Section A Engineering Qualifier"
+            placeholder="e.g. LogicWhileLiRE Section A Engineering Qualifier"
             value={form.exam_name}
             onChange={e => setForm(p => ({ ...p, exam_name: e.target.value }))}
             required

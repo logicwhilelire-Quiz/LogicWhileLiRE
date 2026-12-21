@@ -9,7 +9,7 @@ interface IconProps {
 }
 
 /**
- * Human-crafted bespoke SVG icons for LogicWhile LiRE.
+ * Human-crafted bespoke SVG icons for LogicWhileLiRE.
  * Architectural line art, precision geometry, zero cartoon emoji stickers.
  */
 

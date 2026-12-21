@@ -23,7 +23,7 @@ import {
 
 async function runRoleMailVerification() {
   console.log('\n========================================================================');
-  console.log('🚀 [LOGICWHILE LIRE] ROLE-BASED RESEND EMAIL SERVICE VERIFICATION');
+  console.log('🚀 [LogicWhileLiRE] ROLE-BASED RESEND EMAIL SERVICE VERIFICATION');
   console.log('========================================================================\n');
 
   const apiKey = process.env.RESEND_API_KEY || RESEND_API_KEY;
@@ -49,7 +49,7 @@ async function runRoleMailVerification() {
   console.log('--- 1. Testing Core sendMail() ---');
   const directSend = await sendMail({
     to: testEmail,
-    subject: '🧪 LogicWhile LiRE Core Service Test',
+    subject: '🧪 LogicWhileLiRE Core Service Test',
     html: '<p>Core sendMail test verification.</p>',
     text: 'Core sendMail test verification.',
     template: 'system_test',

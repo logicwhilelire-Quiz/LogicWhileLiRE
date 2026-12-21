@@ -1,7 +1,7 @@
 @import url('https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&family=Rajdhani:wght@500;600;700;800&family=Inter:wght@300;400;500;600;700&family=JetBrains+Mono:wght@400;500;600;700&display=swap');
 
 /* ============================================================
-   LogicWhile LiRE — Official Logo-Based UI Design System
+   LogicWhileLiRE — Official Logo-Based UI Design System
    Brand Hierarchy: LogicWhile (Parent Company) › LiRE (Assessment Sub-Branch)
    Palette: Deep Royal Navy (#0A1C68) · Flame Orange (#FF7A00) · Circuit Gold (#FFB400)
    ============================================================ */
@@ -2059,7 +2059,7 @@ div[role="radio"]:hover,
   }
 }
 
-/* ── Official LogicWhile LiRE Circuit & Elevated Brand Styles ── */
+/* ── Official LogicWhileLiRE Circuit & Elevated Brand Styles ── */
 .logicwhilelire-brand-lockup {
   transition: transform 0.2s cubic-bezier(0.16, 1, 0.3, 1), filter 0.2s ease;
 }

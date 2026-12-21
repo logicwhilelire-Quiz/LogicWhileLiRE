@@ -104,7 +104,7 @@ export default function PageLoader({ message }: { message?: string }) {
             <strong style={{ color: '#FFFFFF' }}>While</strong> · Enterprise Examination Suite
           </span>
           <span style={{ color: '#FFB400', fontWeight: 700, letterSpacing: '0.04em' }}>
-            LogicWhile LiRE · Live Rank Engine
+            LogicWhileLiRE · Live Rank Engine
           </span>
         </div>
       </div>

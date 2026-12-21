@@ -1,5 +1,5 @@
 /**
- * LogicWhile LiRE — Real Headless Browser (Chromium/Edge) UI & Portal Verification Suite
+ * LogicWhileLiRE — Real Headless Browser (Chromium/Edge) UI & Portal Verification Suite
  * Covers previously untested browser UI, layout, fake-webcam, watermark, palette jump,
  * leaderboard live publish across 2 tabs, copy/right-click block, camera stop, and admin screens.
  */
@@ -297,8 +297,8 @@ function record(name, passed, detail = '') {
 
     const watermarkText = await lbStudentPage.locator('[data-testid="anti-leak-watermark"]').first().textContent().catch(() => '');
     record(
-      'Exam screen watermark renders LogicWhile LiRE + exam code + hall ticket',
-      Boolean(watermarkText && watermarkText.includes('LogicWhile LiRE') && watermarkText.includes('SAMPLE-INFOSYS-01') && watermarkText.includes('BRHT001')),
+      'Exam screen watermark renders LogicWhileLiRE + exam code + hall ticket',
+      Boolean(watermarkText && watermarkText.includes('LogicWhileLiRE') && watermarkText.includes('SAMPLE-INFOSYS-01') && watermarkText.includes('BRHT001')),
       watermarkText?.slice(0, 60) || 'not found'
     );
 

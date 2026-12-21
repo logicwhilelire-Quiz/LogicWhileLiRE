@@ -166,7 +166,7 @@ async function stopServers() {
 
 async function run() {
   console.log('═══════════════════════════════════════════════════════════════════════════════');
-  console.log('🎭 LogicWhile LiRE — PRE-LAUNCH STUDENT FLOW PLAYWRIGHT VERIFICATION');
+  console.log('🎭 LogicWhileLiRE — PRE-LAUNCH STUDENT FLOW PLAYWRIGHT VERIFICATION');
   console.log('═══════════════════════════════════════════════════════════════════════════════\n');
 
   let testCollegeId = null;
@@ -332,8 +332,8 @@ async function run() {
     // Verify Title & Meta Tags in real DOM
     const pageTitle = await page.title();
     console.log(`  • Page title in browser tab: "${pageTitle}"`);
-    if (!pageTitle.includes('LogicWhile LiRE')) {
-      throw new Error(`Expected title to include "LogicWhile LiRE", got: "${pageTitle}"`);
+    if (!pageTitle.includes('LogicWhileLiRE')) {
+      throw new Error(`Expected title to include "LogicWhileLiRE", got: "${pageTitle}"`);
     }
     if (pageTitle.toLowerCase().includes('charan')) {
       throw new Error(`Personal name detected in page title: "${pageTitle}"`);

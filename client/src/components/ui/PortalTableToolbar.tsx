@@ -20,7 +20,7 @@ interface PortalTableToolbarProps {
 }
 
 /**
- * Unified search, filter, and real-count toolbar shared across LogicWhile LiRE portals.
+ * Unified search, filter, and real-count toolbar shared across LogicWhileLiRE portals.
  */
 export default function PortalTableToolbar({
   searchValue,

@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * LogicWhile LiRE — Startup Environment Self-Check CLI (`npm run check-env`)
+ * LogicWhileLiRE — Startup Environment Self-Check CLI (`npm run check-env`)
  * Validates all production boot variables using `validateProductionEnvironment`
  * WITHOUT starting Express or connecting to the database, and NEVER prints secret values.
  */
@@ -53,7 +53,7 @@ const REQUIRED_NAMES = [
 const errors = validateProductionEnvironment(checkEnv);
 
 console.log('================================================================');
-console.log('LogicWhile LiRE — Startup Env Self-Check (Values Never Printed)');
+console.log('LogicWhileLiRE — Startup Env Self-Check (Values Never Printed)');
 console.log('================================================================');
 for (const name of REQUIRED_NAMES) {
   const present = Boolean(checkEnv[name] && String(checkEnv[name]).trim() !== '');

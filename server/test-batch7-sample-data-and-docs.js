@@ -3,8 +3,8 @@
  * Covers:
  * 1. Sample Data Pack starts empty (not shipped active in production), loads cleanly by Admin, and removes in 1 click
  * 2. Sample paper contains all 7 Infosys-style sections (60 questions total) + sample college + sample student list
- * 3. LogicWhile LiRE Student Guide PDF, HR & Operations Report PDF/MD exist and are valid generated documents
- * 4. In-portal PortalGuideBanner guides exist for Student, Admin, and Inspector portals & README reflects LogicWhile LiRE
+ * 3. LogicWhileLiRE Student Guide PDF, HR & Operations Report PDF/MD exist and are valid generated documents
+ * 4. In-portal PortalGuideBanner guides exist for Student, Admin, and Inspector portals & README reflects LogicWhileLiRE
  */
 process.env.TEST_MOCK_ONLY = 'true';
 process.env.NODE_ENV = 'test';
@@ -115,10 +115,10 @@ function requestJson(serverUrl, method, urlPath, headers = {}, body = null) {
     }
 
     const hrMd = fs.readFileSync(path.join(rootDir, 'docs', 'LogicWhile_LiRE_HR_Report.md'), 'utf8');
-    assert.ok(hrMd.includes('LogicWhile LiRE') && hrMd.includes('1,000'), 'HR report must include LogicWhile LiRE & concurrency info');
+    assert.ok(hrMd.includes('LogicWhileLiRE') && hrMd.includes('1,000'), 'HR report must include LogicWhileLiRE & concurrency info');
 
     const readme = fs.readFileSync(path.join(rootDir, 'README.md'), 'utf8');
-    assert.ok(readme.includes('LogicWhile LiRE') && readme.includes('SAMPLE Data Pack'), 'README must document LogicWhile LiRE & sample data policy');
+    assert.ok(readme.includes('LogicWhileLiRE') && readme.includes('SAMPLE Data Pack'), 'README must document LogicWhileLiRE & sample data policy');
 
     for (const portalFile of [
       path.join(rootDir, 'client', 'src', 'pages', 'StudentDashboardPage.tsx'),

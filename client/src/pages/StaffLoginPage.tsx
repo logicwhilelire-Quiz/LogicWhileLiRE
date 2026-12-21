@@ -28,7 +28,7 @@ const ROLE_META: Record<StaffRoleOption, RoleMeta> = {
     label: 'Admin',
     badgeText: 'Staff Portal · Master Governance',
     title: 'Staff Portal — Admin',
-    subtitle: 'Full institutional control across LogicWhile LiRE assessment nodes',
+    subtitle: 'Full institutional control across LogicWhileLiRE assessment nodes',
     capabilities: ['College Governance', 'RBAC & Audit Ledger', 'Exam & Bank Control'],
     accentColor: '#FFB400',
     accentGlow: 'rgba(255, 180, 0, 0.25)',
@@ -480,7 +480,7 @@ export default function StaffLoginPage({ defaultRole = 'admin' }: StaffLoginPage
               <IconFlash size={14} color={meta.accentColor} />
               <span>
                 {warmUpSeconds < 8
-                  ? 'Connecting to secure LogicWhile LiRE API...'
+                  ? 'Connecting to secure LogicWhileLiRE API...'
                   : `Server waking up (${warmUpSeconds}s)...`}
               </span>
             </div>

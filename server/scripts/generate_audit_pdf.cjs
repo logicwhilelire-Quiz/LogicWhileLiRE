@@ -46,7 +46,7 @@ function buildAuditPdf(outputPath) {
   doc.rect(50, 45, 495, 75).fill('#F8FAFC');
   doc.strokeColor(secondary).lineWidth(2).rect(50, 45, 495, 75).stroke();
 
-  doc.fillColor(primary).font('Helvetica-Bold').fontSize(20).text('LogicWhile LiRE', 65, 58);
+  doc.fillColor(primary).font('Helvetica-Bold').fontSize(20).text('LogicWhileLiRE', 65, 58);
   doc.fillColor(secondary).font('Helvetica-Bold').fontSize(10).text('Live Rank Engine  |  Tagline: "Logic. While. LiRE."', 65, 82);
   doc.fillColor(lightText).font('Helvetica').fontSize(8.5).text('Developed by R. Charan Sai Krishna  •  LogicWhile Institute, Hyderabad', 65, 96);
 
@@ -64,7 +64,7 @@ function buildAuditPdf(outputPath) {
   const boxY = doc.y - 55;
   doc.fillColor('#1E40AF').font('Helvetica-Bold').fontSize(10).text('EXECUTIVE AUDIT SUMMARY', 65, boxY);
   doc.fillColor('#1E3A8A').font('Helvetica').fontSize(8.5).text(
-    'LogicWhile LiRE has been fully audited, hardened, and verified under real production conditions. All 22 test suites (390+ assertions) passed with 100% integrity. The duplicate method build error has been resolved in commit 4f14271. This report details architectural resilience, multi-tier proctoring enforcement, identified operational edge cases with mitigations, and an exam-day operational runbook.',
+    'LogicWhileLiRE has been fully audited, hardened, and verified under real production conditions. All 22 test suites (390+ assertions) passed with 100% integrity. The duplicate method build error has been resolved in commit 4f14271. This report details architectural resilience, multi-tier proctoring enforcement, identified operational edge cases with mitigations, and an exam-day operational runbook.',
     65, boxY + 14, { width: 465, align: 'justify', lineGap: 2 }
   );
 
@@ -73,7 +73,7 @@ function buildAuditPdf(outputPath) {
   // 1. ARCHITECTURE OVERVIEW
   sectionHeader('1. High-Performance Three-Tier Architecture');
   bodyParagraph(
-    'The LogicWhile LiRE assessment platform employs an edge-distributed, zero-trust cloud architecture designed to eliminate bottlenecks, minimize compute costs, and enforce strict institutional data boundaries.'
+    'The LogicWhileLiRE assessment platform employs an edge-distributed, zero-trust cloud architecture designed to eliminate bottlenecks, minimize compute costs, and enforce strict institutional data boundaries.'
   );
 
   bulletPoint('Client Tier (Netlify Edge CDN + Cloudflare DNS)', 'Single Page Application (SPA) built with Vite, React 18, and Tailwind CSS. Client connects directly to https://logicwhilelire-api.onrender.com, with Netlify _redirects reverse-proxying /api/* to eliminate CORS. Custom CNAME api.logicwhilelire.com remains optional.');
@@ -94,7 +94,7 @@ function buildAuditPdf(outputPath) {
   // 3. PROCTORING LOGIC AUDIT
   sectionHeader('3. Proctoring & Exam Integrity Deep-Dive');
   bodyParagraph(
-    'LogicWhile LiRE features an active multi-signal proctoring engine that enforces a strict locked-down examination environment while remaining tolerant to transient browser glitches.'
+    'LogicWhileLiRE features an active multi-signal proctoring engine that enforces a strict locked-down examination environment while remaining tolerant to transient browser glitches.'
   );
 
   bulletPoint('Tab Switch & Blur Interception', 'visibilitychange and window.blur listeners detect window sliding and app switching. Consecutive strikes trigger audible security warning tones and auto-terminate the exam upon exceeding the strike threshold.');
@@ -179,7 +179,7 @@ function buildAuditPdf(outputPath) {
   // 5. BULK ROSTER IMPORT ARCHITECTURE
   sectionHeader('5. Institutional Bulk Roster Import Specifications');
   bodyParagraph(
-    'To guarantee zero data contamination and support thousands of candidates without manual input, LogicWhile LiRE implements an idempotent bulk enrollment engine:'
+    'To guarantee zero data contamination and support thousands of candidates without manual input, LogicWhileLiRE implements an idempotent bulk enrollment engine:'
   );
 
   bulletPoint('Expected CSV Headers', 'roll_number, name, email, section, branch, passout_year (all required).');
@@ -283,7 +283,7 @@ function buildAuditPdf(outputPath) {
   for (let i = 0; i < totalPages; i++) {
     doc.switchToPage(i);
     doc.fillColor('#94A3B8').font('Helvetica').fontSize(8).text(
-      `LogicWhile LiRE — Architecture & Proctoring Audit  |  Page ${i + 1} of ${totalPages}`,
+      `LogicWhileLiRE — Architecture & Proctoring Audit  |  Page ${i + 1} of ${totalPages}`,
       50,
       790,
       { align: 'center', width: 495 }

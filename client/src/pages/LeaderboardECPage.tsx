@@ -568,7 +568,7 @@ export default function LeaderboardECPage() {
         {/* Full Table or Unpublished Notice */}
         {loading ? (
           <div style={{ padding: '60px 0', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-            <LogicWhileLiRELoader size="md" message="Synchronizing live LogicWhile LiRE leaderboard standings..." />
+            <LogicWhileLiRELoader size="md" message="Synchronizing live LogicWhileLiRE leaderboard standings..." />
           </div>
         ) : unpublishedBlocked ? (
           <div style={{ textAlign: 'center', padding: '56px 24px', background: 'rgba(15, 23, 42, 0.72)', border: '1px solid rgba(245, 158, 11, 0.35)', borderRadius: 16 }}>

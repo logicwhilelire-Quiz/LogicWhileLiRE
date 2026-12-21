@@ -185,7 +185,7 @@ export default function CandidateViolationTimelineModal({
 
   const handleExportForensicDossier = () => {
     const report = {
-      platform: 'LogicWhile LiRE Forensic Surveillance Ledger v4.0',
+      platform: 'LogicWhileLiRE Forensic Surveillance Ledger v4.0',
       exportedAt: new Date().toISOString(),
       examCode,
       candidate: {

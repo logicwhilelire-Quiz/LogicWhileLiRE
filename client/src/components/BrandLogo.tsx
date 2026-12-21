@@ -10,7 +10,7 @@ export interface BrandLogoProps {
 }
 
 /**
- * Official LogicWhile LiRE Master Brand Logo Component (Elevated Edition)
+ * Official LogicWhileLiRE Master Brand Logo Component (Elevated Edition)
  * Crafted with elevated golden circuit glow, holographic bevel, and high-fidelity typography.
  * 
  * Emblem elements:
@@ -69,7 +69,7 @@ export default function BrandLogo({
     hero: { h: 360, markW: 360, fontSize: 52, subSize: 20,  tagSize: 17,  gap: 24 },
   }[size];
 
-  // LogicWhile LiRE Official Logo Color Palette (Navy #0A1C68 · Orange #FF7A00 · Gold #FFB400)
+  // LogicWhileLiRE Official Logo Color Palette (Navy #0A1C68 · Orange #FF7A00 · Gold #FFB400)
   const goldGlow    = isDark ? 'rgba(255, 180, 0, 0.55)' : 'rgba(255, 180, 0, 0.35)';
   const navyAccent  = isDark ? '#FFFFFF' : '#0A1C68';
   const orangeColor = '#FF7A00';
@@ -103,7 +103,7 @@ export default function BrandLogo({
         >
           <img
             src="/brand/logicwhilelire-official.png"
-            alt="LogicWhile — LIRE Official Logo"
+            alt="LogicWhileLiRE Official Logo"
             style={{
               height: dims.h,
               width: dims.h,
@@ -132,7 +132,7 @@ export default function BrandLogo({
           maxWidth: '100%',
           position: 'relative',
         }}
-        aria-label="LogicWhile — LIRE Assessment Sub-Branch · Elevating Coding Knowledge"
+        aria-label="LogicWhileLiRE Assessment Sub-Branch · Elevating Coding Knowledge"
       >
         <div
           style={{
@@ -177,7 +177,7 @@ export default function BrandLogo({
 
           <img
             src="/brand/logicwhilelire-official.png"
-            alt="LogicWhile — LIRE Assessment Division"
+            alt="LogicWhileLiRE Assessment Division"
             style={{
               maxWidth: size === 'hero' ? 440 : size === 'lg' ? 320 : size === 'xl' ? 380 : 270,
               width: '100%',
@@ -235,7 +235,7 @@ export default function BrandLogo({
         userSelect: 'none',
         position: 'relative',
       }}
-      aria-label="LogicWhile — LIRE Assessment Sub-Branch · Elevating Coding Knowledge"
+      aria-label="LogicWhileLiRE Assessment Sub-Branch · Elevating Coding Knowledge"
     >
       {/* Official Elevated Emblem Mark Image */}
       <div

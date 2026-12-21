@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * LogicWhile LiRE — Staging 1,000-User End-to-End Load Test
+ * LogicWhileLiRE — Staging 1,000-User End-to-End Load Test
  * Simulates 1,000 candidates performing:
  *   1. Entry verification (/api/verify-exam-entry)
  *   2. Lobby check (/api/exam-code/:code/lobby-stats)
@@ -176,7 +176,7 @@ async function simulateCandidate(index) {
 (async () => {
   await runHealthPreflight();
   console.log('================================================================');
-  console.log(`LogicWhile LiRE — Staging Load Test (${TOTAL_USERS} users, concurrency=${CONCURRENCY})`);
+  console.log(`LogicWhileLiRE — Staging Load Test (${TOTAL_USERS} users, concurrency=${CONCURRENCY})`);
   console.log(`Target Staging API : ${TARGET_URL}`);
   console.log(`Exam Code          : ${EXAM_CODE}`);
   console.log('================================================================');

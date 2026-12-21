@@ -132,7 +132,7 @@ export default function SiteHeader() {
             </span>
             <span style={{ color: '#64748B' }}>›</span>
             <span style={{ color: '#FFB400', fontWeight: 500, fontSize: '12px' }}>
-              LogicWhile LiRE · Live Rank Engine
+              LogicWhileLiRE · Live Rank Engine
             </span>
           </div>
 

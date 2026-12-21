@@ -10,7 +10,7 @@ interface AntiLeakWatermarkProps {
 
 /**
  * Repeats a diagonal anti-leak watermark behind MCQ, essay, and coding areas.
- * Primary line shows Candidate Name + Hall Ticket; secondary smaller line shows Exam Code + LogicWhile LiRE.
+ * Primary line shows Candidate Name + Hall Ticket; secondary smaller line shows Exam Code + LogicWhileLiRE.
  * Strictly pointer-events: none so clicks and readability are never hindered.
  */
 export const AntiLeakWatermark: React.FC<AntiLeakWatermarkProps> = ({
@@ -34,7 +34,7 @@ export const AntiLeakWatermark: React.FC<AntiLeakWatermarkProps> = ({
 
   const secondaryLine = useMemo(() => {
     const code = String(examCode || 'EXAM').trim().toUpperCase();
-    return showExamCode ? `${code} · LogicWhile LiRE` : 'LogicWhile LiRE';
+    return showExamCode ? `${code} · LogicWhileLiRE` : 'LogicWhileLiRE';
   }, [examCode, showExamCode]);
 
   const cells = useMemo(() => Array.from({ length: 40 }, (_, i) => i), []);

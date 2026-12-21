@@ -2,7 +2,7 @@
  * scripts/test-single-otp-gmail.mjs
  *
  * Sends a single real OTP verification email to the specified Gmail address
- * using the configured Resend API key and LogicWhile LiRE institutional template.
+ * using the configured Resend API key and LogicWhileLiRE institutional template.
  *
  * Usage:
  *   node scripts/test-single-otp-gmail.mjs your-email@gmail.com
@@ -51,7 +51,7 @@ loadEnv();
 
 async function sendSingleOtpMail() {
   console.log('\n========================================================================');
-  console.log('📧 LogicWhile LiRE — REAL SINGLE OTP DISPATCH TEST');
+  console.log('📧 LogicWhileLiRE — REAL SINGLE OTP DISPATCH TEST');
   console.log('========================================================================\n');
 
   const args = process.argv.slice(2).filter((a) => !a.startsWith('--'));
@@ -81,7 +81,7 @@ async function sendSingleOtpMail() {
     process.exit(1);
   }
 
-  const fromEmail = process.env.EMAIL_FROM || 'LogicWhile LiRE <onboarding@resend.dev>';
+  const fromEmail = process.env.EMAIL_FROM || 'LogicWhileLiRE <onboarding@resend.dev>';
   const otpCode = Math.floor(100000 + Math.random() * 900000).toString();
   const expiresMins = 10;
 
@@ -96,7 +96,7 @@ async function sendSingleOtpMail() {
 <html>
 <head>
   <meta charset="utf-8">
-  <title>Your LogicWhile LiRE Verification Code</title>
+  <title>Your LogicWhileLiRE Verification Code</title>
 </head>
 <body style="margin: 0; padding: 0; background-color: #050814; font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; color: #FFFFFF;">
   <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="background-color: #050814; padding: 40px 15px;">
@@ -122,7 +122,7 @@ async function sendSingleOtpMail() {
                 One-Time Password (OTP) Verification
               </h2>
               <p style="margin: 0 0 24px; color: #CBD5E1; font-size: 14px; line-height: 1.6;">
-                Use the following 6-digit verification code to authenticate your LogicWhile LiRE candidate session. This code is confidential and expires in <strong>${expiresMins} minutes</strong>.
+                Use the following 6-digit verification code to authenticate your LogicWhileLiRE candidate session. This code is confidential and expires in <strong>${expiresMins} minutes</strong>.
               </p>
 
               <!-- OTP Box -->
@@ -148,7 +148,7 @@ async function sendSingleOtpMail() {
           <tr>
             <td style="background-color: #070B18; padding: 20px 32px; border-top: 1px solid rgba(255, 255, 255, 0.08); text-align: center;">
               <p style="margin: 0 0 6px; color: #64748B; font-size: 12px;">
-                © 2026 LogicWhile LiRE. All rights reserved. • Developed by R. Charan Sai Krishna
+                © 2026 LogicWhileLiRE. All rights reserved. • Developed by R. Charan Sai Krishna
               </p>
               <p style="margin: 0; color: #475569; font-size: 11px;">
                 Institutional Security Infrastructure • Authoritative Proctoring &amp; Sync
@@ -171,7 +171,7 @@ Your One-Time Password (OTP) verification code is: ${otpCode}
 This code expires in ${expiresMins} minutes.
 Never share this code with anyone.
 
-© 2026 LogicWhile LiRE. All rights reserved.
+© 2026 LogicWhileLiRE. All rights reserved.
   `.trim();
 
   try {
@@ -185,7 +185,7 @@ Never share this code with anyone.
       body: JSON.stringify({
         from: fromEmail,
         to: [targetEmail],
-        subject: `LogicWhile LiRE — Verification Code: ${otpCode}`,
+        subject: `LogicWhileLiRE — Verification Code: ${otpCode}`,
         html: htmlContent,
         text: textContent,
       }),

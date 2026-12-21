@@ -2990,7 +2990,7 @@ export default function QuizPage() {
             type="button"
             onClick={() => {
               const ok = window.confirm(
-                'Your LogicWhile LiRE exam is currently in progress. Switching away from this window may trigger a proctoring violation. Open https://logicwhile.com in a new tab anyway?'
+                'Your LogicWhileLiRE exam is currently in progress. Switching away from this window may trigger a proctoring violation. Open https://logicwhile.com in a new tab anyway?'
               );
               if (ok) {
                 window.open('https://logicwhile.com', '_blank', 'noopener,noreferrer');

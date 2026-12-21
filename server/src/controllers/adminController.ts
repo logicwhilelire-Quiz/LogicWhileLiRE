@@ -679,7 +679,7 @@ export async function adminLogin(req: Request, res: Response): Promise<void> {
       sendAdminAlert({
         alertType: 'system_alert',
         title: `Security Alert: New Login for ${staffRecord.name || staffRecord.username || staffRecord.email}`,
-        message: `A new login to your LogicWhile LIRE account (${staffRecord.role}) was detected from IP ${successIp}. If this was you, no action is required. If this was not you, please immediately contact your administrator or reset your password.`,
+        message: `A new login to your LogicWhileLiRE account (${staffRecord.role}) was detected from IP ${successIp}. If this was you, no action is required. If this was not you, please immediately contact your administrator or reset your password.`,
         details: {
           role: staffRecord.role,
           username: staffRecord.username || normalizedUser,
@@ -1436,7 +1436,7 @@ export async function exportExcelReport(req: Request, res: Response): Promise<vo
       Skipped: r.unanswered_count ?? r.topic_breakdown?.__counts?.unanswered ?? 0,
       'Time (s)': r.time_taken_seconds,
       'Graded At': r.graded_at,
-      Platform: 'LogicWhile LiRE',
+      Platform: 'LogicWhileLiRE',
     };
   });
 
@@ -1546,8 +1546,8 @@ export async function exportPdfReport(req: Request, res: Response): Promise<void
     }
   }
 
-  // Executive Brand Header: LogicWhile LiRE in deep blue
-  doc.fontSize(24).font('Helvetica-Bold').fillColor('#0A3F8F').text('LogicWhile LiRE', { align: 'center' });
+  // Executive Brand Header: LogicWhileLiRE in deep blue
+  doc.fontSize(24).font('Helvetica-Bold').fillColor('#0A3F8F').text('LogicWhileLiRE', { align: 'center' });
 
   // Official Tagline
   doc.fontSize(9).font('Helvetica-Bold').fillColor('#4A7DBE').text('LOGIC. WHILE. LIRE.', { align: 'center', characterSpacing: 2 });
@@ -1591,7 +1591,7 @@ export async function exportPdfReport(req: Request, res: Response): Promise<void
   });
 
   doc.moveDown(1.5);
-  doc.fontSize(8).font('Helvetica').fillColor('#64748b').text('LogicWhile LiRE Assessment Engine • © 2026 LogicWhile. All rights reserved.', { align: 'center' });
+  doc.fontSize(8).font('Helvetica').fillColor('#64748b').text('LogicWhileLiRE Assessment Engine • © 2026 LogicWhile. All rights reserved.', { align: 'center' });
 
   if (req.admin) {
     recordAuditLog(req.admin, 'EXPORT_REPORT_PDF', 'exams', String(examId), { title: exam?.title, count: results?.length || 0 }, req).catch(() => { });
@@ -3873,7 +3873,7 @@ export async function exportStudentsFilteredController(req: Request, res: Respon
       res.setHeader('Content-Disposition', 'attachment; filename="students_export.pdf"');
       const doc = new PDFDocument({ margin: 30, size: 'A4', layout: 'landscape' });
       doc.pipe(res);
-      doc.fontSize(14).text(`LogicWhile LiRE — Student Roster Export (${allRows.length} records)`, { align: 'left' });
+      doc.fontSize(14).text(`LogicWhileLiRE — Student Roster Export (${allRows.length} records)`, { align: 'left' });
       doc.moveDown(0.5);
       doc.fontSize(8);
       for (const r of allRows.slice(0, 5000)) {

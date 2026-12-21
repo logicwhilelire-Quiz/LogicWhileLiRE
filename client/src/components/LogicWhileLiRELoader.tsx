@@ -12,7 +12,7 @@ const INSTITUTIONAL_PHASES = [
   'Verifying LogicWhile Auth & Single-Session Bounds...',
   'Initializing LIRE Encrypted Proctoring Enclave...',
   'Connecting Live Rank Engine Telemetry Stream...',
-  'LogicWhile · LIRE Assessment Engine Ready',
+  'LogicWhileLiRE Assessment Engine Ready',
 ];
 
 const TELEMETRY_NODES = [
@@ -156,7 +156,7 @@ export default function LogicWhileLiRELoaderDefault({
         >
           <img
             src="/brand/logicwhilelire-official.png"
-            alt="LogicWhile — LIRE Official Emblem"
+            alt="LogicWhileLiRE Official Emblem"
             onError={(e) => {
               const target = e.currentTarget as HTMLImageElement;
               if (!target.src.endsWith('logicwhilelire-mark.svg')) {

@@ -221,8 +221,8 @@ const store: MockTableData = {
     {
       id: 'ec-0000-0000-0000-000000000001',
       exam_code: 'LW-VRSEC-2026',
-      title: 'LogicWhile LIRE Engineering Qualifier 2026',
-      exam_name: 'LogicWhile LIRE Engineering Qualifier 2026',
+      title: 'LogicWhileLiRE Engineering Qualifier 2026',
+      exam_name: 'LogicWhileLiRE Engineering Qualifier 2026',
       subject: 'DSA, Core CS & Coding Challenge',
       college_id: 1,
       college_code: 'VRSEC',
@@ -252,8 +252,8 @@ const store: MockTableData = {
     {
       id: 'ec-0000-0000-0000-000000000002',
       exam_code: 'CODE-PY-2026',
-      title: 'LogicWhile LIRE Coding Sprint 2026',
-      exam_name: 'LogicWhile LIRE Coding Sprint 2026',
+      title: 'LogicWhileLiRE Coding Sprint 2026',
+      exam_name: 'LogicWhileLiRE Coding Sprint 2026',
       subject: 'Algorithms & Programming Lab',
       college_id: 1,
       college_code: 'VRSEC',

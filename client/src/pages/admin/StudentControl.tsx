@@ -3142,7 +3142,7 @@ export default function StudentControl() {
               <div className="card" style={{ width: '100%', maxWidth: 520, background: '#0B1226', border: '1px solid rgba(249, 115, 22, 0.5)', borderRadius: 16, padding: 24, color: '#F8FAFC' }} onClick={(e) => e.stopPropagation()}>
                 <h3 style={{ margin: '0 0 6px', fontSize: '1.15rem', fontWeight: 800, color: '#FB923C' }}>Clear Batch Data (Auto-Backup + Safe Archive)</h3>
                 <p className="text-xs text-muted" style={{ marginBottom: 14 }}>
-                  No cascade delete is ever performed. LogicWhile LiRE automatically creates &amp; downloads a complete backup first, then soft-archives matching students while preserving exam results.
+                  No cascade delete is ever performed. LogicWhileLiRE automatically creates &amp; downloads a complete backup first, then soft-archives matching students while preserving exam results.
                 </p>
                 <form onSubmit={handleClearBatchSubmit} style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
                   <div>

@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * LogicWhile LiRE — Attempt Counts & Section Times Backfill Script
+ * LogicWhileLiRE — Attempt Counts & Section Times Backfill Script
  *
  * Recomputes correct_count, wrong_count, unanswered, and section_times for
  * existing rows in public.exam_code_attempts from stored answers & section_timers.
@@ -67,7 +67,7 @@ async function main() {
   });
 
   console.log('================================================================');
-  console.log(`LogicWhile LiRE — Attempt Backfill [${DRY_RUN ? 'DRY-RUN (no writes)' : 'APPLY MODE'}]`);
+  console.log(`LogicWhileLiRE — Attempt Backfill [${DRY_RUN ? 'DRY-RUN (no writes)' : 'APPLY MODE'}]`);
   console.log('================================================================');
 
   const stats = {

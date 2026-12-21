@@ -1,6 +1,6 @@
 /**
  * test-50-students-load.js
- * LogicWhile LiRE — 50-Student Synchronized Lobby & Push-To-Start Load Test
+ * LogicWhileLiRE — 50-Student Synchronized Lobby & Push-To-Start Load Test
  *
  * Verifies:
  * 1. 50 real WebSocket clients join the waiting lobby concurrently.

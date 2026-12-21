@@ -1,5 +1,5 @@
 /**
- * soundService.ts — LogicWhile LiRE Web Audio Synthesizer
+ * soundService.ts — LogicWhileLiRE Web Audio Synthesizer
  *
  * Adapted from Swarm Rebuild / Califa Web Audio synthesis:
  * Zero external audio files. 100% synthesized in real time via Web Audio API.

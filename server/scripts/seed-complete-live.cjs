@@ -202,7 +202,7 @@ async function seedCompleteLive() {
   const legacyExams = [
     {
       id: 'e1000000-0000-0000-0000-000000000001',
-      title: 'LogicWhile LiRE — Master Assessment',
+      title: 'LogicWhileLiRE — Master Assessment',
       duration_minutes: 45,
       start_time: now.toISOString(),
       end_time: future.toISOString(),
@@ -212,7 +212,7 @@ async function seedCompleteLive() {
     },
     {
       id: 'e1000000-0000-0000-0000-000000000002',
-      title: 'LogicWhile LiRE — Core Engineering Qualifier',
+      title: 'LogicWhileLiRE — Core Engineering Qualifier',
       duration_minutes: 30,
       start_time: now.toISOString(),
       end_time: future.toISOString(),
@@ -278,35 +278,35 @@ async function seedCompleteLive() {
   const examCodes = [
     {
       exam_code: 'GR-LOGICWHILE-GZ3FZZ',
-      exam_name: 'LogicWhile LiRE — Core Engineering Assessment',
+      exam_name: 'LogicWhileLiRE — Core Engineering Assessment',
       subject: 'Computer Science & Engineering',
       duration_minutes: 45,
       total_marks: 100,
     },
     {
       exam_code: 'GR-LOGICWHILE-285G9G',
-      exam_name: 'LogicWhile LiRE — Qualifier Assessment',
+      exam_name: 'LogicWhileLiRE — Qualifier Assessment',
       subject: 'Computer Science & Engineering',
       duration_minutes: 30,
       total_marks: 10,
     },
     {
       exam_code: 'GR-LOGICWHILE-28SG9G',
-      exam_name: 'LogicWhile LiRE — Qualifier Assessment (Alt)',
+      exam_name: 'LogicWhileLiRE — Qualifier Assessment (Alt)',
       subject: 'Computer Science & Engineering',
       duration_minutes: 30,
       total_marks: 10,
     },
     {
       exam_code: 'DEMO123',
-      exam_name: 'LogicWhile LiRE — Interactive Demo Sprint',
+      exam_name: 'LogicWhileLiRE — Interactive Demo Sprint',
       subject: 'Computer Science & Engineering',
       duration_minutes: 45,
       total_marks: 100,
     },
     {
       exam_code: 'CS2026',
-      exam_name: 'LogicWhile LiRE — CS 2026 Qualifier',
+      exam_name: 'LogicWhileLiRE — CS 2026 Qualifier',
       subject: 'Computer Science & Engineering',
       duration_minutes: 60,
       total_marks: 100,

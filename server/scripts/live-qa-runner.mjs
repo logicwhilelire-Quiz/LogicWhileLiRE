@@ -1,5 +1,5 @@
 /**
- * LogicWhile LiRE — End-to-End Live QA Runner
+ * LogicWhileLiRE — End-to-End Live QA Runner
  * Automated verification of the full platform flow:
  * 1. Test data creation (colleges, branches, sections, staff, exams, questions, students)
  * 2. Admin flow
@@ -31,7 +31,7 @@ function wait(ms) {
 }
 
 export async function runQASession() {
-  log('INIT', 'Starting Live QA Session on LogicWhile LiRE...');
+  log('INIT', 'Starting Live QA Session on LogicWhileLiRE...');
 
   // Check health
   const healthRes = await axios.get(`${API_BASE}/api/health`);

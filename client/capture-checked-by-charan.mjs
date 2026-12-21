@@ -1,5 +1,5 @@
 /**
- * LogicWhile LiRE — Complete Portal, Section, Sector & Control Center Verification + Screenshot Capture
+ * LogicWhileLiRE — Complete Portal, Section, Sector & Control Center Verification + Screenshot Capture
  * Saves numbered full-page/viewport screenshots from start (01_) to end (38_) inside:
  *   screenshots/Checked_by_Charan/
  */
@@ -74,7 +74,7 @@ async function snap(page, filename, opts = {}) {
   await page.waitForFunction(
     () => {
       const txt = document.body?.innerText || '';
-      return txt.trim().length > 20 && !txt.includes('BOOTING ASSESSMENT SUB-BRANCH') && !txt.includes('Synchronizing live LogicWhile LiRE');
+      return txt.trim().length > 20 && !txt.includes('BOOTING ASSESSMENT SUB-BRANCH') && !txt.includes('Synchronizing live LogicWhileLiRE');
     },
     { timeout: opts.loaderTimeoutMs ?? 15000 }
   ).catch(() => {});

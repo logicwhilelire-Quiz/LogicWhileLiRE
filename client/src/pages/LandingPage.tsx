@@ -596,7 +596,7 @@ export default function LandingPage() {
               Select Portal
             </h2>
             <p style={{ color: '#94A3B8', fontSize: '0.88rem', margin: 0 }}>
-              Choose Candidate Portal or Staff Portal to sign in to LogicWhile LiRE
+              Choose Candidate Portal or Staff Portal to sign in to LogicWhileLiRE
             </p>
           </div>
 

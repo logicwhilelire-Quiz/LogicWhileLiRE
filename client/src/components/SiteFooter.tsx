@@ -303,7 +303,7 @@ export default function SiteFooter() {
                       {activeModal === 'privacy' && 'Candidate Privacy Policy'}
                       {activeModal === 'security' && 'Examination Conduct Rules'}
                     </h3>
-                    <div style={{ fontSize: '0.78rem', color: '#94a3b8' }}>LogicWhile LiRE Institutional Assessment</div>
+                    <div style={{ fontSize: '0.78rem', color: '#94a3b8' }}>LogicWhileLiRE Institutional Assessment</div>
                   </div>
                 </div>
 
@@ -340,7 +340,7 @@ export default function SiteFooter() {
 
                 {activeModal === 'privacy' && (
                   <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
-                    <p style={{ margin: 0 }}>LogicWhile LiRE protects candidate data and handles examination records strictly for academic evaluation.</p>
+                    <p style={{ margin: 0 }}>LogicWhileLiRE protects candidate data and handles examination records strictly for academic evaluation.</p>
                     <div><strong style={{ color: '#38bdf8' }}>1. Camera Verification:</strong> Webcam checks run locally in your browser during proctored exams.</div>
                     <div><strong style={{ color: '#38bdf8' }}>2. Academic Records:</strong> Only your institutional identifier, name, and assessment responses are stored for grading and scorecards.</div>
                   </div>

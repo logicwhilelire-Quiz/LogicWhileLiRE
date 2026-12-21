@@ -12,7 +12,7 @@ export const RESEND_API_KEY = process.env.RESEND_API_KEY || '';
 export const MAIL_FROM_NOREPLY =
   process.env.MAIL_FROM_NOREPLY ||
   process.env.EMAIL_FROM ||
-  'LogicWhile LiRE <noreply@logicwhilelire.com>';
+  'LogicWhileLiRE <noreply@logicwhilelire.com>';
 
 export const MAIL_REPLY_TO =
   process.env.MAIL_REPLY_TO ||
@@ -30,10 +30,10 @@ export const HOSTED_LOGO_URL = `${FRONTEND_URL}/logo.png`;
 export const ADMIN_MAIL_ADDRESS = process.env.ADMIN_ALERT_EMAIL || 'admin@logicwhilelire.com';
 export const INSPECTOR_MAIL_ADDRESS = process.env.INSPECTOR_MAIL_ADDRESS || 'inspector@logicwhilelire.com';
 
-export const OTP_MAIL_FROM = process.env.OTP_FROM_EMAIL || 'LogicWhile LiRE Security <admin@logicwhilelire.com>';
+export const OTP_MAIL_FROM = process.env.OTP_FROM_EMAIL || 'LogicWhileLiRE Security <admin@logicwhilelire.com>';
 export const OTP_MAIL_REPLY_TO = process.env.OTP_REPLY_TO || 'admin@logicwhilelire.com';
 
-export const LOGIN_ID_MAIL_FROM = process.env.LOGIN_ID_FROM_EMAIL || 'LogicWhile LiRE Inspections <inspector@logicwhilelire.com>';
+export const LOGIN_ID_MAIL_FROM = process.env.LOGIN_ID_FROM_EMAIL || 'LogicWhileLiRE Inspections <inspector@logicwhilelire.com>';
 export const LOGIN_ID_MAIL_REPLY_TO = process.env.LOGIN_ID_REPLY_TO || 'inspector@logicwhilelire.com';
 
 // ============================================================================
@@ -527,7 +527,7 @@ export async function sendMail(options: SendMailOptions): Promise<SendMailResult
               Authorization: `Bearer ${resendApiKey}`,
               'Content-Type': 'application/json',
             },
-            body: JSON.stringify(buildResendBody('LogicWhile LiRE <onboarding@resend.dev>')),
+            body: JSON.stringify(buildResendBody('LogicWhileLiRE <onboarding@resend.dev>')),
           });
           resData = (await res.json().catch(() => ({}))) as any;
         }
@@ -838,10 +838,10 @@ export function getSharedEmailLayout(options: {
           <tr>
             <td style="padding:32px 32px 22px; text-align:center; background:linear-gradient(180deg, rgba(27,95,181,0.22) 0%, rgba(13,24,53,0) 100%); border-bottom:1px solid rgba(255,255,255,0.06);">
               <div style="margin-bottom:14px; text-align:center;">
-                <img src="${logoUrl}" alt="LogicWhile LiRE" width="60" height="60" style="display:inline-block; padding:6px; box-sizing:border-box; object-fit:contain; border-radius:14px; border:1px solid rgba(56,189,248,0.4); background-color:#ffffff;" />
+                <img src="${logoUrl}" alt="LogicWhileLiRE" width="60" height="60" style="display:inline-block; padding:6px; box-sizing:border-box; object-fit:contain; border-radius:14px; border:1px solid rgba(56,189,248,0.4); background-color:#ffffff;" />
               </div>
               <h1 style="margin:0 0 6px; font-size:22px; font-weight:800; color:#f8fafc; letter-spacing:-0.5px;">
-                LogicWhile LiRE
+                LogicWhileLiRE
               </h1>
               <div style="display:inline-block; padding:4px 12px; border-radius:9999px; background:rgba(56,189,248,0.1); border:1px solid rgba(56,189,248,0.25);">
                 <span style="font-size:11px; font-weight:700; letter-spacing:1.8px; color:#38bdf8; text-transform:uppercase;">
@@ -864,7 +864,7 @@ export function getSharedEmailLayout(options: {
               <table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" style="background:rgba(255,255,255,0.02); border:1px solid rgba(255,255,255,0.05); border-radius:10px; padding:12px 16px;">
                 <tr>
                   <td style="font-size:12px; color:#94a3b8; line-height:1.5;">
-                    🛡️ <strong style="color:#cbd5e1;">Enterprise Security Protocol:</strong> LogicWhile LiRE protects all assessments with dual AI proctoring, server-authoritative timers, and cryptographic audit trails.
+                    🛡️ <strong style="color:#cbd5e1;">Enterprise Security Protocol:</strong> LogicWhileLiRE protects all assessments with dual AI proctoring, server-authoritative timers, and cryptographic audit trails.
                   </td>
                 </tr>
               </table>
@@ -912,7 +912,7 @@ export function renderAdminWelcomeTemplate(data: {
   loginUrl?: string;
 }): { subject: string; html: string; text: string } {
   const { name, email, role = 'Administrator', tempPassword, loginUrl = `${FRONTEND_URL}/admin` } = data;
-  const subject = `🛡️ Welcome to LogicWhile LiRE — Administrative Console Access`;
+  const subject = `🛡️ Welcome to LogicWhileLiRE — Administrative Console Access`;
 
   const contentHtml = `
     <div style="background:rgba(56,189,248,0.12); border:1px solid #0284c7; border-radius:8px; padding:12px 16px; margin-bottom:20px;">
@@ -924,7 +924,7 @@ export function renderAdminWelcomeTemplate(data: {
       Welcome to Institutional Governance, ${name}!
     </h2>
     <p style="margin:0 0 16px; font-size:14px; line-height:1.6; color:#94a3b8;">
-      An administrative account with role <strong style="color:#38bdf8;">${role}</strong> has been provisioned for you on the <strong>LogicWhile LiRE</strong> platform.
+      An administrative account with role <strong style="color:#38bdf8;">${role}</strong> has been provisioned for you on the <strong>LogicWhileLiRE</strong> platform.
     </p>
     <table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" style="background:rgba(255,255,255,0.03); border:1px solid rgba(255,255,255,0.08); border-radius:12px; margin-bottom:24px;">
       <tr>
@@ -962,7 +962,7 @@ export function renderAdminWelcomeTemplate(data: {
     contentHtml,
   });
 
-  const text = `Hello ${name},\n\nYour LogicWhile LiRE administrative account (${role}) has been created.\nLogin here: ${loginUrl}\nEmail: ${email}\n\nSupport: ${MAIL_REPLY_TO}`;
+  const text = `Hello ${name},\n\nYour LogicWhileLiRE administrative account (${role}) has been created.\nLogin here: ${loginUrl}\nEmail: ${email}\n\nSupport: ${MAIL_REPLY_TO}`;
   return { subject, html, text };
 }
 
@@ -977,7 +977,7 @@ export function renderInspectorCreatedTemplate(data: {
   loginUrl?: string;
 }): { subject: string; html: string; text: string } {
   const { name, email, tempPassword, collegeName, loginUrl = `${FRONTEND_URL}/inspector` } = data;
-  const subject = `📡 Proctoring & Invigilator Account Created — LogicWhile LiRE`;
+  const subject = `📡 Proctoring & Invigilator Account Created — LogicWhileLiRE`;
 
   const contentHtml = `
     <div style="background:rgba(245,158,11,0.12); border:1px solid #f59e0b; border-radius:8px; padding:12px 16px; margin-bottom:20px;">
@@ -989,7 +989,7 @@ export function renderInspectorCreatedTemplate(data: {
       Inspector Account Active, ${name}
     </h2>
     <p style="margin:0 0 16px; font-size:14px; line-height:1.6; color:#94a3b8;">
-      You have been appointed as an official Proctor / Inspector for ${collegeName ? `<strong style="color:#f8fafc;">${collegeName}</strong>` : 'institutional examinations'} on the <strong>LogicWhile LiRE</strong> Assessment Platform.
+      You have been appointed as an official Proctor / Inspector for ${collegeName ? `<strong style="color:#f8fafc;">${collegeName}</strong>` : 'institutional examinations'} on the <strong>LogicWhileLiRE</strong> Assessment Platform.
     </p>
     <table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" style="background:rgba(255,255,255,0.03); border:1px solid rgba(255,255,255,0.08); border-radius:12px; margin-bottom:24px;">
       <tr>
@@ -1027,7 +1027,7 @@ export function renderInspectorCreatedTemplate(data: {
     contentHtml,
   });
 
-  const text = `Hello ${name},\n\nYour Inspector account for LogicWhile LiRE has been created.\nLogin URL: ${loginUrl}\nEmail: ${email}\n${tempPassword ? `Temporary Password: ${tempPassword}\n` : ''}You are required to change your password upon first login.\n\nSupport: ${MAIL_REPLY_TO}`;
+  const text = `Hello ${name},\n\nYour Inspector account for LogicWhileLiRE has been created.\nLogin URL: ${loginUrl}\nEmail: ${email}\n${tempPassword ? `Temporary Password: ${tempPassword}\n` : ''}You are required to change your password upon first login.\n\nSupport: ${MAIL_REPLY_TO}`;
   return { subject, html, text };
 }
 
@@ -1043,7 +1043,7 @@ export function renderFacultyCreatedTemplate(data: {
   loginUrl?: string;
 }): { subject: string; html: string; text: string } {
   const { name, email, tempPassword, assignedSections = [], collegeName, loginUrl = `${FRONTEND_URL}/admin` } = data;
-  const subject = `🎓 Faculty Assessment Account Created — LogicWhile LiRE`;
+  const subject = `🎓 Faculty Assessment Account Created — LogicWhileLiRE`;
 
   const sectionsBadges = assignedSections.length > 0
     ? assignedSections.map(
@@ -1061,7 +1061,7 @@ export function renderFacultyCreatedTemplate(data: {
       Welcome to the Faculty Portal, ${name}
     </h2>
     <p style="margin:0 0 16px; font-size:14px; line-height:1.6; color:#94a3b8;">
-      An institutional Faculty account has been created for you on <strong>LogicWhile LiRE</strong>. You are authorized to manage question banks, review student rosters, and supervise assessments.
+      An institutional Faculty account has been created for you on <strong>LogicWhileLiRE</strong>. You are authorized to manage question banks, review student rosters, and supervise assessments.
     </p>
     <table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" style="background:rgba(255,255,255,0.03); border:1px solid rgba(255,255,255,0.08); border-radius:12px; margin-bottom:20px;">
       <tr>
@@ -1096,7 +1096,7 @@ export function renderFacultyCreatedTemplate(data: {
     contentHtml,
   });
 
-  const text = `Hello ${name},\n\nYour Faculty account on LogicWhile LiRE has been provisioned.\nLogin URL: ${loginUrl}\nEmail: ${email}\nTemporary Password: ${tempPassword}\nAssigned Sections: ${assignedSections.join(', ') || 'All'}\n\nNote: You must change your password on first login.\n\nSupport: ${MAIL_REPLY_TO}`;
+  const text = `Hello ${name},\n\nYour Faculty account on LogicWhileLiRE has been provisioned.\nLogin URL: ${loginUrl}\nEmail: ${email}\nTemporary Password: ${tempPassword}\nAssigned Sections: ${assignedSections.join(', ') || 'All'}\n\nNote: You must change your password on first login.\n\nSupport: ${MAIL_REPLY_TO}`;
   return { subject, html, text };
 }
 
@@ -1112,7 +1112,7 @@ export function renderStudentOtpTemplate(data: {
   verifyUrl?: string;
 }): { subject: string; html: string; text: string } {
   const { name, email, otp, expiresMinutes = 10, maxAttempts = 3, verifyUrl } = data;
-  const subject = `🔐 Your Verification OTP: ${otp} — LogicWhile LiRE`;
+  const subject = `🔐 Your Verification OTP: ${otp} — LogicWhileLiRE`;
 
   const contentHtml = `
     <div style="background:rgba(56,189,248,0.12); border:1px solid #0284c7; border-radius:8px; padding:12px 16px; margin-bottom:20px;">
@@ -1160,7 +1160,7 @@ export function renderStudentOtpTemplate(data: {
     }
 
     <p style="margin:0; font-size:12px; color:#64748b; line-height:1.5;">
-      If you did not initiate this registration request, please ignore this transmission. LogicWhile LiRE will never contact you asking for this one-time code.
+      If you did not initiate this registration request, please ignore this transmission. LogicWhileLiRE will never contact you asking for this one-time code.
     </p>
   `;
 
@@ -1170,7 +1170,7 @@ export function renderStudentOtpTemplate(data: {
     contentHtml,
   });
 
-  const text = `Hello ${name},\n\nYour LogicWhile LiRE verification code is: ${otp}\n\n- Expires in ${expiresMinutes} minutes\n- Maximum ${maxAttempts} verification attempts permitted\n\nIf you did not request this, please ignore.\n\nSupport: ${MAIL_REPLY_TO}`;
+  const text = `Hello ${name},\n\nYour LogicWhileLiRE verification code is: ${otp}\n\n- Expires in ${expiresMinutes} minutes\n- Maximum ${maxAttempts} verification attempts permitted\n\nIf you did not request this, please ignore.\n\nSupport: ${MAIL_REPLY_TO}`;
   return { subject, html, text };
 }
 
@@ -1185,7 +1185,7 @@ export function renderStudentRegisteredTemplate(data: {
   loginUrl?: string;
 }): { subject: string; html: string; text: string } {
   const { name, email, hallTicket, collegeName, loginUrl = `${FRONTEND_URL}/login` } = data;
-  const subject = `🎉 Registration Confirmed — LogicWhile LiRE Account Active`;
+  const subject = `🎉 Registration Confirmed — LogicWhileLiRE Account Active`;
 
   const contentHtml = `
     <div style="background:rgba(16,185,129,0.12); border:1px solid #10b981; border-radius:8px; padding:12px 16px; margin-bottom:20px;">
@@ -1194,7 +1194,7 @@ export function renderStudentRegisteredTemplate(data: {
       </span>
     </div>
     <h2 style="margin:0 0 12px; font-size:20px; font-weight:700; color:#f8fafc;">
-      Welcome to LogicWhile LiRE, ${name}!
+      Welcome to LogicWhileLiRE, ${name}!
     </h2>
     <p style="margin:0 0 16px; font-size:14px; line-height:1.6; color:#94a3b8;">
       Your email address and institutional enrollment have been successfully verified. Your student candidate profile is now active.
@@ -1237,7 +1237,7 @@ export function renderStudentRegisteredTemplate(data: {
     contentHtml,
   });
 
-  const text = `Hello ${name},\n\nYour student account on LogicWhile LiRE is confirmed and active.\nHall Ticket: ${hallTicket}\nEmail: ${email}\nLogin: ${loginUrl}\n\nSupport: ${MAIL_REPLY_TO}`;
+  const text = `Hello ${name},\n\nYour student account on LogicWhileLiRE is confirmed and active.\nHall Ticket: ${hallTicket}\nEmail: ${email}\nLogin: ${loginUrl}\n\nSupport: ${MAIL_REPLY_TO}`;
   return { subject, html, text };
 }
 
@@ -1263,7 +1263,7 @@ export function renderPasswordResetTemplate(data: {
     resetUrl,
     expiresMinutes = 60,
   } = data;
-  const subject = `🔑 Password Reset & Account Recovery — LogicWhile LiRE`;
+  const subject = `🔑 Password Reset & Account Recovery — LogicWhileLiRE`;
   const effectiveUserId = userId || email;
 
   const contentHtml = `
@@ -1279,7 +1279,7 @@ export function renderPasswordResetTemplate(data: {
       Hello <strong style="color:#f8fafc;">${name}</strong>,
     </p>
     <p style="margin:0 0 18px; font-size:14px; line-height:1.6; color:#cbd5e1;">
-      We received a request to reset the password associated with your LogicWhile LiRE ${portalRole} account. Your account summary is confirmed below:
+      We received a request to reset the password associated with your LogicWhileLiRE ${portalRole} account. Your account summary is confirmed below:
     </p>
 
     <table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" style="background:#070d1e; border:1px solid rgba(56,189,248,0.22); border-radius:10px; margin-bottom:22px;">
@@ -1327,7 +1327,7 @@ export function renderPasswordResetTemplate(data: {
     contentHtml,
   });
 
-  const text = `Hello ${name},\n\nPassword reset & account details for LogicWhile LiRE (${portalRole}):\nUser ID / Login ID: ${effectiveUserId}\nEmail: ${email}\nReset link: ${resetUrl}\nExpires in ${expiresMinutes} minutes.\n\nSupport: ${MAIL_REPLY_TO}`;
+  const text = `Hello ${name},\n\nPassword reset & account details for LogicWhileLiRE (${portalRole}):\nUser ID / Login ID: ${effectiveUserId}\nEmail: ${email}\nReset link: ${resetUrl}\nExpires in ${expiresMinutes} minutes.\n\nSupport: ${MAIL_REPLY_TO}`;
   return { subject, html, text };
 }
 
@@ -1346,7 +1346,7 @@ export function renderUserIdRecoveryTemplate(data: {
   }>;
 }): { subject: string; html: string; text: string } {
   const { name, email, recoveredAccounts } = data;
-  const subject = `🪪 Your LogicWhile LiRE User ID & Portal Details`;
+  const subject = `🪪 Your LogicWhileLiRE User ID & Portal Details`;
 
   const rowsHtml = recoveredAccounts
     .map(
@@ -1376,7 +1376,7 @@ export function renderUserIdRecoveryTemplate(data: {
       Hello <strong style="color:#f8fafc;">${name}</strong>,
     </p>
     <p style="margin:0 0 18px; font-size:14px; line-height:1.6; color:#cbd5e1;">
-      Here are the LogicWhile LiRE User ID(s) / Hall Ticket number(s) registered with <strong style="color:#f8fafc;">${email}</strong>:
+      Here are the LogicWhileLiRE User ID(s) / Hall Ticket number(s) registered with <strong style="color:#f8fafc;">${email}</strong>:
     </p>
 
     <table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" style="background:#070d1e; border:1px solid rgba(56,189,248,0.25); border-radius:10px; margin-bottom:24px;">
@@ -1399,7 +1399,7 @@ export function renderUserIdRecoveryTemplate(data: {
   const textLines = recoveredAccounts
     .map((a) => `- ${a.portalRole}: User ID = ${a.userId} (Sign in: ${a.loginUrl})${a.extraInfo ? ` [${a.extraInfo}]` : ''}`)
     .join('\n');
-  const text = `Hello ${name},\n\nHere are your LogicWhile LiRE login IDs registered with ${email}:\n${textLines}\n\nReset password: ${FRONTEND_URL}/forgot-password\nSupport: ${MAIL_REPLY_TO}`;
+  const text = `Hello ${name},\n\nHere are your LogicWhileLiRE login IDs registered with ${email}:\n${textLines}\n\nReset password: ${FRONTEND_URL}/forgot-password\nSupport: ${MAIL_REPLY_TO}`;
   return { subject, html, text };
 }
 
@@ -1838,7 +1838,7 @@ export function renderAdminAlertTemplate(data: {
     contentHtml,
   });
 
-  const text = `[ADMIN ALERT] ${title}\n\n${message}\n\nDetails:\n${Object.entries(details).map(([k, v]) => `${k}: ${v}`).join('\n')}\nTimestamp: ${timestamp}\nReview: ${reviewUrl}\n\nLogicWhile LIRE`;
+  const text = `[ADMIN ALERT] ${title}\n\n${message}\n\nDetails:\n${Object.entries(details).map(([k, v]) => `${k}: ${v}`).join('\n')}\nTimestamp: ${timestamp}\nReview: ${reviewUrl}\n\nLogicWhileLiRE`;
   return { subject, html, text };
 }
 
@@ -2520,7 +2520,7 @@ export async function resendMailLogById(logId: string): Promise<SendMailResult> 
     } catch { }
 
     const recipientName = staffMember?.name || record.metadata?.name || 'Staff Member';
-    const collegeName = record.metadata?.collegeName || 'LogicWhile LiRE Partner Institution';
+    const collegeName = record.metadata?.collegeName || 'LogicWhileLiRE Partner Institution';
 
     if (record.template === 'inspector_created') {
       const rendered = renderInspectorCreatedTemplate({
@@ -2659,10 +2659,10 @@ export function renderWelcomeCredentialsTemplate(data: {
 }): { subject: string; html: string; text: string } {
   const roleUpper = String(data.role || 'student').toUpperCase();
   const loginUrl = data.loginUrl || `${FRONTEND_URL}/${data.role === 'student' ? 'login' : data.role === 'inspector' ? 'inspector' : 'admin'}`;
-  const subject = `🎓 Welcome to LogicWhile LiRE — Your ${roleUpper} Account & Credentials`;
+  const subject = `🎓 Welcome to LogicWhileLiRE — Your ${roleUpper} Account & Credentials`;
   const contentHtml = `
     ${renderBadgeHeader(`🏛️ ${roleUpper} CREDENTIAL ONBOARDING`, '#38bdf8', 'rgba(56,189,248,0.12)')}
-    <h2 style="margin:0 0 12px; font-size:20px; font-weight:700; color:#f8fafc;">Welcome to LogicWhile LiRE, ${data.recipientName}!</h2>
+    <h2 style="margin:0 0 12px; font-size:20px; font-weight:700; color:#f8fafc;">Welcome to LogicWhileLiRE, ${data.recipientName}!</h2>
     <p style="margin:0 0 18px; font-size:14px; line-height:1.6; color:#cbd5e1;">Your <strong style="color:#38bdf8;">${roleUpper}</strong> account has been provisioned. Keep these credentials confidential.</p>
     ${renderKeyValueCard([
     { label: data.role === 'student' ? 'Hall Ticket / Roll No' : 'Login Identifier', value: data.identifier, valueColor: '#38bdf8', mono: true },
@@ -2937,7 +2937,7 @@ export function renderContactAutoReplyTemplate(data: {
   const contentHtml = `
     ${renderBadgeHeader('📩 INQUIRY ACKNOWLEDGEMENT', '#60a5fa', 'rgba(59,130,246,0.12)')}
     <h2 style="margin:0 0 12px; font-size:20px; font-weight:700; color:#f8fafc;">We Received Your Message</h2>
-    <p style="margin:0 0 18px; font-size:14px; color:#cbd5e1;">Dear <strong style="color:#f8fafc;">${data.senderName}</strong>, thank you for contacting <strong>LogicWhile LiRE</strong>. Our engineering team will reply within 24 business hours.</p>
+    <p style="margin:0 0 18px; font-size:14px; color:#cbd5e1;">Dear <strong style="color:#f8fafc;">${data.senderName}</strong>, thank you for contacting <strong>LogicWhileLiRE</strong>. Our engineering team will reply within 24 business hours.</p>
     ${renderKeyValueCard([
     { label: 'Inquiry Reference ID', value: data.referenceId, valueColor: '#38bdf8', mono: true },
     { label: 'Subject', value: data.subject },
@@ -3017,7 +3017,7 @@ export function renderCustomBroadcastTemplate(data: {
   ctaLabel?: string;
   ctaUrl?: string;
 }): { subject: string; html: string; text: string } {
-  const subject = `📣 ${data.headline} — LogicWhile LiRE`;
+  const subject = `📣 ${data.headline} — LogicWhileLiRE`;
   const contentHtml = `
     ${renderBadgeHeader('📣 INSTITUTIONAL BROADCAST NOTICE', '#38bdf8', 'rgba(56,189,248,0.12)')}
     <h2 style="margin:0 0 12px; font-size:20px; font-weight:700; color:#f8fafc;">${data.headline}</h2>
@@ -3379,7 +3379,7 @@ export const MAIL_TEMPLATE_CATALOG: MailTemplateCatalogEntry[] = [
       { key: 'hallTicket', label: 'Hall Ticket / Roll No', defaultValue: '24STG0501' },
       { key: 'email', label: 'Registered Email', defaultValue: 'student@college.edu' },
       { key: 'campusInfo', label: 'College / Branch / Section', defaultValue: 'CSE · Section A · Batch 2028' },
-      { key: 'customMessage', label: 'Editable Welcome Note', defaultValue: 'Welcome to LogicWhile LiRE! Your candidate account has been registered. Please verify your email address below to activate exam access.' },
+      { key: 'customMessage', label: 'Editable Welcome Note', defaultValue: 'Welcome to LogicWhileLiRE! Your candidate account has been registered. Please verify your email address below to activate exam access.' },
     ],
   },
   {
@@ -3410,7 +3410,7 @@ export const MAIL_TEMPLATE_CATALOG: MailTemplateCatalogEntry[] = [
       { key: 'userId', label: 'User ID / Hall Ticket', defaultValue: '24STG0501' },
       { key: 'resetUrl', label: 'Password Reset URL', defaultValue: `${FRONTEND_URL}/forgot-password` },
       { key: 'expiresMinutes', label: 'Expiry (Minutes)', defaultValue: '30' },
-      { key: 'customMessage', label: 'Editable Security Note', defaultValue: 'We received a request to reset your LogicWhile LiRE password. Use the secure button below to set a new password. If you did not request this, safely ignore this email.' },
+      { key: 'customMessage', label: 'Editable Security Note', defaultValue: 'We received a request to reset your LogicWhileLiRE password. Use the secure button below to set a new password. If you did not request this, safely ignore this email.' },
     ],
   },
   {
@@ -3552,7 +3552,7 @@ export const MAIL_TEMPLATE_CATALOG: MailTemplateCatalogEntry[] = [
     variables: [
       { key: 'originalTo', label: 'Original Recipient', defaultValue: 'student@college.edu' },
       { key: 'originalTemplate', label: 'Original Template', defaultValue: 'password_reset' },
-      { key: 'originalSubject', label: 'Original Subject', defaultValue: 'Password Reset Request — LogicWhile LiRE' },
+      { key: 'originalSubject', label: 'Original Subject', defaultValue: 'Password Reset Request — LogicWhileLiRE' },
       { key: 'note', label: 'Forwarding Note', defaultValue: 'Forwarded per institutional exam-cell escalation.' },
     ],
   },
@@ -3629,7 +3629,7 @@ function renderForgotPasswordDraftTemplate(data: {
   portalName: string;
   note: string;
 }): { subject: string; html: string; text: string } {
-  const subject = `🔑 Account Recovery & Password Reset Assistance — LogicWhile LiRE`;
+  const subject = `🔑 Account Recovery & Password Reset Assistance — LogicWhileLiRE`;
   const resetLink = `${FRONTEND_URL}/forgot-password`;
   const loginLink = `${FRONTEND_URL}/login`;
   const contentHtml = `
@@ -3658,7 +3658,7 @@ function renderPlatformUpdateDraftTemplate(data: {
   effectiveDate: string;
   actionUrl: string;
 }): { subject: string; html: string; text: string } {
-  const subject = `📢 ${data.updateTitle} — LogicWhile LiRE`;
+  const subject = `📢 ${data.updateTitle} — LogicWhileLiRE`;
   const items = String(data.updateHighlights || '')
     .split(/[•\n;]+/)
     .map((s) => s.trim())
@@ -3669,7 +3669,7 @@ function renderPlatformUpdateDraftTemplate(data: {
   const contentHtml = `
     ${renderBadgeHeader(`📣 INSTITUTIONAL UPDATE • ${data.effectiveDate}`, '#38bdf8', 'rgba(56,189,248,0.12)')}
     <h2 style="margin:0 0 12px; font-size:20px; font-weight:700; color:#f8fafc;">${data.updateTitle}</h2>
-    <p style="margin:0 0 16px; font-size:14px; color:#cbd5e1;">Dear <strong style="color:#f8fafc;">${data.name}</strong>, please note the latest updates across the LogicWhile LiRE assessment portals:</p>
+    <p style="margin:0 0 16px; font-size:14px; color:#cbd5e1;">Dear <strong style="color:#f8fafc;">${data.name}</strong>, please note the latest updates across the LogicWhileLiRE assessment portals:</p>
     <div style="background:rgba(255,255,255,0.03); border-left:4px solid #38bdf8; border-radius:8px; padding:16px 20px; margin-bottom:22px;">
       ${bulletsHtml}
     </div>
@@ -3689,7 +3689,7 @@ function renderTestCompletionDraftTemplate(data: {
   remarks: string;
   reportUrl: string;
 }): { subject: string; html: string; text: string } {
-  const subject = `📊 Completed Assessments Summary (${data.hallTicket}) — LogicWhile LiRE`;
+  const subject = `📊 Completed Assessments Summary (${data.hallTicket}) — LogicWhileLiRE`;
   const lines = String(data.testsSummary || '')
     .split(/[\n;|]+/)
     .map((s) => s.trim())
@@ -3990,9 +3990,9 @@ export function renderMailTemplateByKey(
       break;
     case 'registration_welcome_draft':
       rendered = renderCustomBroadcastTemplate({
-        headline: `Welcome to LogicWhile LiRE — Registration Received`,
+        headline: `Welcome to LogicWhileLiRE — Registration Received`,
         recipientGreeting: `Dear ${v.studentName || 'Candidate'},`,
-        messageBody: `<p>${v.customMessage || 'Welcome to LogicWhile LiRE! Your candidate account has been registered. Please verify your email address below to activate exam access.'}</p>
+        messageBody: `<p>${v.customMessage || 'Welcome to LogicWhileLiRE! Your candidate account has been registered. Please verify your email address below to activate exam access.'}</p>
           <p><strong>Hall Ticket / User ID:</strong> <code>${v.hallTicket || 'HALL_TICKET'}</code><br/>
           <strong>Email:</strong> ${v.email || 'student@college.edu'}<br/>
           <strong>Cohort:</strong> ${v.campusInfo || 'Institutional Cohort'}</p>`,
@@ -4015,7 +4015,7 @@ export function renderMailTemplateByKey(
       rendered = renderCustomBroadcastTemplate({
         headline: `Password Reset & User ID Reminder`,
         recipientGreeting: `Dear ${v.studentName || 'Candidate'},`,
-        messageBody: `<p>${v.customMessage || 'We received a request to reset your LogicWhile LiRE password. Use the secure button below to set a new password.'}</p>
+        messageBody: `<p>${v.customMessage || 'We received a request to reset your LogicWhileLiRE password. Use the secure button below to set a new password.'}</p>
           <p><strong>User ID / Hall Ticket:</strong> <code>${v.userId || 'USER_ID'}</code><br/>
           <strong>Link Validity:</strong> ${v.expiresMinutes || '30'} minutes</p>`,
         ctaLabel: 'Reset Password Securely →',
