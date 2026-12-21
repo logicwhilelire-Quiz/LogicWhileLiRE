@@ -3501,7 +3501,7 @@ export default function QuizPage() {
             animate={{ opacity: 1, x: 0 }}
             exit={{ opacity: 0, x: 24 }}
             style={{
-              position: 'fixed', top: 120, right: 24, zIndex: 200,
+              position: 'fixed', bottom: 20, right: 24, zIndex: 200,
               background: faceStatus === 'multiple' ? 'rgba(239,68,68,0.92)' : 'rgba(245,158,11,0.94)',
               borderRadius: 'var(--radius-md)', padding: '10px 16px',
               fontSize: '0.84rem', fontWeight: 700, color: '#fff',

@@ -545,7 +545,9 @@ export default function StaffManagementPage() {
                           </span>
                         </td>
                         <td className="text-muted text-xs" style={{ padding: '12px' }}>
-                          {new Date(member.created_at).toLocaleDateString()}
+                          {member.created_at && !Number.isNaN(new Date(member.created_at).getTime())
+                            ? new Date(member.created_at).toLocaleDateString()
+                            : '—'}
                         </td>
                         <td style={{ padding: '12px', textAlign: 'right' }}>
                           <div style={{ display: 'flex', gap: 6, justifyContent: 'flex-end', alignItems: 'center' }}>

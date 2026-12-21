@@ -469,16 +469,16 @@ export default function ResultECPage() {
                 gap: 6,
                 padding: '4px 14px',
                 borderRadius: 999,
-                background: 'rgba(56, 189, 248, 0.1)',
-                border: '1px solid rgba(56, 189, 248, 0.25)',
-                color: '#38BDF8',
+                background: 'rgba(255, 180, 0, 0.12)',
+                border: '1px solid rgba(255, 180, 0, 0.35)',
+                color: '#FFB400',
                 fontSize: '0.75rem',
                 fontWeight: 700,
                 textTransform: 'uppercase',
                 letterSpacing: '0.08em',
                 marginBottom: 8,
               }}>
-                <IconAnalytics size={14} color="#38BDF8" />
+                <IconAnalytics size={14} color="#FFB400" />
                 <span>Sectional Evaluation Ledger</span>
               </div>
               <h1 style={{ fontFamily: 'var(--font-display)', fontSize: 'clamp(2rem, 4vw, 3rem)', fontWeight: 800, letterSpacing: '-0.03em' }}>
@@ -585,9 +585,9 @@ export default function ResultECPage() {
                     <span style={{
                       padding: '3px 10px',
                       borderRadius: 4,
-                      background: 'rgba(56, 189, 248, 0.15)',
-                      border: '1px solid rgba(56, 189, 248, 0.35)',
-                      color: '#38BDF8',
+                      background: 'rgba(255, 180, 0, 0.14)',
+                      border: '1px solid rgba(255, 180, 0, 0.35)',
+                      color: '#FFB400',
                       fontSize: '0.74rem',
                       fontWeight: 800,
                       textTransform: 'uppercase',
@@ -643,9 +643,9 @@ export default function ResultECPage() {
                               <span style={{
                                 padding: '4px 10px',
                                 borderRadius: 6,
-                                background: 'rgba(56, 189, 248, 0.15)',
-                                border: '1px solid rgba(56, 189, 248, 0.35)',
-                                color: '#38BDF8',
+                                background: 'rgba(255, 180, 0, 0.14)',
+                                border: '1px solid rgba(255, 180, 0, 0.35)',
+                                color: '#FFB400',
                                 fontSize: '0.74rem',
                                 fontWeight: 700,
                                 display: 'inline-flex',
@@ -653,7 +653,7 @@ export default function ResultECPage() {
                                 gap: 5,
                                 whiteSpace: 'nowrap',
                               }}>
-                                <IconFileText size={14} color="#38BDF8" />
+                                <IconFileText size={14} color="#FFB400" />
                                 <span>Submitted, pending manual review</span>
                               </span>
                             ) : (
@@ -991,7 +991,7 @@ export default function ResultECPage() {
                 return (
                   <div key={secName} style={{ background: 'var(--color-bg)', border: '1px solid var(--color-border)', borderRadius: 10, padding: '12px 14px' }}>
                     <div style={{ fontSize: '0.82rem', fontWeight: 700, color: 'var(--color-text)', marginBottom: 4 }}>{secName}</div>
-                    <div style={{ fontSize: '1.15rem', fontWeight: 800, color: '#38BDF8', fontFamily: 'monospace' }}>
+                    <div style={{ fontSize: '1.15rem', fontWeight: 800, color: '#FFB400', fontFamily: 'monospace' }}>
                       {Math.floor(elapsed / 60)}m {elapsed % 60}s
                       {alloc > 0 && <span style={{ fontSize: '0.74rem', color: 'var(--color-text-muted)', fontWeight: 600 }}> / {Math.round(alloc / 60)}m</span>}
                     </div>
@@ -1035,7 +1035,7 @@ export default function ResultECPage() {
                   }}
                 >
                   <div>
-                    <strong style={{ fontFamily: 'monospace', color: '#38BDF8' }}>{h.exam_code}</strong>
+                    <strong style={{ fontFamily: 'monospace', color: '#FFB400' }}>{h.exam_code}</strong>
                     <span style={{ color: 'var(--color-text-muted)', marginLeft: 10 }}>
                       {h.submitted_at ? new Date(h.submitted_at).toLocaleDateString() : ''}
                     </span>

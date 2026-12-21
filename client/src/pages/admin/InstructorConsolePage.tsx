@@ -845,9 +845,9 @@ export default function InstructorConsolePage() {
                         type="button"
                         onClick={() => navigate(`/leaderboard-ec/${selectedExamCode}`)}
                         style={{
-                          background: 'rgba(56,189,248,0.15)',
-                          border: '1px solid rgba(56,189,248,0.3)',
-                          color: '#38BDF8',
+                          background: 'rgba(255,180,0,0.14)',
+                          border: '1px solid rgba(255,180,0,0.38)',
+                          color: '#FFB400',
                           padding: '8px 14px',
                           borderRadius: 8,
                           fontSize: '0.82rem',
@@ -858,7 +858,7 @@ export default function InstructorConsolePage() {
                           gap: 6,
                         }}
                       >
-                        <IconTrophy size={14} color="#38BDF8" />
+                        <IconTrophy size={14} color="#FFB400" />
                         <span>Full Leaderboard →</span>
                       </button>
                     )}
@@ -1223,7 +1223,7 @@ export default function InstructorConsolePage() {
               <div style={{ fontSize: "0.72rem", textTransform: "uppercase", color: "#64748B", fontWeight: 700, marginBottom: 4 }}>
                 Submitted
               </div>
-              <div style={{ fontSize: "1.9rem", fontWeight: 900, color: "#38BDF8" }}>
+              <div style={{ fontSize: "1.9rem", fontWeight: 900, color: "#FFB400" }}>
                 {submittedCount}
               </div>
               <div style={{ fontSize: "0.74rem", color: "#94A3B8", marginTop: 2 }}>Completed assessments</div>
@@ -1332,8 +1332,8 @@ export default function InstructorConsolePage() {
                   {/* Readiness Banner */}
                   <div
                     style={{
-                      background: "rgba(56, 189, 248, 0.08)",
-                      border: "1px solid rgba(56, 189, 248, 0.25)",
+                      background: "rgba(255, 180, 0, 0.08)",
+                      border: "1px solid rgba(255, 180, 0, 0.28)",
                       borderRadius: 12,
                       padding: "14px 20px",
                       marginBottom: 18,
@@ -1346,10 +1346,10 @@ export default function InstructorConsolePage() {
                   >
                     <div>
                       <div style={{ display: 'inline-flex', alignItems: 'center', gap: 7, fontWeight: 800, color: "#FFFFFF", fontSize: "0.95rem" }}>
-                        <IconClipboard size={16} color="#38BDF8" />
+                        <IconClipboard size={16} color="#FFB400" />
                         <span>Pre-Exam Verification Matrix</span>
                       </div>
-                      <div style={{ fontSize: "0.82rem", color: "#BAE6FD", marginTop: 2 }}>
+                      <div style={{ fontSize: "0.82rem", color: "#FDE68A", marginTop: 2 }}>
                         Inspect enrolled students against the live waiting lobby before initiating server start.
                       </div>
                     </div>
@@ -1382,8 +1382,8 @@ export default function InstructorConsolePage() {
                     {/* Panel 1: Authoritative Enrolled Roster */}
                     <div style={{ background: "rgba(15,23,42,0.85)", border: "1px solid rgba(255,255,255,0.08)", borderRadius: 14, overflow: "hidden" }}>
                       <div style={{ padding: "14px 18px", borderBottom: "1px solid rgba(255,255,255,0.06)", display: "flex", justifyContent: "space-between", alignItems: "center" }}>
-                        <div style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontWeight: 800, fontSize: "0.92rem", color: "#38BDF8" }}>
-                          <IconUsers size={15} color="#38BDF8" />
+                        <div style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontWeight: 800, fontSize: "0.92rem", color: "#FFB400" }}>
+                          <IconUsers size={15} color="#FFB400" />
                           <span>Enrolled Students ({filteredEnrolled.length})</span>
                         </div>
                         <span style={{ fontSize: "0.72rem", color: "#94A3B8" }}>Expected Roster</span>
@@ -1416,7 +1416,7 @@ export default function InstructorConsolePage() {
                                     <td style={{ padding: "10px 14px", fontWeight: 700, color: "#E2E8F0" }}>
                                       {s.name}
                                     </td>
-                                    <td style={{ padding: "10px 14px", fontFamily: "monospace", color: "#38BDF8" }}>
+                                    <td style={{ padding: "10px 14px", fontFamily: "monospace", color: "#FFB400" }}>
                                       {s.roll_number || s.hall_ticket}
                                     </td>
                                     <td style={{ padding: "10px 14px", color: "#CBD5E1", fontSize: "0.78rem" }}>
@@ -1826,7 +1826,7 @@ export default function InstructorConsolePage() {
                           )}
 
                           <div style={{ fontSize: "0.74rem", color: "#94A3B8", marginBottom: 6 }}>
-                            Status: <strong style={{ color: examStarted ? "#38BDF8" : "#F59E0B" }}>{examStarted ? (attemptsByRoll[roll.toUpperCase()]?.status || "Exam In Progress") : "In Lobby Waiting"}</strong>
+                            Status: <strong style={{ color: examStarted ? "#10B981" : "#FFB400" }}>{examStarted ? (attemptsByRoll[roll.toUpperCase()]?.status || "Exam In Progress") : "In Lobby Waiting"}</strong>
                           </div>
                           {attemptsByRoll[roll.toUpperCase()] && (attemptsByRoll[roll.toUpperCase()].total_sections || attemptsByRoll[roll.toUpperCase()].answered_count) ? (
                             <div style={{ fontSize: "0.7rem", color: "#60A5FA", fontWeight: 700, marginBottom: 10, padding: "4px 8px", borderRadius: 6, background: "rgba(43,127,255,0.1)", border: "1px solid rgba(43,127,255,0.2)" }}>
@@ -2050,9 +2050,9 @@ export default function InstructorConsolePage() {
 
             {/* Right Column: Live Student Issues + Live Event Stream */}
             <div style={{ display: "flex", flexDirection: "column", gap: 14 }}>
-              <div style={{ background: "rgba(15,23,42,0.85)", border: "1px solid rgba(56,189,248,0.28)", borderRadius: 14, padding: 14 }}>
+              <div style={{ background: "rgba(15,23,42,0.82)", backdropFilter: "blur(18px)", border: "1px solid rgba(255,180,0,0.28)", borderRadius: 14, padding: 14 }}>
                 <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 8 }}>
-                  <span style={{ fontWeight: 800, fontSize: "0.84rem", color: "#38BDF8", textTransform: "uppercase" }}>
+                  <span style={{ fontWeight: 800, fontSize: "0.84rem", color: "#FFB400", textTransform: "uppercase" }}>
                     Student Issue Inbox
                   </span>
                   {(() => {
@@ -2080,9 +2080,9 @@ export default function InstructorConsolePage() {
                     studentIssuesList.map((iss) => {
                       const isRes = iss.status === "resolved";
                       return (
-                        <div key={iss.id} style={{ padding: "8px 10px", borderRadius: 8, background: isRes ? "rgba(16,185,129,0.06)" : "rgba(56,189,248,0.08)", border: `1px solid ${isRes ? "rgba(16,185,129,0.28)" : "rgba(56,189,248,0.25)"}`, fontSize: "0.74rem" }}>
+                        <div key={iss.id} style={{ padding: "8px 10px", borderRadius: 8, background: isRes ? "rgba(16,185,129,0.06)" : "rgba(255,180,0,0.08)", border: `1px solid ${isRes ? "rgba(16,185,129,0.28)" : "rgba(255,180,0,0.28)"}`, fontSize: "0.74rem" }}>
                           <div style={{ display: "flex", justifyContent: "space-between", fontWeight: 800, marginBottom: 2 }}>
-                            <span style={{ color: isRes ? "#34D399" : "#38BDF8", fontFamily: "monospace" }}>{iss.hallTicket}</span>
+                            <span style={{ color: isRes ? "#34D399" : "#FFB400", fontFamily: "monospace" }}>{iss.hallTicket}</span>
                             <span style={{ color: "#94A3B8", fontSize: "0.66rem" }}>{isRes ? "RESOLVED" : "OPEN"} · {iss.timestamp}</span>
                           </div>
                           <div style={{ color: "#E2E8F0", marginBottom: 5 }}>{iss.details}</div>
@@ -2134,9 +2134,9 @@ export default function InstructorConsolePage() {
                                 fontSize: "0.66rem",
                                 fontWeight: 700,
                                 cursor: "pointer",
-                                background: "rgba(56,189,248,0.16)",
-                                border: "1px solid rgba(56,189,248,0.35)",
-                                color: "#38BDF8",
+                                background: "rgba(255,180,0,0.16)",
+                                border: "1px solid rgba(255,180,0,0.38)",
+                                color: "#FFB400",
                               }}
                             >
                               Reply
@@ -2150,7 +2150,7 @@ export default function InstructorConsolePage() {
               </div>
               <div style={{ background: "rgba(15,23,42,0.85)", border: "1px solid rgba(255,255,255,0.08)", borderRadius: 14, overflow: "hidden", display: "flex", flexDirection: "column" }}>
                 <div style={{ padding: "16px 20px", borderBottom: "1px solid rgba(255,255,255,0.06)", fontWeight: 800, fontSize: "0.9rem", display: "inline-flex", alignItems: "center", gap: 7 }}>
-                  <IconPulse size={15} color="#38BDF8" />
+                  <IconPulse size={15} color="#FFB400" />
                   <span>Live Inspector Event Stream</span>
                 </div>
                 <div style={{ flex: 1, padding: "14px", overflowY: "auto", display: "flex", flexDirection: "column", gap: 8, maxHeight: 420 }}>

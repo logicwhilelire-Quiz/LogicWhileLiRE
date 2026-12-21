@@ -221,7 +221,14 @@ export default function WaitingLobbyPage() {
     const myHt = String(
       candidate?.roll_number ||
       candidate?.hall_ticket ||
+      (candidate as any)?.hallTicket ||
       (location.state as any)?.hallTicket ||
+      (() => {
+        try {
+          const a = JSON.parse(localStorage.getItem('logicwhilelire_attempt') || localStorage.getItem('student_user') || '{}');
+          return a.hallTicket || a.hall_ticket || a.roll_number || '';
+        } catch { return ''; }
+      })() ||
       ''
     ).toUpperCase().trim();
     const myName = displayName || candidate?.name || 'Student Candidate';
@@ -367,12 +374,20 @@ export default function WaitingLobbyPage() {
       }
     }
     if (resolvedCandidate) {
-      setCandidate(resolvedCandidate);
+      const normCand = {
+        ...resolvedCandidate,
+        name: resolvedCandidate.name || resolvedCandidate.candidateName || resolvedCandidate.studentName || resolvedCandidate.first_name || 'Student Candidate',
+        roll_number: resolvedCandidate.roll_number || resolvedCandidate.hallTicket || resolvedCandidate.hall_ticket || '',
+        hall_ticket: resolvedCandidate.hall_ticket || resolvedCandidate.hallTicket || resolvedCandidate.roll_number || '',
+      };
+      setCandidate(normCand);
+      resolvedCandidate = normCand;
     }
 
     const effectiveHt = String(
       resolvedCandidate?.roll_number ||
       resolvedCandidate?.hall_ticket ||
+      (resolvedCandidate as any)?.hallTicket ||
       (location.state as any)?.hallTicket ||
       ''
     ).toUpperCase().trim();
@@ -515,7 +530,7 @@ export default function WaitingLobbyPage() {
   useEffect(() => {
     const checkStatus = async () => {
       if (document.visibilityState !== 'visible') return;
-      const myHt = candidate?.roll_number || candidate?.hall_ticket || (location.state as any)?.hallTicket;
+      const myHt = candidate?.roll_number || candidate?.hall_ticket || (candidate as any)?.hallTicket || (location.state as any)?.hallTicket;
       const attemptId = (location.state as any)?.attemptId;
       if (!myHt && !attemptId) return;
       try {
@@ -577,7 +592,7 @@ export default function WaitingLobbyPage() {
     if (!Array.isArray(examMeta.exam_sections) || examMeta.exam_sections.length === 0) {
       return [];
     }
-    const palette = ['#F59E0B', '#8B5CF6', '#10B981', '#38BDF8', '#EC4899', '#A855F7', '#F97316'];
+    const palette = ['#FFB400', '#FF7A00', '#10B981', '#F59E0B', '#D97706', '#0EA5E9', '#34D399'];
     return examMeta.exam_sections.map((s, idx) => ({
       id: `live-sec-${idx}`,
       code: `SECTION ${String(idx + 1).padStart(2, '0')}`,
@@ -923,7 +938,7 @@ export default function WaitingLobbyPage() {
                 >
                   <div>
                     <div style={{ fontSize: "0.66rem", color: "#94A3B8", textTransform: "uppercase", fontWeight: 700 }}>Roll / Hall Ticket</div>
-                    <div style={{ fontSize: "0.84rem", color: "#38BDF8", fontFamily: "monospace", fontWeight: 800 }}>
+                    <div style={{ fontSize: "0.84rem", color: "#FFB400", fontFamily: "monospace", fontWeight: 800 }}>
                       {candidate?.roll_number || candidate?.hall_ticket || "22B91A0501"}
                     </div>
                   </div>
@@ -1137,9 +1152,9 @@ export default function WaitingLobbyPage() {
                     type="button"
                     onClick={runLobbyCameraCheck}
                     style={{
-                      background: "rgba(56, 189, 248, 0.14)",
-                      border: "1px solid rgba(56, 189, 248, 0.4)",
-                      color: "#7DD3FC",
+                      background: "rgba(255, 180, 0, 0.14)",
+                      border: "1px solid rgba(255, 180, 0, 0.42)",
+                      color: "#FFD000",
                       borderRadius: 6,
                       padding: "4px 10px",
                       fontSize: "0.72rem",
@@ -1186,7 +1201,7 @@ export default function WaitingLobbyPage() {
                             ? '#34D399'
                             : facePreload.status === 'error'
                             ? '#F87171'
-                            : '#38BDF8',
+                            : '#FFB400',
                       }}
                     >
                       {facePreload.status === 'ready'
@@ -1226,7 +1241,7 @@ export default function WaitingLobbyPage() {
                             ? '#10B981'
                             : facePreload.status === 'error'
                             ? '#EF4444'
-                            : 'linear-gradient(90deg, #38BDF8, #6366F1)',
+                            : 'linear-gradient(90deg, #FFB400, #FF7A00)',
                       }}
                     />
                   </div>

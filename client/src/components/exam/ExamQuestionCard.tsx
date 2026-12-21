@@ -715,9 +715,9 @@ export default function ExamQuestionCard({
               })()
             ) : question.options && (
               <div
+                className="exam-options-2x2"
                 style={{
                   display: 'grid',
-                  gridTemplateColumns: 'repeat(auto-fit, minmax(260px, 1fr))',
                   gap: 10,
                   marginTop: 8,
                   alignItems: 'stretch',

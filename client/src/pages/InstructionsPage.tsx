@@ -132,7 +132,7 @@ export default function InstructionsPage() {
       const attemptId = canonicalAttemptId;
       const hallTicket = canonicalHt;
       if (!attemptId && (!hallTicket || hallTicket === 'CANDIDATE')) {
-        navigate(`/contest/${encodeURIComponent(examCode)}/waiting-lobby`, { replace: true });
+        navigate(`/waiting-lobby/${encodeURIComponent(examCode)}`, { replace: true });
         return;
       }
       try {
@@ -161,7 +161,7 @@ export default function InstructionsPage() {
           }
           setExamLiveDispatched(false);
           setCanProceed(false);
-          navigate(`/contest/${encodeURIComponent(examCode)}/waiting-lobby`, {
+          navigate(`/waiting-lobby/${encodeURIComponent(examCode)}`, {
             replace: true,
             state: {
               hallTicket,
@@ -178,14 +178,21 @@ export default function InstructionsPage() {
         if (lobbyRes.data?.exam_started?.duration_seconds) {
           setLiveDuration(lobbyRes.data.exam_started.duration_seconds);
         }
-        if (attRes.data?.status === 'waiting_verification' || attRes.data?.status === 'in_lobby') {
-          if (!attRes.data?.is_released) {
-            navigate(`/contest/${encodeURIComponent(examCode)}/waiting-lobby`, {
-              replace: true,
-              state: { hallTicket, attemptId, candidate: stored, examCode, isReleased: false },
-            });
-            return;
-          }
+        if (attRes.data?.status === 'blocked' || attRes.data?.status === 'rejected') {
+          navigate(`/waiting-lobby/${encodeURIComponent(examCode)}`, {
+            replace: true,
+            state: { hallTicket, attemptId, candidate: stored, examCode, isReleased: false },
+          });
+          return;
+        }
+        // Authoritative exam start is already active on server (serverStartedAt exists):
+        // never bounce a candidate back into the waiting lobby if their attempt row briefly still shows 'in_lobby'.
+        if ((attRes.data?.status === 'waiting_verification' || attRes.data?.status === 'in_lobby') && !attRes.data?.is_released && !serverStartedAt) {
+          navigate(`/waiting-lobby/${encodeURIComponent(examCode)}`, {
+            replace: true,
+            state: { hallTicket, attemptId, candidate: stored, examCode, isReleased: false },
+          });
+          return;
         }
         setCanProceed(true);
         setCountdown(0);
