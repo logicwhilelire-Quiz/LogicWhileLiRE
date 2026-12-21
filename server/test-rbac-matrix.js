@@ -78,8 +78,19 @@ async function main() {
   await supabase.from('questions_ec').delete().eq('exam_code', emptyCode);
 
   const { verifyExamEntry } = require('./dist/controllers/examCodeController');
+  const stuTok = jwt.sign(
+    { studentId: 'stu-empty-check', hallTicket: '24HU1A0599', role: 'student', email: 'empty@test.edu' },
+    process.env.JWT_SECRET || 'demo-jwt-secret',
+    { expiresIn: '1h' }
+  );
   const emptyOut = await new Promise((resolve, reject) => {
-    const req = { body: { examCode: emptyCode, hallTicket: '24HU1A0599', studentName: 'Test Student' }, params: {}, headers: {}, socket: {} };
+    const req = {
+      body: { examCode: emptyCode, hallTicket: '24HU1A0599', studentName: 'Test Student' },
+      params: {},
+      headers: { authorization: `Bearer ${stuTok}` },
+      cookies: {},
+      socket: {},
+    };
     const res = {
       status(c) { this.statusCode = c; return this; },
       json(body) { resolve({ status: this.statusCode || 200, body }); },

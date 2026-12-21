@@ -593,7 +593,11 @@ export default function ResultECPage() {
                       textTransform: 'uppercase',
                       letterSpacing: '0.06em',
                     }}>
-                      Coding Questions
+                      {resolvedCodingQuestions.every((cq) => Number(cq.marks) === 0)
+                        ? 'Essay / Writing'
+                        : resolvedCodingQuestions.some((cq) => Number(cq.marks) === 0)
+                          ? 'Essay & Coding Review'
+                          : 'Coding Questions'}
                     </span>
                     <span style={{ fontSize: '0.75rem', color: 'var(--color-text-faint)' }}>
                       Faculty Manual Review
@@ -1082,7 +1086,7 @@ export default function ResultECPage() {
                 padding: '14px 28px',
               }}
             >
-              Practice Question Bank
+              Back to Student Dashboard
             </MagneticButton>
           </Link>
           <button

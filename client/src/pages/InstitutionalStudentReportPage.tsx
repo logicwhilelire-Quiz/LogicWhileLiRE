@@ -267,7 +267,7 @@ export default function InstitutionalStudentReportPage() {
                 <span>Enter Assessment</span>
               </Link>
               <Link
-                to="/practice"
+                to="/student/dashboard"
                 style={{
                   background: 'rgba(255, 180, 0, 0.12)',
                   border: '1px solid rgba(255, 180, 0, 0.38)',
@@ -283,7 +283,7 @@ export default function InstitutionalStudentReportPage() {
                 }}
               >
                 <IconTarget size={14} color="#FFD000" />
-                <span>Practice Arena</span>
+                <span>Student Dashboard</span>
               </Link>
             </div>
           </div>
@@ -409,7 +409,7 @@ export default function InstitutionalStudentReportPage() {
             { id: 'comparison', label: '2. Cohort Comparison' },
             { id: 'time_analysis', label: '3. Time Analysis' },
             { id: 'progress', label: '4. Multi-Assessment Progress' },
-            { id: 'activity', label: '5. Practice & Attendance' },
+            { id: 'activity', label: '5. Enrollment & Integrity' },
           ].map((t) => (
             <button
               key={t.id}
@@ -761,7 +761,7 @@ export default function InstitutionalStudentReportPage() {
             <div style={{ background: 'rgba(8, 18, 50, 0.85)', border: '1px solid rgba(255, 180, 0, 0.18)', borderRadius: 12, padding: 24, textAlign: 'center' }}>
               <p style={{ margin: 0, fontSize: '0.84rem', color: '#94A3B8', display: 'inline-flex', alignItems: 'center', gap: 8 }}>
                 <IconTerminal size={16} color="#FFD000" />
-                <span>Practice arena sprints and scheduled exam records update automatically from candidate submissions.</span>
+                <span>Scheduled exam records and enrollment status update automatically from official candidate submissions.</span>
               </p>
             </div>
           </div>

@@ -452,7 +452,7 @@ export default function ReportsPage() {
                       Master Excel Assessment Ledger
                     </h3>
                     <p style={{ color: '#94A3B8', fontSize: '0.84rem', lineHeight: 1.6, margin: '0 0 16px' }}>
-                      Certified multi-sheet workbook containing comprehensive participant results, rank ordering, 5-sector score distribution, and synchronous anti-cheat violations log.
+                      Certified multi-sheet workbook containing comprehensive participant results, rank ordering, section-wise score distribution, and synchronous anti-cheat violations log.
                     </p>
 
                     <div style={{ display: 'flex', flexDirection: 'column', gap: 8, marginBottom: 20 }}>

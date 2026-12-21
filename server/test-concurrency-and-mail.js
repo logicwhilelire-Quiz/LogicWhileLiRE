@@ -83,6 +83,7 @@ async function run() {
     passing_percentage: 40,
     is_active: true,
     is_launched: true,
+    strict_section_lock: false,
     started_at: new Date().toISOString(),
   });
   await supabase.from('questions_ec').insert([

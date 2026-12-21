@@ -364,7 +364,7 @@ export default function SettingsControl() {
         );
       }
     } catch {}
-    setSavedMsg('All administrative platform options, OTP & login mail templates, 5-sector matrix, proctoring rules, and branding successfully persisted!');
+    setSavedMsg('All administrative platform options, OTP & login mail templates, assessment matrix, proctoring rules, and branding successfully persisted!');
     setTimeout(() => setSavedMsg(''), 4000);
   };
 
@@ -399,7 +399,7 @@ export default function SettingsControl() {
                 Platform Control & Master Options
               </h1>
               <p style={{ color: 'var(--color-text-muted)', fontSize: '0.88rem', margin: '4px 0 0 0' }}>
-                Manage Branding, 5-Sector Parameters, Student Portal Access, Proctoring Policies, Code Engine, and Backups.
+                Manage Branding, Assessment Parameters, Student Portal Access, Proctoring Policies, Code Engine, and Backups.
               </p>
             </div>
 
@@ -559,7 +559,7 @@ export default function SettingsControl() {
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 18, flexWrap: 'wrap', gap: 12 }}>
               <div>
                 <h2 style={{ fontSize: '1.2rem', fontWeight: 800, color: '#FFFFFF', margin: 0, display: 'flex', alignItems: 'center', gap: 8 }}>
-                  <IconTarget size={18} color="#FFBE00" /> 5-Sector Technical Matrix Calibration
+                  <IconTarget size={18} color="#FFBE00" /> Section &amp; Assessment Matrix Calibration
                 </h2>
                 <p style={{ margin: '4px 0 0 0', fontSize: '0.84rem', color: '#94a3b8' }}>
                   Administer question weight allocations, pass cut-offs, and naming across all 5 sectors.
