@@ -199,7 +199,7 @@ export default function SiteFooter() {
         {/* Bottom Bar */}
         <div className="footer-bottom" style={{ borderColor: 'var(--color-border)', display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 12, padding: '20px 24px' }}>
           <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap', fontSize: '0.86rem' }}>
-            <span>© 2026 <strong>LogicWhile</strong> · LIRE Assessment Platform. All rights reserved.</span>
+            <span>© 2026 <strong>LogicWhileLiRE</strong> Assessment Platform. All rights reserved.</span>
           </div>
           <span style={{ display: 'flex', gap: 20, alignItems: 'center' }}>
             <button

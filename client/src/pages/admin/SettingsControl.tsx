@@ -259,7 +259,7 @@ export default function SettingsControl() {
     return {
       platformName: 'LogicWhileLiRE',
       tagline: 'Elevating Coding Knowledge',
-      engineBrand: 'LI: Live • R: Rank • E: Engine',
+      engineBrand: 'Live • Rank • Engine',
       institutionName: 'LogicWhileLiRE Institutional Assessment Platform',
       primaryColor: '#FFBE00',
       electricBlue: '#2B7FFF',

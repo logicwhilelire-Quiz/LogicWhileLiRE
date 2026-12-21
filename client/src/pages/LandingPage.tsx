@@ -349,28 +349,31 @@ export default function LandingPage() {
           <h1
             style={{
               fontSize: 'clamp(2rem, 5vw, 3.2rem)',
-              fontWeight: 600,
+              fontWeight: 700,
               lineHeight: 1.1,
-              margin: '0 0 12px',
+              margin: '0 0 14px',
               letterSpacing: '-0.02em',
               fontFamily: "'Rajdhani',sans-serif",
               color: '#FFFFFF',
             }}
           >
-            <span style={{ color: '#FF7A00' }}>Logic</span>
-            <span style={{ color: '#FFFFFF' }}>While</span>{' '}
-            <span style={{ color: '#FFB400' }}>LiRE Examination Portal</span>
+            <span style={{ whiteSpace: 'nowrap' }}>
+              <span style={{ color: '#FF7A00' }}>Logic</span>
+              <span style={{ color: '#FFFFFF' }}>While</span>
+              <span style={{ color: '#FFB400' }}>LiRE</span>
+            </span>{' '}
+            <span>Examination Portal</span>
           </h1>
 
-          {/* LIRE Acronym Triad Pill Strip */}
+          {/* LiRE Acronym Triad Pill Strip */}
           <div style={{ display: 'flex', justifyContent: 'center', gap: 10, flexWrap: 'wrap', marginBottom: 14 }}>
-            <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6, padding: '4px 11px', borderRadius: 999, background: 'rgba(16, 185, 129, 0.12)', border: '1px solid rgba(16, 185, 129, 0.35)', fontSize: '0.78rem', fontWeight: 700, color: '#6EE7B7' }}>
-              <strong>LI</strong> <span style={{ color: '#CBD5E1', fontWeight: 500 }}>Live Proctoring</span>
+            <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6, padding: '4px 12px', borderRadius: 999, background: 'rgba(16, 185, 129, 0.12)', border: '1px solid rgba(16, 185, 129, 0.35)', fontSize: '0.78rem', fontWeight: 700, color: '#6EE7B7' }}>
+              <strong>Li</strong> <span style={{ color: '#CBD5E1', fontWeight: 500 }}>Live Proctoring</span>
             </span>
-            <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6, padding: '4px 11px', borderRadius: 999, background: 'rgba(255, 180, 0, 0.12)', border: '1px solid rgba(255, 180, 0, 0.35)', fontSize: '0.78rem', fontWeight: 700, color: '#FDE047' }}>
+            <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6, padding: '4px 12px', borderRadius: 999, background: 'rgba(255, 180, 0, 0.12)', border: '1px solid rgba(255, 180, 0, 0.35)', fontSize: '0.78rem', fontWeight: 700, color: '#FDE047' }}>
               <strong>R</strong> <span style={{ color: '#CBD5E1', fontWeight: 500 }}>Rank Standing</span>
             </span>
-            <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6, padding: '4px 11px', borderRadius: 999, background: 'rgba(56, 189, 248, 0.12)', border: '1px solid rgba(56, 189, 248, 0.35)', fontSize: '0.78rem', fontWeight: 700, color: '#7DD3FC' }}>
+            <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6, padding: '4px 12px', borderRadius: 999, background: 'rgba(56, 189, 248, 0.12)', border: '1px solid rgba(56, 189, 248, 0.35)', fontSize: '0.78rem', fontWeight: 700, color: '#7DD3FC' }}>
               <strong>E</strong> <span style={{ color: '#CBD5E1', fontWeight: 500 }}>Evaluation Engine</span>
             </span>
           </div>

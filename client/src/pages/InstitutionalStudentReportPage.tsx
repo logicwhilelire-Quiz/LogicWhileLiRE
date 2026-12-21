@@ -322,7 +322,7 @@ export default function InstitutionalStudentReportPage() {
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', flexWrap: 'wrap', gap: 16, marginBottom: 24 }}>
           <div>
             <div style={{ fontSize: '0.76rem', fontWeight: 600, marginBottom: 5 }}>
-              <span style={{ color: '#FF7A00' }}>LogicWhile</span> <span style={{ color: '#64748B' }}>›</span> <span style={{ color: '#FFB400' }}>LIRE Assessment Sub-Branch · Performance Dossier</span>
+              <span style={{ color: '#FF7A00' }}>Logic</span><span style={{ color: '#FFFFFF' }}>While</span><span style={{ color: '#FFB400' }}>LiRE</span> <span style={{ color: '#94A3B8' }}>· Performance Dossier</span>
             </div>
             <h1 style={{ fontSize: '1.85rem', fontWeight: 600, margin: 0, color: '#FFFFFF', fontFamily: "'Rajdhani', sans-serif" }}>
               Student Analysis Report: {studentMeta.studentName}

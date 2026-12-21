@@ -124,15 +124,17 @@ export default function SiteHeader() {
                 borderRadius: '50%',
                 background: '#FF7A00',
                 display: 'inline-block',
+                flexShrink: 0,
               }}
             />
-            <span style={{ fontWeight: 600, fontSize: '12px' }}>
+            <span style={{ fontWeight: 700, fontSize: '12px', letterSpacing: '0.01em', whiteSpace: 'nowrap' }}>
               <span style={{ color: '#FF7A00' }}>Logic</span>
               <span style={{ color: '#FFFFFF' }}>While</span>
+              <span style={{ color: '#FFB400' }}>LiRE</span>
             </span>
-            <span style={{ color: '#64748B' }}>›</span>
-            <span style={{ color: '#FFB400', fontWeight: 500, fontSize: '12px' }}>
-              LogicWhileLiRE · Live Rank Engine
+            <span style={{ color: '#64748B' }}>·</span>
+            <span style={{ color: '#CBD5E1', fontWeight: 500, fontSize: '12px', whiteSpace: 'nowrap' }}>
+              Live Rank Engine
             </span>
           </div>
 
