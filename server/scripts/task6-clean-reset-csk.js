@@ -42,6 +42,7 @@ const path = require('path');
 const KEEP_HTS = new Set(['07R11A0584', '24HU1A05F9']);
 const APPLY = process.argv.includes('--apply');
 const CONFIRMED = process.env.CONFIRM_APPLY_RESET === 'APPLY';
+const CLEAR_STALE_ROSTER = String(process.env.CLEAR_STALE_ROSTER || '').toLowerCase() === 'true';
 const OPTIONAL_REMOVE_CODES = new Set(
   String(process.env.REMOVE_EXAM_CODES || '')
     .split(',')
@@ -103,7 +104,7 @@ async function main() {
   console.log(`Mode: ${APPLY && CONFIRMED ? 'APPLY (WRITING!)' : 'DRY RUN (READ-ONLY)'}\n`);
 
   const [
-    collegesRes, studentsRes, examsRes,
+    collegesRes, studentsRes, examsRes, rosterRes,
     cQuestions, cQuestionsEc, cPapers, cPaperItems,
     cAttempts, cSessions, cProctor, cGatePass,
     cMailLogs, cEmailQueue, cAudit, cStaff, cSettings, cYears,
@@ -111,6 +112,7 @@ async function main() {
     sb.from('colleges').select('*'),
     sb.from('students').select('*'),
     sb.from('exam_codes').select('*'),
+    sb.from('student_roster').select('id, roll_number, name, college_id'),
     safeCount(sb, 'questions'),
     safeCount(sb, 'questions_ec'),
     safeCount(sb, 'question_papers'),
@@ -130,6 +132,8 @@ async function main() {
   const colleges = collegesRes.data || [];
   const students = studentsRes.data || [];
   const examCodes = examsRes.data || [];
+  const rosterRows = rosterRes.data || [];
+  const staleRosterRows = rosterRows.filter((r) => !KEEP_HTS.has(String(r.roll_number || '').trim().toUpperCase()));
   const keepStudents = students.filter((s) => KEEP_HTS.has(String(s.hall_ticket || s.roll_number || '').trim().toUpperCase()));
   const removeStudents = students.filter((s) => !KEEP_HTS.has(String(s.hall_ticket || s.roll_number || '').trim().toUpperCase()));
   const cskCollege = colleges.find((c) => String(c.college_code || '').toUpperCase() === 'CSK');
@@ -138,6 +142,7 @@ async function main() {
   console.log('=== PER-TABLE RESET PLAN ===');
   console.log(`  colleges              : ${colleges.length} -> KEEP ALL (CSK id=${cskCollege?.id ?? 'MISSING'})`);
   console.log(`  students              : ${students.length} -> KEEP ${keepStudents.length} | DELETE ${removeStudents.length} (${removeStudents.map((s) => s.hall_ticket || s.roll_number).join(', ') || 'none'})`);
+  console.log(`  student_roster        : ${rosterRows.length} -> ${CLEAR_STALE_ROSTER ? `DELETE ${staleRosterRows.length} stale` : 'KEEP (pass CLEAR_STALE_ROSTER=true to delete stale)'} (${staleRosterRows.map((r) => r.roll_number).join(', ') || 'none'})`);
   console.log(`  exam_codes            : ${examCodes.length} -> KEEP ${examCodes.length - removeExamCodes.length} (reset to clean idle state) | DELETE ${removeExamCodes.length} + all children (questions_ec, attempts, sessions, proctor_logs)${removeExamCodes.length ? ` (${removeExamCodes.map((e) => e.exam_code).join(', ')})` : ''}`);
   console.log(`  questions             : ${cQuestions.count ?? '?'} -> KEEP ALL`);
   console.log(`  questions_ec          : ${cQuestionsEc.count ?? '?'} -> KEEP ALL${removeExamCodes.length ? ' (except removed exam_codes)' : ''}`);
@@ -250,6 +255,12 @@ async function main() {
     console.log(`  [DEL]  students: removed ${removeStudents.length} (${removeHts.join(', ')})`);
   } else {
     console.log('  [OK]   students: already clean (only kept students present)');
+  }
+
+  if (CLEAR_STALE_ROSTER && staleRosterRows.length > 0) {
+    const { error: rErr } = await sb.from('student_roster').delete().in('id', staleRosterRows.map((r) => r.id));
+    if (rErr) throw new Error(`Failed deleting stale student_roster rows: ${rErr.code} ${rErr.message}`);
+    console.log(`  [DEL]  student_roster: removed ${staleRosterRows.length} stale (${staleRosterRows.map((r) => r.roll_number).join(', ')})`);
   }
 
   // Ensure both kept students point to CSK college_id (college_code column does not exist on students)
