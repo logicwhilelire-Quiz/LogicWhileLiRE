@@ -268,8 +268,8 @@ export default function ImportQuestionsPage() {
 
   function handleFile(f: File) {
     const lower = f.name.toLowerCase();
-    if (!lower.endsWith('.xlsx') && !lower.endsWith('.xls') && !lower.endsWith('.csv') && !lower.endsWith('.docx')) {
-      setGeneralError('Only Excel (.xlsx/.xls), CSV (.csv), or Word (.docx) files are supported.');
+    if (!lower.endsWith('.xlsx') && !lower.endsWith('.xls') && !lower.endsWith('.csv') && !lower.endsWith('.docx') && !lower.endsWith('.pdf')) {
+      setGeneralError('Only Excel (.xlsx/.xls), CSV (.csv), Word (.docx), or PDF (.pdf) files are supported.');
       return;
     }
     setFile(f);
@@ -467,7 +467,7 @@ export default function ImportQuestionsPage() {
                 </h1>
               </div>
               <p className="text-muted text-sm" style={{ margin: 0 }}>
-                Upload institutional MCQ, Coding, Aptitude, Diagram, Pseudocode, or Essay papers via Excel (.xlsx/.xls), CSV, or Word (.docx) with full preview and row-by-row reporting.
+                Upload institutional MCQ, Coding, Aptitude, Diagram, Pseudocode, or Essay papers via Excel (.xlsx/.xls), CSV, Word (.docx), or PDF (.pdf) with full preview and row-by-row reporting.
               </p>
             </div>
 
@@ -594,7 +594,7 @@ export default function ImportQuestionsPage() {
                   <br />
                   <strong>Scope &amp; Grouping:</strong> College, Department, Year, Section, Category, Topic
                   <br />
-                  <strong>Word &amp; Advanced:</strong> Supports .docx exam papers/tables, Starter Code, Test Cases, Diagram URL, Penalty, Difficulty, Explanation
+                  <strong>Word, PDF &amp; Advanced:</strong> Supports .docx tables/papers, text-based .pdf question papers, Starter Code, Test Cases, Diagram URL, Penalty, Difficulty, Explanation
                 </div>
               </div>
             </div>
@@ -634,17 +634,17 @@ export default function ImportQuestionsPage() {
               ) : (
                 <>
                   <div style={{ fontSize: '1rem', fontWeight: 700, color: '#f8fafc', marginBottom: 4 }}>
-                    Drop your question paper Excel or Word (.docx) file here
+                    Drop your question paper Excel, Word (.docx), or PDF (.pdf) file here
                   </div>
                   <div className="text-muted text-xs">
-                    Supports .xlsx, .xls, .csv, and .docx files &bull; Max 5 MB &bull; Click to browse
+                    Supports .xlsx, .xls, .csv, .docx, and text-based .pdf files &bull; Max 5 MB &bull; Click to browse
                   </div>
                 </>
               )}
               <input
                 ref={fileInputRef}
                 type="file"
-                accept=".xlsx,.xls,.csv,.docx"
+                accept=".xlsx,.xls,.csv,.docx,.pdf"
                 style={{ display: 'none' }}
                 onChange={(e) => {
                   const f = e.target.files?.[0];

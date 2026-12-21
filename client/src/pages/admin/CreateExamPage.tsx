@@ -995,7 +995,7 @@ function Step5QuestionPaper({
   const handleFileUpload = async (file: File) => {
     setUploadError('')
     const lower = file.name.toLowerCase()
-    if (lower.endsWith('.xlsx') || lower.endsWith('.xls') || lower.endsWith('.csv') || lower.endsWith('.docx')) {
+    if (lower.endsWith('.xlsx') || lower.endsWith('.xls') || lower.endsWith('.csv') || lower.endsWith('.docx') || lower.endsWith('.pdf')) {
       setParsingFile(true)
       try {
         const res = await validateAndPreviewQuestions(file, form.code)
@@ -1130,98 +1130,107 @@ function Step5QuestionPaper({
         </p>
       </div>
 
-      {/* Meta Grid */}
-      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(240px, 1fr))', gap: 14, marginBottom: 20 }}>
-        <div style={{ gridColumn: '1 / -1' }}>
-          <label className="form-label">Exam Title *</label>
-          <input
-            type="text"
-            className="form-input"
-            placeholder="e.g. LogicWhileLiRE Section A Engineering Qualifier"
-            value={form.exam_name}
-            onChange={e => setForm(p => ({ ...p, exam_name: e.target.value }))}
-            required
-          />
+      {/* Exam Identity Meta Glass Card (Symmetrical 2×2 — Zero Orphan Wrapping) */}
+      <div className="lw-glass" style={{ padding: '20px 22px', borderRadius: 18, marginBottom: 18, borderTop: '2px solid rgba(255, 180, 0, 0.55)' }}>
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12, flexWrap: 'wrap', gap: 8 }}>
+          <h4 style={{ fontSize: '0.96rem', fontWeight: 700, margin: 0, color: 'var(--color-text)' }}>
+            Exam Details &amp; Timing
+          </h4>
+          <span style={{ fontSize: '0.72rem', fontWeight: 700, color: '#FFB400', padding: '2px 10px', borderRadius: 999, background: 'rgba(255,180,0,0.14)', border: '1px solid rgba(255,180,0,0.32)' }}>
+            Logo-Glass Studio
+          </span>
         </div>
-
-        <div>
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 4 }}>
-            <label className="form-label" style={{ margin: 0 }}>Exam Code *</label>
-            <button
-              type="button"
-              onClick={generateRandomCode}
-              style={{ background: 'none', border: 'none', color: 'var(--color-primary, #2b7fff)', fontSize: '0.75rem', fontWeight: 700, cursor: 'pointer' }}
-            >
-              Auto Generate
-            </button>
+        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(260px, 1fr))', gap: 14 }}>
+          <div style={{ gridColumn: '1 / -1' }}>
+            <label className="form-label">Exam Title *</label>
+            <input
+              type="text"
+              className="form-input"
+              placeholder="e.g. LogicWhileLiRE Section A Engineering Qualifier"
+              value={form.exam_name}
+              onChange={e => setForm(p => ({ ...p, exam_name: e.target.value }))}
+              required
+            />
           </div>
-          <input
-            type="text"
-            className="form-input"
-            value={form.code}
-            onChange={e => setForm(p => ({ ...p, code: e.target.value.toUpperCase() }))}
-            placeholder="e.g. GR-CRT-2026"
-            style={{ fontFamily: 'monospace', textTransform: 'uppercase', letterSpacing: '0.08em' }}
-            required
-          />
-        </div>
 
-        <div>
-          <label className="form-label">Subject / Domain</label>
-          <input
-            type="text"
-            className="form-input"
-            value={form.subject}
-            onChange={e => setForm(p => ({ ...p, subject: e.target.value }))}
-            placeholder="e.g. Data Structures & Algorithms"
-          />
-        </div>
+          <div>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 4 }}>
+              <label className="form-label" style={{ margin: 0 }}>Exam Code *</label>
+              <button
+                type="button"
+                onClick={generateRandomCode}
+                style={{ background: 'none', border: 'none', color: '#FFB400', fontSize: '0.75rem', fontWeight: 700, cursor: 'pointer' }}
+              >
+                Auto Generate
+              </button>
+            </div>
+            <input
+              type="text"
+              className="form-input"
+              value={form.code}
+              onChange={e => setForm(p => ({ ...p, code: e.target.value.toUpperCase() }))}
+              placeholder="e.g. GR-CRT-2026"
+              style={{ fontFamily: 'monospace', textTransform: 'uppercase', letterSpacing: '0.08em' }}
+              required
+            />
+          </div>
 
-        <div>
-          <label className="form-label">Duration (Minutes)</label>
-          <input
-            type="number"
-            className="form-input"
-            value={form.duration_minutes}
-            onChange={e => setForm(p => ({ ...p, duration_minutes: Number(e.target.value) }))}
-            min={10}
-            max={360}
-          />
-        </div>
+          <div>
+            <label className="form-label">Subject / Domain</label>
+            <input
+              type="text"
+              className="form-input"
+              value={form.subject}
+              onChange={e => setForm(p => ({ ...p, subject: e.target.value }))}
+              placeholder="e.g. Data Structures & Algorithms"
+            />
+          </div>
 
-        <div>
-          <label className="form-label">Total / Passing Marks</label>
-          <div style={{ display: 'flex', gap: 10 }}>
+          <div>
+            <label className="form-label">Duration (Minutes)</label>
             <input
               type="number"
               className="form-input"
-              value={form.total_marks}
-              onChange={e => setForm(p => ({ ...p, total_marks: Number(e.target.value) }))}
-              placeholder="Total"
+              value={form.duration_minutes}
+              onChange={e => setForm(p => ({ ...p, duration_minutes: Number(e.target.value) }))}
+              min={10}
+              max={360}
             />
-            <input
-              type="number"
-              className="form-input"
-              value={form.passing_marks}
-              onChange={e => setForm(p => ({ ...p, passing_marks: Number(e.target.value) }))}
-              placeholder="Pass"
-            />
+          </div>
+
+          <div>
+            <label className="form-label">Total / Passing Marks</label>
+            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
+              <input
+                type="number"
+                className="form-input"
+                value={form.total_marks}
+                onChange={e => setForm(p => ({ ...p, total_marks: Number(e.target.value) }))}
+                placeholder="Total"
+              />
+              <input
+                type="number"
+                className="form-input"
+                value={form.passing_marks}
+                onChange={e => setForm(p => ({ ...p, passing_marks: Number(e.target.value) }))}
+                placeholder="Pass"
+              />
+            </div>
           </div>
         </div>
       </div>
 
-      {/* Staff Allocation Section (Requirement 2 & 3) */}
-      <div style={{
-        padding: '18px 20px',
-        background: 'rgba(30,41,59,0.5)',
-        border: '1px solid var(--color-border, #334155)',
-        borderRadius: 12,
-        marginBottom: 24,
+      {/* Staff Allocation Frosted Glass Card */}
+      <div className="lw-glass" style={{
+        padding: '20px 22px',
+        borderRadius: 18,
+        marginBottom: 18,
+        borderTop: '2px solid rgba(255, 122, 0, 0.5)',
       }}>
-        <h4 style={{ fontSize: '0.96rem', fontWeight: 800, margin: '0 0 12px 0', color: '#f8fafc' }}>
+        <h4 style={{ fontSize: '0.96rem', fontWeight: 700, margin: '0 0 12px 0', color: 'var(--color-text)' }}>
           Role &amp; Permission Allocation (RBAC Scoped)
         </h4>
-        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 16 }}>
+        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(260px, 1fr))', gap: 16 }}>
           <div>
             <label className="form-label">Allocate Question Paper to Faculty Member</label>
             <select
@@ -1262,13 +1271,12 @@ function Step5QuestionPaper({
         </div>
       </div>
 
-      {/* Exam Sections Blueprint & Details Editor */}
-      <div style={{
-        padding: '18px 20px',
-        background: 'rgba(15,23,42,0.72)',
-        border: '1px solid rgba(56, 189, 248, 0.28)',
-        borderRadius: 12,
-        marginBottom: 20,
+      {/* Exam Sections Blueprint Frosted Glass Card */}
+      <div className="lw-glass" style={{
+        padding: '20px 22px',
+        borderRadius: 18,
+        marginBottom: 18,
+        borderTop: '2px solid rgba(59, 130, 246, 0.55)',
       }}>
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 10, flexWrap: 'wrap', gap: 8 }}>
           <div>
@@ -1857,6 +1865,7 @@ function Step5QuestionPaper({
         )}
 
         <div
+          className="lw-glass"
           onDragOver={e => { e.preventDefault(); setDragging(true) }}
           onDragLeave={() => setDragging(false)}
           onDrop={e => {
@@ -1866,30 +1875,54 @@ function Step5QuestionPaper({
           }}
           onClick={() => fileRef.current?.click()}
           style={{
-            border: dragging ? '2px dashed var(--color-primary, #2b7fff)' : '2px dashed var(--color-border, #334155)',
-            borderRadius: 12,
-            padding: '24px 20px',
+            border: dragging ? '2px dashed #FFB400' : '1.5px dashed rgba(255, 180, 0, 0.42)',
+            borderRadius: 18,
+            padding: '28px 22px',
             textAlign: 'center',
             cursor: 'pointer',
-            background: dragging ? 'rgba(43,127,255,0.1)' : 'rgba(15,23,42,0.4)',
-            transition: 'all 0.2s ease',
+            background: dragging ? 'rgba(255, 180, 0, 0.10)' : undefined,
+            transition: 'border-color 0.2s ease, background 0.2s ease',
           }}
         >
           <input
             type="file"
             ref={fileRef}
-            accept=".csv, .xlsx, .xls, .docx"
+            accept=".csv, .xlsx, .xls, .docx, .pdf"
             style={{ display: 'none' }}
             onChange={e => {
               if (e.target.files?.[0]) handleFileUpload(e.target.files[0])
             }}
           />
-          <div style={{ display: 'inline-flex', padding: 10, borderRadius: '50%', background: 'rgba(56, 189, 248, 0.1)', marginBottom: 6 }}><IconDownload size={24} color="#38BDF8" /></div>
-          <div style={{ fontSize: '0.92rem', fontWeight: 700, color: '#f8fafc', marginBottom: 4 }}>
-            Click or drag &amp; drop Question Paper CSV / Excel
+          <div style={{ display: 'inline-flex', padding: 12, borderRadius: 14, background: 'linear-gradient(135deg, rgba(255,122,0,0.22), rgba(255,180,0,0.18))', border: '1px solid rgba(255,180,0,0.38)', marginBottom: 10 }}>
+            <IconDownload size={24} color="#FFB400" />
           </div>
-          <div style={{ fontSize: '0.78rem', color: 'var(--color-text-faint, #64748b)' }}>
-            {parsingFile ? 'Parsing & validating rows...' : 'Supports MCQ (4 options), Diagram URLs, Aptitude, and Coding challenge test cases'}
+          <div style={{ fontSize: '0.96rem', fontWeight: 700, color: 'var(--color-text)', marginBottom: 6 }}>
+            Click or drag &amp; drop Question Paper — Excel, Word, or PDF
+          </div>
+          <div style={{ display: 'flex', justifyContent: 'center', gap: 6, flexWrap: 'wrap', marginBottom: 8 }}>
+            {[
+              { label: 'EXCEL (.xlsx / .xls / .csv)', color: '#FFB400' },
+              { label: 'WORD (.docx)', color: '#3B82F6' },
+              { label: 'PDF (.pdf text)', color: '#FF7A00' },
+            ].map(fmt => (
+              <span
+                key={fmt.label}
+                style={{
+                  fontSize: '0.68rem',
+                  fontWeight: 700,
+                  padding: '2px 9px',
+                  borderRadius: 999,
+                  background: `${fmt.color}1C`,
+                  border: `1px solid ${fmt.color}48`,
+                  color: fmt.color,
+                }}
+              >
+                {fmt.label}
+              </span>
+            ))}
+          </div>
+          <div style={{ fontSize: '0.78rem', color: 'var(--color-text-muted)' }}>
+            {parsingFile ? 'Parsing & validating rows...' : 'Supports MCQs, Diagrams, Aptitude, Pseudocode, Essay, and Coding test cases'}
           </div>
         </div>
         {uploadError && (
@@ -1979,83 +2012,94 @@ function Step5QuestionPaper({
         )}
       </div>
 
-      {/* Exam Security, Swapping & Watermark Toggles */}
-      <div style={{ display: 'flex', gap: 12, flexWrap: 'wrap' }}>
-        {[
-          { key: 'is_proctored', label: 'AI Face & Camera Proctoring' },
-          { key: 'is_randomized', label: 'Shuffle question order per student' },
-          { key: 'shuffle_options', label: 'Shuffle answer options per student' },
-          { key: 'allow_reentry', label: 'Allow Terminated Student Re-Entry' },
-          { key: 'watermark_show_exam_code', label: 'Show Exam Code in Watermark' },
-        ].map(t => (
-          <label
-            key={t.key}
-            style={{
-              display: 'flex', alignItems: 'center', gap: 8, fontSize: '0.84rem',
-              fontWeight: 600, color: '#f8fafc', cursor: 'pointer',
-              padding: '8px 14px', borderRadius: 8, background: Boolean(form[t.key as keyof ExamMeta]) ? 'rgba(16, 185, 129, 0.08)' : 'rgba(255,255,255,0.04)',
-              border: Boolean(form[t.key as keyof ExamMeta]) ? '1px solid rgba(16, 185, 129, 0.35)' : '1px solid var(--color-border, #334155)'
-            }}
-          >
-            <input
-              type="checkbox"
-              checked={Boolean(form[t.key as keyof ExamMeta])}
-              onChange={e => setForm(p => ({ ...p, [t.key]: e.target.checked }))}
-            />
-            <span>{t.label}</span>
-          </label>
-        ))}
-      </div>
-
-      {/* Configurable Tab Violation Limit + Watermark Opacity */}
-      <div style={{ marginTop: 16, display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(290px, 1fr))', gap: 14 }}>
-        <div style={{ padding: '14px 16px', background: 'rgba(15, 23, 42, 0.6)', border: '1px solid rgba(255,255,255,0.08)', borderRadius: 10 }}>
-          <label style={{ display: 'block', fontSize: '0.76rem', fontWeight: 800, color: '#38BDF8', marginBottom: 6, textTransform: 'uppercase', letterSpacing: '0.04em' }}>
-            Maximum Tab Violations Allowed Before Auto-Lockout
-          </label>
-          <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
-            <input
-              type="number"
-              min={1}
-              max={20}
-              value={form.max_violations || 5}
-              onChange={e => setForm(p => ({ ...p, max_violations: Math.max(1, parseInt(e.target.value) || 5) }))}
-              style={{
-                width: 82,
-                padding: '7px 10px',
-                borderRadius: 8,
-                background: '#081326',
-                border: '1px solid rgba(56, 189, 248, 0.4)',
-                color: '#FFFFFF',
-                fontSize: '0.92rem',
-                fontWeight: 800,
-                textAlign: 'center',
-              }}
-            />
-            <span style={{ fontSize: '0.78rem', color: '#94a3b8' }}>
-              Tab switches &amp; camera/fullscreen violations before auto-lockout (shown on instructions).
-            </span>
-          </div>
+      {/* Exam Security, Swapping & Watermark Frosted Glass Toggles */}
+      <div className="lw-glass" style={{ padding: '16px 18px', borderRadius: 18, marginTop: 14 }}>
+        <div style={{ fontSize: '0.78rem', fontWeight: 700, color: '#FFB400', textTransform: 'uppercase', letterSpacing: '0.05em', marginBottom: 10 }}>
+          Proctoring, Shuffling &amp; Security Controls
+        </div>
+        <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>
+          {[
+            { key: 'is_proctored', label: 'AI Face & Camera Proctoring' },
+            { key: 'is_randomized', label: 'Shuffle question order per student' },
+            { key: 'shuffle_options', label: 'Shuffle answer options per student' },
+            { key: 'allow_reentry', label: 'Allow Terminated Student Re-Entry' },
+            { key: 'watermark_show_exam_code', label: 'Show Exam Code in Watermark' },
+          ].map(t => {
+            const on = Boolean(form[t.key as keyof ExamMeta])
+            return (
+              <label
+                key={t.key}
+                style={{
+                  display: 'flex', alignItems: 'center', gap: 8, fontSize: '0.82rem',
+                  fontWeight: 600, color: on ? 'var(--color-text)' : 'var(--color-text-muted)', cursor: 'pointer',
+                  padding: '9px 14px', borderRadius: 999,
+                  background: on ? 'linear-gradient(135deg, rgba(255,180,0,0.20), rgba(255,122,0,0.16))' : 'rgba(255,255,255,0.04)',
+                  border: on ? '1px solid rgba(255, 180, 0, 0.50)' : '1px solid var(--glass-border)',
+                  transition: 'all 140ms ease',
+                }}
+              >
+                <input
+                  type="checkbox"
+                  checked={on}
+                  onChange={e => setForm(p => ({ ...p, [t.key]: e.target.checked }))}
+                  style={{ accentColor: '#FF7A00' }}
+                />
+                <span>{t.label}</span>
+              </label>
+            )
+          })}
         </div>
 
-        <div style={{ padding: '14px 16px', background: 'rgba(15, 23, 42, 0.6)', border: '1px solid rgba(255,255,255,0.08)', borderRadius: 10 }}>
-          <label style={{ display: 'block', fontSize: '0.76rem', fontWeight: 800, color: '#EAA812', marginBottom: 6, textTransform: 'uppercase', letterSpacing: '0.04em' }}>
-            Diagonal Watermark Visibility ({Math.round((form.watermark_opacity || 0.1) * 100)}%)
-          </label>
-          <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-            <input
-              type="range"
-              min={5}
-              max={25}
-              step={1}
+        {/* Configurable Tab Violation Limit + Watermark Opacity */}
+        <div style={{ marginTop: 14, display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(260px, 1fr))', gap: 14 }}>
+          <div style={{ padding: '14px 16px', background: 'rgba(10, 20, 52, 0.36)', border: '1px solid var(--glass-border)', borderRadius: 14 }}>
+            <label style={{ display: 'block', fontSize: '0.74rem', fontWeight: 800, color: '#FF7A00', marginBottom: 6, textTransform: 'uppercase', letterSpacing: '0.04em' }}>
+              Maximum Tab Violations Allowed Before Auto-Lockout
+            </label>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
+              <input
+                type="number"
+                min={1}
+                max={20}
+                value={form.max_violations || 5}
+                onChange={e => setForm(p => ({ ...p, max_violations: Math.max(1, parseInt(e.target.value) || 5) }))}
+                style={{
+                  width: 82,
+                  padding: '7px 10px',
+                  borderRadius: 10,
+                  background: 'var(--glass-bg-strong)',
+                  border: '1px solid rgba(255, 122, 0, 0.45)',
+                  color: 'var(--color-text)',
+                  fontSize: '0.92rem',
+                  fontWeight: 800,
+                  textAlign: 'center',
+                }}
+              />
+              <span style={{ fontSize: '0.76rem', color: 'var(--color-text-muted)' }}>
+                Tab switches &amp; camera/fullscreen violations before auto-lockout (shown on instructions).
+              </span>
+            </div>
+          </div>
+
+          <div style={{ padding: '14px 16px', background: 'rgba(10, 20, 52, 0.36)', border: '1px solid var(--glass-border)', borderRadius: 14 }}>
+            <label style={{ display: 'block', fontSize: '0.74rem', fontWeight: 800, color: '#FFB400', marginBottom: 6, textTransform: 'uppercase', letterSpacing: '0.04em' }}>
+              Diagonal Watermark Visibility ({Math.round((form.watermark_opacity || 0.1) * 100)}%)
+            </label>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+              <input
+                type="range"
+                min={5}
+                max={25}
+                step={1}
               value={Math.round((form.watermark_opacity || 0.1) * 100)}
               onChange={e => setForm(p => ({ ...p, watermark_opacity: Math.max(0.05, Math.min(0.25, Number(e.target.value) / 100)) }))}
-              style={{ flex: 1, accentColor: '#EAA812' }}
+              style={{ flex: 1, accentColor: '#FFB400' }}
             />
-            <span style={{ fontSize: '0.76rem', color: '#94a3b8', whiteSpace: 'nowrap' }}>
+            <span style={{ fontSize: '0.76rem', color: 'var(--color-text-muted)', whiteSpace: 'nowrap' }}>
               Name + Hall Ticket {form.watermark_show_exam_code ? '+ Exam Code' : '(Code hidden)'}
             </span>
           </div>
+        </div>
         </div>
       </div>
     </div>

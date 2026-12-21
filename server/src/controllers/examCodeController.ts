@@ -34,6 +34,7 @@ import {
 } from '../utils/sectionShuffleAndTimers';
 import { enforceLiveExamConfirmation } from '../utils/liveExamGuard';
 import { parseDocxQuestions } from '../utils/docxQuestionParser';
+import { parsePdfQuestions } from '../utils/pdfQuestionParser';
 import {
   registerAiEssayEvaluator,
   runAiEvaluationHook,
@@ -5183,8 +5184,13 @@ export async function validateAndPreviewQuestions(req: Request, res: Response): 
       const isDocx =
         origName.endsWith('.docx') ||
         mime === 'application/vnd.openxmlformats-officedocument.wordprocessingml.document';
+      const isPdf =
+        origName.endsWith('.pdf') ||
+        mime === 'application/pdf';
       if (isDocx) {
         rows = parseDocxQuestions(req.file.buffer);
+      } else if (isPdf) {
+        rows = parsePdfQuestions(req.file.buffer);
       } else {
         const workbook = XLSX.read(req.file.buffer, { type: 'buffer' });
         const sheetName = workbook.SheetNames.includes('Questions') ? 'Questions' : workbook.SheetNames[0];

@@ -278,7 +278,26 @@ export function parseDocxQuestions(buffer: Buffer): Record<string, any>[] {
     activeQ = null;
   };
 
+  let inAnswerKey = false;
+  const answerKeyByIdx = new Map<number, { ans: string; explanation: string }>();
+
   for (const line of lines) {
+    if (/^answer\s+key\b/i.test(line)) {
+      flushQuestion();
+      inAnswerKey = true;
+      continue;
+    }
+    if (inAnswerKey) {
+      const km = line.match(/^Q(\d+)\s*(?:\[[^\]]*\])?\s*(?:→|->|:|=)\s*([A-D]|Subjective[^\s—-]*)(?:\s*[—-]\s*(.*))?$/i);
+      if (km) {
+        answerKeyByIdx.set(Number(km[1]) - 1, {
+          ans: /^[A-D]$/i.test(km[2]) ? km[2].toUpperCase() : 'A',
+          explanation: (km[3] || '').trim(),
+        });
+      }
+      continue;
+    }
+
     // Section header like "01  Reasoning Ability" or "07  English Writing"
     const secHeaderMatch = line.match(/^(\d{2})\s{1,4}([A-Za-z][A-Za-z0-9 &\-/]+)$/);
     if (secHeaderMatch) {
@@ -294,12 +313,14 @@ export function parseDocxQuestions(buffer: Buffer): Record<string, any>[] {
       continue;
     }
 
-    // Question start: Q1. ...
+    // Question start: Q1. ... (or Q1. [MCQ] • 1 Mark • Easy)
     const qMatch = line.match(/^Q\d+\.\s*(.+)$/i);
     if (qMatch) {
       flushQuestion();
+      const firstBody = qMatch[1].trim();
+      const isMetaOnly = /^\[[A-Za-z]+\](?:\s*[•|].*)?$/.test(firstBody);
       activeQ = {
-        textLines: [qMatch[1].trim()],
+        textLines: isMetaOnly ? [] : [firstBody],
         options: { A: '', B: '', C: '', D: '' },
         answerLetter: '',
         answerRaw: '',
@@ -339,5 +360,18 @@ export function parseDocxQuestions(buffer: Buffer): Record<string, any>[] {
   }
 
   flushQuestion();
+  // Merge trailing Answer Key & Explanations appendix (if present in DOCX)
+  if (answerKeyByIdx.size > 0) {
+    results.forEach((row, idx) => {
+      const k = answerKeyByIdx.get(idx);
+      if (!k) return;
+      if (String(row['Question Type'] || '').toLowerCase() !== 'essay' && /^[A-D]$/.test(k.ans)) {
+        row['Correct Answer'] = k.ans;
+      }
+      if (k.explanation && !row.Explanation) {
+        row.Explanation = k.explanation;
+      }
+    });
+  }
   return results;
 }

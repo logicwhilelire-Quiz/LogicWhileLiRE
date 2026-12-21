@@ -272,7 +272,7 @@ export async function buildPaperPdfBuffer(meta: PaperExportMeta, questions: Expo
       for (const ke of keyEntries) {
         ensureSpace(26);
         doc.fillColor('#0F172A').font('Helvetica-Bold').fontSize(8.8)
-          .text(`Q${ke.num} [${ke.type}]  →  ${ke.ans}`, leftX, doc.y, { continued: Boolean(ke.explanation) });
+          .text(`Q${ke.num} [${ke.type}] -> ${ke.ans}`, leftX, doc.y, { continued: Boolean(ke.explanation) });
         if (ke.explanation) {
           doc.fillColor('#334155').font('Helvetica').fontSize(8.4)
             .text(`   —  ${ke.explanation}`, { width: pageW });
@@ -414,7 +414,7 @@ export async function buildPaperDocxBuffer(meta: PaperExportMeta, questions: Exp
     bodyParts.push('<w:p><w:r><w:br w:type="page"/></w:r></w:p>');
     bodyParts.push(pXml('Answer Key & Explanations (Admin Copy)', { bold: true, color: '0F172A', size: 14, spaceAfter: 120 }));
     for (const ke of keyEntries) {
-      bodyParts.push(pXml(`Q${ke.num} [${ke.type}]  →  ${ke.ans}${ke.explanation ? `   —   ${ke.explanation}` : ''}`, { size: 9.5, color: '1E293B', spaceAfter: 60 }));
+      bodyParts.push(pXml(`Q${ke.num} [${ke.type}] -> ${ke.ans}${ke.explanation ? `   -   ${ke.explanation}` : ''}`, { size: 9.5, color: '1E293B', spaceAfter: 60 }));
     }
   }
 
