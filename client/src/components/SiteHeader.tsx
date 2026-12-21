@@ -80,7 +80,7 @@ export default function SiteHeader() {
 
   return (
     <div
-      className="site-header-fixed-wrap"
+      className="site-header-fixed-wrap print-hide"
       style={{
         position: 'sticky',
         top: 0,

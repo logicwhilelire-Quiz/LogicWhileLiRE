@@ -6,6 +6,50 @@ export type DbQuestionType = 'mcq' | 'coding' | 'essay';
 const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 /**
+ * Returns true if the given value is a valid RFC-4122 UUID string.
+ * Use before passing dynamic IDs into Postgres UUID `.eq('id', ...)` / `.or('id.eq...')` filters to prevent 22P02 errors.
+ */
+export function isUuid(value: unknown): boolean {
+  return UUID_REGEX.test(String(value ?? '').trim());
+}
+
+/**
+ * Safely parses an optional integer input. Returns `undefined` if input is omitted,
+ * `null` if empty string/null, or `NaN` if non-numeric (caller should return 400).
+ */
+export function parseOptionalInt(value: unknown): number | null | undefined {
+  if (value === undefined) return undefined;
+  if (value === null || String(value).trim() === '') return null;
+  const n = Number(value);
+  return Number.isFinite(n) ? Math.trunc(n) : NaN;
+}
+
+/**
+ * Safely parses an optional numeric input. Returns `undefined` if omitted,
+ * `null` if empty string/null, or `NaN` if non-numeric.
+ */
+export function parseOptionalNumber(value: unknown): number | null | undefined {
+  if (value === undefined) return undefined;
+  if (value === null || String(value).trim() === '') return null;
+  const n = Number(value);
+  return Number.isFinite(n) ? n : NaN;
+}
+
+/**
+ * Safely normalizes an optional date/timestamp input: empty string becomes `null`.
+ * Returns `'INVALID'` if a non-empty value cannot be parsed as a valid date.
+ */
+export function parseOptionalDateString(value: unknown): string | null | undefined | 'INVALID' {
+  if (value === undefined) return undefined;
+  if (value === null) return null;
+  const str = String(value).trim();
+  if (!str) return null;
+  const parsed = new Date(str);
+  if (Number.isNaN(parsed.getTime())) return 'INVALID';
+  return str;
+}
+
+/**
  * Normalizes any difficulty string to match Postgres CHECK (difficulty IN ('Easy', 'Medium', 'Hard')).
  */
 export function normalizeDifficulty(raw: unknown): CanonicalDifficulty {

@@ -40,6 +40,7 @@ import { recordAuditLog } from '../middleware/auditLog';
 import { isStrongPassword } from '../middleware/validate';
 import { broadcastExamStarted, resetExamStartedState, stopLeaderboardStream } from '../services/socketService';
 import { enforceLiveExamConfirmation } from '../utils/liveExamGuard';
+import { parseOptionalDateString, parseOptionalInt } from '../utils/questionNormalize';
 
 async function applyArchiveUpdate(
   table: 'academic_years' | 'cohorts' | 'sections' | 'batches' | 'students',
@@ -114,13 +115,20 @@ export async function createAcademicYear(req: Request, res: Response): Promise<v
     return;
   }
 
+  const normStart = parseOptionalDateString(start_date);
+  const normEnd = parseOptionalDateString(end_date);
+  if (normStart === 'INVALID' || normEnd === 'INVALID') {
+    res.status(400).json({ success: false, error: 'Start date and end date must be valid dates (or left blank).' });
+    return;
+  }
+
   const id = `ay-${String(effectiveCollegeId).toLowerCase()}-${String(effectiveYear).replace(/[^a-zA-Z0-9]/g, '-')}`;
   const newRecord = {
     id,
     college_id: effectiveCollegeId,
     year: String(effectiveYear).trim(),
-    start_date: start_date || null,
-    end_date: end_date || null,
+    start_date: normStart ?? null,
+    end_date: normEnd ?? null,
     is_active: Boolean(is_active),
     created_at: new Date().toISOString(),
   };
@@ -161,8 +169,22 @@ export async function updateAcademicYear(req: Request, res: Response): Promise<v
   const updatePayload: Record<string, unknown> = {};
   const effectiveYear = year !== undefined ? year : year_name;
   if (effectiveYear !== undefined) updatePayload.year = String(effectiveYear).trim();
-  if (start_date !== undefined) updatePayload.start_date = start_date;
-  if (end_date !== undefined) updatePayload.end_date = end_date;
+  if (start_date !== undefined) {
+    const normStart = parseOptionalDateString(start_date);
+    if (normStart === 'INVALID') {
+      res.status(400).json({ success: false, error: 'Invalid start_date format. Use YYYY-MM-DD or leave blank.' });
+      return;
+    }
+    updatePayload.start_date = normStart ?? null;
+  }
+  if (end_date !== undefined) {
+    const normEnd = parseOptionalDateString(end_date);
+    if (normEnd === 'INVALID') {
+      res.status(400).json({ success: false, error: 'Invalid end_date format. Use YYYY-MM-DD or leave blank.' });
+      return;
+    }
+    updatePayload.end_date = normEnd ?? null;
+  }
   if (is_active !== undefined) updatePayload.is_active = Boolean(is_active);
 
   const { data, error } = await supabase
@@ -267,7 +289,14 @@ export async function createCohort(req: Request, res: Response): Promise<void> {
 
   const effectiveCollegeId = isScoped ? scopedCollegeId : college_id;
   const effectiveName = (name || cohort_name || '').trim();
-  const effectiveYop = parseInt(String(yop || req.body.year_of_passing || 2026), 10);
+  const parsedYop = parseOptionalInt(yop !== undefined ? yop : req.body.year_of_passing);
+  if (parsedYop === undefined || parsedYop === null) {
+    // default fallback when omitted on legacy callers
+  } else if (Number.isNaN(parsedYop) || parsedYop < 2000 || parsedYop > 2100) {
+    res.status(400).json({ success: false, error: 'Passing year (yop) must be a valid year between 2000 and 2100.' });
+    return;
+  }
+  const effectiveYop = parsedYop ?? 2026;
 
   if (!effectiveCollegeId || !effectiveYop) {
     res.status(400).json({ success: false, error: 'college_id and yop (year of passing, e.g. 2026) are required' });
@@ -335,7 +364,11 @@ export async function updateCohort(req: Request, res: Response): Promise<void> {
     updatePayload.name = String(effectiveName).trim();
   }
   if (yop !== undefined || req.body.year_of_passing !== undefined) {
-    const numYop = parseInt(String(yop || req.body.year_of_passing), 10);
+    const numYop = parseOptionalInt(yop !== undefined ? yop : req.body.year_of_passing);
+    if (numYop === null || numYop === undefined || Number.isNaN(numYop) || numYop < 2000 || numYop > 2100) {
+      res.status(400).json({ success: false, error: 'Passing year (yop) must be a valid year between 2000 and 2100.' });
+      return;
+    }
     updatePayload.yop = numYop;
     updatePayload.year_of_passing = numYop;
   }
@@ -642,6 +675,11 @@ export async function createBatch(req: Request, res: Response): Promise<void> {
     return;
   }
 
+  const parsedCap = parseOptionalInt(capacity);
+  if (parsedCap !== undefined && parsedCap !== null && (Number.isNaN(parsedCap) || parsedCap <= 0)) {
+    res.status(400).json({ success: false, error: 'Batch capacity must be a positive whole number.' });
+    return;
+  }
   const cleanName = String(effectiveName).trim();
   const id = `bat-${String(section_id).toLowerCase()}-${cleanName.toLowerCase().replace(/[^a-z0-9]/g, '-')}`;
   const record = {
@@ -651,7 +689,7 @@ export async function createBatch(req: Request, res: Response): Promise<void> {
     cohort_id: cohort_id || null,
     section_id: String(section_id),
     name: cleanName,
-    capacity: Number(capacity) || 40,
+    capacity: parsedCap ?? 40,
     is_active: Boolean(is_active),
     created_at: new Date().toISOString(),
   };
@@ -691,7 +729,17 @@ export async function updateBatch(req: Request, res: Response): Promise<void> {
   const updatePayload: Record<string, unknown> = {};
   const effectiveName = name !== undefined ? name : batch_name;
   if (effectiveName !== undefined) updatePayload.name = String(effectiveName).trim();
-  if (capacity !== undefined) updatePayload.capacity = Number(capacity);
+  if (capacity !== undefined) {
+    const parsedCap = parseOptionalInt(capacity);
+    if (parsedCap === null) {
+      updatePayload.capacity = 40;
+    } else if (Number.isNaN(parsedCap) || parsedCap! <= 0) {
+      res.status(400).json({ success: false, error: 'Batch capacity must be a positive whole number.' });
+      return;
+    } else {
+      updatePayload.capacity = parsedCap;
+    }
+  }
   if (is_active !== undefined) updatePayload.is_active = Boolean(is_active);
 
   const { data, error } = await supabase.from('batches').update(updatePayload).eq('id', id).select().single();

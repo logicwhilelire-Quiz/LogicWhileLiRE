@@ -4165,4 +4165,92 @@ div[role="radio"]:hover,
   }
 }
 
+/* ── Official Scorecard Print Stylesheet (A4 Clean Print / Save as PDF) ── */
+@media print {
+  @page {
+    size: A4 portrait;
+    margin: 12mm;
+  }
+
+  :root,
+  html,
+  body,
+  html[data-theme],
+  [data-theme="dark"],
+  [data-theme="midnight"] {
+    --bg: #ffffff !important;
+    --bg-elevated: #ffffff !important;
+    --bg-card: #f8fafc !important;
+    --color-bg: #f8fafc !important;
+    --color-surface: #ffffff !important;
+    --color-surface-2: #f8fafc !important;
+    --color-border: #cbd5e1 !important;
+    --color-text: #0f172a !important;
+    --color-text-muted: #475569 !important;
+    --color-text-faint: #64748b !important;
+    background: #ffffff !important;
+    color: #0f172a !important;
+    -webkit-print-color-adjust: exact !important;
+    print-color-adjust: exact !important;
+    height: auto !important;
+    overflow: visible !important;
+  }
+
+  header,
+  footer,
+  nav,
+  aside,
+  canvas,
+  .site-header,
+  .site-footer,
+  .print-hide,
+  .no-print,
+  #print-scorecard-btn {
+    display: none !important;
+  }
+
+  .print-scorecard-root {
+    background: #ffffff !important;
+    color: #0f172a !important;
+    padding: 0 !important;
+    margin: 0 !important;
+    min-height: auto !important;
+    box-shadow: none !important;
+    border: none !important;
+    width: 100% !important;
+    max-width: 100% !important;
+  }
+
+  .print-scorecard-root * {
+    box-shadow: none !important;
+    text-shadow: none !important;
+    backdrop-filter: none !important;
+    transform: none !important;
+  }
+
+  .print-scorecard-root > div,
+  .print-scorecard-root section,
+  .print-scorecard-root article {
+    break-inside: avoid;
+    page-break-inside: avoid;
+  }
+
+  .print-scorecard-root [style*="background: var(--color-surface)"],
+  .print-scorecard-root [style*="background: '#081232'"],
+  .print-scorecard-root [style*="background: rgb(8, 18, 50)"] {
+    background: #f8fafc !important;
+    border-color: #cbd5e1 !important;
+    color: #0f172a !important;
+  }
+
+  .print-scorecard-root h1,
+  .print-scorecard-root h2,
+  .print-scorecard-root h3,
+  .print-scorecard-root strong,
+  .print-scorecard-root p,
+  .print-scorecard-root span {
+    color: #0f172a !important;
+  }
+}
+
 

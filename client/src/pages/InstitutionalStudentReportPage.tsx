@@ -191,7 +191,7 @@ export default function InstitutionalStudentReportPage() {
   }
 
   return (
-    <div style={{ minHeight: '100vh', background: 'linear-gradient(180deg, #050B22 0%, #07134B 48%, #04091E 100%)', color: '#E2E8F0', display: 'flex', flexDirection: 'column' }}>
+    <div className="print-scorecard-root" style={{ minHeight: '100vh', background: 'linear-gradient(180deg, #050B22 0%, #07134B 48%, #04091E 100%)', color: '#E2E8F0', display: 'flex', flexDirection: 'column' }}>
       <SiteHeader />
 
       <main style={{ flex: 1, maxWidth: 1200, width: '100%', margin: '0 auto', padding: '24px 16px 48px' }}>
@@ -332,7 +332,7 @@ export default function InstitutionalStudentReportPage() {
             </p>
           </div>
 
-          <div style={{ display: 'flex', gap: 10 }}>
+          <div className="print-hide" style={{ display: 'flex', gap: 10 }}>
             <button
               onClick={handleExportCSV}
               style={{

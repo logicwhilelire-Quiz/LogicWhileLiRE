@@ -17,7 +17,7 @@ import {
 } from '../services/bulkEnrollmentService';
 import { getCache, setCache, invalidateCache } from '../services/cacheService';
 import { invalidateExamCaches } from './examCodeController';
-import { normalizeDifficulty, normalizeQuestionType } from '../utils/questionNormalize';
+import { normalizeDifficulty, normalizeQuestionType, isUuid, parseOptionalNumber, parseOptionalDateString } from '../utils/questionNormalize';
 import { getPrimaryClientOrigin } from '../utils/url';
 import { verifyOptionalAdmin } from '../utils/requestAuth';
 import { extractLoginTelemetry } from '../utils/loginTelemetry';
@@ -1024,12 +1024,19 @@ export async function activateExam(req: Request, res: Response): Promise<void> {
   );
   if (!allowed) return;
 
-  const { data: examData, error: examErr } = await supabase
-    .from('exams')
-    .update({ is_active })
-    .eq('id', id)
-    .select()
-    .maybeSingle();
+  let examData: any = null;
+  let examErr: any = null;
+  const isUuidId = isUuid(id);
+  if (isUuidId) {
+    const resEx = await supabase
+      .from('exams')
+      .update({ is_active })
+      .eq('id', id)
+      .select()
+      .maybeSingle();
+    examData = resEx.data;
+    examErr = resEx.error;
+  }
 
   if (examData) {
     const code = String(examData.exam_code || `LW-${String(examData.id).slice(0, 6)}`).toUpperCase();
@@ -1043,10 +1050,13 @@ export async function activateExam(req: Request, res: Response): Promise<void> {
   }
 
   // Fallback: exam entry originated directly from exam_codes table
-  const { data: ecData, error: ecErr } = await supabase
-    .from('exam_codes')
-    .update({ is_active })
-    .or(`id.eq.${sanitizePostgrestValue(id)},exam_code.eq.${sanitizePostgrestValue(String(id).toUpperCase())}`)
+  let ecUpdateQuery = supabase.from('exam_codes').update({ is_active });
+  if (isUuidId) {
+    ecUpdateQuery = ecUpdateQuery.or(`id.eq.${sanitizePostgrestValue(id)},exam_code.eq.${sanitizePostgrestValue(String(id).toUpperCase())}`);
+  } else {
+    ecUpdateQuery = ecUpdateQuery.eq('exam_code', sanitizePostgrestValue(String(id).toUpperCase()));
+  }
+  const { data: ecData, error: ecErr } = await ecUpdateQuery
     .select()
     .maybeSingle();
 
@@ -1326,25 +1336,87 @@ export function maskMobile(mobile?: string): string {
  */
 export async function exportExcelReport(req: Request, res: Response): Promise<void> {
   const { examId } = req.params;
+  const isUuidId = isUuid(examId);
 
-  const { data: exam } = await supabase.from('exams').select('title').eq('id', examId).single();
-  const { data: results } = await supabase
-    .from('results')
-    .select(`
-      total_score, max_score, correct_count, wrong_count, time_taken_seconds, topic_breakdown, graded_at,
-      participant:participant_id ( name, hall_ticket, email, mobile )
-    `)
-    .eq('participant.exam_id', examId)
-    .order('total_score', { ascending: false });
+  let exam: any = null;
+  let results: any[] = [];
+  let violations: any[] = [];
+  let examTitle = 'exam';
 
-  const { data: violations } = await supabase
-    .from('violations')
-    .select('session_id, type, timestamp, notes, session:session_id(participant_id, participant:participant_id(hall_ticket))')
-    .in('session_id',
-      (await supabase.from('exam_sessions').select('id').in('participant_id',
-        (await supabase.from('participants').select('id').eq('exam_id', examId)).data?.map(p => p.id) || []
-      )).data?.map(s => s.id) || []
-    );
+  if (isUuidId) {
+    const exRes = await supabase.from('exams').select('title, exam_code').eq('id', examId).maybeSingle();
+    exam = exRes.data;
+    if (exam?.title) examTitle = exam.title;
+    const resRows = await supabase
+      .from('results')
+      .select(`
+        total_score, max_score, correct_count, wrong_count, unanswered_count, time_taken_seconds, topic_breakdown, graded_at,
+        participant:participant_id ( name, hall_ticket, email, mobile )
+      `)
+      .eq('participant.exam_id', examId)
+      .order('total_score', { ascending: false });
+    results = resRows.data || [];
+
+    const pIds = (await supabase.from('participants').select('id').eq('exam_id', examId)).data?.map((p) => p.id) || [];
+    const sIds = pIds.length > 0 ? (await supabase.from('exam_sessions').select('id').in('participant_id', pIds)).data?.map((s) => s.id) || [] : [];
+    if (sIds.length > 0) {
+      const vRes = await supabase
+        .from('violations')
+        .select('session_id, type, timestamp, notes, session:session_id(participant_id, participant:participant_id(hall_ticket))')
+        .in('session_id', sIds);
+      violations = vRes.data || [];
+    }
+  }
+
+  // Fallback for exam_code exams (live production exam model)
+  if (results.length === 0) {
+    const lookupCode = String(exam?.exam_code || examId || '').toUpperCase().trim();
+    const ecRes = await supabase.from('exam_codes').select('exam_code, exam_name, total_questions').eq('exam_code', lookupCode).maybeSingle();
+    if (ecRes.data) {
+      const ecRow = ecRes.data;
+      exam = exam || { title: ecRow.exam_name || ecRow.exam_code };
+      examTitle = ecRow.exam_name || ecRow.exam_code;
+      const { data: attempts } = await supabase
+        .from('exam_code_attempts')
+        .select('*')
+        .eq('exam_code', ecRow.exam_code)
+        .order('score', { ascending: false });
+      results = (attempts || []).map((a: any) => {
+        const correct = Number(a.correct_count || 0);
+        const wrong = Number(a.wrong_count || 0);
+        const skipped = Number.isFinite(Number(a.unanswered_count))
+          ? Math.max(0, Number(a.unanswered_count))
+          : Number.isFinite(Number(a.topic_breakdown?.__counts?.unanswered))
+            ? Math.max(0, Number(a.topic_breakdown.__counts.unanswered))
+            : Math.max(0, Number(ecRow.total_questions || correct + wrong) - correct - wrong);
+        return {
+          total_score: (a.score_override !== null && a.score_override !== undefined ? Number(a.score_override) : Number(a.score || 0)) + Number(a.grace_marks || 0),
+          max_score: Number(a.max_score || 0),
+          correct_count: correct,
+          wrong_count: wrong,
+          unanswered_count: skipped,
+          time_taken_seconds: Number(a.time_taken_seconds || 0),
+          topic_breakdown: a.topic_breakdown || {},
+          graded_at: a.submitted_at || a.updated_at || a.created_at,
+          violation_count: Number(a.violation_count || 0),
+          participant: {
+            name: a.student_name || a.hall_ticket_no || a.hall_ticket || 'Candidate',
+            hall_ticket: a.hall_ticket_no || a.hall_ticket || '',
+            email: '',
+            mobile: '',
+          },
+        };
+      });
+      violations = (attempts || [])
+        .filter((a: any) => Number(a.violation_count || 0) > 0)
+        .map((a: any) => ({
+          session: { participant: { hall_ticket: a.hall_ticket_no || a.hall_ticket || '' } },
+          type: a.status || 'proctoring_violation',
+          timestamp: a.submitted_at || a.updated_at || a.created_at,
+          notes: `Total violations recorded: ${Number(a.violation_count || 0)}`,
+        }));
+    }
+  }
 
   const isFaculty = req.admin?.role === 'faculty';
 
@@ -1361,9 +1433,10 @@ export async function exportExcelReport(req: Request, res: Response): Promise<vo
       'Max Score': r.max_score,
       Correct: r.correct_count,
       Wrong: r.wrong_count,
+      Skipped: r.unanswered_count ?? r.topic_breakdown?.__counts?.unanswered ?? 0,
       'Time (s)': r.time_taken_seconds,
       'Graded At': r.graded_at,
-      Platform: 'LogicWhileLiRE',
+      Platform: 'LogicWhile LiRE',
     };
   });
 
@@ -1381,9 +1454,9 @@ export async function exportExcelReport(req: Request, res: Response): Promise<vo
 
   const buf = XLSX.write(wb, { type: 'buffer', bookType: 'xlsx' });
 
-  const safeTitle = (exam?.title || 'exam').replace(/[^a-zA-Z0-9_\-]/g, '_');
+  const safeTitle = String(examTitle || 'exam').replace(/[^a-zA-Z0-9_\-]/g, '_');
   if (req.admin) {
-    recordAuditLog(req.admin, 'EXPORT_REPORT_EXCEL', 'exams', String(examId), { title: exam?.title, count: summaryRows.length }, req).catch(() => { });
+    recordAuditLog(req.admin, 'EXPORT_REPORT_EXCEL', 'exams', String(examId), { title: examTitle, count: summaryRows.length }, req).catch(() => { });
   }
   res.set({
     'Content-Type': 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
@@ -1398,18 +1471,63 @@ export async function exportExcelReport(req: Request, res: Response): Promise<vo
  */
 export async function exportPdfReport(req: Request, res: Response): Promise<void> {
   const { examId } = req.params;
+  const isUuidId = isUuid(examId);
 
-  const { data: exam } = await supabase.from('exams').select('title, duration_minutes').eq('id', examId).single();
-  const { data: results } = await supabase
-    .from('results')
-    .select(`
-      total_score, max_score, correct_count, wrong_count, time_taken_seconds, topic_breakdown,
-      participant:participant_id ( name, hall_ticket )
-    `)
-    .eq('participant.exam_id', examId)
-    .order('total_score', { ascending: false });
+  let exam: any = null;
+  let results: any[] = [];
 
-  const safeTitle = (exam?.title || 'exam').replace(/[^a-zA-Z0-9_\-]/g, '_');
+  if (isUuidId) {
+    const exRes = await supabase.from('exams').select('title, duration_minutes, exam_code').eq('id', examId).maybeSingle();
+    exam = exRes.data;
+    const resRows = await supabase
+      .from('results')
+      .select(`
+        total_score, max_score, correct_count, wrong_count, unanswered_count, time_taken_seconds, topic_breakdown,
+        participant:participant_id ( name, hall_ticket )
+      `)
+      .eq('participant.exam_id', examId)
+      .order('total_score', { ascending: false });
+    results = resRows.data || [];
+  }
+
+  // Fallback for exam_code exams
+  if (results.length === 0) {
+    const lookupCode = String(exam?.exam_code || examId || '').toUpperCase().trim();
+    const ecRes = await supabase.from('exam_codes').select('exam_code, exam_name, duration_minutes, total_questions').eq('exam_code', lookupCode).maybeSingle();
+    if (ecRes.data) {
+      const ecRow = ecRes.data;
+      exam = exam || { title: ecRow.exam_name || ecRow.exam_code, duration_minutes: ecRow.duration_minutes || 60 };
+      const { data: attempts } = await supabase
+        .from('exam_code_attempts')
+        .select('*')
+        .eq('exam_code', ecRow.exam_code)
+        .order('score', { ascending: false });
+      results = (attempts || []).map((a: any) => {
+        const correct = Number(a.correct_count || 0);
+        const wrong = Number(a.wrong_count || 0);
+        const skipped = Number.isFinite(Number(a.unanswered_count))
+          ? Math.max(0, Number(a.unanswered_count))
+          : Number.isFinite(Number(a.topic_breakdown?.__counts?.unanswered))
+            ? Math.max(0, Number(a.topic_breakdown.__counts.unanswered))
+            : Math.max(0, Number(ecRow.total_questions || correct + wrong) - correct - wrong);
+        return {
+          total_score: (a.score_override !== null && a.score_override !== undefined ? Number(a.score_override) : Number(a.score || 0)) + Number(a.grace_marks || 0),
+          max_score: Number(a.max_score || 0),
+          correct_count: correct,
+          wrong_count: wrong,
+          unanswered_count: skipped,
+          time_taken_seconds: Number(a.time_taken_seconds || 0),
+          topic_breakdown: a.topic_breakdown || {},
+          participant: {
+            name: a.student_name || a.hall_ticket_no || a.hall_ticket || 'Candidate',
+            hall_ticket: a.hall_ticket_no || a.hall_ticket || '',
+          },
+        };
+      });
+    }
+  }
+
+  const safeTitle = String(exam?.title || 'exam').replace(/[^a-zA-Z0-9_\-]/g, '_');
   const doc = new PDFDocument({ margin: 50, size: 'A4' });
   res.set({
     'Content-Type': 'application/pdf',
@@ -1428,8 +1546,8 @@ export async function exportPdfReport(req: Request, res: Response): Promise<void
     }
   }
 
-  // Executive Brand Header: LogicWhileLiRE in deep blue
-  doc.fontSize(24).font('Helvetica-Bold').fillColor('#0A3F8F').text('LogicWhileLiRE', { align: 'center' });
+  // Executive Brand Header: LogicWhile LiRE in deep blue
+  doc.fontSize(24).font('Helvetica-Bold').fillColor('#0A3F8F').text('LogicWhile LiRE', { align: 'center' });
 
   // Official Tagline
   doc.fontSize(9).font('Helvetica-Bold').fillColor('#4A7DBE').text('LOGIC. WHILE. LIRE.', { align: 'center', characterSpacing: 2 });
@@ -1443,7 +1561,7 @@ export async function exportPdfReport(req: Request, res: Response): Promise<void
 
   // Exam Details
   doc.fontSize(16).font('Helvetica-Bold').fillColor('#0f172a').text(exam?.title || 'Official Assessment Report', { align: 'center' });
-  doc.fontSize(10).font('Helvetica').fillColor('#64748b').text(`Duration: ${exam?.duration_minutes} minutes  •  Server-Authoritative Evaluation`, { align: 'center' });
+  doc.fontSize(10).font('Helvetica').fillColor('#64748b').text(`Duration: ${exam?.duration_minutes ?? 60} minutes  •  Server-Authoritative Evaluation`, { align: 'center' });
   doc.moveDown(1.4);
 
   // Results table
@@ -1452,23 +1570,28 @@ export async function exportPdfReport(req: Request, res: Response): Promise<void
 
   (results || []).forEach((r, i) => {
     const p = r.participant as any;
+    const skipped = r.unanswered_count ?? r.topic_breakdown?.__counts?.unanswered ?? 0;
     doc.fontSize(11).font('Helvetica-Bold').text(`#${i + 1} ${p?.name} (${p?.hall_ticket})`);
     doc.fontSize(10).font('Helvetica').text(
-      `Score: ${r.total_score}/${r.max_score} | Correct: ${r.correct_count} | Wrong: ${r.wrong_count} | Time: ${r.time_taken_seconds}s`
+      `Score: ${r.total_score}/${r.max_score} | Correct: ${r.correct_count} | Wrong: ${r.wrong_count} | Skipped: ${skipped} | Time: ${r.time_taken_seconds}s`
     );
 
-    // Topic breakdown
-    if (r.topic_breakdown) {
-      const topics = Object.entries(r.topic_breakdown as Record<string, { correct: number; wrong: number; score: number; maxScore: number }>);
+    // Topic breakdown (strictly skip internal __* metadata keys)
+    if (r.topic_breakdown && typeof r.topic_breakdown === 'object') {
+      const topics = Object.entries(r.topic_breakdown as Record<string, any>).filter(([topic]) => !topic.startsWith('__'));
       topics.forEach(([topic, stats]) => {
-        doc.text(`  ${topic}: ${stats.correct}/${stats.correct + stats.wrong} correct, ${stats.score}/${stats.maxScore} marks`, { indent: 20 });
+        const c = Number(stats?.correct || 0);
+        const w = Number(stats?.wrong || 0);
+        const sc = Number(stats?.score || 0);
+        const ms = Number(stats?.maxScore || 0);
+        doc.text(`  ${topic}: ${c}/${c + w} correct, ${sc}/${ms} marks`, { indent: 20 });
       });
     }
     doc.moveDown(0.5);
   });
 
   doc.moveDown(1.5);
-  doc.fontSize(8).font('Helvetica').fillColor('#64748b').text('LogicWhile Assessment Engine • © 2026 LogicWhile. All rights reserved.', { align: 'center' });
+  doc.fontSize(8).font('Helvetica').fillColor('#64748b').text('LogicWhile LiRE Assessment Engine • © 2026 LogicWhile. All rights reserved.', { align: 'center' });
 
   if (req.admin) {
     recordAuditLog(req.admin, 'EXPORT_REPORT_PDF', 'exams', String(examId), { title: exam?.title, count: results?.length || 0 }, req).catch(() => { });
@@ -2485,17 +2608,50 @@ export async function updateExamSettings(req: Request, res: Response): Promise<v
     formatDbError,
   } = await import('../utils/questionNormalize');
 
+  // Sanitize numeric & date inputs so Postgres never receives "" or NaN (22P02 invalid input syntax)
+  for (const numKey of ['duration_minutes', 'passing_percentage', 'max_violations']) {
+    if (settings[numKey] !== undefined) {
+      const parsedNum = parseOptionalNumber(settings[numKey]);
+      if (parsedNum === null) {
+        delete settings[numKey];
+      } else if (Number.isNaN(parsedNum)) {
+        res.status(400).json({ success: false, error: `Invalid numeric value for ${numKey}. Please enter a valid number.` });
+        return;
+      } else {
+        settings[numKey] = parsedNum;
+      }
+    }
+  }
+  for (const dateKey of ['start_time', 'end_time']) {
+    if (settings[dateKey] !== undefined) {
+      const parsedDate = parseOptionalDateString(settings[dateKey]);
+      if (parsedDate === 'INVALID') {
+        res.status(400).json({ success: false, error: `Invalid date/time value for ${dateKey}.` });
+        return;
+      }
+      if (parsedDate === null) delete settings[dateKey];
+      else settings[dateKey] = parsedDate;
+    }
+  }
+
   let updates: Record<string, any> = {
     ...settings,
     updated_at: new Date().toISOString(),
   };
 
-  let { data: updated, error } = await supabase
-    .from('exams')
-    .update(updates)
-    .eq('id', id)
-    .select('*')
-    .maybeSingle();
+  let updated: any = null;
+  let error: any = null;
+  const isUuidId = isUuid(id);
+  if (isUuidId) {
+    const resEx = await supabase
+      .from('exams')
+      .update(updates)
+      .eq('id', id)
+      .select('*')
+      .maybeSingle();
+    updated = resEx.data;
+    error = resEx.error;
+  }
 
   for (let retryPass = 0; retryPass < 6 && error && isDbColumnMissingError(error); retryPass++) {
     const offendingCol = extractMissingDbColumn(error);
@@ -2557,10 +2713,13 @@ export async function updateExamSettings(req: Request, res: Response): Promise<v
     }
     if (settings.title !== undefined) ecPayload.exam_name = settings.title;
     if (settings.exam_code !== undefined) ecPayload.exam_code = String(settings.exam_code).toUpperCase();
-    const { data: ecUpdated, error: ecErr } = await supabase
-      .from('exam_codes')
-      .update(ecPayload)
-      .or(`id.eq.${sanitizePostgrestValue(id)},exam_code.eq.${sanitizePostgrestValue(String(id).toUpperCase())}`)
+    let ecUpdQ = supabase.from('exam_codes').update(ecPayload);
+    if (isUuidId) {
+      ecUpdQ = ecUpdQ.or(`id.eq.${sanitizePostgrestValue(id)},exam_code.eq.${sanitizePostgrestValue(String(id).toUpperCase())}`);
+    } else {
+      ecUpdQ = ecUpdQ.eq('exam_code', sanitizePostgrestValue(String(id).toUpperCase()));
+    }
+    const { data: ecUpdated, error: ecErr } = await ecUpdQ
       .select('*')
       .maybeSingle();
 
@@ -3315,10 +3474,29 @@ export async function updateQuestion(req: Request, res: Response): Promise<void>
     if (body.correct_answer || body.correct_option) {
       updates.correct_answer = String(body.correct_answer || body.correct_option).trim().toUpperCase();
     }
-    if (body.marks !== undefined) updates.marks = Number(body.marks);
+    if (body.marks !== undefined) {
+      const m = parseOptionalNumber(body.marks);
+      if (m === null) {
+        updates.marks = 1;
+      } else if (Number.isNaN(m) || m! < 0) {
+        res.status(400).json({ success: false, error: 'Marks must be a valid non-negative number.' });
+        return;
+      } else {
+        updates.marks = m;
+      }
+    }
     if (body.penalty !== undefined) {
-      updates.penalty = Number(body.penalty);
-      updates.negative_marks = Number(body.penalty);
+      const p = parseOptionalNumber(body.penalty);
+      if (p === null) {
+        updates.penalty = 0;
+        updates.negative_marks = 0;
+      } else if (Number.isNaN(p) || p! < 0) {
+        res.status(400).json({ success: false, error: 'Penalty must be a valid non-negative number.' });
+        return;
+      } else {
+        updates.penalty = p;
+        updates.negative_marks = p;
+      }
     }
     if (body.topic !== undefined) updates.topic = body.topic;
     if (body.section !== undefined) updates.section = body.section;

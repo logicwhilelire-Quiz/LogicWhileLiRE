@@ -5,7 +5,7 @@ import * as XLSX from 'xlsx';
 import crypto from 'crypto';
 import { supabase } from '../db/supabase';
 import { sanitizePostgrestValue } from '../utils/sanitizeFilter';
-import { isStudentEligibleForExam, deriveStudyYear, hydrateStudentTargeting } from '../utils/academicYear';
+import { isStudentEligibleForExam, explainStudentIneligibility, deriveStudyYear, hydrateStudentTargeting } from '../utils/academicYear';
 import { getPrimaryClientOrigin } from '../utils/url';
 import { verifyOptionalAdmin } from '../utils/requestAuth';
 import { recordAuditLog } from '../middleware/auditLog';
@@ -21,6 +21,9 @@ import {
   isDbColumnMissingError,
   extractMissingDbColumn,
   isDbValueTooLongError,
+  isUuid,
+  parseOptionalNumber,
+  parseOptionalDateString,
 } from '../utils/questionNormalize';
 import { buildExamSectionSummary } from '../utils/examSections';
 import {
@@ -2130,11 +2133,11 @@ export async function verifyExamEntry(req: Request, res: Response): Promise<void
         .eq('exam_code', ec)
         .limit(1);
 
-      const { data: legacyExam } = await supabase
-        .from('exams')
-        .select('*')
-        .or(`id.eq.${sanitizePostgrestValue(ec)},title.eq.${sanitizePostgrestValue(ec)}`)
-        .maybeSingle();
+      const legacyExamQuery = supabase.from('exams').select('*');
+      const { data: legacyExam } = await (isUuid(ec)
+        ? legacyExamQuery.or(`id.eq.${sanitizePostgrestValue(ec)},title.eq.${sanitizePostgrestValue(ec)}`)
+        : legacyExamQuery.eq('title', sanitizePostgrestValue(ec))
+      ).maybeSingle();
 
       if ((qCheck && qCheck.length > 0) || legacyExam) {
         const now = new Date();
@@ -2178,10 +2181,42 @@ export async function verifyExamEntry(req: Request, res: Response): Promise<void
   // 1.1 ENFORCE SECTION-TARGETED ELIGIBILITY (Must return 404, not 403)
   const isEligible = await validateStudentEligibility(exam, ht);
   if (!isEligible) {
-    res.status(404).json({
+    // Look up student profile so we can explain the exact mismatch (college / year / branch / section / batch)
+    const cRoll = extractCandidateRoll(ht);
+    let stuProfile: any = null;
+    try {
+      const { data: sRows } = await supabase
+        .from('students')
+        .select('*')
+        .or(`hall_ticket.eq.${sanitizePostgrestValue(ht)},roll_number.eq.${sanitizePostgrestValue(ht)}${cRoll && cRoll !== ht ? `,hall_ticket.eq.${sanitizePostgrestValue(cRoll)},roll_number.eq.${sanitizePostgrestValue(cRoll)}` : ''}`)
+        .limit(1);
+      if (sRows && sRows.length > 0) {
+        stuProfile = await hydrateStudentTargeting(sRows[0], supabase);
+      } else {
+        const { data: rRows } = await supabase
+          .from('student_roster')
+          .select('*')
+          .or(`roll_number.ilike.${sanitizePostgrestValue(ht)}${cRoll && cRoll !== ht ? `,roll_number.ilike.${sanitizePostgrestValue(cRoll)}` : ''}`)
+          .limit(1);
+        if (rRows && rRows.length > 0) stuProfile = await hydrateStudentTargeting(rRows[0], supabase);
+      }
+    } catch { /* non-fatal diagnostic lookup */ }
+    const detailedReason = explainStudentIneligibility(stuProfile, exam)
+      || 'This exam is not assigned to your batch, branch, or section. Contact your administrator.';
+    res.status(403).json({
       success: false,
-      error: 'Exam not found or unavailable for your section',
-      code: 'EXAM_NOT_FOUND',
+      error: detailedReason,
+      code: 'WRONG_BATCH_OR_SECTION',
+      mismatch_details: {
+        exam_college_id: exam.college_id ?? null,
+        exam_branch: exam.branch ?? null,
+        exam_passout_year: exam.passout_year ?? null,
+        exam_sections: exam.section_ids || (exam.section_id ? [exam.section_id] : []),
+        student_college_id: stuProfile?.college_id ?? null,
+        student_branch: stuProfile?.branch_code || stuProfile?.branch || null,
+        student_passout_year: stuProfile?.year_of_passing || stuProfile?.passout_year || null,
+        student_section: stuProfile?.section || stuProfile?.section_id || null,
+      },
     });
     return;
   }
@@ -3651,7 +3686,11 @@ async function logExamCodeViolationLocked(req: Request, res: Response, code: str
   let query = supabase.from('exam_code_attempts').select('*');
   if (attemptId) {
     const safeAttemptId = sanitizePostgrestValue(attemptId);
-    query = (query as any).or(`id.eq.${safeAttemptId},hall_ticket_no.eq.${safeAttemptId},hall_ticket.eq.${safeAttemptId}`);
+    if (isUuid(attemptId)) {
+      query = (query as any).or(`id.eq.${safeAttemptId},hall_ticket_no.eq.${safeAttemptId},hall_ticket.eq.${safeAttemptId}`);
+    } else {
+      query = (query as any).or(`hall_ticket_no.eq.${safeAttemptId},hall_ticket.eq.${safeAttemptId}`);
+    }
   }
   if (code) {
     query = (query as any).eq('exam_code', code);
@@ -4410,6 +4449,27 @@ export async function advanceExamSection(req: Request, res: Response): Promise<v
     }
   );
   const currentServerSec = String(preCheckTimers.active_section || fromSection || '').trim();
+  const reqFromSec = fromSection ? String(fromSection).trim() : '';
+  // Idempotent race guard: if the server already auto-advanced past `fromSection`
+  // (e.g. via resume-state right as the timer hit 00:00), return 200 with the new active section
+  // instead of falsely rejecting the client with 409 SECTION_TIMER_ACTIVE for the next section.
+  if (
+    reqFromSec &&
+    preCheckTimers.sections?.[reqFromSec] &&
+    reqFromSec !== currentServerSec &&
+    (preCheckTimers.sections[reqFromSec].status === 'locked' ||
+      preCheckTimers.sections[reqFromSec].status === 'completed')
+  ) {
+    res.json({
+      success: true,
+      already_advanced: true,
+      section_timers: preCheckTimers,
+      active_section: preCheckTimers.active_section,
+      all_expired: preCheckTimers.all_expired,
+    });
+    return;
+  }
+
   const currentSecInfo = currentServerSec ? preCheckTimers.sections?.[currentServerSec] : null;
   const currentRemSec = Number(currentSecInfo?.remaining_seconds ?? 0);
   const allowEarlyByPolicy = (exam as any)?.strict_section_lock === false;
@@ -7563,14 +7623,45 @@ export async function updateExamCodeSettings(req: Request, res: Response): Promi
     ecUpdates.exam_name = body.title;
   }
 
+  // Sanitize numeric & date inputs to prevent Postgres 22P02 invalid input syntax
+  for (const numKey of ['duration_minutes', 'passing_percentage', 'max_violations', 'grace_period_seconds', 'camera_persistence_seconds', 'watermark_opacity', 'passout_year']) {
+    if (ecUpdates[numKey] !== undefined) {
+      const parsedNum = parseOptionalNumber(ecUpdates[numKey]);
+      if (parsedNum === null) {
+        if (numKey === 'passout_year') ecUpdates[numKey] = null;
+        else delete ecUpdates[numKey];
+      } else if (Number.isNaN(parsedNum)) {
+        res.status(400).json({ success: false, error: `Invalid numeric value for ${numKey}. Enter a valid number.` });
+        return;
+      } else {
+        ecUpdates[numKey] = parsedNum;
+      }
+    }
+  }
+  for (const dateKey of ['start_time', 'end_time']) {
+    if (ecUpdates[dateKey] !== undefined) {
+      const parsedDate = parseOptionalDateString(ecUpdates[dateKey]);
+      if (parsedDate === 'INVALID') {
+        res.status(400).json({ success: false, error: `Invalid date/time value for ${dateKey}.` });
+        return;
+      }
+      if (parsedDate === null) delete ecUpdates[dateKey];
+      else ecUpdates[dateKey] = parsedDate;
+    }
+  }
+
   const callerRole = (req as any).admin?.role;
   const callerCollegeId = (req as any).admin?.college_id;
 
-  const { data: existingRows, error: findErr } = await supabase
+  let findQ = supabase
     .from('exam_codes')
-    .select('id, exam_code, college_id, is_launched, started_at, start_time')
-    .or(`exam_code.eq.${sanitizePostgrestValue(upperCode)},id.eq.${sanitizePostgrestValue(codeOrId)}`)
-    .limit(1);
+    .select('id, exam_code, college_id, is_launched, started_at, start_time');
+  if (isUuid(codeOrId)) {
+    findQ = findQ.or(`exam_code.eq.${sanitizePostgrestValue(upperCode)},id.eq.${sanitizePostgrestValue(codeOrId)}`);
+  } else {
+    findQ = findQ.eq('exam_code', sanitizePostgrestValue(upperCode));
+  }
+  const { data: existingRows, error: findErr } = await findQ.limit(1);
   if (findErr) {
     res.status(500).json({ success: false, error: findErr.message });
     return;

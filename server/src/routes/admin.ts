@@ -1410,6 +1410,7 @@ router.get('/results/:attemptId/answer-sheet', requireRole('super_admin', 'admin
       const hasAns = rawAns !== undefined && rawAns !== null && String(rawAns).trim() !== '';
 
       if (isManual) {
+        const isEssayQ = qt === 'essay' || qt === 'writing' || qt === 'subjective';
         return {
           index: idx + 1,
           question_id: q.id,
@@ -1417,10 +1418,11 @@ router.get('/results/:attemptId/answer-sheet', requireRole('super_admin', 'admin
           question_type: qt,
           section: q.section || q.topic || 'General',
           student_answer: hasAns ? String(rawAns) : null,
-          correct_answer: 'Manual Review',
+          correct_answer: isEssayQ ? '5-Level Rubric Rating (Marks NA)' : 'Manual Review',
           status: hasAns ? 'manual_review' : 'skipped',
-          marks_awarded: Number(attempt.subjective_grades?.[q.id]?.marks ?? 0),
-          max_marks: Number(q.marks || 1),
+          marks_awarded: isEssayQ ? 0 : Number(attempt.subjective_grades?.[q.id]?.marks ?? 0),
+          max_marks: isEssayQ ? 0 : Number(q.marks || 1),
+          marks_display: isEssayQ ? 'NA' : undefined,
         };
       }
 

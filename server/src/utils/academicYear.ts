@@ -209,6 +209,80 @@ export function isStudentEligibleForExam(student: any, exam: any): boolean {
 }
 
 /**
+ * Returns a human-readable explanation of why a student is ineligible for an exam
+ * (college, branch, passout year, section, or batch mismatch).
+ */
+export function explainStudentIneligibility(student: any, exam: any): string | null {
+  if (!exam) return 'Exam not found.';
+  if (!student) {
+    const parts: string[] = [];
+    if (exam.branch && exam.branch !== 'ALL' && exam.branch !== 'ANY') parts.push(`Branch ${exam.branch}`);
+    if (exam.passout_year && Number(exam.passout_year) > 0) parts.push(`Batch/Year ${exam.passout_year}`);
+    const secs = Array.isArray(exam.section_ids) ? exam.section_ids.filter((s: any) => s && s !== 'ALL') : exam.section_id && exam.section_id !== 'ALL' ? [exam.section_id] : [];
+    if (secs.length > 0) parts.push(`Section ${secs.join('/')}`);
+    return parts.length > 0
+      ? `This exam is restricted to ${parts.join(' · ')}, and your student profile could not be matched. Please log in with a registered account or contact your administrator.`
+      : 'Your student profile could not be verified for this exam. Contact your administrator.';
+  }
+
+  const reasons: string[] = [];
+  const examCollegeId = exam.college_id !== undefined && exam.college_id !== null ? String(exam.college_id).trim() : null;
+  const studentCollegeId = student.college_id !== undefined && student.college_id !== null ? String(student.college_id).trim() : null;
+  if (examCollegeId && examCollegeId !== 'ALL' && examCollegeId !== '0' && (!studentCollegeId || studentCollegeId !== examCollegeId)) {
+    const eCol = exam.college?.college_name || exam.college_name || `College ID ${examCollegeId}`;
+    const sCol = student.college_name || (studentCollegeId ? `College ID ${studentCollegeId}` : 'Unassigned');
+    reasons.push(`college mismatch (exam is for ${eCol}, your profile is ${sCol})`);
+  }
+
+  const examPassoutYear = exam.passout_year ? Number(exam.passout_year) : null;
+  const studentPassoutYear = (student.year_of_passing || student.passout_year) ? Number(student.year_of_passing || student.passout_year) : null;
+  if (examPassoutYear && examPassoutYear > 0 && (!studentPassoutYear || studentPassoutYear !== examPassoutYear)) {
+    reasons.push(`passing year/batch mismatch (exam is for ${examPassoutYear}, your profile is ${studentPassoutYear || 'not set'})`);
+  }
+
+  const examBranch = String(exam.branch || exam.department || '').trim().toUpperCase();
+  const studentBranch = String(student.branch_code || student.branch || student.department || '').trim().toUpperCase();
+  if (examBranch && examBranch !== 'ALL' && examBranch !== 'ANY') {
+    const normB = (b: string) => b.replace(/[^A-Z0-9]/g, '');
+    if (!studentBranch || (normB(studentBranch) !== normB(examBranch) && !studentBranch.includes(examBranch) && !examBranch.includes(studentBranch))) {
+      reasons.push(`branch mismatch (exam is for ${examBranch}, your profile is ${studentBranch || 'not set'})`);
+    }
+  }
+
+  let targetedSections: string[] = [];
+  if (Array.isArray(exam.section_ids) && exam.section_ids.length > 0) {
+    targetedSections = exam.section_ids.map((s: any) => String(s).trim().toUpperCase());
+  } else if (typeof exam.section_ids === 'string' && exam.section_ids.trim().length > 0) {
+    try {
+      const parsed = JSON.parse(exam.section_ids);
+      targetedSections = Array.isArray(parsed) ? parsed.map((s: any) => String(s).trim().toUpperCase()) : [String(exam.section_ids).trim().toUpperCase()];
+    } catch {
+      targetedSections = [exam.section_ids.trim().toUpperCase()];
+    }
+  } else if (exam.section_id || exam.section) {
+    targetedSections = [String(exam.section_id || exam.section).trim().toUpperCase()];
+  }
+  targetedSections = targetedSections.filter((s) => Boolean(s) && s !== 'ALL' && s !== 'ANY');
+  if (targetedSections.length > 0) {
+    const sSec = String(student.section || student.section_id || student.section_name || '').trim().toUpperCase();
+    const normS = (x: string) => x.replace(/^SECTION\s*/i, '').replace(/^SEC\s*[-_]?/i, '').split(/[-_]/).pop()?.trim() || '';
+    const ok = targetedSections.some((t) => sSec === t || (normS(sSec) && normS(sSec) === normS(t)));
+    if (!ok) {
+      reasons.push(`section mismatch (exam is for Section ${targetedSections.map((t) => normS(t) || t).join('/')}, your profile is Section ${normS(sSec) || sSec || 'not set'})`);
+    }
+  }
+
+  const examBatch = String(exam.batch_id || exam.batch || '').trim().toUpperCase();
+  const studentBatch = String(student.batch_id || student.batch || student.batch_name || '').trim().toUpperCase();
+  if (examBatch && examBatch !== 'ALL' && examBatch !== 'ANY' && (!studentBatch || (studentBatch !== examBatch && !studentBatch.includes(examBatch)))) {
+    reasons.push(`batch mismatch (exam is for ${examBatch}, your profile is ${studentBatch || 'not set'})`);
+  }
+
+  if (reasons.length === 0) return null;
+  return `You are not eligible for this exam due to: ${reasons.join('; ')}. Contact your administrator if your batch or section details should be updated.`;
+}
+
+/**
  * Enriches a student/candidate row with human-readable section, branch, batch, and passout_year
  * resolved from linked hierarchy tables (sections, cohorts, batches) and student_roster fallbacks.
  * Prevents targeted exams from being hidden when a DB student row only stores UUID/numeric FKs.

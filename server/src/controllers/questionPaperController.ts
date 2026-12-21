@@ -758,14 +758,21 @@ export async function applyQuestionPaperToExam(req: Request, res: Response): Pro
   }
 
   const totalMarks = ecRows.reduce((acc, r) => acc + (r.question_type === 'essay' ? 0 : Number(r.marks || 0)), 0);
-  await supabase
+  const ecMetaUpdate: Record<string, any> = {
+    total_questions: ecRows.length,
+    total_marks: totalMarks,
+    ...(Array.isArray(paper.section_meta) && paper.section_meta.length > 0 ? { section_meta: paper.section_meta } : {}),
+    paper_id: paper.id,
+    source_paper_id: paper.id,
+  };
+  let { error: ecMetaErr } = await supabase
     .from('exam_codes')
-    .update({
-      total_questions: ecRows.length,
-      total_marks: totalMarks,
-      ...(Array.isArray(paper.section_meta) && paper.section_meta.length > 0 ? { section_meta: paper.section_meta } : {}),
-    })
+    .update(ecMetaUpdate)
     .eq('exam_code', examCode);
+  if (ecMetaErr && (String(ecMetaErr.code || '') === '42703' || String(ecMetaErr.code || '') === 'PGRST204' || String(ecMetaErr.code || '') === '22P02')) {
+    const { source_paper_id: _sp, paper_id: _pp, ...minimalMeta } = ecMetaUpdate;
+    await supabase.from('exam_codes').update(minimalMeta).eq('exam_code', examCode);
+  }
 
   invalidateExamCaches(examCode);
   res.json({

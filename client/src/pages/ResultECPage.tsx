@@ -401,28 +401,11 @@ export default function ResultECPage() {
   };
 
   return (
-    <div style={{ minHeight: '100vh', background: 'var(--color-bg)', position: 'relative', overflow: 'hidden' }}>
+    <div className="print-scorecard-root" style={{ minHeight: '100vh', background: 'var(--color-bg)', position: 'relative', overflow: 'hidden' }}>
       <style>{`
         @media print {
-          header, footer, nav, .site-header, .site-footer, #print-scorecard-btn, button {
-            display: none !important;
-          }
-          body, .page-content, div {
-            background: #ffffff !important;
-            color: #000000 !important;
-          }
-          .page-content {
-            padding-top: 10px !important;
-          }
-          div[style*="box-shadow"], div[style*="border"] {
-            box-shadow: none !important;
-            background: #ffffff !important;
-            color: #000000 !important;
-          }
-          h1, h2, h3, h4, span, div, p, strong {
-            color: #000000 !important;
-            text-shadow: none !important;
-          }
+          .print-scorecard-root { overflow: visible !important; }
+          .print-scorecard-root .page-content { padding-top: 8px !important; }
         }
       `}</style>
       {/* Celebration Confetti when qualified (never on terminated attempts) */}
@@ -1080,6 +1063,7 @@ export default function ResultECPage() {
 
         {/* ─── ACTION BUTTONS (Primary CTA keeps gradient, others clean) ─── */}
         <motion.div
+          className="print-hide"
           initial={{ opacity: 0, y: 24 }}
           whileInView={{ opacity: 1, y: 0 }}
           viewport={{ once: true }}

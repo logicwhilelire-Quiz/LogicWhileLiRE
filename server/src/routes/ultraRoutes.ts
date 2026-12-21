@@ -1646,7 +1646,7 @@ router.get('/exam-code/:code/result', async (req: Request, res: Response) => {
         violation_count: realViolations,
         violations: realViolations,
         is_terminated: isTerminated,
-        termination_reason: attempt.termination_reason || attempt.override_reason || (isTerminated ? 'Proctoring security violation' : null),
+        termination_reason: isTerminated ? (attempt.termination_reason || attempt.override_reason || 'Proctoring security violation') : null,
         score: isTerminated ? 0 : mcqScore,
         totalMarks: totalMax,
         percentage: isTerminated ? 0 : overallPct,
