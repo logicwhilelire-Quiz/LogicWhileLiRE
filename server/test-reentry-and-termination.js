@@ -8,6 +8,26 @@
 
 const jwt = require('jsonwebtoken');
 require('dotenv').config({ path: require('path').resolve(__dirname, '.env') });
+
+// ── SAFETY GUARD: Refuse to run against production Supabase or production API ──
+const PROD_SUPABASE_HOST_FRAGMENT = 'xhutjekdbyccscselzdy';
+const PROD_API_HOST_FRAGMENTS = ['logicwhilelire-api.onrender.com', 'logicwhilelire.com'];
+const targetBaseUrl = String(process.env.TEST_BASE_URL || 'http://localhost:3001').toLowerCase();
+const targetSupabaseUrl = String(process.env.SUPABASE_URL || '').toLowerCase();
+
+if (targetSupabaseUrl.includes(PROD_SUPABASE_HOST_FRAGMENT)) {
+  console.error('❌ SAFETY ABORT: test-reentry-and-termination.js refuses to run against production Supabase (xhutjekdbyccscselzdy). Use TEST_MOCK_ONLY=true or a staging Supabase URL.');
+  process.exit(1);
+}
+if (PROD_API_HOST_FRAGMENTS.some((frag) => targetBaseUrl.includes(frag))) {
+  console.error(`❌ SAFETY ABORT: test-reentry-and-termination.js refuses to target production API (${targetBaseUrl}).`);
+  process.exit(1);
+}
+if (process.env.TEST_MOCK_ONLY !== 'true' && process.env.ALLOW_NON_PROD_DB_TEST !== 'true') {
+  console.error('❌ SAFETY ABORT: Set TEST_MOCK_ONLY=true (mock DB) or ALLOW_NON_PROD_DB_TEST=true (verified staging DB) before running test-reentry-and-termination.js.');
+  process.exit(1);
+}
+
 const { createClient } = require('@supabase/supabase-js');
 
 const BASE_URL = process.env.TEST_BASE_URL || 'http://localhost:3001';

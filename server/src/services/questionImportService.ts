@@ -17,7 +17,7 @@ export const questionRowSchema = z.object({
   marks: z
     .union([z.string(), z.number()])
     .transform((v) => Number(v))
-    .pipe(z.number().positive('marks must be a positive number')),
+    .pipe(z.number().finite('marks must be a valid number').min(0, 'marks must be a non-negative number')),
   section: z.string().optional().default('General'),
   topic: z.string().optional().default('General'),
   difficulty: z.enum(['Easy', 'Medium', 'Hard']).optional().default('Medium'),
@@ -43,6 +43,15 @@ export const questionRowSchema = z.object({
       }
       return undefined;
     }),
+}).superRefine((data, ctx) => {
+  // Only essay rows may have 0 marks (5-level rubric, Marks: NA). All other types require strictly positive marks.
+  if (data.question_type !== 'essay' && !(Number(data.marks) > 0)) {
+    ctx.addIssue({
+      code: z.ZodIssueCode.custom,
+      path: ['marks'],
+      message: 'marks must be a positive number',
+    });
+  }
 });
 
 export type QuestionRow = z.infer<typeof questionRowSchema>;
@@ -241,6 +250,9 @@ export function parseAndValidateXlsx(buffer: Buffer): ParseResult {
       if (!optC) optC = '-';
       if (!optD) optD = '-';
       correctOption = 'a';
+      if (marksRaw === '' || marksRaw === null || marksRaw === undefined || /^(?:n\/?a|none|-)$/i.test(String(marksRaw).trim())) {
+        marksRaw = 0;
+      }
       if (!topicRaw || topicRaw === 'General') topicRaw = 'English Writing';
     }
 
@@ -360,7 +372,7 @@ export async function bulkInsertQuestions(
       question: r.question,
       options: r.options,
       correct_option: r.correct_option,
-      marks: Number(r.marks) > 0 ? Number(r.marks) : 1,
+      marks: r.question_type === 'essay' ? 0 : (Number(r.marks) > 0 ? Number(r.marks) : 1),
       topic: r.topic,
       difficulty: r.difficulty,
       set_number: r.set_number,
@@ -443,7 +455,7 @@ export async function bulkInsertQuestions(
         option_c: r.option_c,
         option_d: r.option_d,
         correct_option: r.correct_option,
-        marks: Number(r.marks) > 0 ? Number(r.marks) : 1,
+        marks: r.question_type === 'essay' ? 0 : (Number(r.marks) > 0 ? Number(r.marks) : 1),
         topic: r.topic,
         difficulty: r.difficulty,
         set_number: r.set_number,
