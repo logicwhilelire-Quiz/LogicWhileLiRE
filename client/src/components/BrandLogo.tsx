@@ -33,9 +33,10 @@ export default function BrandLogo({
     if (themeOverride) return themeOverride;
     if (typeof document !== 'undefined') {
       const docTheme = document.documentElement.getAttribute('data-theme');
-      if (docTheme === 'light' || docTheme === 'dark') return docTheme;
+      if (docTheme === 'light' || docTheme === 'emerald') return 'light';
+      if (docTheme === 'dark' || docTheme === 'swarm') return 'dark';
       const saved = localStorage.getItem('logicwhilelire_theme') || localStorage.getItem('LOGICWHILELIRE_theme');
-      if (saved === 'light' || saved === 'dark') return saved as 'light' | 'dark';
+      if (saved === 'light' || saved === 'emerald') return 'light';
     }
     return 'dark';
   });
@@ -48,7 +49,7 @@ export default function BrandLogo({
 
     const checkTheme = () => {
       const docTheme = document.documentElement.getAttribute('data-theme');
-      setCurrentTheme(docTheme === 'light' ? 'light' : 'dark');
+      setCurrentTheme(docTheme === 'light' || docTheme === 'emerald' ? 'light' : 'dark');
     };
 
     checkTheme();
@@ -291,9 +292,10 @@ export default function BrandLogo({
           </span>
           <span
             style={{
-              background: isDark
+              backgroundImage: isDark
                 ? 'linear-gradient(135deg, #FFD000 0%, #FFB400 55%, #FF7A00 100%)'
                 : 'linear-gradient(135deg, #D97706 0%, #EA580C 100%)',
+              color: 'transparent',
               WebkitBackgroundClip: 'text',
               WebkitTextFillColor: 'transparent',
               backgroundClip: 'text',

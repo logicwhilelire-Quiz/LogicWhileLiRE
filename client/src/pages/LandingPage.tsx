@@ -731,47 +731,73 @@ export default function LandingPage() {
                         alignItems: 'center',
                         justifyContent: 'center',
                         gap: 8,
-                        height: 46,
+                        height: 48,
                         borderRadius: 12,
                         background: 'linear-gradient(135deg, #0A1C68 0%, #1D4ED8 100%)',
                         color: '#FFFFFF',
                         fontWeight: 700,
-                        fontSize: '0.92rem',
+                        fontSize: '0.94rem',
                         textDecoration: 'none',
-                        border: '1px solid rgba(59, 130, 246, 0.45)',
-                        boxShadow: '0 8px 22px rgba(29, 78, 216, 0.28)',
+                        border: '1px solid rgba(59, 130, 246, 0.5)',
+                        boxShadow: '0 8px 22px rgba(29, 78, 216, 0.30)',
                       }}
                     >
                       {activeRole.icon}
                       <span>Open {activeRole.label} Login →</span>
                     </Link>
-
-                    <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 8 }}>
-                      {STAFF_ROLES.map((r) => (
-                        <Link
-                          key={r.id}
-                          to={r.href}
-                          className="lw-glass"
-                          style={{
-                            display: 'flex',
-                            alignItems: 'center',
-                            justifyContent: 'center',
-                            height: 36,
-                            borderRadius: 10,
-                            fontSize: '0.76rem',
-                            fontWeight: 600,
-                            color: r.id === selectedStaffRole ? '#FFB400' : 'var(--color-text-muted)',
-                            textDecoration: 'none',
-                          }}
-                        >
-                          {r.label}
-                        </Link>
-                      ))}
+                    <div style={{ fontSize: '0.76rem', color: 'var(--color-text-muted)', textAlign: 'center', lineHeight: 1.45 }}>
+                      Role-scoped login with server-verified permissions &amp; session security.
                     </div>
                   </div>
                 </div>
               );
             })()}
+          </div>
+
+          {/* Sleek iOS Frosted Glass 3-Step Exam Flow Strip */}
+          <div
+            className="lw-glass"
+            style={{
+              marginTop: 22,
+              borderRadius: 18,
+              padding: '16px 20px',
+              display: 'grid',
+              gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))',
+              gap: 16,
+              alignItems: 'center',
+            }}
+          >
+            {[
+              { step: '01', color: '#FFB400', title: 'Single Waiting Lobby', desc: 'Join once, pass camera check, and wait for unified inspector start.' },
+              { step: '02', color: '#FF7A00', title: 'Section-Timed Paper', desc: 'Shuffled questions & options inside each server-locked section.' },
+              { step: '03', color: '#3B82F6', title: 'Verified Scorecard', desc: 'Instant auto-grading, AI essay rubric & downloadable reports.' },
+            ].map((item) => (
+              <div key={item.step} style={{ display: 'flex', alignItems: 'flex-start', gap: 12 }}>
+                <span
+                  style={{
+                    flexShrink: 0,
+                    width: 34,
+                    height: 34,
+                    borderRadius: 10,
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    fontFamily: 'var(--font-mono, monospace)',
+                    fontSize: '0.8rem',
+                    fontWeight: 800,
+                    color: item.color,
+                    background: `${item.color}1F`,
+                    border: `1px solid ${item.color}4A`,
+                  }}
+                >
+                  {item.step}
+                </span>
+                <div>
+                  <div style={{ fontSize: '0.86rem', fontWeight: 700, color: 'var(--color-text)', marginBottom: 2 }}>{item.title}</div>
+                  <div style={{ fontSize: '0.76rem', color: 'var(--color-text-muted)', lineHeight: 1.45 }}>{item.desc}</div>
+                </div>
+              </div>
+            ))}
           </div>
         </div>
       </section>
