@@ -1066,23 +1066,34 @@ export default function QuizPage() {
       }
     } catch { /* ignore capture error */ }
 
+    const idempotencyKey = `${Date.now()}-${Math.random().toString(36).slice(2, 9)}`
+    const violationPayload = {
+      candidateId: session?.candidateId || hallTicket,
+      examCode,
+      violationType: type,
+      notes: msg,
+      count_as_strike: countAsStrike,
+      idempotency_key: idempotencyKey,
+      snapshot_thumb: snapshotThumb,
+      duration_seconds: metadata?.duration_seconds,
+      exitCount: metadata?.exitCount,
+      peak_db: metadata?.peak_db,
+    }
+
     let serverData: any = null
     try {
-      const res = await axios.post(`${BASE}/api/exam-code/${examCode}/violation`, {
-        candidateId: session?.candidateId || hallTicket,
-        examCode,
-        violationType: type,
-        notes: msg,
-        count_as_strike: countAsStrike,
-        snapshot_thumb: snapshotThumb,
-        duration_seconds: metadata?.duration_seconds,
-        exitCount: metadata?.exitCount,
-        peak_db: metadata?.peak_db,
-      })
+      const res = await axios.post(`${BASE}/api/exam-code/${examCode}/violation`, violationPayload)
       serverData = res?.data
     } catch {
-      // Server unreachable / transient 5xx: NEVER invent a local strike or locally terminate.
-      setSecurityBlockNotice(`Network issue while syncing proctoring alert (${msg}). Session remains active; server controls strikes.`)
+      // Offline / transient 5xx: queue with idempotency_key to flush ONCE on reconnect.
+      // NEVER invent a local strike or locally terminate without server confirmation.
+      try {
+        const qKey = `lw_pending_violations_${String(examCode || '').toUpperCase()}_${String(hallTicket || '').toUpperCase()}`
+        const prevQ = JSON.parse(localStorage.getItem(qKey) || '[]')
+        const nextQ = Array.isArray(prevQ) ? [...prevQ.slice(-19), violationPayload] : [violationPayload]
+        localStorage.setItem(qKey, JSON.stringify(nextQ))
+      } catch { }
+      setSecurityBlockNotice(`Network issue while syncing proctoring alert (${msg}). Queued for automatic sync on reconnect.`)
       setTimeout(() => setSecurityBlockNotice(''), 4000)
       return
     }
@@ -1612,6 +1623,38 @@ export default function QuizPage() {
           examCode: examCode.toUpperCase(),
         })
         syncFromServerClock()
+        // Flush any offline-queued violations ONCE on reconnect (deduplicated via idempotency_key on server)
+        try {
+          const qKey = `lw_pending_violations_${String(examCode || '').toUpperCase()}_${String(hallTicket || '').toUpperCase()}`
+          const rawQ = localStorage.getItem(qKey)
+          if (rawQ) {
+            const list = JSON.parse(rawQ)
+            if (Array.isArray(list) && list.length > 0) {
+              localStorage.removeItem(qKey)
+              ;(async () => {
+                for (const vPayload of list) {
+                  try {
+                    const r = await axios.post(`${BASE}/api/exam-code/${examCode}/violation`, vPayload)
+                    if (r?.data?.violation_count !== undefined) {
+                      violationRef.current = Number(r.data.violation_count)
+                      setViolationCount(Number(r.data.violation_count))
+                    }
+                    if (r?.data?.terminated === true) {
+                      handleForceTermination(r.data.message || 'Exam terminated after syncing offline violations.')
+                      break
+                    }
+                  } catch {
+                    // Re-queue remaining failed item
+                    try {
+                      const cur = JSON.parse(localStorage.getItem(qKey) || '[]')
+                      localStorage.setItem(qKey, JSON.stringify([...(Array.isArray(cur) ? cur : []), vPayload]))
+                    } catch { }
+                  }
+                }
+              })()
+            }
+          }
+        } catch { }
       })
       activeSocket.on('EXAM_PAUSED', (evt: any) => {
         if (!isExamPausedRef.current) {
@@ -1661,8 +1704,35 @@ export default function QuizPage() {
       })
     } catch { }
 
+      // Periodic ephemeral camera snapshot (120x90 JPEG every 8s — zero recording stored anywhere)
+      const camSnapTimer = setInterval(() => {
+        if (!activeSocket?.connected || hasTerminatedRef.current || submitting) return
+        try {
+          const videoEl = document.querySelector('video')
+          if (!videoEl || videoEl.videoWidth <= 0) return
+          const c = document.createElement('canvas')
+          c.width = 120
+          c.height = 90
+          const ctx = c.getContext('2d')
+          if (!ctx) return
+          ctx.drawImage(videoEl, 0, 0, 120, 90)
+          const dataUrl = c.toDataURL('image/jpeg', 0.4)
+          const faceEl = document.querySelector('[data-face-status]')
+          const fStatus = faceEl?.getAttribute('data-face-status') || 'ok'
+          activeSocket.emit('cam:snapshot', {
+            examCode: examCode.toUpperCase(),
+            hallTicket: String(hallTicket || '').toUpperCase(),
+            studentName: session?.candidateName || hallTicket,
+            faceStatus: fStatus,
+            violationCount: violationRef.current || 0,
+            dataUrl,
+          })
+        } catch { }
+      }, 8000)
+
     return () => {
       clearInterval(interval)
+      clearInterval(camSnapTimer)
       window.removeEventListener('online', handleNetworkOrFocus)
       window.removeEventListener('focus', handleNetworkOrFocus)
       activeSocket?.disconnect()
@@ -1744,14 +1814,18 @@ export default function QuizPage() {
 
               ; (async () => {
                 try {
-                  await syncPendingAnswers().catch(() => { })
+                  // Bound answer flush to 1.2s so slow/flaky sync NEVER stalls next-section loading (50s–2m bug)
+                  await Promise.race([
+                    syncPendingAnswers().catch(() => { }),
+                    new Promise((r) => setTimeout(r, 1200)),
+                  ])
                   const { data: advData } = await axios.post(`${BASE}/api/exam-code/${examCode}/section-advance`, {
                     attemptId: attemptIdRef.current,
                     candidateId: hallTicket,
                     session_token: sessionTokenRef.current,
                     fromSection: curSec,
                     answers,
-                  })
+                  }, { timeout: 4000 })
                   if (advData?.section_timers?.sections) {
                     const syncedMap: Record<string, { remaining: number; total: number; expired: boolean; status?: 'pending' | 'active' | 'locked' | 'completed' }> = {}
                     for (const [sn, srv] of Object.entries(advData.section_timers.sections) as Array<[string, any]>) {

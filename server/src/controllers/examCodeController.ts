@@ -2269,18 +2269,20 @@ export async function verifyExamEntry(req: Request, res: Response): Promise<void
   if (now < startTime) {
     const diffMs = startTime.getTime() - now.getTime();
     const diffMins = Math.ceil(diffMs / 60000);
+    const startIst = startTime.toLocaleString('en-IN', { timeZone: 'Asia/Kolkata', dateStyle: 'medium', timeStyle: 'short' });
     res.status(403).json({
       success: false,
-      error: `Exam has not started yet. It begins in ${diffMins} minute(s).`,
+      error: `This exam has not started yet. It opens on ${startIst} IST (in ${diffMins} minute(s)).`,
       code: 'EXAM_NOT_STARTED',
     });
     return;
   }
 
   if (now > endTime) {
+    const endIst = endTime.toLocaleString('en-IN', { timeZone: 'Asia/Kolkata', dateStyle: 'medium', timeStyle: 'short' });
     res.status(403).json({
       success: false,
-      error: 'This exam code has expired. The exam window has closed.',
+      error: `This exam window closed on ${endIst} IST. If the exam should still be open, ask the administrator to extend its closing time.`,
       code: 'EXAM_EXPIRED',
     });
     return;
@@ -3583,6 +3585,8 @@ export async function submitExamCodeAttempt(req: Request, res: Response): Promis
         topicBreakdown,
         topic_breakdown: topicBreakdown,
         status: finalStatus,
+        violation_count: vCount,
+        violations: vCount,
         is_terminated: isTerminatedViolation,
         termination_reason: terminationReason,
         expired_grace: isGraceExpired,
@@ -3677,11 +3681,27 @@ async function logExamCodeViolationLocked(req: Request, res: Response, code: str
   const isGrace = elapsedSec < gracePeriodSec;
 
   const currentTimeline = Array.isArray(attempt.violation_timeline) ? attempt.violation_timeline : [];
+  const clientIdemKey = typeof req.body?.idempotency_key === 'string' && req.body.idempotency_key.trim()
+    ? req.body.idempotency_key.trim().slice(0, 80)
+    : null;
+  if (clientIdemKey && currentTimeline.some((it: any) => it?.idempotency_key === clientIdemKey)) {
+    res.json({
+      success: true,
+      duplicate: true,
+      violation_count: Number(attempt.violation_count) || 0,
+      count: Number(attempt.violation_count) || 0,
+      max_violations: maxViolations,
+      terminated: attempt.status === 'terminated_cheating' || attempt.status === 'terminated_violation',
+      auto_submitted: attempt.status === 'auto_submitted_violation',
+    });
+    return;
+  }
   const currentCount = Number(attempt.violation_count) || 0;
   const newCount = isGrace || !countAsStrike ? currentCount : currentCount + 1;
 
   const vItem = {
     id: crypto.randomUUID(),
+    idempotency_key: clientIdemKey,
     type: violationType,
     message: notes || `${violationType} detected`,
     timestamp: new Date().toISOString(),
@@ -5551,25 +5571,17 @@ export async function validateAndPreviewQuestions(req: Request, res: Response): 
       });
     }
 
-    type SecDurRow = { section: string; duration_minutes: number; question_timer_seconds: number; question_count: number; total_marks: number };
+    type SecDurRow = { section: string; duration_minutes: number; question_count: number; total_marks: number };
     const secDurMap = new Map<string, SecDurRow>();
     for (const row of preview) {
       const sName = String(row.section || 'General');
-      const cur: SecDurRow = secDurMap.get(sName) || { section: sName, duration_minutes: 0, question_timer_seconds: 0, question_count: 0, total_marks: 0 };
+      const cur: SecDurRow = secDurMap.get(sName) || { section: sName, duration_minutes: 0, question_count: 0, total_marks: 0 };
       cur.question_count += 1;
       cur.total_marks += Number(row.marks || 1);
       if (row.section_duration && !cur.duration_minutes) cur.duration_minutes = Number(row.section_duration);
-      if (row.question_timer_seconds && !cur.question_timer_seconds) cur.question_timer_seconds = Number(row.question_timer_seconds);
       secDurMap.set(sName, cur);
     }
-    const secDurationSummary = Array.from(secDurMap.values()).map((s) => ({
-      ...s,
-      avg_question_seconds: s.question_timer_seconds > 0
-        ? s.question_timer_seconds
-        : s.duration_minutes > 0 && s.question_count > 0
-        ? Math.round((s.duration_minutes * 60) / s.question_count)
-        : 0,
-    }));
+    const secDurationSummary = Array.from(secDurMap.values());
 
     res.json({
       success: true,

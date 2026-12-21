@@ -1591,17 +1591,23 @@ router.get('/exam-code/:code/result', async (req: Request, res: Response) => {
     }
 
     const isTerminated = attempt.status === 'terminated_cheating' || attempt.status === 'terminated' || attempt.status === 'Terminated - violation';
+    const realViolations = Number(attempt.violation_count || 0);
+    const tbUnanswered = (attempt.topic_breakdown as any)?.__counts?.unanswered;
     const unansweredCnt = needsRecompute
       ? recomputed.unansweredCount
-      : (attempt.unanswered !== undefined && attempt.unanswered !== null
-        ? Number(attempt.unanswered)
-        : Math.max(0, (qList || []).length - correctCnt - wrongCnt - codingQList.filter((c) => c.submitted).length));
+      : (attempt.unanswered_count !== undefined && attempt.unanswered_count !== null
+        ? Number(attempt.unanswered_count)
+        : (tbUnanswered !== undefined && tbUnanswered !== null
+          ? Number(tbUnanswered)
+          : (attempt.unanswered !== undefined && attempt.unanswered !== null
+            ? Number(attempt.unanswered)
+            : Math.max(0, (qList || []).length - correctCnt - wrongCnt - codingQList.filter((c) => c.submitted).length))));
 
     const sectionTimes: Record<string, { elapsed_seconds: number; allocated_seconds: number; status: string }> = {};
     const timerSections = (attempt.section_timers as any)?.sections || (attempt.topic_breakdown as any)?.__section_timers?.sections;
     if (timerSections && typeof timerSections === 'object') {
       for (const [section, timer] of Object.entries(timerSections) as Array<[string, any]>) {
-        const allocated = Number(timer?.total_seconds ?? timer?.total ?? 0);
+        const allocated = Number(timer?.duration_seconds ?? timer?.total_seconds ?? timer?.total ?? 0);
         const remaining = Number(timer?.remaining_seconds ?? timer?.remaining ?? 0);
         sectionTimes[section] = { elapsed_seconds: Number(timer?.elapsed_seconds ?? Math.max(0, allocated - remaining)), allocated_seconds: allocated, status: String(timer?.status || 'completed') };
       }
@@ -1637,6 +1643,8 @@ router.get('/exam-code/:code/result', async (req: Request, res: Response) => {
       success: true,
       data: {
         status: attempt.status,
+        violation_count: realViolations,
+        violations: realViolations,
         is_terminated: isTerminated,
         termination_reason: attempt.termination_reason || attempt.override_reason || (isTerminated ? 'Proctoring security violation' : null),
         score: isTerminated ? 0 : mcqScore,

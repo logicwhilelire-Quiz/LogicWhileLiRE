@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { IconAlert, IconLaunch } from '../icons/HumanIcons';
 
@@ -20,6 +20,11 @@ export default function FullscreenEnforcementOverlay({
   onTimeoutSubmit,
 }: FullscreenEnforcementOverlayProps) {
   const [secondsLeft, setSecondsLeft] = useState(countdownSeconds);
+  // Keep latest callback in a ref so parent re-renders NEVER reset the countdown interval
+  const onTimeoutRef = useRef(onTimeoutSubmit);
+  useEffect(() => {
+    onTimeoutRef.current = onTimeoutSubmit;
+  }, [onTimeoutSubmit]);
 
   useEffect(() => {
     if (!isOpen || countdownSeconds <= 0) {
@@ -27,20 +32,19 @@ export default function FullscreenEnforcementOverlay({
       return;
     }
 
+    const deadlineMs = Date.now() + countdownSeconds * 1000;
     setSecondsLeft(countdownSeconds);
     const interval = setInterval(() => {
-      setSecondsLeft((prev) => {
-        if (prev <= 1) {
-          clearInterval(interval);
-          onTimeoutSubmit();
-          return 0;
-        }
-        return prev - 1;
-      });
-    }, 1000);
+      const rem = Math.max(0, Math.ceil((deadlineMs - Date.now()) / 1000));
+      setSecondsLeft(rem);
+      if (rem <= 0) {
+        clearInterval(interval);
+        onTimeoutRef.current();
+      }
+    }, 250);
 
     return () => clearInterval(interval);
-  }, [isOpen, countdownSeconds, onTimeoutSubmit]);
+  }, [isOpen, countdownSeconds]);
 
   if (!isOpen) return null;
 

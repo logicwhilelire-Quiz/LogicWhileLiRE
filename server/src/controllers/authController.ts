@@ -1079,10 +1079,10 @@ export async function getStudentDashboard(req: Request, res: Response): Promise<
   const safeStudentId = sanitizePostgrestValue(student.id);
   const { data: ecAttempts } = await supabase
     .from('exam_code_attempts')
-    .select('id, exam_code, hall_ticket_no, score, max_score, correct_count, wrong_count, answers, partial_answers, option_orders, section_timers, topic_breakdown, status, started_at, submitted_at, time_taken_seconds, exam_codes:exam_code(exam_code, exam_name, subject, duration_minutes)')
-    .or(`hall_ticket_no.ilike.${rollNumber},student_id.eq.${safeStudentId}`);
+    .select('id, exam_code, hall_ticket_no, hall_ticket, student_id, score, max_score, correct_count, wrong_count, unanswered_count, violation_count, answers, partial_answers, option_orders, section_timers, topic_breakdown, status, started_at, submitted_at, end_time, time_taken_seconds, exam_codes:exam_code(exam_code, exam_name, subject, duration_minutes)')
+    .or([rollNumber ? `hall_ticket_no.ilike.${rollNumber}` : null, rollNumber ? `hall_ticket.ilike.${rollNumber}` : null, safeStudentId ? `student_id.eq.${safeStudentId}` : null].filter(Boolean).join(',') || `hall_ticket_no.ilike.${rollNumber}`);
 
-  const completedEc = (ecAttempts || []).filter((a: any) => ['submitted', 'completed', 'auto_submitted_expired'].includes(String(a.status || '')) || Number(a.score) > 0);
+  const completedEc = (ecAttempts || []).filter((a: any) => ['submitted', 'completed', 'auto_submitted_expired', 'terminated_cheating', 'terminated_violation', 'auto_submitted_violation'].includes(String(a.status || '')) || Number(a.score) > 0);
   const realCountsMap = await resolveRealAttemptCounts(completedEc);
   for (const ec of completedEc) {
     let scoreVal = Number(ec.score) || 0;
@@ -1116,10 +1116,14 @@ export async function getStudentDashboard(req: Request, res: Response): Promise<
       total_score: scoreVal,
       max_score: maxVal,
       percentage: maxVal > 0 ? Math.round((scoreVal / maxVal) * 100) : 0,
-      correct_count: correctCnt,
-      wrong_count: wrongCnt,
+      status: ec.status || 'completed',
+      correct_count: counts.correct_count ?? correctCnt,
+      wrong_count: counts.wrong_count ?? wrongCnt,
+      unanswered: (ec as any).unanswered_count ?? ec.topic_breakdown?.__counts?.unanswered ?? counts.unanswered ?? 0,
+      violation_count: Number((ec as any).violation_count || 0),
+      section_times: secTimes,
       time_taken_seconds: Number(ec.time_taken_seconds) || 0,
-      graded_at: ec.submitted_at || ec.started_at,
+      graded_at: ec.submitted_at || ec.end_time || ec.started_at,
     });
   }
 

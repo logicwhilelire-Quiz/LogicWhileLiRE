@@ -30,14 +30,13 @@ export async function exportExamCodePaperXlsx(req: Request, res: Response): Prom
       return;
     }
 
-    const secDurMap = new Map<string, { duration?: number; qTimer?: number }>();
+    const secDurMap = new Map<string, { duration?: number }>();
     if (Array.isArray(ec?.section_meta)) {
       for (const sm of ec.section_meta) {
         const key = String(sm?.name || '').trim().toLowerCase();
         if (!key) continue;
         secDurMap.set(key, {
           duration: sm?.duration_minutes ? Number(sm.duration_minutes) : undefined,
-          qTimer: sm?.question_timer_seconds ? Number(sm.question_timer_seconds) : undefined,
         });
       }
     }
@@ -48,7 +47,6 @@ export async function exportExamCodePaperXlsx(req: Request, res: Response): Prom
       return {
         Section: secName,
         'Section Duration (Min)': q.section_duration_minutes ?? sm?.duration ?? '',
-        'Question Timer (Sec)': q.question_timer_seconds ?? sm?.qTimer ?? '',
         Type: q.question_type || 'mcq',
         Marks: Number(q.marks ?? (q.question_type === 'essay' ? 0 : 1)),
         Difficulty: q.difficulty || 'Medium',

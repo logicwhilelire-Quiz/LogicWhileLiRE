@@ -5,7 +5,6 @@ import { getStudentDashboard, authLogout } from '../lib/api';
 import { API_BASE_URL } from '../lib/config';
 import BrandLogo from '../components/BrandLogo';
 import AnimatedPage from '../components/AnimatedPage';
-import SectorRadar3D, { type SectorScore } from '../components/3d/SectorRadar3D';
 import ThemeToggle from '../components/ui/ThemeToggle';
 import PortalGuideBanner from '../components/ui/PortalGuideBanner';
 import { sound } from '../lib/soundService';
@@ -19,7 +18,6 @@ import {
   IconKey,
   IconClock,
   IconMail,
-  IconRadar,
   IconFlash,
   IconAlert,
   IconTarget,
@@ -93,54 +91,6 @@ interface StudentRank {
   exams_completed: number;
 }
 
-const SECTOR_BENCHMARKS = [
-  {
-    id: 'sector-quant',
-    name: 'Sector 1: Quantitative Velocity',
-    short: 'Quant',
-    badge: 'Sector 1 · Math & Speed',
-    color: '#F59E0B',
-    benchmark: 74,
-    desc: 'Arithmetic acceleration, algebraic transformations, geometric logic, probabilistic models.',
-  },
-  {
-    id: 'sector-logic',
-    name: 'Sector 2: Deductive Logic',
-    short: 'Logic',
-    badge: 'Sector 2 · Logic Engine',
-    color: '#8B5CF6',
-    benchmark: 78,
-    desc: 'Constraint satisfaction, inductive sequences, syllogistic deduction, Boolean matrices.',
-  },
-  {
-    id: 'sector-core-cs',
-    name: 'Sector 3: Core CS & Systems',
-    short: 'Core CS',
-    badge: 'Sector 3 · Systems Core',
-    color: '#10B981',
-    benchmark: 70,
-    desc: 'OS scheduling, paging, thread synchronization, TCP/IP handshake, SQL indexing.',
-  },
-  {
-    id: 'sector-dsa',
-    name: 'Sector 4: Data Structures & Algorithms',
-    short: 'DSA',
-    badge: 'Sector 4 · Algorithms',
-    color: '#38BDF8',
-    benchmark: 66,
-    desc: 'Asymptotic complexity, DP transitions, graph traversals, segment trees, recursion.',
-  },
-  {
-    id: 'sector-fullstack',
-    name: 'Sector 5: Full-Stack Architecture',
-    short: 'Full-Stack',
-    badge: 'Sector 5 · Web & Cloud',
-    color: '#F43F5E',
-    benchmark: 72,
-    desc: 'Reactive UI state, RESTful pipelines, WebSockets, microservices, containerization.',
-  },
-];
-
 export default function StudentDashboardPage() {
   const navigate = useNavigate();
   const [loading, setLoading] = useState(true);
@@ -152,7 +102,6 @@ export default function StudentDashboardPage() {
   // Quick Launch Exam Code State
   const [examCodeInput, setExamCodeInput] = useState('');
   const [launchError, setLaunchError] = useState('');
-  const [sectorViewMode, setSectorViewMode] = useState<'galaxy' | 'matrix'>('galaxy');
   const [refreshTrigger, setRefreshTrigger] = useState(0);
   const [diagRunning, setDiagRunning] = useState(false);
   const [diagResult, setDiagResult] = useState<{
@@ -162,7 +111,6 @@ export default function StudentDashboardPage() {
     checkedAt: string;
   } | null>(null);
 
-  const [liveSectors, setLiveSectors] = useState(SECTOR_BENCHMARKS);
   const [myIssues, setMyIssues] = useState<StudentIssueItem[]>([]);
   const [issueExamCode, setIssueExamCode] = useState('');
   const [issueType, setIssueType] = useState('general_support');
@@ -428,39 +376,7 @@ export default function StudentDashboardPage() {
   };
 
   const hasAttempts = pastResults.length > 0;
-
-  const sectorMetrics = liveSectors.map((sec) => {
-    if (!hasAttempts) {
-      return {
-        ...sec,
-        score: 0,
-        scoreDisplay: '—',
-        questionsDone: 0,
-        accuracy: 'Awaiting Assessment',
-        accuracyTarget: `${sec.benchmark}%`,
-        status: 'Pre-Exam Baseline',
-      };
-    }
-    const avgPct = rank?.average_score ?? 75;
-    const sectorScore = Math.min(100, Math.round(avgPct * (sec.benchmark / 70)));
-    return {
-      ...sec,
-      score: sectorScore,
-      scoreDisplay: `${sectorScore}%`,
-      questionsDone: pastResults.length * 10,
-      accuracy: `${Math.max(40, Math.min(99, Math.round(avgPct)))}%`,
-      accuracyTarget: `${sec.benchmark}%`,
-      status: 'Assessed',
-    };
-  });
-
-  const radarScores: SectorScore[] = sectorMetrics.map((s) => ({
-    sector: s.name,
-    short: s.short,
-    score: hasAttempts ? s.score : 0,
-    benchmark: s.benchmark,
-    color: s.color,
-  }));
+  void hasAttempts;
 
   if (loading && !student) {
     return (
@@ -1071,7 +987,7 @@ export default function StudentDashboardPage() {
                   <span style={{ fontSize: '0.82rem', fontWeight: 600, color: '#86efac', textTransform: 'uppercase', letterSpacing: '0.5px' }}>
                     Assessments Taken
                   </span>
-                  <IconRadar size={20} color="#4ade80" />
+                  <IconCheck size={20} color="#4ade80" />
                 </div>
                 <div style={{ fontSize: '2rem', fontWeight: 900, color: '#4ade80' }}>
                   {pastResults.length}
@@ -1167,7 +1083,7 @@ export default function StudentDashboardPage() {
                           className="btn btn-outline text-xs"
                           style={{ padding: '6px 12px', borderColor: 'rgba(56,189,248,0.4)', color: '#38BDF8' }}
                         >
-                          Result &amp; Review
+                          View Result
                         </Link>
                       )}
                       <Link
