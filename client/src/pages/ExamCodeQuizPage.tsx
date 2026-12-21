@@ -594,11 +594,18 @@ export default function QuizPage() {
           const firstSecName = (randomizedQuestions[firstActiveIdx].section || randomizedQuestions[firstActiveIdx].module_name || randomizedQuestions[firstActiveIdx].topic || 'General').trim() || 'General'
           const firstSm = (exam?.section_summary || []).find((m: any) => String(m?.name || m?.title || '').trim().toLowerCase() === firstSecName.toLowerCase())
           if (secEntriesInit.length > 1) {
+            const firstSecQs = randomizedQuestions.filter((q: any) => ((q.section || q.module_name || q.topic || 'General').trim() || 'General').toLowerCase() === firstSecName.toLowerCase())
+            const firstSecMarksFallback = firstSecQs.reduce((sum: number, q: any) => {
+              const qt = String(q?.question_type || q?.type || '').toLowerCase()
+              if (qt === 'essay' || qt === 'subjective') return sum
+              const m = Number(q?.marks ?? q?.max_marks ?? 0)
+              return sum + (Number.isFinite(m) && m > 0 ? m : 0)
+            }, 0)
             setSectionGuideModal({
               sectionName: firstSecName,
               instructions: firstSm?.instructions,
-              questionsCount: secGroupsInit.get(firstSecName) || firstSm?.total_questions,
-              marks: firstSm?.total_marks ?? 0,
+              questionsCount: secGroupsInit.get(firstSecName) || firstSm?.total_questions || firstSecQs.length,
+              marks: (firstSm?.total_marks && firstSm.total_marks > 0) ? firstSm.total_marks : firstSecMarksFallback,
               durationMinutes: firstSm?.duration_minutes,
             })
           }
@@ -1856,11 +1863,18 @@ export default function QuizPage() {
                         currentQRef.current = nextIdx
                         setCurrentQ(nextIdx)
                         const nextSm = (session.sectionSummary || []).find((m) => String(m?.name || m?.title || '').trim().toLowerCase() === targetActive)
+                        const nextSecQs = session.questions.filter((q) => ((q.section || q.module_name || q.topic || 'General').trim() || 'General').toLowerCase() === targetActive)
+                        const nextSecMarksFallback = nextSecQs.reduce((sum, q: any) => {
+                          const qt = String(q?.question_type || q?.type || '').toLowerCase()
+                          if (qt === 'essay' || qt === 'subjective') return sum
+                          const m = Number(q?.marks ?? q?.max_marks ?? 0)
+                          return sum + (Number.isFinite(m) && m > 0 ? m : 0)
+                        }, 0)
                         setSectionGuideModal({
                           sectionName: String(advData.active_section),
                           instructions: nextSm?.instructions,
-                          questionsCount: nextSm?.total_questions,
-                          marks: nextSm?.total_marks ?? 0,
+                          questionsCount: nextSm?.total_questions || nextSecQs.length,
+                          marks: (nextSm?.total_marks && nextSm.total_marks > 0) ? nextSm.total_marks : nextSecMarksFallback,
                           durationMinutes: nextSm?.duration_minutes,
                         })
                         return
@@ -1879,11 +1893,18 @@ export default function QuizPage() {
                   const nextSm = (session.sectionSummary || []).find((m) => String(m?.name || m?.title || '').trim().toLowerCase() === nextSecName.toLowerCase())
                   currentQRef.current = nextIdx
                   setCurrentQ(nextIdx)
+                  const nextSecQs = session.questions.filter((q) => ((q.section || q.module_name || q.topic || 'General').trim() || 'General').toLowerCase() === nextSecName.toLowerCase())
+                  const nextSecMarksFallback = nextSecQs.reduce((sum, q: any) => {
+                    const qt = String(q?.question_type || q?.type || '').toLowerCase()
+                    if (qt === 'essay' || qt === 'subjective') return sum
+                    const m = Number(q?.marks ?? q?.max_marks ?? 0)
+                    return sum + (Number.isFinite(m) && m > 0 ? m : 0)
+                  }, 0)
                   setSectionGuideModal({
                     sectionName: nextSecName,
                     instructions: nextSm?.instructions,
-                    questionsCount: nextSm?.total_questions,
-                    marks: nextSm?.total_marks ?? 0,
+                    questionsCount: nextSm?.total_questions || nextSecQs.length,
+                    marks: (nextSm?.total_marks && nextSm.total_marks > 0) ? nextSm.total_marks : nextSecMarksFallback,
                     durationMinutes: nextSm?.duration_minutes,
                   })
                 } else {
@@ -2237,11 +2258,18 @@ export default function QuizPage() {
           currentQRef.current = nextIdx
           setCurrentQ(nextIdx)
           const nextSm = (session.sectionSummary || []).find((m) => String(m?.name || m?.title || '').trim().toLowerCase() === String(targetActive).toLowerCase())
+          const nextSecQs = session.questions.filter((q) => ((q.section || q.module_name || q.topic || 'General').trim() || 'General').toLowerCase() === String(targetActive).toLowerCase())
+          const nextSecMarksFallback = nextSecQs.reduce((sum, q: any) => {
+            const qt = String(q?.question_type || q?.type || '').toLowerCase()
+            if (qt === 'essay' || qt === 'subjective') return sum
+            const m = Number(q?.marks ?? q?.max_marks ?? 0)
+            return sum + (Number.isFinite(m) && m > 0 ? m : 0)
+          }, 0)
           setSectionGuideModal({
             sectionName: targetActive,
             instructions: nextSm?.instructions,
-            questionsCount: nextSm?.total_questions,
-            marks: nextSm?.total_marks ?? 0,
+            questionsCount: nextSm?.total_questions || nextSecQs.length,
+            marks: (nextSm?.total_marks && nextSm.total_marks > 0) ? nextSm.total_marks : nextSecMarksFallback,
             durationMinutes: nextSm?.duration_minutes,
           })
         }

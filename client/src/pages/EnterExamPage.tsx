@@ -331,7 +331,7 @@ export default function EnterExamPage() {
                   <label htmlFor="hallTicket" style={{ display: 'block', fontSize: '0.72rem', fontWeight: 800, color: '#EAA812', textTransform: 'uppercase', letterSpacing: '0.07em', marginBottom: 7 }}>2. HALL TICKET / ROLL NUMBER *</label>
                   <input
                     id="hallTicket" type="text" required
-                    placeholder="Enter your hall ticket or roll number"
+                    placeholder="Enter hall ticket or roll number"
                     value={form.hallTicket}
                     onChange={e => handleChange('hallTicket', e.target.value)}
                     autoComplete="off" spellCheck={false} maxLength={32}

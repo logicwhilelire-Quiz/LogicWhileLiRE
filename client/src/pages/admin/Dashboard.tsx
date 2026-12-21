@@ -186,7 +186,7 @@ export default function Dashboard() {
             ]}
           />
           {/* ── 6 CORE METRIC CARDS: Colleges, Students, Active Exams, Live Attendance, Results, Alerts ── */}
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(210px, 1fr))', gap: 16, marginBottom: 24 }}>
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(280px, 1fr))', gap: 16, marginBottom: 24 }}>
             {/* Card 1: Colleges */}
             <div
               className="card"
