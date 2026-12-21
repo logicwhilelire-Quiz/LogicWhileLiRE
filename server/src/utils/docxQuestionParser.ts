@@ -92,7 +92,42 @@ function extractParagraphText(pXml: string): string {
   return texts.join('').replace(/\r\n/g, '\n').trim();
 }
 
-function parseDocxTables(docXml: string): Record<string, string>[] {
+function parseDocxRelationships(relsXml: string): Map<string, string> {
+  const relMap = new Map<string, string>();
+  const matches = relsXml.match(/<Relationship\b[^>]*>/g) || [];
+  for (const tag of matches) {
+    const idM = tag.match(/Id="([^"]+)"/);
+    const targetM = tag.match(/Target="([^"]+)"/);
+    if (idM && targetM && /media\//i.test(targetM[1])) {
+      relMap.set(idM[1], targetM[1].replace(/^\/+/, ''));
+    }
+  }
+  return relMap;
+}
+
+function getImageDataUrlFromDocx(buffer: Buffer, targetRel: string): string | null {
+  try {
+    const normalizedPath = targetRel.startsWith('word/') ? targetRel : `word/${targetRel.replace(/^(\.\.\/)+/, '')}`;
+    const imgBuf = extractFileFromZipBuffer(buffer, normalizedPath);
+    if (!imgBuf || imgBuf.length === 0 || imgBuf.length > 1_500_000) return null;
+    const lower = normalizedPath.toLowerCase();
+    const mime = lower.endsWith('.jpg') || lower.endsWith('.jpeg')
+      ? 'image/jpeg'
+      : lower.endsWith('.webp')
+        ? 'image/webp'
+        : 'image/png';
+    return `data:${mime};base64,${imgBuf.toString('base64')}`;
+  } catch {
+    return null;
+  }
+}
+
+function extractFirstImageRelId(xmlFragment: string): string | null {
+  const m = xmlFragment.match(/r:embed="([^"]+)"/);
+  return m ? m[1] : null;
+}
+
+function parseDocxTables(docXml: string, buffer: Buffer, relMap: Map<string, string>): Record<string, string>[] {
   const tableMatches = docXml.match(/<w:tbl\b[\s\S]*?<\/w:tbl>/g) || [];
   const mappedRows: Record<string, string>[] = [];
 
@@ -100,27 +135,39 @@ function parseDocxTables(docXml: string): Record<string, string>[] {
     const trMatches = tblXml.match(/<w:tr\b[\s\S]*?<\/w:tr>/g) || [];
     if (trMatches.length < 2) continue;
 
-    const extractCells = (trXml: string): string[] => {
-      const cells = trXml.match(/<w:tc\b[\s\S]*?<\/w:tc>/g) || [];
-      return cells.map((tcXml) => {
-        const ps = tcXml.match(/<w:p\b[\s\S]*?<\/w:p>/g) || [];
-        return ps.map(extractParagraphText).filter(Boolean).join('\n');
-      });
+    const extractCellsRaw = (trXml: string): string[] =>
+      trXml.match(/<w:tc\b[\s\S]*?<\/w:tc>/g) || [];
+
+    const extractCellText = (tcXml: string): string => {
+      const ps = tcXml.match(/<w:p\b[\s\S]*?<\/w:p>/g) || [];
+      return ps.map(extractParagraphText).filter(Boolean).join('\n');
     };
 
-    const headers = extractCells(trMatches[0] || '').map((h) => h.trim());
+    const headers = extractCellsRaw(trMatches[0] || '').map((tc) => extractCellText(tc).trim());
     const headerJoined = headers.join(' ').toLowerCase();
     if (!headerJoined.includes('question')) continue;
 
     for (let i = 1; i < trMatches.length; i++) {
       const trXml = trMatches[i];
       if (!trXml) continue;
-      const vals = extractCells(trXml);
+      const rawCells = extractCellsRaw(trXml);
+      const vals = rawCells.map(extractCellText);
       if (vals.every((v) => !v.trim())) continue;
       const obj: Record<string, string> = {};
       headers.forEach((h, idx) => {
         if (h) obj[h] = vals[idx] ?? '';
       });
+      // Extract embedded Word image (<w:drawing> / r:embed) automatically if no text URL is present
+      const existingImg =
+        obj['Image Reference'] || obj['Diagram URL'] || obj['Diagram'] || obj['Image'] || obj['Image URL'] || '';
+      if (!existingImg.trim()) {
+        const relId = extractFirstImageRelId(trXml);
+        const mediaTarget = relId ? relMap.get(relId) : undefined;
+        if (mediaTarget) {
+          const dataUrl = getImageDataUrlFromDocx(buffer, mediaTarget);
+          if (dataUrl) obj['Diagram URL'] = dataUrl;
+        }
+      }
       mappedRows.push(obj);
     }
   }
@@ -137,9 +184,11 @@ export function parseDocxQuestions(buffer: Buffer): Record<string, any>[] {
     throw new Error('Invalid Word (.docx) file: missing word/document.xml');
   }
   const docXml = docBuf.toString('utf8');
+  const relsBuf = extractFileFromZipBuffer(buffer, 'word/_rels/document.xml.rels');
+  const relMap = relsBuf ? parseDocxRelationships(relsBuf.toString('utf8')) : new Map<string, string>();
 
   // 1. Prefer structured Word tables if a table contains a Question header column
-  const tableRows = parseDocxTables(docXml);
+  const tableRows = parseDocxTables(docXml, buffer, relMap);
   if (tableRows.length > 0) {
     return tableRows;
   }
@@ -220,7 +269,7 @@ export function parseDocxQuestions(buffer: Buffer): Record<string, any>[] {
       'Option C': isEssay || isCoding ? '-' : activeQ.options.C,
       'Option D': isEssay || isCoding ? '-' : activeQ.options.D,
       'Correct Answer': isEssay ? 'A' : isCoding ? (activeQ.answerRaw || 'solve()') : (activeQ.answerLetter || 'A'),
-      Marks: isEssay || isCoding ? 10 : 1,
+      Marks: isEssay ? 0 : isCoding ? 10 : 1,
       Difficulty: 'Medium',
       Topic: currentSection.replace(/^\d+\s+/, '') || 'General',
       Explanation: explanationText,

@@ -312,7 +312,7 @@ export default function ImportQuestionsPage() {
     const url = URL.createObjectURL(blob);
     const link = document.createElement('a');
     link.href = url;
-    link.setAttribute('download', 'LogicWhileLIRE_Questions_Template.csv');
+    link.setAttribute('download', 'LogicWhileLiRE_Questions_Template.csv');
     document.body.appendChild(link);
     link.click();
     document.body.removeChild(link);
@@ -656,14 +656,32 @@ export default function ImportQuestionsPage() {
             {/* Action Bar */}
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12, marginTop: 18, flexWrap: 'wrap' }}>
               <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>
+                <a
+                  id="btn-download-master-xlsx-bank"
+                  href="/templates/LogicWhileLiRE_Master_Question_Bank.xlsx"
+                  download="LogicWhileLiRE_Master_Question_Bank.xlsx"
+                  className="btn btn-primary text-xs"
+                  style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontWeight: 700, textDecoration: 'none' }}
+                >
+                  Master Question Bank (.xlsx)
+                </a>
+                <a
+                  id="btn-download-master-docx-bank"
+                  href="/templates/LogicWhileLiRE_Master_Question_Bank.docx"
+                  download="LogicWhileLiRE_Master_Question_Bank.docx"
+                  className="btn btn-secondary text-xs"
+                  style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontWeight: 700, textDecoration: 'none' }}
+                >
+                  Master Word Bank (.docx)
+                </a>
                 <button
                   type="button"
                   id="btn-download-xlsx-template"
                   onClick={handleDownloadXlsxTemplate}
-                  className="btn btn-secondary text-xs"
+                  className="btn btn-outline text-xs"
                   style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontWeight: 700 }}
                 >
-                  Download 2-Sheet Excel Template (.xlsx)
+                  2-Sheet Excel Template (.xlsx)
                 </button>
                 <a
                   id="btn-download-infosys-xlsx-template"
@@ -1103,18 +1121,32 @@ export default function ImportQuestionsPage() {
                                       style={{ fontSize: '0.75rem', fontFamily: 'monospace' }}
                                     />
                                   ) : (
-                                    <>
+                                    <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 6 }}>
                                       <input className="form-input form-input-sm" value={editDraft.option_a || ''} onChange={(e) => setEditDraft({ ...editDraft, option_a: e.target.value })} placeholder="Option A" />
                                       <input className="form-input form-input-sm" value={editDraft.option_b || ''} onChange={(e) => setEditDraft({ ...editDraft, option_b: e.target.value })} placeholder="Option B" />
                                       <input className="form-input form-input-sm" value={editDraft.option_c || ''} onChange={(e) => setEditDraft({ ...editDraft, option_c: e.target.value })} placeholder="Option C" />
                                       <input className="form-input form-input-sm" value={editDraft.option_d || ''} onChange={(e) => setEditDraft({ ...editDraft, option_d: e.target.value })} placeholder="Option D" />
-                                    </>
+                                    </div>
                                   )}
                                   <input
                                     className="form-input form-input-sm"
                                     value={editDraft.diagram_url || ''}
                                     onChange={(e) => setEditDraft({ ...editDraft, diagram_url: e.target.value })}
-                                    placeholder="Diagram / Image URL (https://...)"
+                                    onPaste={(e) => {
+                                      const items = Array.from(e.clipboardData?.items || []);
+                                      const imgItem = items.find((it) => it.type.startsWith('image/'));
+                                      if (!imgItem) return;
+                                      const pasted = imgItem.getAsFile();
+                                      if (!pasted || pasted.size > 1_200_000) return;
+                                      const reader = new FileReader();
+                                      reader.onload = () => {
+                                        if (typeof reader.result === 'string') {
+                                          setEditDraft((prev) => (prev ? { ...prev, diagram_url: reader.result as string } : prev));
+                                        }
+                                      };
+                                      reader.readAsDataURL(pasted);
+                                    }}
+                                    placeholder="Diagram / Image URL (or Ctrl+V paste screenshot)"
                                   />
                                 </div>
                               ) : q.type === 'Coding' ? (

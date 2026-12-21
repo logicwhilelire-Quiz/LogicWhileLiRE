@@ -162,6 +162,7 @@ export default function QuestionControl({ defaultShowPapers = false }: { default
     topic: 'Core Computer Science',
     sector: SECTOR_OPTIONS[0],
     diagram_url: '',
+    starter_code: '',
     tags: '',
     pinned_options: [] as string[],
     exam_code: 'CS2026',
@@ -270,6 +271,7 @@ export default function QuestionControl({ defaultShowPapers = false }: { default
       topic: 'Algorithms & Core CS',
       sector: sectorOptions[0] || SECTOR_OPTIONS[0],
       diagram_url: '',
+      starter_code: '',
       tags: '',
       pinned_options: [],
       exam_code: examCodesList[0]?.exam_code || '',
@@ -311,6 +313,7 @@ export default function QuestionControl({ defaultShowPapers = false }: { default
       topic: q.topic || 'General',
       sector: q.sector || SECTOR_OPTIONS[0],
       diagram_url: q.diagram_url || '',
+      starter_code: (q as any).starter_code || '',
       tags: q.tags?.filter((t) => !t.startsWith('diagram:')).join(', ') || '',
       pinned_options: Array.isArray(q.pinned_options) ? q.pinned_options : [],
       exam_code: q.exam_code || 'CS2026',
@@ -350,8 +353,11 @@ export default function QuestionControl({ defaultShowPapers = false }: { default
       };
       payload.correct_option = form.correct_option;
       payload.correct_answer = form.correct_option.toUpperCase();
-      if (form.question_type === 'diagram') {
-        payload.diagram_url = form.diagram_url;
+      if (form.diagram_url && form.diagram_url.trim()) {
+        payload.diagram_url = form.diagram_url.trim();
+      }
+      if (form.starter_code && form.starter_code.trim()) {
+        payload.starter_code = form.starter_code;
       }
     } else if (form.question_type === 'essay') {
       payload.option_a = 'Essay Response';
@@ -360,7 +366,17 @@ export default function QuestionControl({ defaultShowPapers = false }: { default
       payload.option_d = '-';
       payload.correct_option = 'a';
       payload.correct_answer = 'A';
+      payload.marks = 0;
+      if (form.diagram_url && form.diagram_url.trim()) {
+        payload.diagram_url = form.diagram_url.trim();
+      }
     } else if (form.question_type === 'coding') {
+      if (form.diagram_url && form.diagram_url.trim()) {
+        payload.diagram_url = form.diagram_url.trim();
+      }
+      if (form.starter_code && form.starter_code.trim()) {
+        payload.starter_code = form.starter_code;
+      }
       payload.test_cases = form.test_cases.filter(
         (tc) => tc.expected_output && tc.expected_output.trim() !== ''
       );
@@ -1431,40 +1447,158 @@ export default function QuestionControl({ defaultShowPapers = false }: { default
                   </div>
 
                   <div>
-                    <label className="form-label">Question Statement / Problem Prompt</label>
+                    <label className="form-label">Question Statement / Problem Prompt <span style={{ fontSize: '0.72rem', color: '#94A3B8', fontWeight: 500 }}>(Ctrl+V pastes screenshots directly)</span></label>
                     <textarea
                       className="form-input"
                       rows={3}
                       required
-                      placeholder="Enter the full question statement..."
+                      placeholder="Enter the full question statement (or paste an image directly with Ctrl+V)..."
                       value={form.question}
                       onChange={(e) => setForm({ ...form, question: e.target.value })}
+                      onPaste={(e) => {
+                        const items = Array.from(e.clipboardData?.items || []);
+                        const imgItem = items.find((it) => it.type.startsWith('image/'));
+                        if (!imgItem) return;
+                        const file = imgItem.getAsFile();
+                        if (!file) return;
+                        if (file.size > 1_200_000) {
+                          alert('Pasted image is larger than 1.2 MB. Please resize or use a hosted URL.');
+                          return;
+                        }
+                        const reader = new FileReader();
+                        reader.onload = () => {
+                          if (typeof reader.result === 'string') {
+                            setForm((prev) => ({
+                              ...prev,
+                              diagram_url: reader.result as string,
+                            }));
+                          }
+                        };
+                        reader.readAsDataURL(file);
+                      }}
                     />
                   </div>
 
-                  {/* Diagram Image URL input if diagram type */}
-                  {form.question_type === 'diagram' && (
-                    <div>
-                      <label className="form-label">Diagram Image URL (HTTP / HTTPS)</label>
-                      <input
-                        className="form-input font-mono"
-                        required
-                        placeholder="https://example.com/diagram.png or /images/network.jpg"
-                        value={form.diagram_url}
-                        onChange={(e) => setForm({ ...form, diagram_url: e.target.value })}
-                      />
-                      {form.diagram_url && (
-                        <div style={{ marginTop: 8, padding: 8, background: 'rgba(0,0,0,0.3)', borderRadius: 6, display: 'inline-block' }}>
-                          <img
-                            src={form.diagram_url}
-                            alt="Preview"
-                            style={{ maxHeight: 100, borderRadius: 4 }}
-                            onError={(e) => ((e.target as HTMLElement).style.display = 'none')}
+                  {/* Universal Image Paste / Upload / URL (works for ALL question types) */}
+                  <div
+                    onPaste={(e) => {
+                      const items = Array.from(e.clipboardData?.items || []);
+                      const imgItem = items.find((it) => it.type.startsWith('image/'));
+                      if (!imgItem) return;
+                      const file = imgItem.getAsFile();
+                      if (!file) return;
+                      if (file.size > 1_200_000) {
+                        alert('Pasted image is larger than 1.2 MB. Please resize or use a hosted URL.');
+                        return;
+                      }
+                      const reader = new FileReader();
+                      reader.onload = () => {
+                        if (typeof reader.result === 'string') {
+                          setForm((prev) => ({ ...prev, diagram_url: reader.result as string }));
+                        }
+                      };
+                      reader.readAsDataURL(file);
+                    }}
+                    style={{
+                      padding: 10,
+                      borderRadius: 8,
+                      border: '1px dashed rgba(56, 189, 248, 0.35)',
+                      background: 'rgba(15, 23, 42, 0.45)',
+                    }}
+                  >
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, flexWrap: 'wrap', marginBottom: 6 }}>
+                      <label className="form-label" style={{ margin: 0 }}>
+                        Attach Image / Diagram (URL, Upload, or Ctrl+V Paste)
+                      </label>
+                      <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
+                        <label
+                          style={{
+                            fontSize: '0.72rem',
+                            fontWeight: 700,
+                            padding: '3px 9px',
+                            borderRadius: 6,
+                            border: '1px solid rgba(56, 189, 248, 0.4)',
+                            background: 'rgba(56, 189, 248, 0.12)',
+                            color: '#7DD3FC',
+                            cursor: 'pointer',
+                          }}
+                        >
+                          Upload Image
+                          <input
+                            type="file"
+                            accept="image/png,image/jpeg,image/webp,image/svg+xml"
+                            style={{ display: 'none' }}
+                            onChange={(e) => {
+                              const file = e.target.files?.[0];
+                              if (!file) return;
+                              if (file.size > 1_200_000) {
+                                alert('Image must be under 1.2 MB.');
+                                return;
+                              }
+                              const reader = new FileReader();
+                              reader.onload = () => {
+                                if (typeof reader.result === 'string') {
+                                  setForm((prev) => ({ ...prev, diagram_url: reader.result as string }));
+                                }
+                              };
+                              reader.readAsDataURL(file);
+                            }}
                           />
-                        </div>
-                      )}
+                        </label>
+                        {form.diagram_url && (
+                          <button
+                            type="button"
+                            onClick={() => setForm({ ...form, diagram_url: '' })}
+                            style={{ fontSize: '0.72rem', padding: '3px 8px', borderRadius: 6, border: '1px solid rgba(239,68,68,0.4)', background: 'rgba(239,68,68,0.12)', color: '#FCA5A5', cursor: 'pointer' }}
+                          >
+                            Remove
+                          </button>
+                        )}
+                      </div>
                     </div>
-                  )}
+                    <input
+                      className="form-input font-mono"
+                      required={form.question_type === 'diagram'}
+                      placeholder="/question-images/image1.png, https://..., or press Ctrl+V with a screenshot"
+                      value={form.diagram_url}
+                      onChange={(e) => setForm({ ...form, diagram_url: e.target.value })}
+                    />
+                    {form.diagram_url && (
+                      <div style={{ marginTop: 8, padding: 8, background: '#FFFFFF', borderRadius: 6, display: 'inline-block' }}>
+                        <img
+                          src={form.diagram_url}
+                          alt="Preview"
+                          style={{ maxHeight: 120, maxWidth: '100%', objectFit: 'contain', borderRadius: 4, display: 'block' }}
+                        />
+                      </div>
+                    )}
+                  </div>
+
+                  {/* Dedicated Code / Pseudocode Block (preserves exact line breaks & indentation) */}
+                  <div>
+                    <label className="form-label">Code / Pseudocode Snippet (optional — preserves indentation &amp; line breaks)</label>
+                    <textarea
+                      className="form-input font-mono"
+                      rows={4}
+                      placeholder={'Integer a, b, c\nSet a = 4, b = 6\nFor (each c from 1 to 3)\n  a = a + b\nEnd For\nPrint a'}
+                      value={form.starter_code || ''}
+                      onChange={(e) => setForm({ ...form, starter_code: e.target.value })}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Tab') {
+                          e.preventDefault();
+                          const el = e.currentTarget;
+                          const start = el.selectionStart;
+                          const end = el.selectionEnd;
+                          const nextVal = `${el.value.slice(0, start)}  ${el.value.slice(end)}`;
+                          setForm({ ...form, starter_code: nextVal });
+                          requestAnimationFrame(() => {
+                            el.selectionStart = el.selectionEnd = start + 2;
+                          });
+                        }
+                      }}
+                      style={{ fontSize: '0.82rem', lineHeight: 1.5, whiteSpace: 'pre', tabSize: 2 }}
+                    />
+                  </div>
 
                   {/* Options inputs for MCQ, Diagram, Aptitude */}
                   {form.question_type !== 'coding' && form.question_type !== 'essay' ? (
@@ -1584,8 +1718,8 @@ export default function QuestionControl({ defaultShowPapers = false }: { default
 
                   <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: 12 }}>
                     <div>
-                      <label className="form-label">Marks</label>
-                      <input className="form-input" type="number" min="1" value={form.marks} onChange={(e) => setForm({ ...form, marks: Number(e.target.value) })} />
+                      <label className="form-label">Marks {form.question_type === 'essay' ? '(0 / NA)' : ''}</label>
+                      <input className="form-input" type="number" min={form.question_type === 'essay' ? 0 : 1} value={form.question_type === 'essay' ? 0 : form.marks} onChange={(e) => setForm({ ...form, marks: Number(e.target.value) })} />
                     </div>
                     <div>
                       <label className="form-label">Penalty / Negative</label>
