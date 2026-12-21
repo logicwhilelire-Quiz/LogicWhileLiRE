@@ -795,6 +795,7 @@ function Step5QuestionPaper({
   colleges: CollegeOption[]
 }) {
   const [dragging, setDragging] = useState(false)
+  const [uploadMode, setUploadMode] = useState<'replace' | 'append'>('replace')
   const [parsingFile, setParsingFile] = useState(false)
   const [uploadError, setUploadError] = useState('')
   const [savedPapers, setSavedPapers] = useState<Array<{ id: string; title: string; total_questions: number; total_marks: number; department?: string }>>([])
@@ -1041,35 +1042,49 @@ function Step5QuestionPaper({
           })
           if (Array.isArray(res.data.section_durations) && res.data.section_durations.length > 0) {
             setForm((p) => {
-              const existing = [...(p.section_meta || [])]
               const map = new Map<string, ExamSectionMeta>()
-              existing.forEach((m) => map.set(m.name.toLowerCase(), { ...m }))
+              // In 'replace' mode (default), rebuild sections strictly from the uploaded sheet (zero duplicates)
+              if (uploadMode === 'append') {
+                (p.section_meta || []).forEach((m) => map.set(m.name.toLowerCase(), { ...m }))
+              }
+              let totalDur = 0
               for (const sd of res.data.section_durations) {
                 const key = String(sd.section || '').toLowerCase()
                 if (!key) continue
                 const prev = map.get(key)
+                const secDur = sd.duration_minutes ? Number(sd.duration_minutes) : undefined
+                const secQTimer = (sd.question_timer_seconds || sd.avg_question_seconds) ? Number(sd.question_timer_seconds || sd.avg_question_seconds) : undefined
                 if (!prev) {
                   map.set(key, {
                     name: sd.section,
                     type: key.includes('coding') ? 'coding' : key.includes('writing') || key.includes('essay') ? 'essay' : 'mcq',
-                    marks: Number(sd.total_marks || 10),
-                    ...(sd.duration_minutes ? { duration_minutes: Number(sd.duration_minutes) } : {}),
-                    ...(sd.question_timer_seconds || sd.avg_question_seconds ? { question_timer_seconds: Number(sd.question_timer_seconds || sd.avg_question_seconds) } : {}),
+                    marks: Number(sd.total_marks ?? (key.includes('writing') || key.includes('essay') ? 0 : 10)),
+                    ...(secDur ? { duration_minutes: secDur } : {}),
+                    ...(secQTimer ? { question_timer_seconds: secQTimer } : {}),
                     instructions: `${sd.section} (${sd.question_count} questions)`,
                   })
+                  if (secDur) totalDur += secDur
                 } else {
-                  if (sd.duration_minutes && !prev.duration_minutes) {
-                    prev.duration_minutes = Number(sd.duration_minutes)
-                  }
-                  if ((sd.question_timer_seconds || sd.avg_question_seconds) && !prev.question_timer_seconds) {
-                    prev.question_timer_seconds = Number(sd.question_timer_seconds || sd.avg_question_seconds)
-                  }
+                  if (secDur) prev.duration_minutes = secDur
+                  if (secQTimer) prev.question_timer_seconds = secQTimer
                 }
               }
-              return { ...p, section_meta: Array.from(map.values()) }
+              const nextQuestions = uploadMode === 'replace' ? mapped : [...questions, ...mapped]
+              const calcTotalMarks = nextQuestions.reduce((sum, q) => sum + (q.question_type === 'essay' ? 0 : Number(q.marks || 0)), 0)
+              return {
+                ...p,
+                section_meta: Array.from(map.values()),
+                ...(uploadMode === 'replace' && totalDur > 0 ? { duration_minutes: totalDur } : {}),
+                ...(calcTotalMarks > 0 ? { total_marks: calcTotalMarks, passing_marks: Math.round(calcTotalMarks * 0.4) } : {}),
+              }
             })
+          } else if (uploadMode === 'replace') {
+            const calcTotalMarks = mapped.reduce((sum, q) => sum + (q.question_type === 'essay' ? 0 : Number(q.marks || 0)), 0)
+            if (calcTotalMarks > 0) {
+              setForm((p) => ({ ...p, total_marks: calcTotalMarks, passing_marks: Math.round(calcTotalMarks * 0.4) }))
+            }
           }
-          setQuestions(prev => [...prev, ...mapped])
+          setQuestions(prev => uploadMode === 'replace' ? mapped : [...prev, ...mapped])
           return
         }
       } catch (err: any) {
@@ -1088,7 +1103,13 @@ function Step5QuestionPaper({
       if (text) {
         const parsed = parseCSVText(text)
         if (parsed.length > 0) {
-          setQuestions(prev => [...prev, ...parsed.map((q, idx) => ({ ...q, row_number: idx + 2, valid: true, errors: [] }))])
+          const normalized = parsed.map((q, idx) => ({ ...q, row_number: idx + 2, valid: true, errors: [] }))
+          setQuestions(prev => uploadMode === 'replace' ? normalized : [...prev, ...normalized])
+          const calcMarks = (uploadMode === 'replace' ? normalized : [...questions, ...normalized])
+            .reduce((sum, q) => sum + (q.question_type === 'essay' ? 0 : Number(q.marks || 0)), 0)
+          if (calcMarks > 0) {
+            setForm(p => ({ ...p, total_marks: calcMarks, passing_marks: Math.round(calcMarks * 0.4) }))
+          }
         }
       }
     }
@@ -1294,18 +1315,13 @@ function Step5QuestionPaper({
             <button
               type="button"
               onClick={() => {
+                setSelectedPaperId('')
                 setForm((p) => ({
                   ...p,
-                  exam_name: '',
-                  subject: p.branch || 'Engineering',
                   duration_minutes: 60,
-                  total_marks: 100,
-                  passing_marks: 40,
-                  instructions: 'Read all questions carefully. Do not switch tabs. Coding sandbox supports Python & Node.js.',
-                  section_meta: [
-                    { name: 'Section 1 · Technical MCQ', type: 'mcq', marks: 40, instructions: 'Multiple-choice core concepts and problem solving.' },
-                    { name: 'Section 2 · Coding Challenge', type: 'coding', marks: 60, instructions: 'Stdin/stdout coding challenges verified with runtime test cases.' },
-                  ],
+                  total_marks: 0,
+                  passing_marks: 0,
+                  section_meta: [],
                 }))
                 setQuestions([])
               }}
@@ -1320,7 +1336,7 @@ function Step5QuestionPaper({
                 cursor: 'pointer',
               }}
             >
-              Blank Custom Paper
+              Clear All Sections &amp; Questions
             </button>
             <span style={{ fontSize: '0.72rem', fontWeight: 700, color: '#38BDF8', background: 'rgba(56,189,248,0.12)', border: '1px solid rgba(56,189,248,0.3)', padding: '3px 9px', borderRadius: 999 }}>
               {(form.section_meta || []).length} Configured
@@ -1627,21 +1643,45 @@ function Step5QuestionPaper({
             Question Paper Questions ({questions.length} prepared)
           </label>
           <div style={{ display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap' }}>
-            {savedPapers.length > 0 && (
-              <select
-                className="form-input"
-                value={selectedPaperId}
-                onChange={e => handleLoadSavedPaper(e.target.value)}
-                style={{ width: 'auto', minWidth: 210, fontSize: '0.76rem', padding: '4px 10px' }}
+            <div style={{ display: 'inline-flex', borderRadius: 6, overflow: 'hidden', border: '1px solid rgba(148,163,184,0.3)', fontSize: '0.72rem' }}>
+              <button
+                type="button"
+                onClick={() => setUploadMode('replace')}
+                style={{ padding: '4px 8px', border: 'none', cursor: 'pointer', fontWeight: 700, background: uploadMode === 'replace' ? 'rgba(56,189,248,0.25)' : 'transparent', color: uploadMode === 'replace' ? '#38BDF8' : '#94A3B8' }}
               >
-                <option value="">Reuse Saved Paper...</option>
-                {savedPapers.map(sp => (
-                  <option key={sp.id} value={sp.id}>
-                    {sp.title} ({sp.total_questions} Qs · {sp.total_marks}M)
-                  </option>
-                ))}
-              </select>
+                Replace on Upload
+              </button>
+              <button
+                type="button"
+                onClick={() => setUploadMode('append')}
+                style={{ padding: '4px 8px', border: 'none', cursor: 'pointer', fontWeight: 700, background: uploadMode === 'append' ? 'rgba(234,179,8,0.22)' : 'transparent', color: uploadMode === 'append' ? '#FDE047' : '#94A3B8' }}
+              >
+                Append
+              </button>
+            </div>
+            {questions.length > 0 && (
+              <button
+                type="button"
+                onClick={() => { setQuestions([]); setSelectedPaperId(''); setForm(p => ({ ...p, section_meta: [], total_marks: 0, passing_marks: 0 })) }}
+                style={{ background: 'rgba(239,68,68,0.12)', border: '1px solid rgba(239,68,68,0.35)', borderRadius: 6, padding: '4px 9px', color: '#FCA5A5', fontSize: '0.74rem', fontWeight: 700, cursor: 'pointer' }}
+              >
+                Clear All
+              </button>
             )}
+            <select
+              className="form-input"
+              value={selectedPaperId}
+              onChange={e => handleLoadSavedPaper(e.target.value)}
+              disabled={savedPapers.length === 0}
+              style={{ width: 'auto', minWidth: 215, fontSize: '0.76rem', padding: '4px 10px' }}
+            >
+              <option value="">{savedPapers.length > 0 ? 'Reuse Saved Paper...' : 'No Saved Papers Yet (Upload or Save from Exam Codes)'}</option>
+              {savedPapers.map(sp => (
+                <option key={sp.id} value={sp.id}>
+                  {sp.title} ({sp.total_questions} Qs · {sp.total_marks}M)
+                </option>
+              ))}
+            </select>
             <button
               type="button"
               onClick={() => setShowManualBuilder(v => !v)}
@@ -2228,15 +2268,15 @@ export default function CreateExamPage() {
     batch_id: '',
     assigned_faculty_id: '',
     assigned_inspector_id: '',
-    exam_name: 'Infosys Completed Test Paper 1',
+    exam_name: '',
     code: '',
-    subject: 'Aptitude, Verbal, Pseudocode & Essay',
-    duration_minutes: 120,
-    total_marks: 75,
-    passing_marks: 30,
+    subject: '',
+    duration_minutes: 60,
+    total_marks: 0,
+    passing_marks: 0,
     start_time: '',
     end_time: '',
-    instructions: 'Section-wise assessment matching Infosys 7-section template (60 questions, 75 marks + Essay NA rating, 120 mins).',
+    instructions: 'Read all questions carefully. Do not switch tabs or exit fullscreen during the assessment.',
     is_proctored: true,
     is_randomized: true,
     shuffle_options: true,
@@ -2245,16 +2285,10 @@ export default function CreateExamPage() {
     watermark_opacity: 0.1,
     is_leaderboard_public: false,
     max_violations: 5,
-    section_meta: INFOSYS_SECTIONS.map((s) => ({
-      name: s.name,
-      type: s.type,
-      marks: s.marks,
-      duration_minutes: s.duration_minutes,
-      instructions: s.instructions,
-    })),
+    section_meta: [],
   })
 
-  const [questions, setQuestions] = useState<ParsedQuestion[]>(() => INFOSYS_PDF_60_QUESTIONS)
+  const [questions, setQuestions] = useState<ParsedQuestion[]>([])
 
   // Load institutional colleges and staff on mount
   useEffect(() => {

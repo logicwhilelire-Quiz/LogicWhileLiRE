@@ -1,4 +1,8 @@
 import { Router } from 'express';
+import {
+  exportExamCodePaperXlsx,
+  saveExamCodeToPaperLibrary,
+} from '../controllers/examPaperExportController';
 import multer from 'multer';
 import { adminAuth, requireRole, requireCollegeScope, requireFacultyPermission } from '../middleware/adminAuth';
 import { auditLog } from '../middleware/auditLog';
@@ -621,6 +625,8 @@ router.post('/admin/attempts/:id/force-submit', adminAuth, requireRole('super_ad
 router.post('/admin/exam-codes/:id/reevaluate', adminAuth, requireRole('super_admin', 'inspector'), auditLog('REEVALUATE_EXAM_CODE', 'exam_codes'), reevaluateExamCode);
 router.get('/admin/exam-codes/:id/analytics', adminAuth, getExamCodeAnalytics);
 router.get('/admin/exam-codes/:code/submissions', adminAuth, requireRole('super_admin', 'inspector', 'faculty'), getExamSubmissionsForEvaluation);
+router.get('/admin/exam-codes/:code/export-paper', adminAuth, requireRole('super_admin', 'admin', 'inspector', 'faculty'), exportExamCodePaperXlsx);
+router.post('/admin/exam-codes/:code/save-to-library', adminAuth, requireRole('super_admin', 'admin', 'inspector', 'faculty'), auditLog('SAVE_EXAM_PAPER_TO_LIBRARY', 'question_papers'), saveExamCodeToPaperLibrary);
 router.post('/admin/attempts/:id/evaluate', adminAuth, requireRole('super_admin', 'inspector', 'faculty'), auditLog('EVALUATE_SUBJECTIVE_ATTEMPT', 'exam_code_attempts'), evaluateSubjectiveAttempt);
 router.post('/admin/attempts/:id/ai-evaluate-preview', adminAuth, requireRole('super_admin', 'inspector', 'faculty'), aiEvaluateAttemptPreview);
 router.post('/admin/attempts/:id/ai-retry-essay', adminAuth, requireRole('super_admin', 'inspector', 'faculty'), retryAttemptEssayAiEvaluation);
