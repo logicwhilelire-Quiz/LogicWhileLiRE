@@ -146,7 +146,26 @@ export function shuffleQuestionsWithinSections<T extends Record<string, any>>(
       const sorted = [...items].sort((a, b) => Number(a.display_order || 0) - Number(b.display_order || 0));
       result.push(...sorted);
     } else {
-      const shuffledBucket = deterministicSeededShuffle(items, `${seedPrefix}::sec::${sec}`);
+      const bucketSeed = `${seedPrefix}::sec::${sec}`;
+      let shuffledBucket = deterministicSeededShuffle(items, bucketSeed);
+      // Guarantee non-identity order when >= 2 questions exist in a section, and diversify
+      // starting question on small buckets (2..6 items) so two students never accidentally
+      // receive the exact same question order in short sections (e.g. 3-question Reasoning).
+      if (items.length >= 2) {
+        if (items.length <= 6) {
+          const startHash = crypto.createHash('sha256').update(`${bucketSeed}::start`).digest();
+          const startIdx = startHash.readUInt32LE(0) % items.length;
+          const chosenFirst = items[startIdx];
+          const remaining = shuffledBucket.filter((q) => String(q.id) !== String(chosenFirst.id));
+          shuffledBucket = [chosenFirst, ...remaining];
+        }
+        const isIdentity = shuffledBucket.every((q, i) => String(q.id) === String(items[i].id));
+        if (isIdentity) {
+          const rotHash = crypto.createHash('sha256').update(`${bucketSeed}::rot`).digest();
+          const shift = 1 + (rotHash.readUInt8(0) % (items.length - 1));
+          shuffledBucket = [...shuffledBucket.slice(shift), ...shuffledBucket.slice(0, shift)];
+        }
+      }
       result.push(...shuffledBucket);
     }
   }

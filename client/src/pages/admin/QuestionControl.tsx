@@ -1307,6 +1307,46 @@ export default function QuestionControl({ defaultShowPapers = false }: { default
                         >
                           Allocate to New Exam
                         </button>
+                        {(['xlsx', 'pdf', 'docx'] as const).map((fmt) => (
+                          <button
+                            key={fmt}
+                            type="button"
+                            className="btn btn-outline btn-sm"
+                            style={{
+                              fontSize: '0.68rem',
+                              padding: '3px 7px',
+                              color: fmt === 'pdf' ? '#FCA5A5' : fmt === 'docx' ? '#7DD3FC' : '#6EE7B7',
+                              borderColor: fmt === 'pdf' ? 'rgba(248,113,113,0.4)' : fmt === 'docx' ? 'rgba(56,189,248,0.4)' : 'rgba(16,185,129,0.4)',
+                            }}
+                            title={`Download "${sp.title}" as ${fmt.toUpperCase()}`}
+                            onClick={async () => {
+                              try {
+                                const token = localStorage.getItem('admin_token') || localStorage.getItem('faculty_token') || '';
+                                const res = await axios.get(`${API_BASE_URL}/api/admin/question-papers/${encodeURIComponent(sp.id)}/export?format=${fmt}`, {
+                                  headers: token ? { Authorization: `Bearer ${token}` } : {},
+                                  responseType: 'blob',
+                                });
+                                const mime = fmt === 'pdf'
+                                  ? 'application/pdf'
+                                  : fmt === 'docx'
+                                    ? 'application/vnd.openxmlformats-officedocument.wordprocessingml.document'
+                                    : 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
+                                const blob = new Blob([res.data], { type: mime });
+                                const url = URL.createObjectURL(blob);
+                                const a = document.createElement('a');
+                                a.href = url;
+                                a.download = `${sp.title.replace(/[^a-zA-Z0-9_-]+/g, '_')}.${fmt}`;
+                                a.click();
+                                URL.revokeObjectURL(url);
+                                setActionMsg(`Downloaded "${sp.title}" as ${fmt.toUpperCase()}.`);
+                              } catch (err: any) {
+                                setActionMsg(`[ERROR] ${err?.response?.data?.error || err.message || 'Download failed'}`);
+                              }
+                            }}
+                          >
+                            ↓ {fmt.toUpperCase()}
+                          </button>
+                        ))}
                         <button
                           type="button"
                           className="btn btn-ghost btn-sm"

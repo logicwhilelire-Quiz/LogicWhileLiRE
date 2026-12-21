@@ -109,6 +109,7 @@ import {
   archiveQuestionPaper,
   applyQuestionPaperToExam,
 } from '../controllers/questionPaperController';
+import { exportSavedQuestionPaper } from '../controllers/examPaperExportController';
 import { getLeaderboard } from '../controllers/adminController';
 import {
   listAcademicYears,
@@ -266,6 +267,7 @@ router.delete('/questions/:id', requireRole('super_admin', 'inspector', 'paper_s
 
 // ——— Reusable Saved Question Papers (Immutable Snapshots, Organize by Org/Dept/Topic) ———
 router.get('/question-papers', requireRole('super_admin', 'inspector', 'paper_setter', 'faculty'), listQuestionPapers);
+router.get('/question-papers/:id/export', requireRole('super_admin', 'inspector', 'paper_setter', 'faculty'), exportSavedQuestionPaper);
 router.get('/question-papers/:id', requireRole('super_admin', 'inspector', 'paper_setter', 'faculty'), getQuestionPaperDetail);
 router.post('/question-papers', requireRole('super_admin', 'inspector', 'paper_setter', 'faculty'), auditLog('CREATE_QUESTION_PAPER', 'question_papers'), createQuestionPaper);
 router.patch('/question-papers/:id', requireRole('super_admin', 'inspector', 'paper_setter', 'faculty'), auditLog('UPDATE_QUESTION_PAPER', 'question_papers'), updateQuestionPaper);
