@@ -1023,7 +1023,7 @@ function Step5QuestionPaper({
               option_c: row.option_c || '',
               option_d: row.option_d || '',
               correct_answer: row.correct_answer || 'A',
-              marks: Number(row.marks || 1),
+              marks: canonicalType === 'essay' ? 0 : Number(row.marks || 1),
               difficulty: canonicalDiff,
               topic: row.topic || form.subject || 'General',
               section: row.section || row.module_name || row.topic || form.section_meta?.[0]?.name || 'General',
@@ -1930,8 +1930,42 @@ function Step5QuestionPaper({
                   {q.diagram_url && (
                     <img src={q.diagram_url} alt={`Diagram Q${idx + 1}`} style={{ maxHeight: 72, borderRadius: 4, marginBottom: 4 }} />
                   )}
-                  <div style={{ fontSize: '0.74rem', color: '#cbd5e1' }}>
-                    A: {q.option_a || '-'} | B: {q.option_b || '-'} | C: {q.option_c || '-'} | D: {q.option_d || '-'} &bull; <strong style={{ color: '#4ade80' }}>Ans: {q.correct_answer}</strong>
+                  <div style={{ fontSize: '0.74rem', color: '#cbd5e1', display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 8 }}>
+                    <span>A: {q.option_a || '-'} | B: {q.option_b || '-'} | C: {q.option_c || '-'} | D: {q.option_d || '-'}</span>
+                    {q.valid === false && q.question_type !== 'coding' && q.question_type !== 'essay' ? (
+                      <label style={{ display: 'inline-flex', alignItems: 'center', gap: 4, color: '#fde047', fontWeight: 700 }}>
+                        <span>Set Key:</span>
+                        <select
+                          aria-label={`Set correct answer for row ${q.row_number || idx + 1}`}
+                          value={['A', 'B', 'C', 'D'].includes(String(q.correct_answer || '').toUpperCase()) ? String(q.correct_answer).toUpperCase() : ''}
+                          onChange={(e) => {
+                            const nextAns = e.target.value;
+                            if (!nextAns) return;
+                            setQuestions((prev) =>
+                              prev.map((item, i) => {
+                                if (i !== idx) return item;
+                                const remainingErrors = (item.errors || []).filter((err) => !/correct answer|5 options/i.test(err));
+                                return {
+                                  ...item,
+                                  correct_answer: nextAns,
+                                  errors: remainingErrors,
+                                  valid: remainingErrors.length === 0,
+                                };
+                              })
+                            );
+                          }}
+                          style={{ background: '#0f172a', color: '#fde047', border: '1px solid rgba(250,204,21,0.5)', borderRadius: 4, padding: '1px 6px', fontSize: '0.72rem', fontWeight: 700 }}
+                        >
+                          <option value="">Pick A–D</option>
+                          <option value="A">A</option>
+                          <option value="B">B</option>
+                          <option value="C">C</option>
+                          <option value="D">D</option>
+                        </select>
+                      </label>
+                    ) : (
+                      <strong style={{ color: '#4ade80' }}>&bull; Ans: {q.correct_answer}</strong>
+                    )}
                   </div>
                   {q.errors && q.errors.length > 0 && (
                     <div style={{ marginTop: 4, fontSize: '0.72rem', color: '#fecaca', fontFamily: 'monospace' }}>

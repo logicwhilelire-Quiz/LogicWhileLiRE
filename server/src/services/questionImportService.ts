@@ -107,6 +107,23 @@ export function parseAndValidateXlsx(buffer: Buffer): ParseResult {
     firstRowStr.includes('correct') ||
     firstRowStr.includes('diagram');
 
+  // Detect whether numeric answer keys in this sheet are 0-based (0..3) or 1-based (1..5)
+  const explicitKeyCols = ['correctanswers', 'correctanswer', 'correctoption', 'correctoptions', 'correctkey', 'answerkey', 'key', 'correct'];
+  let sheetHasIndexHeader = false;
+  let sheetHasZeroKey = false;
+  if (hasHeader) {
+    for (const r of rawRows) {
+      for (const [k, v] of Object.entries(r)) {
+        const ck = k.trim().toLowerCase().replace(/[\s_\-()]/g, '');
+        if (ck === 'correctindex' || ck === 'answerindex') sheetHasIndexHeader = true;
+        if (explicitKeyCols.includes(ck) || ck === 'correctindex' || ck === 'answerindex') {
+          if (String(v ?? '').trim() === '0') sheetHasZeroKey = true;
+        }
+      }
+    }
+  }
+  const useZeroBasedKeys = sheetHasIndexHeader || sheetHasZeroKey;
+
   const dataRows = hasHeader ? rawRows : matrix;
   const validRows: QuestionRow[] = [];
   const rowErrors: RowError[] = [];
@@ -154,10 +171,10 @@ export function parseAndValidateXlsx(buffer: Buffer): ParseResult {
         marksRaw = raw[7] !== undefined && raw[7] !== '' ? raw[7] : 1;
       }
     } else {
-      // Object with headers
+      // Object with headers (strip spaces, underscores, hyphens, parentheses so "Correct Answer(s)" -> "correctanswers")
       const normObj: Record<string, unknown> = {};
       for (const [k, v] of Object.entries(raw)) {
-        normObj[k.trim().toLowerCase().replace(/[\s_]/g, '')] = v;
+        normObj[k.trim().toLowerCase().replace(/[\s_\-()]/g, '')] = v;
       }
 
       qText = String(
@@ -197,13 +214,25 @@ export function parseAndValidateXlsx(buffer: Buffer): ParseResult {
         optD = String(normObj['optiond'] ?? normObj['option4'] ?? normObj['optd'] ?? '').trim();
       }
 
+      const hasExplicitKeyCol = explicitKeyCols.some((ck) => ck in normObj) || 'correctindex' in normObj || 'answerindex' in normObj;
       correctRaw = String(
-        normObj['correctindex'] ?? normObj['correctoption'] ?? normObj['correctanswer'] ?? normObj['correct'] ?? normObj['answer'] ?? ''
+        normObj['correctanswers'] ??
+        normObj['correctanswer'] ??
+        normObj['correctoption'] ??
+        normObj['correctoptions'] ??
+        normObj['correctkey'] ??
+        normObj['answerkey'] ??
+        normObj['key'] ??
+        normObj['correct'] ??
+        normObj['correctindex'] ??
+        normObj['answerindex'] ??
+        (!hasExplicitKeyCol ? normObj['answer'] : '') ??
+        ''
       ).trim();
 
       marksRaw = normObj['marks'] ?? normObj['mark'] ?? normObj['points'] ?? 1;
-      sectionRaw = String(normObj['section'] ?? normObj['sectionname'] ?? normObj['part'] ?? '').trim();
-      topicRaw = String(normObj['topic'] ?? normObj['subject'] ?? normObj['domain'] ?? sectionRaw ?? 'General').trim();
+      sectionRaw = String(normObj['section'] ?? normObj['sectionname'] ?? normObj['part'] ?? normObj['subject'] ?? '').trim();
+      topicRaw = String(normObj['topic'] ?? normObj['subtopic'] ?? normObj['subject'] ?? normObj['domain'] ?? sectionRaw ?? 'General').trim();
       if (!sectionRaw) sectionRaw = topicRaw || 'General';
       
       const diffStr = String(normObj['difficulty'] ?? normObj['level'] ?? 'Medium').trim().toLowerCase();
@@ -213,25 +242,37 @@ export function parseAndValidateXlsx(buffer: Buffer): ParseResult {
 
       setRaw = normObj['set'] ?? normObj['setnumber'] ?? normObj['questionset'] ?? undefined;
       starterCode = String(normObj['startercode'] ?? normObj['samplecode'] ?? normObj['code'] ?? normObj['codesnippet'] ?? normObj['snippet'] ?? '').trim();
-      if (!starterCode && qText.includes('\n')) {
+      const fenceMatch = qText.match(/```[a-zA-Z0-9_-]*\s*\n([\s\S]*?)```/);
+      if (fenceMatch && !starterCode) {
+        starterCode = fenceMatch[1].trim();
+        qText = qText.replace(fenceMatch[0], '').replace(/\n{3,}/g, '\n\n').trim();
+      } else if (!starterCode && qText.includes('\n')) {
         const parts = qText.split(/\n\s*\n/);
-        if (parts.length > 1) {
+        if (parts.length > 1 && /^(?:set|integer|declare|function|procedure|for|while|if|begin|def|int|void)\b/i.test(parts[parts.length - 1].trim())) {
           starterCode = parts.slice(1).join('\n\n').trim();
         }
       }
+      qText = qText.replace(/\*\*(.+?)\*\*/gs, '$1');
       diagramUrl = String(
         normObj['imagereference'] ?? normObj['imageref'] ?? normObj['diagramurl'] ?? normObj['diagram'] ?? normObj['imageurl'] ?? normObj['image'] ?? ''
       ).trim();
-      explanationText = String(normObj['explanation'] ?? normObj['solution'] ?? normObj['hint'] ?? '').trim();
+      explanationText = String(
+        normObj['explanation'] ??
+        normObj['answerexplanation'] ??
+        normObj['solution'] ??
+        normObj['rationale'] ??
+        normObj['hint'] ??
+        (hasExplicitKeyCol ? normObj['answer'] : '') ??
+        ''
+      ).trim();
     }
 
-    // Convert correct_index: 0->a, 1->b, 2->c, 3->d (or A, B, C, D) — NEVER silently overwrite invalid answers
+    // Convert numeric keys smartly (0-based when header is *index or sheet contains 0; otherwise 1-based 1->A, 2->B, 3->C, 4->D)
     let correctOption = correctRaw.toLowerCase();
-    if (correctOption === '0') correctOption = 'a';
-    else if (correctOption === '1') correctOption = 'b';
-    else if (correctOption === '2') correctOption = 'c';
-    else if (correctOption === '3') correctOption = 'd';
-    else {
+    if (/^[0-4]$/.test(correctOption)) {
+      const idx = useZeroBasedKeys ? Number(correctOption) : Number(correctOption) - 1;
+      if (idx >= 0 && idx <= 3) correctOption = ['a', 'b', 'c', 'd'][idx];
+    } else {
       const m = correctOption.match(/^(?:option\s*)?\(?([a-d])\)?[.:]?$/i);
       if (m) correctOption = m[1].toLowerCase();
     }

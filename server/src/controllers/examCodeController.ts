@@ -5239,6 +5239,37 @@ export async function validateAndPreviewQuestions(req: Request, res: Response): 
       } catch { }
     }
 
+    // Detect whether numeric key column uses 0-based (0..3) or 1-based (1..5) indexing across the whole sheet
+    const explicitKeyHeaders = ['correctanswers', 'correctanswer', 'correctoption', 'correctoptions', 'correctkey', 'answerkey', 'key', 'correct'];
+    let sheetHasZeroKey = false;
+    let sheetHasIndexHeader = false;
+    for (const r of rows) {
+      for (const k of Object.keys(r)) {
+        const ck = k.trim().toLowerCase().replace(/[\s_\-()]/g, '');
+        if (ck === 'correctindex' || ck === 'answerindex') {
+          sheetHasIndexHeader = true;
+        }
+        if (explicitKeyHeaders.includes(ck) || ck === 'correctindex' || ck === 'answerindex') {
+          const val = String(r[k] ?? '').trim();
+          if (val === '0') sheetHasZeroKey = true;
+        }
+      }
+    }
+    const useZeroBasedIndex = sheetHasIndexHeader || sheetHasZeroKey;
+    const mapKeyToLetter = (rawVal: string, hasExplicitCol: boolean): string => {
+      const trimmed = String(rawVal || '').trim();
+      if (!trimmed) return '';
+      if (/^[0-5]$/.test(trimmed)) {
+        const num = Number(trimmed);
+        const idx = useZeroBasedIndex ? num : num - 1;
+        return ['A', 'B', 'C', 'D', 'E'][idx] || trimmed;
+      }
+      const m = trimmed.match(/^(?:option\s*)?\(?([a-e])\)?[.:]?$/i);
+      if (m) return m[1].toUpperCase();
+      return hasExplicitCol ? trimmed : '';
+    };
+    const stripBoldMarkdown = (s: string) => s.replace(/\*\*(.+?)\*\*/gs, '$1');
+
     const preview: any[] = [];
     const allErrors: string[] = [];
     const seenQuestions = new Map<string, number>();
@@ -5255,7 +5286,7 @@ export async function validateAndPreviewQuestions(req: Request, res: Response): 
       const normTrim: Record<string, string> = {};
       const keys = Object.keys(row);
       for (const k of keys) {
-        const cleanKey = k.trim().toLowerCase().replace(/[\s_-]/g, '');
+        const cleanKey = k.trim().toLowerCase().replace(/[\s_\-()]/g, '');
         normRaw[cleanKey] = preserveFormattedText(row[k]);
         normTrim[cleanKey] = String(row[k] ?? '').trim();
       }
@@ -5278,6 +5309,7 @@ export async function validateAndPreviewQuestions(req: Request, res: Response): 
       let optB = '';
       let optC = '';
       let optD = '';
+      let optE = '';
       let correct = '';
       let marks = 1;
       let penalty = 0;
@@ -5333,19 +5365,33 @@ export async function validateAndPreviewQuestions(req: Request, res: Response): 
           optB = preserveFormattedText(normRaw['optionb'] || normRaw['option2'] || normRaw['opt2'] || normRaw['b'] || row['Option B'] || row['OptionB'] || '');
           optC = preserveFormattedText(normRaw['optionc'] || normRaw['option3'] || normRaw['opt3'] || normRaw['c'] || row['Option C'] || row['OptionC'] || '');
           optD = preserveFormattedText(normRaw['optiond'] || normRaw['option4'] || normRaw['opt4'] || normRaw['d'] || row['Option D'] || row['OptionD'] || '');
+          optE = preserveFormattedText(normRaw['optione'] || normRaw['option5'] || normRaw['opt5'] || normRaw['e'] || row['Option E'] || row['OptionE'] || '');
         }
-        correct = preserveFormattedText(normRaw['correctanswer'] || normRaw['correct'] || normRaw['correctoption'] || normRaw['answer'] || row['Correct Answer'] || '');
-        if (!correct.trim() && normTrim['correctindex'] !== undefined && normTrim['correctindex'] !== '') {
-          const ci = parseInt(normTrim['correctindex'], 10);
-          if (!isNaN(ci) && ci >= 0 && ci <= 3) {
-            correct = ['A', 'B', 'C', 'D'][ci];
-          }
-        }
+        const explicitKeyRaw =
+          normTrim['correctanswers'] ||
+          normTrim['correctanswer'] ||
+          normTrim['correctoption'] ||
+          normTrim['correctoptions'] ||
+          normTrim['correctkey'] ||
+          normTrim['answerkey'] ||
+          normTrim['key'] ||
+          normTrim['correct'] ||
+          normTrim['correctindex'] ||
+          normTrim['answerindex'] ||
+          String(row['Correct Answer(s)'] ?? row['Correct Answer'] ?? '').trim();
+        const hasExplicitKeyCol = keys.some((k) => {
+          const ck = k.trim().toLowerCase().replace(/[\s_\-()]/g, '');
+          return explicitKeyHeaders.includes(ck) || ck === 'correctindex' || ck === 'answerindex';
+        });
+        const fallbackAnswerRaw = !hasExplicitKeyCol ? (normTrim['answer'] || '') : '';
+        correct = explicitKeyRaw
+          ? mapKeyToLetter(explicitKeyRaw, true)
+          : mapKeyToLetter(fallbackAnswerRaw, false);
         const marksRawStr = normTrim['marks'] || normTrim['score'] || normTrim['points'] || String(row['Marks'] ?? '').trim();
         if (marksRawStr !== '') {
           const parsedM = Number(marksRawStr);
-          if (isNaN(parsedM) || parsedM <= 0) {
-            marksInvalidReason = `Marks must be a positive number greater than 0 (got "${marksRawStr}")`;
+          if (isNaN(parsedM) || parsedM < 0) {
+            marksInvalidReason = `Marks must be a non-negative number (got "${marksRawStr}")`;
             marks = 0;
           } else {
             marks = parsedM;
@@ -5365,14 +5411,22 @@ export async function validateAndPreviewQuestions(req: Request, res: Response): 
         department = String(normTrim['department'] || normTrim['dept'] || normTrim['branch'] || normTrim['branchcode'] || normTrim['cohort'] || row['Department'] || '').trim();
         year = String(normTrim['year'] || normTrim['passoutyear'] || normTrim['academicyear'] || normTrim['studyyear'] || normTrim['batch'] || row['Year'] || '').trim();
         category = String(normTrim['category'] || normTrim['module'] || normTrim['modulename'] || normTrim['domain'] || row['Category'] || '').trim();
-        topic = String(normTrim['topic'] || normTrim['subject'] || normTrim['subtopic'] || row['Topic'] || category || 'General').trim() || 'General';
-        section = String(normTrim['section'] || normTrim['sectionname'] || normTrim['sectionid'] || row['Section'] || topic || 'General').trim() || 'General';
+        topic = String(normTrim['topic'] || normTrim['subtopic'] || normTrim['subject'] || row['Topic'] || category || 'General').trim() || 'General';
+        section = String(
+          normTrim['section'] ||
+          normTrim['sectionname'] ||
+          normTrim['sectionid'] ||
+          row['Section'] ||
+          normTrim['subject'] ||
+          row['Subject'] ||
+          topic ||
+          'General'
+        ).trim() || 'General';
         const secDurRaw =
           normTrim['sectionduration'] ||
           normTrim['sectiondurationminutes'] ||
           normTrim['sectiontimer'] ||
           normTrim['sectiontimerminutes'] ||
-          normTrim['sectiontimer(minutes)'] ||
           normTrim['sectiontimermin'] ||
           normTrim['sectiontime'] ||
           normTrim['durationminutes'] ||
@@ -5385,7 +5439,7 @@ export async function validateAndPreviewQuestions(req: Request, res: Response): 
         }
         const qTimerRaw =
           normTrim['questiontimer'] ||
-          normTrim['questiontimer(sec)'] ||
+          normTrim['questiontimersec'] ||
           normTrim['questiontimerseconds'] ||
           normTrim['questiontime'] ||
           normTrim['questionduration'] ||
@@ -5418,7 +5472,16 @@ export async function validateAndPreviewQuestions(req: Request, res: Response): 
           ''
         ).trim();
         testCases = preserveFormattedText(normRaw['testcases'] || normRaw['testcase'] || row['Test Cases'] || '');
-        explanation = preserveFormattedText(normRaw['explanation'] || normRaw['solution'] || normRaw['hint'] || row['Explanation'] || '');
+        explanation = preserveFormattedText(
+          normRaw['explanation'] ||
+          normRaw['answerexplanation'] ||
+          normRaw['solution'] ||
+          normRaw['rationale'] ||
+          normRaw['hint'] ||
+          row['Explanation'] ||
+          (hasExplicitKeyCol ? normRaw['answer'] : '') ||
+          ''
+        );
         tags = String(normTrim['tags'] || row['Tags'] || '').trim();
       }
 
@@ -5426,12 +5489,19 @@ export async function validateAndPreviewQuestions(req: Request, res: Response): 
         normRaw['startercode'] || normRaw['samplecode'] || normRaw['code'] || normRaw['codesnippet'] || normRaw['snippet'] ||
         row['Starter Code'] || row['Sample Code'] || row['Code'] || ''
       );
-      if (!starterCode && question.includes('\n')) {
+      // Extract fenced ```text / ```code blocks cleanly into starterCode
+      const fenceMatch = question.match(/```[a-zA-Z0-9_-]*\s*\n([\s\S]*?)```/);
+      if (fenceMatch && !starterCode) {
+        starterCode = preserveFormattedText(fenceMatch[1]);
+        question = question.replace(fenceMatch[0], '').replace(/\n{3,}/g, '\n\n').trim();
+      } else if (!starterCode && question.includes('\n')) {
         const parts = question.split(/\n\s*\n/);
-        if (parts.length > 1) {
+        if (parts.length > 1 && /^(?:set|integer|declare|function|procedure|for|while|if|begin|def|int|void)\b/i.test(parts[parts.length - 1].trim())) {
           starterCode = preserveFormattedText(parts.slice(1).join('\n\n'));
         }
       }
+      // Clean literal **bold** markdown markers from imported question text
+      question = stripBoldMarkdown(question);
 
       // Canonical Question Type determination
       let canonicalType: 'MCQ' | 'Coding' | 'Aptitude' | 'Diagram' | 'Pseudocode' | 'Essay' = 'MCQ';
@@ -5506,13 +5576,16 @@ export async function validateAndPreviewQuestions(req: Request, res: Response): 
         if (!optC.trim()) rowErrors.push(`Option C is required for ${canonicalType}`);
         if (!optD.trim()) rowErrors.push(`Option D is required for ${canonicalType}`);
         const upperCorrect = correct.trim().toUpperCase();
-        if (!['A', 'B', 'C', 'D'].includes(upperCorrect)) {
+        if (upperCorrect === 'E' && optE.trim()) {
+          rowErrors.push(`This question has 5 options (A–E) with answer E ("${optE.trim()}"). Exam questions support 4 options (A–D) — adjust options so the correct answer is A, B, C, or D.`);
+        } else if (!['A', 'B', 'C', 'D'].includes(upperCorrect)) {
           rowErrors.push(`Correct Answer for ${canonicalType} must be A, B, C, or D (got "${correct.trim()}")`);
         } else {
           correct = upperCorrect;
         }
       } else if (canonicalType === 'Essay') {
         correct = 'A';
+        if (marks > 0) marks = 0;
       } else if (canonicalType === 'Coding') {
         if (!testCases.trim()) {
           rowErrors.push('Test cases are required for Coding questions (JSON array or Input/Output pairs)');
@@ -5573,10 +5646,10 @@ export async function validateAndPreviewQuestions(req: Request, res: Response): 
         }
       }
 
-      // Scoring validations
+      // Scoring validations (allow 0 marks strictly for Essay)
       if (marksInvalidReason) {
         rowErrors.push(marksInvalidReason);
-      } else if (isNaN(marks) || marks <= 0) {
+      } else if (canonicalType !== 'Essay' && (isNaN(marks) || marks <= 0)) {
         rowErrors.push('Marks must be a positive number greater than 0');
       }
       if (penaltyInvalidReason) {
