@@ -608,26 +608,6 @@ export default function StudentDashboardPage() {
                 <span style={{ fontWeight: 500 }}>Active session</span>
               </div>
 
-              <Link
-                to="/practice"
-                className="btn text-xs"
-                style={{
-                  padding: '7px 14px',
-                  borderRadius: 8,
-                  display: 'inline-flex',
-                  alignItems: 'center',
-                  gap: 6,
-                  background: 'rgba(255, 122, 0, 0.12)',
-                  border: '1px solid rgba(255, 122, 0, 0.35)',
-                  color: '#FFB400',
-                  fontWeight: 600,
-                  textDecoration: 'none',
-                }}
-              >
-                <IconTarget size={14} color="#FFB400" />
-                <span>5 Sectors Arena</span>
-              </Link>
-
               <ThemeToggle className="ml-2" />
 
               <button
@@ -842,13 +822,6 @@ export default function StudentDashboardPage() {
                   style={{ display: 'flex', alignItems: 'center', gap: 6, padding: '8px 16px' }}
                 >
                   <IconFileText size={14} /> View Official Performance Report
-                </Link>
-                <Link
-                  to="/practice"
-                  className="btn btn-outline text-xs"
-                  style={{ display: 'flex', alignItems: 'center', gap: 6, padding: '8px 16px', borderColor: 'rgba(255, 190, 0, 0.4)', color: '#FFBE00' }}
-                >
-                  <IconRadar size={14} color="#FFBE00" /> 5-Sector Practice Arena
                 </Link>
               </div>
             </div>
@@ -1125,7 +1098,8 @@ export default function StudentDashboardPage() {
             </div>
           </section>
 
-          {/* 5-Sector Competency Matrix & Holographic Radar */}
+          {/* 5-Sector Competency Matrix & 3D Universe removed per Phase 3 #11 */}
+          {false && (
           <section style={{ marginBottom: 36 }}>
             <div style={{ display: 'flex', flexWrap: 'wrap', justifyContent: 'space-between', alignItems: 'center', gap: 12, marginBottom: 16 }}>
               <div>
@@ -1318,6 +1292,7 @@ export default function StudentDashboardPage() {
             </div>
             )}
           </section>
+          )}
 
           {/* Past Assessment Results & Historical Records */}
           <section>

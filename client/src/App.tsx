@@ -76,7 +76,6 @@ const ExamCodeQuizPage = lazyWithRetry(() => import('./pages/ExamCodeQuizPage'))
 const ResultECPage = lazyWithRetry(() => import('./pages/ResultECPage'));
 const LeaderboardECPage = lazyWithRetry(() => import('./pages/LeaderboardECPage'));
 const ApplicationLeaderboardPage = lazyWithRetry(() => import('./pages/ApplicationLeaderboardPage'));
-const PracticeArenaPage = lazyWithRetry(() => import('./pages/PracticeArenaPage'));
 const InstitutionalStudentReportPage = lazyWithRetry(() => import('./pages/InstitutionalStudentReportPage'));
 const AboutPage = lazyWithRetry(() => import('./pages/AboutPage'));
 const NotFoundPage = lazyWithRetry(() => import('./pages/NotFoundPage'));
@@ -130,9 +129,9 @@ function AppRoutes() {
         <Route path="/leaderboard/:examCode" element={<RequireStaffRoute allowedRoles={['super_admin', 'admin', 'inspector']}><ApplicationLeaderboardPage /></RequireStaffRoute>} />
         <Route path="/admin/leaderboard" element={<RequireStaffRoute allowedRoles={['super_admin', 'admin', 'inspector']}><ApplicationLeaderboardPage /></RequireStaffRoute>} />
         <Route path="/inspector/leaderboard" element={<RequireStaffRoute allowedRoles={['super_admin', 'admin', 'inspector']}><ApplicationLeaderboardPage /></RequireStaffRoute>} />
-        <Route path="/practice" element={<PracticeArenaPage />} />
-        <Route path="/arena" element={<PracticeArenaPage />} />
-        <Route path="/sectors" element={<PracticeArenaPage />} />
+        <Route path="/practice" element={<Navigate to="/student/dashboard" replace />} />
+        <Route path="/arena" element={<Navigate to="/student/dashboard" replace />} />
+        <Route path="/sectors" element={<Navigate to="/student/dashboard" replace />} />
 
         {/* ── INSTITUTIONAL PERFORMANCE REPORTS (PDF Pages 11-14) ── */}
         <Route path="/reports/student/:hallTicket" element={<InstitutionalStudentReportPage />} />

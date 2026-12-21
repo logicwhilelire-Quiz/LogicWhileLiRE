@@ -2982,6 +2982,39 @@ export async function submitExamCodeAttempt(req: Request, res: Response): Promis
       ? 'auto_submitted_expired'
       : 'completed';
 
+  // Server-authoritative section-lock check on /submit (Phase 1 #1):
+  // Block premature manual submission if strict_section_lock is active and any section timer still has > 3s left.
+  // Always allow: violation termination, exam window expiry, explicit auto_submit/force_submit.
+  const isBypassSubmit = Boolean(
+    isTerminatedViolation ||
+    isGraceExpired ||
+    req.body?.auto_submit === true ||
+    req.body?.autoSubmit === true ||
+    req.body?.force_submit === true ||
+    (exam as any)?.strict_section_lock === false
+  );
+  if (!isBypassSubmit && attempt.section_timers && typeof attempt.section_timers === 'object' && (attempt.section_timers as any).sections) {
+    const secs = (attempt.section_timers as any).sections as Record<string, any>;
+    const remainingActiveEntry = Object.entries(secs).find(([, st]) => {
+      if (!st) return false;
+      const status = String(st.status || '').toLowerCase();
+      return (status === 'active' || status === 'pending') && Number(st.remaining_seconds ?? 0) > 3;
+    });
+    if (remainingActiveEntry) {
+      const [secName, st] = remainingActiveEntry;
+      return {
+        statusCode: 409,
+        body: {
+          success: false,
+          code: 'SECTION_TIMER_ACTIVE',
+          active_section: secName,
+          remaining_seconds: Math.ceil(Number(st.remaining_seconds ?? 0)),
+          error: `Cannot submit early while section "${secName}" still has time remaining (${Math.ceil(Number(st.remaining_seconds ?? 0))}s left).`,
+        },
+      };
+    }
+  }
+
   const terminationReason = isTerminatedViolation
     ? (req.body.termination_reason || req.body.notes || 'Exam security lockdown violation')
     : null;
@@ -3288,6 +3321,23 @@ export async function submitExamCodeAttempt(req: Request, res: Response): Promis
         answerRevealEnabled = Boolean((flagRow.setting_value as any).show_answers_in_review);
       }
     } catch { }
+  }
+
+  // Phase 2 #7: Students see correct answers ONLY after the exam window closes AND admin releases results.
+  const examEndMs = (exam as any)?.server_end_time
+    ? new Date((exam as any).server_end_time).getTime()
+    : (exam as any)?.end_time
+      ? new Date((exam as any).end_time).getTime()
+      : NaN;
+  const examWindowClosed = Boolean(
+    (Number.isFinite(examEndMs) && Date.now() >= examEndMs) ||
+    (exam as any)?.is_active === false ||
+    (exam as any)?.status === 'completed' ||
+    (exam as any)?.status === 'ended'
+  );
+  const resultsPublished = Boolean((exam as any)?.results_published);
+  if (!(examWindowClosed && resultsPublished)) {
+    answerRevealEnabled = false;
   }
 
   const optOrdersForReview = (attempt.option_orders && typeof attempt.option_orders === 'object')

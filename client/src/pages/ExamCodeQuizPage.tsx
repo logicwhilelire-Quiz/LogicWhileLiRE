@@ -3023,6 +3023,29 @@ export default function QuizPage() {
             })()}
           </div>
 
+          {(session?.proctoringMode === 'webcam' || (session as any)?.proctoringEnabled !== false) ? (
+            <div
+              data-testid="live-camera-badge"
+              style={{
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: 5,
+                padding: '4px 9px',
+                borderRadius: 999,
+                fontSize: '0.68rem',
+                fontWeight: 800,
+                letterSpacing: '0.06em',
+                background: 'rgba(239, 68, 68, 0.16)',
+                border: '1px solid rgba(239, 68, 68, 0.45)',
+                color: '#FCA5A5',
+                whiteSpace: 'nowrap',
+              }}
+              title="Live camera proctoring is active (not continuously recorded)"
+            >
+              <span style={{ width: 6, height: 6, borderRadius: '50%', background: '#EF4444', boxShadow: '0 0 6px #EF4444' }} />
+              <span>LIVE</span>
+            </div>
+          ) : null}
           {session?.proctoringMode !== 'webcam' && (
             <div
               style={{
