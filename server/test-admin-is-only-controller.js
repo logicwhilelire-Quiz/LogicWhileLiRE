@@ -167,14 +167,15 @@ for (const op of adminProtectedOperations) {
   });
 }
 
-// Test D: Inspector has equal rights with Super Admin on administrative operations
+// Test D: Inspector is blocked (403) on super_admin-only operations under approved least-privilege policy
 for (const op of adminProtectedOperations) {
-  runTest(`Inspector PASSES role check on admin operation (equal rights): ${op}`, () => {
-    const { req, res, next, isNextCalled } = mockReqRes({
+  runTest(`Inspector gets 403 Forbidden on super_admin-only operation: ${op}`, () => {
+    const { req, res, next, getStatus, isNextCalled } = mockReqRes({
       admin: { id: 'inspector-1', role: 'inspector', college_id: 1 },
     });
     superAdminGuard(req, res, next);
-    assert(isNextCalled(), `Inspector must have equal administrative access for ${op}`);
+    assert(!isNextCalled(), `Inspector must be blocked from super_admin-only operation ${op}`);
+    assert.strictEqual(getStatus(), 403, `Expected 403 for inspector on ${op}`);
   });
 }
 

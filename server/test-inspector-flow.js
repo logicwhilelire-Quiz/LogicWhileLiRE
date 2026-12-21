@@ -326,8 +326,8 @@ async function runTests() {
       },
       { Authorization: `Bearer ${inspectorToken}` }
     );
-    assert.notStrictEqual(inspCreateRes.status, 403, 'Inspector must have equal admin rights on exam-code creation');
-    pass('2a', 'Inspector has equal admin rights (not 403) on exam code creation');
+    assert.strictEqual(inspCreateRes.status, 403, 'Inspector must be blocked (403) from admin-only exam-code creation');
+    pass('2a', 'Inspector is blocked (403) from admin-only exam code creation (least-privilege policy)');
 
     // Security Gate 2: Inspector can access question validate-preview
     const inspPreviewRes = await request(

@@ -194,31 +194,34 @@ async function runPhase6BoundaryTests() {
     pass(7, 'Inspector successfully accesses /api/admin/inspector/dashboard-data (HTTP 200)');
   }
 
-  // 2b. Inspector has equal admin rights to settings (200 / passes requireRole)
+  // 2b. Inspector is blocked (403) from super_admin-only settings
   {
     const { req, res, next } = mockReqRes({ headers: { authorization: `Bearer ${inspectorToken}` } });
     let passedSettings = false;
     await adminAuth(req, res, () => requireRole('super_admin')(req, res, () => { passedSettings = true; }));
-    assert.strictEqual(passedSettings, true, 'Inspector must have equal access to /api/admin/settings');
-    pass(8, 'Inspector passes /api/admin/settings gate with equal admin rights');
+    assert.strictEqual(passedSettings, false, 'Inspector must be blocked from /api/admin/settings');
+    assert.strictEqual(res.statusCode, 403, 'Inspector must receive 403 on /api/admin/settings');
+    pass(8, 'Inspector blocked (403) from super_admin-only /api/admin/settings');
   }
 
-  // 2c. Inspector has equal admin rights to system backups
+  // 2c. Inspector is blocked (403) from super_admin-only system backups
   {
     const { req, res, next } = mockReqRes({ headers: { authorization: `Bearer ${inspectorToken}` } });
     let passedBackup = false;
     await adminAuth(req, res, () => requireRole('super_admin')(req, res, () => { passedBackup = true; }));
-    assert.strictEqual(passedBackup, true, 'Inspector must have equal access to /api/admin/backup');
-    pass(9, 'Inspector passes /api/admin/backup gate with equal admin rights');
+    assert.strictEqual(passedBackup, false, 'Inspector must be blocked from /api/admin/backup');
+    assert.strictEqual(res.statusCode, 403, 'Inspector must receive 403 on /api/admin/backup');
+    pass(9, 'Inspector blocked (403) from super_admin-only /api/admin/backup');
   }
 
-  // 2d. Inspector has equal admin rights to platform audit logs
+  // 2d. Inspector is blocked (403) from super_admin-only platform audit logs
   {
     const { req, res, next } = mockReqRes({ headers: { authorization: `Bearer ${inspectorToken}` } });
     let passedLogs = false;
     await adminAuth(req, res, () => requireRole('super_admin')(req, res, () => { passedLogs = true; }));
-    assert.strictEqual(passedLogs, true, 'Inspector must have equal access to /api/admin/audit-logs');
-    pass(10, 'Inspector passes /api/admin/audit-logs gate with equal admin rights');
+    assert.strictEqual(passedLogs, false, 'Inspector must be blocked from /api/admin/audit-logs');
+    assert.strictEqual(res.statusCode, 403, 'Inspector must receive 403 on /api/admin/audit-logs');
+    pass(10, 'Inspector blocked (403) from super_admin-only /api/admin/audit-logs');
   }
 
   // --- 3. College Registration Toggle & Student Registration Boundary ---
