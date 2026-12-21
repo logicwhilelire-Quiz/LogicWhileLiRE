@@ -710,13 +710,16 @@ export default function QuizPage() {
         (e as any)?.response?.data?.error?.toLowerCase().includes('waiting lobby')
 
       if (isNotStarted) {
-        setIsInWaitingList(true)
-        setWaitingExamData({
-          exam_name: (e as any)?.response?.data?.exam_name || examCode,
-          duration_minutes: (e as any)?.response?.data?.duration_minutes || 60,
-          total_questions: (e as any)?.response?.data?.total_questions || 15,
-        })
+        // Single unified waiting lobby: never render a second waiting screen inside ExamCodeQuizPage.
         setError('')
+        navigate(`/waiting-lobby/${encodeURIComponent(examCode)}`, {
+          replace: true,
+          state: {
+            hallTicket,
+            examCode,
+            examName: (e as any)?.response?.data?.exam_name || examCode,
+          },
+        })
         return
       }
 

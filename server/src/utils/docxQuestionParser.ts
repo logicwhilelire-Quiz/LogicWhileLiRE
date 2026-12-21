@@ -259,6 +259,7 @@ export function parseDocxQuestions(buffer: Buffer): Record<string, any>[] {
       .join('\n')
       .trim();
 
+    const activeMarksVal = (activeQ as any).marks;
     results.push({
       Section: currentSection,
       'Section Duration': currentDuration,
@@ -269,7 +270,7 @@ export function parseDocxQuestions(buffer: Buffer): Record<string, any>[] {
       'Option C': isEssay || isCoding ? '-' : activeQ.options.C,
       'Option D': isEssay || isCoding ? '-' : activeQ.options.D,
       'Correct Answer': isEssay ? 'A' : isCoding ? (activeQ.answerRaw || 'solve()') : (activeQ.answerLetter || 'A'),
-      Marks: isEssay ? 0 : isCoding ? 10 : 1,
+      Marks: isEssay ? 0 : (activeMarksVal > 0 ? activeMarksVal : (isCoding ? 10 : 1)),
       Difficulty: 'Medium',
       Topic: currentSection.replace(/^\d+\s+/, '') || 'General',
       Explanation: explanationText,
@@ -319,6 +320,7 @@ export function parseDocxQuestions(buffer: Buffer): Record<string, any>[] {
       flushQuestion();
       const firstBody = qMatch[1].trim();
       const isMetaOnly = /^\[[A-Za-z]+\](?:\s*[•|].*)?$/.test(firstBody);
+      const marksFromMeta = isMetaOnly ? firstBody.match(/(\d+(?:\.\d+)?)\s*Marks?/i) : null;
       activeQ = {
         textLines: isMetaOnly ? [] : [firstBody],
         options: { A: '', B: '', C: '', D: '' },
@@ -326,7 +328,8 @@ export function parseDocxQuestions(buffer: Buffer): Record<string, any>[] {
         answerRaw: '',
         explanationLines: [],
         seenAnswer: false,
-      };
+        marks: marksFromMeta ? Number(marksFromMeta[1]) : 0,
+      } as any;
       continue;
     }
 

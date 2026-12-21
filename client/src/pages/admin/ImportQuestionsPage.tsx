@@ -674,6 +674,15 @@ export default function ImportQuestionsPage() {
                 >
                   Master Word Bank (.docx)
                 </a>
+                <a
+                  id="btn-download-pdf-format-guide"
+                  href="/templates/LogicWhileLiRE_PDF_Question_Format_Guide.pdf"
+                  download="LogicWhileLiRE_PDF_Question_Format_Guide.pdf"
+                  className="btn btn-secondary text-xs"
+                  style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontWeight: 700, textDecoration: 'none' }}
+                >
+                  PDF Format Guide (.pdf)
+                </a>
                 <button
                   type="button"
                   id="btn-download-xlsx-template"

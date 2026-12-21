@@ -932,21 +932,17 @@ function Step5QuestionPaper({
     const chosenSections = includeCoding
       ? [...INFOSYS_SECTIONS, INFOSYS_CODING_SECTION]
       : INFOSYS_SECTIONS
-    const chosenQuestions = includeCoding ? INFOSYS_ALL_QUESTIONS : INFOSYS_PDF_60_QUESTIONS
-    const totalMarksCalc = chosenQuestions.reduce((acc, q) => acc + (q.question_type === 'essay' ? 0 : (Number(q.marks) || 0)), 0)
+    // Load section timer structure ONLY — never inject built-in demo/sample questions (upload your own XLSX/DOCX/PDF paper).
+    const totalDur = chosenSections.reduce((acc, s) => acc + (Number(s.duration_minutes) || 0), 0) || (includeCoding ? 150 : 120)
+    const totalMarksCalc = chosenSections.reduce((acc, s) => acc + (s.type === 'essay' ? 0 : (Number(s.marks) || 0)), 0)
     setForm((p) => ({
       ...p,
-      exam_name:
-        includeCoding && (!p.exam_name || p.exam_name === 'Infosys Completed Test Paper 1')
-          ? 'Infosys Paper 1 + Live Coding'
-          : (p.exam_name || 'Infosys Completed Test Paper 1'),
-      subject: includeCoding ? 'Aptitude, Verbal, Pseudocode, Essay & Coding' : 'Aptitude, Verbal, Pseudocode & Essay',
-      duration_minutes: chosenSections.reduce((acc, s) => acc + (Number(s.duration_minutes) || 0), 0) || (includeCoding ? 150 : 120),
+      duration_minutes: totalDur,
       total_marks: totalMarksCalc,
       passing_marks: Math.round(totalMarksCalc * 0.4),
       instructions:
-        'Section-wise assessment matching Infosys 7-section template (60 questions, 75 marks + Essay NA rating, 120 mins).' +
-        (includeCoding ? ' Includes optional 30-min Coding Assessment.' : ''),
+        'Section-wise assessment with per-section server timers. Upload your Excel, Word (.docx), or PDF paper to populate questions.' +
+        (includeCoding ? ' Includes optional Coding Assessment section.' : ''),
       section_meta: chosenSections.map((s) => ({
         name: s.name,
         type: s.type,
@@ -955,7 +951,6 @@ function Step5QuestionPaper({
         instructions: s.instructions,
       })),
     }))
-    setQuestions(chosenQuestions)
   }
 
   const downloadSampleTemplate = () => {
@@ -1302,7 +1297,7 @@ function Step5QuestionPaper({
                 cursor: 'pointer',
               }}
             >
-              ⚡ Default 7-Section Template (60 Qs · 75M + Essay NA · 120m)
+              ⚡ Load 7-Section Blueprint (0 Qs — Upload Paper)
             </button>
             <button
               type="button"
@@ -1318,7 +1313,7 @@ function Step5QuestionPaper({
                 cursor: 'pointer',
               }}
             >
-              + Add Optional Coding Section (63 Qs · 150m)
+              + Add Coding Section Timer (150m)
             </button>
             <button
               type="button"
@@ -1669,13 +1664,29 @@ function Step5QuestionPaper({
             >
               {showManualBuilder ? 'Close Question Builder' : '+ Add MCQ / Coding Question'}
             </button>
-            <button
-              type="button"
-              onClick={downloadSampleTemplate}
-              style={{ background: 'none', border: 'none', color: '#10B981', fontSize: '0.76rem', fontWeight: 700, cursor: 'pointer' }}
-            >
-              Download Infosys Excel Template (.xlsx)
-            </button>
+            <div style={{ display: 'inline-flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
+              <button
+                type="button"
+                onClick={downloadSampleTemplate}
+                style={{ background: 'rgba(255,180,0,0.12)', border: '1px solid rgba(255,180,0,0.35)', borderRadius: 6, padding: '3px 8px', color: '#FFB400', fontSize: '0.72rem', fontWeight: 700, cursor: 'pointer' }}
+              >
+                ↓ Excel Template (.xlsx)
+              </button>
+              <a
+                href="/templates/LogicWhileLiRE_Master_Question_Bank.docx"
+                download="LogicWhileLiRE_Master_Question_Bank.docx"
+                style={{ background: 'rgba(59,130,246,0.12)', border: '1px solid rgba(59,130,246,0.35)', borderRadius: 6, padding: '3px 8px', color: '#60A5FA', fontSize: '0.72rem', fontWeight: 700, textDecoration: 'none' }}
+              >
+                ↓ Word Template (.docx)
+              </a>
+              <a
+                href="/templates/LogicWhileLiRE_PDF_Question_Format_Guide.pdf"
+                download="LogicWhileLiRE_PDF_Question_Format_Guide.pdf"
+                style={{ background: 'rgba(255,122,0,0.12)', border: '1px solid rgba(255,122,0,0.35)', borderRadius: 6, padding: '3px 8px', color: '#FF7A00', fontSize: '0.72rem', fontWeight: 700, textDecoration: 'none' }}
+              >
+                ↓ PDF Guide (.pdf)
+              </a>
+            </div>
           </div>
         </div>
 
