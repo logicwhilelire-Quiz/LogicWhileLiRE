@@ -359,6 +359,8 @@ export async function bulkInsertQuestions(
       display_order: index + 1,
       tags: [
         row.question_type,
+        `type:${row.question_type}`,
+        `set:${setLetter}`,
         (row.section || row.topic).toLowerCase().replace(/\s+/g, '_'),
         ...(row.diagram_url ? [`diagram:${row.diagram_url}`] : []),
       ],

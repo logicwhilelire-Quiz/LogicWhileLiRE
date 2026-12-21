@@ -134,7 +134,7 @@ export default function AdminSidebar({ activeTab }: AdminSidebarProps) {
         }}
       >
         <div style={{ fontSize: '0.7rem', color: '#94A3B8', fontWeight: 500, marginBottom: 4 }}>
-          <span style={{ color: '#FF7A00', fontWeight: 600 }}>LogicWhile</span> › LIRE Sub-Branch
+          <span style={{ color: '#FF7A00', fontWeight: 700 }}>LogicWhile</span><span style={{ color: '#FDE047', fontWeight: 700 }}>LiRE</span> Platform
         </div>
         <div style={{ fontSize: '0.72rem', color: isSuperAdmin ? '#FFB400' : isInspector ? '#FB923C' : '#60A5FA', fontWeight: 600 }}>
           {isSuperAdmin ? 'Super Admin Access' : isInspector ? 'Inspector Console' : 'Faculty Portal'}

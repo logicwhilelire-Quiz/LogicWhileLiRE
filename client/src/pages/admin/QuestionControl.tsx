@@ -1,4 +1,4 @@
-import { useState, useEffect, useRef } from 'react';
+import { useState, useEffect, useRef, useMemo } from 'react';
 import { useNavigate } from 'react-router-dom';
 import axios from 'axios';
 import AnimatedPage from '../../components/AnimatedPage';
@@ -13,16 +13,11 @@ import {
   IconChart,
   IconPlus,
   IconGlobe,
-  IconCpu,
   IconCode,
-  IconFlash,
-  IconBuilding,
   IconSearch,
   IconBook,
   IconEye,
   IconEdit,
-  IconDownload,
-  IconAlert,
 } from '../../components/icons/HumanIcons';
 
 import {
@@ -61,11 +56,16 @@ interface QuestionItem {
   topic: string;
   sector?: string;
   section?: string;
+  question_set?: string;
+  set_number?: number | null;
+  display_order?: number;
   college_id?: number | string | null;
   college_name?: string;
   college_code?: string;
   exam_code?: string;
+  exam_name?: string;
   diagram_url?: string;
+  starter_code?: string | null;
   tags?: string[];
   pinned_options?: string[];
   department?: string;
@@ -73,6 +73,7 @@ interface QuestionItem {
   test_cases?: any;
   is_archived?: boolean;
   archived_at?: string | null;
+  created_at?: string;
 }
 
 interface SavedPaperItem {
@@ -88,48 +89,76 @@ interface SavedPaperItem {
   total_marks: number;
   duration_minutes: number;
   is_archived: boolean;
+  used_in_exams_count?: number;
   created_at: string;
 }
 
-const SECTOR_OPTIONS = [
-  'Sector 1 · Quantitative Aptitude & Velocity',
-  'Sector 2 · Logical Reasoning & Deduction',
-  'Sector 3 · Core Computer Science Systems',
-  'Sector 4 · Data Structures & Algorithms',
-  'Sector 5 · Full-Stack & Distributed Architecture',
+const DEFAULT_SECTION_SUGGESTIONS = [
+  '01 Reasoning Ability',
+  '02 Technical Ability',
+  '03 Verbal Ability',
+  '04 Pseudocode',
+  '05 Numerical Puzzle',
+  '06 English Grammar',
+  '07 English Writing',
+  '08 Coding Assessment',
 ];
 
 const INITIAL_FALLBACK_QUESTIONS: QuestionItem[] = [];
+
+function normalizeSetLabel(q: QuestionItem): string {
+  const direct = String(q.question_set || '').trim().toUpperCase().replace(/^SET\s+/i, '');
+  if (/^[A-Z]$/.test(direct)) return direct;
+  if (Array.isArray(q.tags)) {
+    const tag = q.tags.find((t) => typeof t === 'string' && /^set\s*:\s*[a-z]$/i.test(t.trim()));
+    if (tag) return tag.split(':')[1].trim().toUpperCase();
+  }
+  if (q.set_number && q.set_number >= 1 && q.set_number <= 26) {
+    return String.fromCharCode(64 + q.set_number);
+  }
+  return '';
+}
+
+function naturalSectionCompare(a: string, b: string): number {
+  return a.localeCompare(b, undefined, { numeric: true, sensitivity: 'base' });
+}
+
+const DIFFICULTY_RANK: Record<string, number> = { Easy: 1, Medium: 2, Hard: 3 };
 
 export default function QuestionControl({ defaultShowPapers = false }: { defaultShowPapers?: boolean } = {}) {
   const navigate = useNavigate();
   const fileInputRef = useRef<HTMLInputElement>(null);
 
-  // Filter States
+  // Filter, Sort & Group States
   const [filterCollege, setFilterCollege] = useState<string>('all');
-  const [filterSector, setFilterSector] = useState<string>('all');
+  const [filterSection, setFilterSection] = useState<string>('all');
+  const [filterSet, setFilterSet] = useState<string>('all');
+  const [filterExamCode, setFilterExamCode] = useState<string>('all');
   const [filterType, setFilterType] = useState<string>('all');
   const [filterDifficulty, setFilterDifficulty] = useState<string>('all');
   const [topicFilter, setTopicFilter] = useState<string>('all');
+  const [sortBy, setSortBy] = useState<'section' | 'set' | 'exam' | 'newest' | 'difficulty' | 'marks_desc' | 'type'>('section');
+  const [groupBy, setGroupBy] = useState<'section' | 'set' | 'exam' | 'none'>('section');
   const [search, setSearch] = useState('');
   const [debouncedSearch, setDebouncedSearch] = useState('');
   const [currentPage, setCurrentPage] = useState(1);
-  const PAGE_SIZE = 25;
+  const PAGE_SIZE = 30;
 
   // Questions and Colleges
   const [questions, setQuestions] = useState<QuestionItem[]>(INITIAL_FALLBACK_QUESTIONS);
-  const [sectorOptions, setSectorOptions] = useState<string[]>(SECTOR_OPTIONS);
   const [colleges, setColleges] = useState<Array<{ id: number; college_name: string; college_code: string }>>([]);
   const [examCodesList, setExamCodesList] = useState<Array<{ exam_code: string; exam_name?: string; branch?: string }>>([]);
   const [loading, setLoading] = useState(false);
   const [actionMsg, setActionMsg] = useState('');
 
-  // Modals
+  // Modals & Saved Papers Controls
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [editingQuestion, setEditingQuestion] = useState<QuestionItem | null>(null);
   const [viewingQuestion, setViewingQuestion] = useState<QuestionItem | null>(null);
   const [archiveFilter, setArchiveFilter] = useState<'active' | 'archived' | 'all'>('active');
   const [savedPapers, setSavedPapers] = useState<SavedPaperItem[]>([]);
+  const [savedPapersFilter, setSavedPapersFilter] = useState<'active' | 'archived' | 'all'>('active');
+  const [savedPapersSort, setSavedPapersSort] = useState<'newest' | 'title' | 'questions' | 'marks'>('newest');
   const [showSavedPapersPanel, setShowSavedPapersPanel] = useState(defaultShowPapers);
   const [editingPaper, setEditingPaper] = useState<SavedPaperItem | null>(null);
   const [editPaperSaving, setEditPaperSaving] = useState(false);
@@ -160,12 +189,13 @@ export default function QuestionControl({ defaultShowPapers = false }: { default
     penalty: 0,
     difficulty: 'Medium' as 'Easy' | 'Medium' | 'Hard',
     topic: 'Core Computer Science',
-    sector: SECTOR_OPTIONS[0],
+    section: DEFAULT_SECTION_SUGGESTIONS[0],
+    question_set: '',
     diagram_url: '',
     starter_code: '',
     tags: '',
     pinned_options: [] as string[],
-    exam_code: 'CS2026',
+    exam_code: '',
     test_cases: [
       { id: 'tc-1', input_text: '', expected_output: '', marks: 5, is_hidden: false },
       { id: 'tc-2', input_text: '', expected_output: '', marks: 5, is_hidden: true },
@@ -184,16 +214,9 @@ export default function QuestionControl({ defaultShowPapers = false }: { default
       .catch(() => {});
   };
 
-  // Fetch colleges, saved papers, live sectors, and live exam codes once
+  // Fetch colleges, saved papers, and live exam codes once
   useEffect(() => {
     loadSavedPapers();
-    axios.get(`${API_BASE_URL}/api/sectors`).then((res) => {
-      if (res.data?.success && Array.isArray(res.data.sectors) && res.data.sectors.length > 0) {
-        const names = res.data.sectors.map((s: any) => String(s.name || s.shortName || s.id));
-        setSectorOptions(names);
-        setForm((prev) => ({ ...prev, sector: names[0] || prev.sector }));
-      }
-    }).catch(() => {});
     listColleges()
       .then((res) => {
         if (res.data?.colleges && Array.isArray(res.data.colleges)) {
@@ -211,21 +234,17 @@ export default function QuestionControl({ defaultShowPapers = false }: { default
         const list = res.data?.exam_codes || [];
         if (Array.isArray(list) && list.length > 0) {
           setExamCodesList(list);
-          setForm((prev) => prev.exam_code === 'CS2026' ? { ...prev, exam_code: list[0].exam_code } : prev);
+          setForm((prev) => (!prev.exam_code || prev.exam_code === 'CS2026') ? { ...prev, exam_code: list[0].exam_code } : prev);
         }
       })
       .catch(() => {});
   }, []);
 
-  // Fetch questions based on active filters
+  // Fetch questions based on server-side scope (college/search) — section/set/type/difficulty filter instantaneously client-side so counts stay visible!
   const loadQuestions = () => {
     setLoading(true);
     listQuestionBank({
       college_id: filterCollege !== 'all' ? filterCollege : undefined,
-      question_type: filterType !== 'all' ? filterType : undefined,
-      difficulty: filterDifficulty !== 'all' ? filterDifficulty : undefined,
-      topic: topicFilter !== 'all' ? topicFilter : undefined,
-      sector: filterSector !== 'all' ? filterSector : undefined,
       search: debouncedSearch.trim() ? debouncedSearch.trim() : undefined,
     })
       .then((res) => {
@@ -253,7 +272,11 @@ export default function QuestionControl({ defaultShowPapers = false }: { default
   useEffect(() => {
     setCurrentPage(1);
     loadQuestions();
-  }, [filterCollege, filterSector, filterType, filterDifficulty, topicFilter, debouncedSearch]);
+  }, [filterCollege, debouncedSearch]);
+
+  useEffect(() => {
+    setCurrentPage(1);
+  }, [filterSection, filterSet, filterExamCode, filterType, filterDifficulty, topicFilter, archiveFilter, sortBy, groupBy]);
 
   const handleOpenCreateModal = () => {
     setEditingQuestion(null);
@@ -269,12 +292,13 @@ export default function QuestionControl({ defaultShowPapers = false }: { default
       penalty: 0,
       difficulty: 'Medium',
       topic: 'Algorithms & Core CS',
-      sector: sectorOptions[0] || SECTOR_OPTIONS[0],
+      section: filterSection !== 'all' ? filterSection : DEFAULT_SECTION_SUGGESTIONS[0],
+      question_set: filterSet !== 'all' && filterSet !== 'unassigned' ? filterSet : '',
       diagram_url: '',
       starter_code: '',
       tags: '',
       pinned_options: [],
-      exam_code: examCodesList[0]?.exam_code || '',
+      exam_code: filterExamCode !== 'all' ? filterExamCode : (examCodesList[0]?.exam_code || ''),
       test_cases: [
         { id: 'tc-1', input_text: '', expected_output: '', marks: 5, is_hidden: false },
         { id: 'tc-2', input_text: '', expected_output: '', marks: 5, is_hidden: true },
@@ -307,16 +331,17 @@ export default function QuestionControl({ defaultShowPapers = false }: { default
       option_c: q.option_c || q.options?.c || '',
       option_d: q.option_d || q.options?.d || '',
       correct_option: (q.correct_option || q.correct_answer || 'a').toLowerCase(),
-      marks: Number(q.marks || 2),
+      marks: rawType === 'essay' ? 0 : Number(q.marks ?? 1),
       penalty: Number(q.penalty || 0),
       difficulty: q.difficulty || 'Medium',
       topic: q.topic || 'General',
-      sector: q.sector || SECTOR_OPTIONS[0],
+      section: q.section || 'General',
+      question_set: normalizeSetLabel(q),
       diagram_url: q.diagram_url || '',
       starter_code: (q as any).starter_code || '',
-      tags: q.tags?.filter((t) => !t.startsWith('diagram:')).join(', ') || '',
+      tags: (q.tags || []).filter((t) => !t.startsWith('diagram:') && !/^set\s*:/i.test(t) && !/^type\s*:/i.test(t)).join(', '),
       pinned_options: Array.isArray(q.pinned_options) ? q.pinned_options : [],
-      exam_code: q.exam_code || 'CS2026',
+      exam_code: q.exam_code || examCodesList[0]?.exam_code || '',
       test_cases: tcs,
     });
     setIsModalOpen(true);
@@ -325,17 +350,24 @@ export default function QuestionControl({ defaultShowPapers = false }: { default
   const submitQuestionForm = async (confirmLiveExam = false) => {
     if (!form.question.trim()) return;
 
+    const cleanTags = form.tags.split(',').map((t) => t.trim()).filter((t) => t && !/^set\s*:/i.test(t) && !/^type\s*:/i.test(t));
+    cleanTags.push(`type:${form.question_type}`);
+    if (form.question_set) {
+      cleanTags.push(`set:${form.question_set}`);
+    }
+
     const payload: any = {
       question: form.question,
       question_text: form.question,
       question_type: form.question_type,
-      marks: Number(form.marks),
+      marks: form.question_type === 'essay' ? 0 : Number(form.marks),
       penalty: Number(form.penalty),
       difficulty: form.difficulty,
       topic: form.topic,
-      sector: form.sector,
-      exam_code: form.exam_code || 'CS2026',
-      tags: form.tags.split(',').map((t) => t.trim()).filter(Boolean),
+      section: form.section.trim() || 'General',
+      question_set: form.question_set || '',
+      exam_code: form.exam_code || examCodesList[0]?.exam_code || 'CS2026',
+      tags: cleanTags,
       pinned_options: Array.isArray(form.pinned_options) ? form.pinned_options : [],
       ...(confirmLiveExam ? { confirm_live_exam: true } : {}),
     };
@@ -443,10 +475,234 @@ export default function QuestionControl({ defaultShowPapers = false }: { default
     }
   };
 
-  // Distinct Topics for topic filter dropdown
-  const uniqueTopics = Array.from(
-    new Set(questions.map((q) => q.topic).filter(Boolean))
+  // Pool matching archive filter (used to compute live section/set/exam counts)
+  const archiveScopedQuestions = useMemo(
+    () =>
+      questions.filter((q) => {
+        if (archiveFilter === 'active' && q.is_archived) return false;
+        if (archiveFilter === 'archived' && !q.is_archived) return false;
+        return true;
+      }),
+    [questions, archiveFilter]
   );
+
+  // Dynamic Sections with real question counts (sorted naturally: 01, 02, ... 07, ...)
+  const dynamicSections = useMemo(() => {
+    const map = new Map<string, { count: number; marks: number }>();
+    for (const q of archiveScopedQuestions) {
+      const sec = String(q.section || 'General').trim() || 'General';
+      const entry = map.get(sec) || { count: 0, marks: 0 };
+      entry.count += 1;
+      entry.marks += q.question_type === 'essay' ? 0 : (Number(q.marks) || 0);
+      map.set(sec, entry);
+    }
+    return Array.from(map.entries())
+      .sort(([a], [b]) => naturalSectionCompare(a, b))
+      .map(([name, meta]) => ({ name, ...meta }));
+  }, [archiveScopedQuestions]);
+
+  // Dynamic Sets (Set A / Set B / Set C / Set D / Unassigned) with live counts
+  const dynamicSets = useMemo(() => {
+    const counts = new Map<string, number>();
+    let unassignedCount = 0;
+    for (const q of archiveScopedQuestions) {
+      const s = normalizeSetLabel(q);
+      if (s) counts.set(s, (counts.get(s) || 0) + 1);
+      else unassignedCount += 1;
+    }
+    const items = Array.from(counts.entries())
+      .sort(([a], [b]) => a.localeCompare(b))
+      .map(([id, count]) => ({ id, label: `Set ${id}`, count }));
+    if (unassignedCount > 0) {
+      items.push({ id: 'unassigned', label: 'Unassigned', count: unassignedCount });
+    }
+    return items;
+  }, [archiveScopedQuestions]);
+
+  // Distinct Exam Codes present in bank (with exam name & question count)
+  const bankExamCodes = useMemo(() => {
+    const map = new Map<string, { name: string; count: number }>();
+    for (const q of archiveScopedQuestions) {
+      const code = String(q.exam_code || '').trim().toUpperCase();
+      if (!code) continue;
+      const entry = map.get(code) || {
+        name: q.exam_name || examCodesList.find((e) => e.exam_code.toUpperCase() === code)?.exam_name || code,
+        count: 0,
+      };
+      entry.count += 1;
+      map.set(code, entry);
+    }
+    return Array.from(map.entries())
+      .sort(([a], [b]) => a.localeCompare(b))
+      .map(([code, meta]) => ({ code, ...meta }));
+  }, [archiveScopedQuestions, examCodesList]);
+
+  // Distinct Topics for topic filter dropdown
+  const uniqueTopics = useMemo(
+    () =>
+      Array.from(new Set(archiveScopedQuestions.map((q) => q.topic).filter(Boolean))).sort((a, b) =>
+        a.localeCompare(b)
+      ),
+    [archiveScopedQuestions]
+  );
+
+  // Filtered + Sorted questions
+  const filteredSortedQuestions = useMemo(() => {
+    const list = archiveScopedQuestions.filter((q) => {
+      if (filterSection !== 'all' && (String(q.section || 'General').trim() || 'General') !== filterSection) {
+        return false;
+      }
+      if (filterSet !== 'all') {
+        const s = normalizeSetLabel(q);
+        if (filterSet === 'unassigned' && s !== '') return false;
+        if (filterSet !== 'unassigned' && s !== filterSet) return false;
+      }
+      if (filterExamCode !== 'all' && String(q.exam_code || '').toUpperCase() !== filterExamCode) {
+        return false;
+      }
+      if (filterType !== 'all') {
+        const rawT = q.question_type === 'code' ? 'coding' : q.question_type;
+        if (rawT !== filterType) return false;
+      }
+      if (filterDifficulty !== 'all' && q.difficulty !== filterDifficulty) {
+        return false;
+      }
+      if (topicFilter !== 'all' && q.topic !== topicFilter) {
+        return false;
+      }
+      return true;
+    });
+
+    list.sort((a, b) => {
+      if (sortBy === 'section') {
+        const secCmp = naturalSectionCompare(String(a.section || 'General'), String(b.section || 'General'));
+        if (secCmp !== 0) return secCmp;
+        const setCmp = (normalizeSetLabel(a) || 'ZZ').localeCompare(normalizeSetLabel(b) || 'ZZ');
+        if (setCmp !== 0) return setCmp;
+        const ordCmp = (Number(a.display_order) || 999999) - (Number(b.display_order) || 999999);
+        if (ordCmp !== 0) return ordCmp;
+        return String(a.question || '').localeCompare(String(b.question || ''));
+      }
+      if (sortBy === 'set') {
+        const setCmp = (normalizeSetLabel(a) || 'ZZ').localeCompare(normalizeSetLabel(b) || 'ZZ');
+        if (setCmp !== 0) return setCmp;
+        return naturalSectionCompare(String(a.section || 'General'), String(b.section || 'General'));
+      }
+      if (sortBy === 'exam') {
+        const exCmp = String(a.exam_code || 'ZZZ').localeCompare(String(b.exam_code || 'ZZZ'));
+        if (exCmp !== 0) return exCmp;
+        return naturalSectionCompare(String(a.section || 'General'), String(b.section || 'General'));
+      }
+      if (sortBy === 'difficulty') {
+        const dCmp = (DIFFICULTY_RANK[a.difficulty] || 2) - (DIFFICULTY_RANK[b.difficulty] || 2);
+        if (dCmp !== 0) return dCmp;
+        return naturalSectionCompare(String(a.section || 'General'), String(b.section || 'General'));
+      }
+      if (sortBy === 'marks_desc') {
+        const mCmp = (Number(b.marks) || 0) - (Number(a.marks) || 0);
+        if (mCmp !== 0) return mCmp;
+        return naturalSectionCompare(String(a.section || 'General'), String(b.section || 'General'));
+      }
+      if (sortBy === 'type') {
+        const tCmp = String(a.question_type).localeCompare(String(b.question_type));
+        if (tCmp !== 0) return tCmp;
+        return naturalSectionCompare(String(a.section || 'General'), String(b.section || 'General'));
+      }
+      // newest
+      return String(b.created_at || '').localeCompare(String(a.created_at || ''));
+    });
+
+    return list;
+  }, [archiveScopedQuestions, filterSection, filterSet, filterExamCode, filterType, filterDifficulty, topicFilter, sortBy]);
+
+  const filteredTotalMarks = useMemo(
+    () => filteredSortedQuestions.reduce((sum, q) => sum + (q.question_type === 'essay' ? 0 : (Number(q.marks) || 0)), 0),
+    [filteredSortedQuestions]
+  );
+
+  // Saved Papers sorted & filtered (Active by default!)
+  const activeSavedPapersCount = useMemo(() => savedPapers.filter((p) => !p.is_archived).length, [savedPapers]);
+  const archivedSavedPapersCount = useMemo(() => savedPapers.filter((p) => p.is_archived).length, [savedPapers]);
+  const visibleSavedPapers = useMemo(() => {
+    const base = savedPapers.filter((p) => {
+      if (savedPapersFilter === 'active' && p.is_archived) return false;
+      if (savedPapersFilter === 'archived' && !p.is_archived) return false;
+      return true;
+    });
+    return [...base].sort((a, b) => {
+      if (savedPapersSort === 'title') return String(a.title || '').localeCompare(String(b.title || ''));
+      if (savedPapersSort === 'questions') return (Number(b.total_questions) || 0) - (Number(a.total_questions) || 0);
+      if (savedPapersSort === 'marks') return (Number(b.total_marks) || 0) - (Number(a.total_marks) || 0);
+      return String(b.created_at || '').localeCompare(String(a.created_at || ''));
+    });
+  }, [savedPapers, savedPapersFilter, savedPapersSort]);
+
+  const hasActiveFilters =
+    filterCollege !== 'all' ||
+    filterSection !== 'all' ||
+    filterSet !== 'all' ||
+    filterExamCode !== 'all' ||
+    filterType !== 'all' ||
+    filterDifficulty !== 'all' ||
+    topicFilter !== 'all' ||
+    search.trim() !== '' ||
+    archiveFilter !== 'active';
+
+  const resetAllFilters = () => {
+    setFilterCollege('all');
+    setFilterSection('all');
+    setFilterSet('all');
+    setFilterExamCode('all');
+    setFilterType('all');
+    setFilterDifficulty('all');
+    setTopicFilter('all');
+    setArchiveFilter('active');
+    setSearch('');
+  };
+
+  const sectionSuggestions = useMemo(
+    () => Array.from(new Set([...DEFAULT_SECTION_SUGGESTIONS, ...dynamicSections.map((s) => s.name)])).sort(naturalSectionCompare),
+    [dynamicSections]
+  );
+
+  // Page slice & grouped buckets
+  const pagedQuestions = useMemo(
+    () => filteredSortedQuestions.slice((currentPage - 1) * PAGE_SIZE, currentPage * PAGE_SIZE),
+    [filteredSortedQuestions, currentPage]
+  );
+
+  const groupedPagedQuestions = useMemo(() => {
+    if (groupBy === 'none') {
+      return [{ key: '__all__', label: '', count: pagedQuestions.length, marks: pagedQuestions.reduce((s, q) => s + (q.question_type === 'essay' ? 0 : (Number(q.marks) || 0)), 0), items: pagedQuestions }];
+    }
+    const groups = new Map<string, { label: string; items: QuestionItem[] }>();
+    for (const q of pagedQuestions) {
+      let key = '';
+      let label = '';
+      if (groupBy === 'section') {
+        key = String(q.section || 'General').trim() || 'General';
+        label = key;
+      } else if (groupBy === 'set') {
+        const s = normalizeSetLabel(q);
+        key = s ? `SET-${s}` : 'SET-ZZ';
+        label = s ? `Set ${s}` : 'Unassigned Set';
+      } else {
+        const code = String(q.exam_code || 'UNASSIGNED').toUpperCase();
+        key = code;
+        label = q.exam_name && q.exam_name !== code ? `${code} — ${q.exam_name}` : code;
+      }
+      const g = groups.get(key) || { label, items: [] };
+      g.items.push(q);
+      groups.set(key, g);
+    }
+    return Array.from(groups.entries()).map(([key, g]) => ({
+      key,
+      label: g.label,
+      count: g.items.length,
+      marks: g.items.reduce((s, q) => s + (q.question_type === 'essay' ? 0 : (Number(q.marks) || 0)), 0),
+      items: g.items,
+    }));
+  }, [pagedQuestions, groupBy]);
 
   return (
     <AnimatedPage>
@@ -476,7 +732,7 @@ export default function QuestionControl({ defaultShowPapers = false }: { default
                 style={{ padding: '10px 16px', fontWeight: 700, borderRadius: 8, borderColor: 'rgba(56, 189, 248, 0.45)', color: '#38BDF8', display: 'flex', alignItems: 'center', gap: 6 }}
               >
                 <IconBook size={14} color="#38BDF8" />
-                <span>Saved Papers ({savedPapers.filter((p) => !p.is_archived).length})</span>
+                <span>Saved Papers ({activeSavedPapersCount})</span>
               </button>
               <button
                 onClick={() => navigate('/admin/questions/import')}
@@ -532,56 +788,81 @@ export default function QuestionControl({ defaultShowPapers = false }: { default
             </div>
           )}
 
-          {/* Institutional 5-Sector Navigation Strip */}
+          {/* Dynamic Section Navigation Strip (built from real question sections — sorted 01 → 07, A → Z) */}
           <div
             style={{
               display: 'flex',
+              flexWrap: 'wrap',
               gap: 8,
-              marginBottom: 20,
-              overflowX: 'auto',
-              paddingBottom: 4,
+              marginBottom: 16,
             }}
           >
-            {[
-              { id: 'all', label: 'All Sectors (Full Bank)', icon: <IconGlobe size={15} color="#38BDF8" /> },
-              { id: 'Sector 1', label: 'S1 · Quantitative Aptitude', icon: <IconChart size={15} color="#10B981" /> },
-              { id: 'Sector 2', label: 'S2 · Logical Reasoning', icon: <IconCpu size={15} color="#A855F7" /> },
-              { id: 'Sector 3', label: 'S3 · Core CS Systems', icon: <IconCode size={15} color="#06B6D4" /> },
-              { id: 'Sector 4', label: 'S4 · Algorithms & DS', icon: <IconFlash size={15} color="#F59E0B" /> },
-              { id: 'Sector 5', label: 'S5 · Full-Stack Architecture', icon: <IconBuilding size={15} color="#EC4899" /> },
-            ].map((s) => {
-              const active = filterSector === s.id;
+            <button
+              type="button"
+              onClick={() => setFilterSection('all')}
+              style={{
+                padding: '8px 14px',
+                borderRadius: 8,
+                fontSize: '0.8rem',
+                fontWeight: 700,
+                whiteSpace: 'nowrap',
+                cursor: 'pointer',
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: 6,
+                border: filterSection === 'all' ? '1px solid #FFC200' : '1px solid rgba(255, 255, 255, 0.12)',
+                background: filterSection === 'all'
+                  ? 'linear-gradient(135deg, rgba(255, 194, 0, 0.22) 0%, rgba(234, 88, 12, 0.22) 100%)'
+                  : 'rgba(15, 23, 42, 0.6)',
+                color: filterSection === 'all' ? '#FFC200' : '#CBD5E1',
+              }}
+            >
+              <IconGlobe size={14} color={filterSection === 'all' ? '#FFC200' : '#38BDF8'} />
+              <span>All Sections ({archiveScopedQuestions.length})</span>
+            </button>
+
+            {dynamicSections.map((sec) => {
+              const active = filterSection === sec.name;
               return (
                 <button
-                  key={s.id}
+                  key={sec.name}
                   type="button"
-                  onClick={() => setFilterSector(s.id)}
+                  onClick={() => setFilterSection(active ? 'all' : sec.name)}
                   style={{
-                    padding: '8px 16px',
+                    padding: '8px 14px',
                     borderRadius: 8,
-                    fontSize: '0.82rem',
+                    fontSize: '0.8rem',
                     fontWeight: 700,
                     whiteSpace: 'nowrap',
                     cursor: 'pointer',
-                    display: 'flex',
+                    display: 'inline-flex',
                     alignItems: 'center',
                     gap: 6,
-                    transition: 'all 0.15s ease',
                     border: active ? '1px solid #FFC200' : '1px solid rgba(255, 255, 255, 0.12)',
                     background: active
-                      ? 'linear-gradient(135deg, rgba(255, 194, 0, 0.22) 0%, rgba(234, 88, 12, 0.25) 100%)'
+                      ? 'linear-gradient(135deg, rgba(255, 194, 0, 0.22) 0%, rgba(234, 88, 12, 0.22) 100%)'
                       : 'rgba(15, 23, 42, 0.6)',
                     color: active ? '#FFC200' : '#94A3B8',
                   }}
                 >
-                  <span>{s.icon}</span>
-                  <span>{s.label}</span>
+                  <span>{sec.name}</span>
+                  <span
+                    style={{
+                      fontSize: '0.7rem',
+                      padding: '1px 6px',
+                      borderRadius: 999,
+                      background: active ? 'rgba(255, 194, 0, 0.25)' : 'rgba(148, 163, 184, 0.15)',
+                      color: active ? '#FEF08A' : '#CBD5E1',
+                    }}
+                  >
+                    {sec.count}
+                  </span>
                 </button>
               );
             })}
           </div>
 
-          {/* Multi-Dimensional Filter Bar (College, Topic, Difficulty, Type, Search) */}
+          {/* Multi-Dimensional Filter, Sort & Grouping Bar */}
           <div
             className="card"
             style={{
@@ -589,20 +870,20 @@ export default function QuestionControl({ defaultShowPapers = false }: { default
               borderRadius: 12,
               background: 'rgba(15, 23, 42, 0.75)',
               border: '1px solid rgba(255, 194, 0, 0.2)',
-              marginBottom: 24,
+              marginBottom: 20,
             }}
           >
-            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: 14, marginBottom: 14 }}>
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(260px, 1fr))', gap: 12, marginBottom: 14 }}>
               {/* College Filter */}
               <div>
-                <label style={{ fontSize: '0.75rem', fontWeight: 700, color: '#94A3B8', textTransform: 'uppercase', display: 'block', marginBottom: 4 }}>
+                <label style={{ fontSize: '0.72rem', fontWeight: 700, color: '#94A3B8', textTransform: 'uppercase', display: 'block', marginBottom: 4 }}>
                   College Scope
                 </label>
                 <select
                   className="form-input"
                   value={filterCollege}
                   onChange={(e) => setFilterCollege(e.target.value)}
-                  style={{ width: '100%', fontSize: '0.84rem' }}
+                  style={{ width: '100%', fontSize: '0.82rem' }}
                 >
                   <option value="all">All Colleges / Global</option>
                   {colleges.map((col) => (
@@ -613,16 +894,36 @@ export default function QuestionControl({ defaultShowPapers = false }: { default
                 </select>
               </div>
 
+              {/* Exam Code / Paper Filter */}
+              <div>
+                <label style={{ fontSize: '0.72rem', fontWeight: 700, color: '#94A3B8', textTransform: 'uppercase', display: 'block', marginBottom: 4 }}>
+                  Exam Code / Paper
+                </label>
+                <select
+                  className="form-input"
+                  value={filterExamCode}
+                  onChange={(e) => setFilterExamCode(e.target.value)}
+                  style={{ width: '100%', fontSize: '0.82rem' }}
+                >
+                  <option value="all">All Exam Papers ({bankExamCodes.length})</option>
+                  {bankExamCodes.map((ec) => (
+                    <option key={ec.code} value={ec.code}>
+                      {ec.code} — {ec.name} ({ec.count})
+                    </option>
+                  ))}
+                </select>
+              </div>
+
               {/* Difficulty Filter */}
               <div>
-                <label style={{ fontSize: '0.75rem', fontWeight: 700, color: '#94A3B8', textTransform: 'uppercase', display: 'block', marginBottom: 4 }}>
-                  Difficulty Tier
+                <label style={{ fontSize: '0.72rem', fontWeight: 700, color: '#94A3B8', textTransform: 'uppercase', display: 'block', marginBottom: 4 }}>
+                  Difficulty
                 </label>
                 <select
                   className="form-input"
                   value={filterDifficulty}
                   onChange={(e) => setFilterDifficulty(e.target.value)}
-                  style={{ width: '100%', fontSize: '0.84rem' }}
+                  style={{ width: '100%', fontSize: '0.82rem' }}
                 >
                   <option value="all">All Difficulties</option>
                   <option value="Easy">Easy</option>
@@ -633,14 +934,14 @@ export default function QuestionControl({ defaultShowPapers = false }: { default
 
               {/* Topic Filter */}
               <div>
-                <label style={{ fontSize: '0.75rem', fontWeight: 700, color: '#94A3B8', textTransform: 'uppercase', display: 'block', marginBottom: 4 }}>
-                  Topic / Subtopic
+                <label style={{ fontSize: '0.72rem', fontWeight: 700, color: '#94A3B8', textTransform: 'uppercase', display: 'block', marginBottom: 4 }}>
+                  Topic
                 </label>
                 <select
                   className="form-input"
                   value={topicFilter}
                   onChange={(e) => setTopicFilter(e.target.value)}
-                  style={{ width: '100%', fontSize: '0.84rem' }}
+                  style={{ width: '100%', fontSize: '0.82rem' }}
                 >
                   <option value="all">All Topics</option>
                   {uniqueTopics.map((top) => (
@@ -651,32 +952,122 @@ export default function QuestionControl({ defaultShowPapers = false }: { default
                 </select>
               </div>
 
+              {/* Sort By */}
+              <div>
+                <label style={{ fontSize: '0.72rem', fontWeight: 700, color: '#94A3B8', textTransform: 'uppercase', display: 'block', marginBottom: 4 }}>
+                  Sort By
+                </label>
+                <select
+                  aria-label="Sort questions"
+                  className="form-input"
+                  value={sortBy}
+                  onChange={(e) => setSortBy(e.target.value as any)}
+                  style={{ width: '100%', fontSize: '0.82rem' }}
+                >
+                  <option value="section">Section (01 → 07, A → Z)</option>
+                  <option value="set">Set (A → D, then Section)</option>
+                  <option value="exam">Exam Code (A → Z)</option>
+                  <option value="marks_desc">Marks (High → Low)</option>
+                  <option value="difficulty">Difficulty (Easy → Hard)</option>
+                  <option value="type">Question Type</option>
+                  <option value="newest">Newest First</option>
+                </select>
+              </div>
+
               {/* Free-Text Search */}
               <div>
-                <label style={{ fontSize: '0.75rem', fontWeight: 700, color: '#94A3B8', textTransform: 'uppercase', display: 'block', marginBottom: 4 }}>
+                <label style={{ fontSize: '0.72rem', fontWeight: 700, color: '#94A3B8', textTransform: 'uppercase', display: 'block', marginBottom: 4 }}>
                   Keyword Search
                 </label>
                 <input
                   type="text"
-                  placeholder="Search question text, tags..."
+                  placeholder="Search question, section, code..."
                   value={search}
                   onChange={(e) => setSearch(e.target.value)}
                   className="form-input"
-                  style={{ width: '100%', fontSize: '0.84rem' }}
+                  style={{ width: '100%', fontSize: '0.82rem' }}
                 />
               </div>
             </div>
 
-            {/* Question Type Filter Pills */}
-            <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap', borderTop: '1px solid rgba(255, 255, 255, 0.08)', paddingTop: 14 }}>
-              <span style={{ fontSize: '0.78rem', fontWeight: 700, color: '#CBD5E1' }}>Question Type:</span>
+            {/* Row 2: Set Pills + Question Type Pills + Group By + Archive Filter */}
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap', borderTop: '1px solid rgba(255, 255, 255, 0.08)', paddingTop: 12, marginBottom: 10 }}>
+              <span style={{ fontSize: '0.74rem', fontWeight: 700, color: '#CBD5E1' }}>Set:</span>
+              <button
+                type="button"
+                onClick={() => setFilterSet('all')}
+                className="btn btn-ghost btn-sm"
+                style={{
+                  borderRadius: 6,
+                  padding: '4px 10px',
+                  fontSize: '0.76rem',
+                  fontWeight: filterSet === 'all' ? 700 : 500,
+                  background: filterSet === 'all' ? 'rgba(56, 189, 248, 0.18)' : 'transparent',
+                  border: `1px solid ${filterSet === 'all' ? '#38BDF8' : 'rgba(255, 255, 255, 0.1)'}`,
+                  color: filterSet === 'all' ? '#7DD3FC' : '#94A3B8',
+                }}
+              >
+                All Sets
+              </button>
+              {dynamicSets.map((s) => (
+                <button
+                  key={s.id}
+                  type="button"
+                  onClick={() => setFilterSet(filterSet === s.id ? 'all' : s.id)}
+                  className="btn btn-ghost btn-sm"
+                  style={{
+                    borderRadius: 6,
+                    padding: '4px 10px',
+                    fontSize: '0.76rem',
+                    fontWeight: filterSet === s.id ? 700 : 500,
+                    background: filterSet === s.id ? 'rgba(168, 85, 247, 0.2)' : 'transparent',
+                    border: `1px solid ${filterSet === s.id ? '#C084FC' : 'rgba(255, 255, 255, 0.1)'}`,
+                    color: filterSet === s.id ? '#E9D5FF' : '#94A3B8',
+                  }}
+                >
+                  {s.label} ({s.count})
+                </button>
+              ))}
+
+              <div style={{ marginLeft: 'auto', display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                <span style={{ fontSize: '0.74rem', fontWeight: 700, color: '#CBD5E1' }}>Group:</span>
+                {([
+                  { id: 'section', label: 'By Section' },
+                  { id: 'set', label: 'By Set' },
+                  { id: 'exam', label: 'By Exam' },
+                  { id: 'none', label: 'Flat' },
+                ] as const).map((g) => (
+                  <button
+                    key={g.id}
+                    type="button"
+                    onClick={() => setGroupBy(g.id)}
+                    style={{
+                      borderRadius: 6,
+                      padding: '4px 10px',
+                      fontSize: '0.74rem',
+                      fontWeight: groupBy === g.id ? 700 : 500,
+                      cursor: 'pointer',
+                      background: groupBy === g.id ? 'rgba(255, 194, 0, 0.18)' : 'rgba(255, 255, 255, 0.03)',
+                      border: `1px solid ${groupBy === g.id ? '#FFC200' : 'rgba(255, 255, 255, 0.1)'}`,
+                      color: groupBy === g.id ? '#FFC200' : '#94A3B8',
+                    }}
+                  >
+                    {g.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            {/* Row 3: Question Type Filter Pills + Status + Reset */}
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap', borderTop: '1px solid rgba(255, 255, 255, 0.06)', paddingTop: 10 }}>
+              <span style={{ fontSize: '0.74rem', fontWeight: 700, color: '#CBD5E1' }}>Type:</span>
               {[
                 { id: 'all', label: 'All Types' },
                 { id: 'mcq', label: 'MCQs' },
-                { id: 'coding', label: 'Coding Challenges' },
-                { id: 'aptitude', label: 'Aptitude & Velocity' },
-                { id: 'diagram', label: 'Diagram & Visual' },
-                { id: 'essay', label: 'Essay Writing' },
+                { id: 'coding', label: 'Coding' },
+                { id: 'aptitude', label: 'Aptitude' },
+                { id: 'diagram', label: 'Diagram' },
+                { id: 'essay', label: 'Essay' },
               ].map((tab) => (
                 <button
                   key={tab.id}
@@ -684,8 +1075,8 @@ export default function QuestionControl({ defaultShowPapers = false }: { default
                   className="btn btn-ghost btn-sm"
                   style={{
                     borderRadius: 6,
-                    padding: '6px 12px',
-                    fontSize: '0.78rem',
+                    padding: '4px 10px',
+                    fontSize: '0.76rem',
                     fontWeight: filterType === tab.id ? 700 : 500,
                     background: filterType === tab.id ? 'rgba(255, 194, 0, 0.15)' : 'transparent',
                     border: `1px solid ${filterType === tab.id ? '#FFC200' : 'rgba(255, 255, 255, 0.1)'}`,
@@ -695,17 +1086,29 @@ export default function QuestionControl({ defaultShowPapers = false }: { default
                   {tab.label}
                 </button>
               ))}
-              <select
-                aria-label="Filter questions by archive status"
-                className="form-input"
-                value={archiveFilter}
-                onChange={(e) => { setArchiveFilter(e.target.value as 'active' | 'archived' | 'all'); setCurrentPage(1); }}
-                style={{ width: 'auto', minWidth: 150, marginLeft: 'auto', fontSize: '0.8rem', padding: '5px 10px' }}
-              >
-                <option value="active">Active Questions</option>
-                <option value="archived">Archived Only</option>
-                <option value="all">All Questions</option>
-              </select>
+              <div style={{ marginLeft: 'auto', display: 'flex', alignItems: 'center', gap: 8 }}>
+                {hasActiveFilters && (
+                  <button
+                    type="button"
+                    onClick={resetAllFilters}
+                    className="btn btn-ghost btn-sm"
+                    style={{ fontSize: '0.74rem', padding: '4px 10px', color: '#FCA5A5', border: '1px solid rgba(248,113,113,0.35)' }}
+                  >
+                    Reset Filters
+                  </button>
+                )}
+                <select
+                  aria-label="Filter questions by archive status"
+                  className="form-input"
+                  value={archiveFilter}
+                  onChange={(e) => setArchiveFilter(e.target.value as 'active' | 'archived' | 'all')}
+                  style={{ width: 'auto', minWidth: 145, fontSize: '0.78rem', padding: '5px 10px' }}
+                >
+                  <option value="active">Active Questions</option>
+                  <option value="archived">Archived Only</option>
+                  <option value="all">All Statuses</option>
+                </select>
+              </div>
             </div>
           </div>
 
@@ -715,18 +1118,55 @@ export default function QuestionControl({ defaultShowPapers = false }: { default
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 14, flexWrap: 'wrap', gap: 10 }}>
                 <div>
                   <h3 style={{ margin: 0, fontSize: '1.1rem', fontWeight: 800, color: '#F8FAFC' }}>
-                    Reusable Saved Question Papers (Immutable Snapshots)
+                    Reusable Saved Question Papers ({activeSavedPapersCount} Active{archivedSavedPapersCount > 0 ? ` · ${archivedSavedPapersCount} Archived` : ''})
                   </h3>
                   <div style={{ fontSize: '0.78rem', color: '#94A3B8', marginTop: 2 }}>
-                    Editing a bank question later never alters saved papers or historical exam results.
+                    Immutable snapshots sorted &amp; filtered cleanly. Editing a bank question later never alters saved papers or past results.
                   </div>
                 </div>
-                <button type="button" className="btn btn-ghost btn-sm" onClick={() => setShowSavedPapersPanel(false)}>
-                  Close
-                </button>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                  {([
+                    { id: 'active', label: `Active (${activeSavedPapersCount})` },
+                    { id: 'archived', label: `Archived (${archivedSavedPapersCount})` },
+                    { id: 'all', label: `All (${savedPapers.length})` },
+                  ] as const).map((t) => (
+                    <button
+                      key={t.id}
+                      type="button"
+                      onClick={() => setSavedPapersFilter(t.id)}
+                      style={{
+                        padding: '4px 10px',
+                        borderRadius: 6,
+                        fontSize: '0.75rem',
+                        fontWeight: 700,
+                        cursor: 'pointer',
+                        border: savedPapersFilter === t.id ? '1px solid #38BDF8' : '1px solid rgba(255,255,255,0.12)',
+                        background: savedPapersFilter === t.id ? 'rgba(56,189,248,0.18)' : 'rgba(15,23,42,0.6)',
+                        color: savedPapersFilter === t.id ? '#7DD3FC' : '#94A3B8',
+                      }}
+                    >
+                      {t.label}
+                    </button>
+                  ))}
+                  <select
+                    aria-label="Sort saved papers"
+                    className="form-input"
+                    value={savedPapersSort}
+                    onChange={(e) => setSavedPapersSort(e.target.value as any)}
+                    style={{ width: 'auto', minWidth: 140, fontSize: '0.76rem', padding: '4px 8px' }}
+                  >
+                    <option value="newest">Newest First</option>
+                    <option value="title">Title (A → Z)</option>
+                    <option value="questions">Most Questions</option>
+                    <option value="marks">Highest Marks</option>
+                  </select>
+                  <button type="button" className="btn btn-ghost btn-sm" onClick={() => setShowSavedPapersPanel(false)}>
+                    Close
+                  </button>
+                </div>
               </div>
 
-              {/* Save current visible questions into a reusable paper */}
+              {/* Save current visible sorted/filtered questions into a reusable paper */}
               <div style={{ display: 'grid', gridTemplateColumns: '1.6fr 1fr 1fr auto', gap: 8, alignItems: 'center', marginBottom: 16 }}>
                 <input
                   className="form-input"
@@ -749,23 +1189,24 @@ export default function QuestionControl({ defaultShowPapers = false }: { default
                 <button
                   type="button"
                   className="btn btn-primary btn-sm"
-                  disabled={paperSaving || !newPaperTitle.trim() || questions.length === 0}
+                  disabled={paperSaving || !newPaperTitle.trim() || filteredSortedQuestions.filter((q) => !q.is_archived).length === 0}
                   onClick={async () => {
                     const token = localStorage.getItem('admin_token') || localStorage.getItem('faculty_token') || '';
+                    const activeBank = filteredSortedQuestions.filter((q) => !q.is_archived);
                     setPaperSaving(true);
                     try {
-                      const activeBank = questions.filter((q) => !q.is_archived);
                       await axios.post(`${API_BASE_URL}/api/admin/question-papers`, {
                         title: newPaperTitle.trim(),
                         college_id: filterCollege !== 'all' ? filterCollege : null,
                         department: newPaperDept.trim(),
                         category: newPaperCategory.trim(),
-                        section: filterSector !== 'all' ? filterSector : 'General',
+                        section: filterSection !== 'all' ? filterSection : 'General',
                         topic: topicFilter !== 'all' ? topicFilter : 'Mixed',
                         questions: activeBank.slice(0, 120),
                       }, { headers: token ? { Authorization: `Bearer ${token}` } : {} });
+                      const savedTitle = newPaperTitle.trim();
                       setNewPaperTitle('');
-                      setActionMsg(`Saved reusable paper "${newPaperTitle.trim()}" (${Math.min(120, activeBank.length)} snapshot questions).`);
+                      setActionMsg(`Saved reusable paper "${savedTitle}" (${Math.min(120, activeBank.length)} snapshot questions).`);
                       loadSavedPapers();
                     } catch (err: any) {
                       setActionMsg(`[ERROR] ${err?.response?.data?.error || err.message}`);
@@ -774,26 +1215,50 @@ export default function QuestionControl({ defaultShowPapers = false }: { default
                     }
                   }}
                 >
-                  {paperSaving ? 'Saving...' : `Save Filtered (${questions.filter((q) => !q.is_archived).length} Qs)`}
+                  {paperSaving ? 'Saving...' : `Save Filtered (${filteredSortedQuestions.filter((q) => !q.is_archived).length} Qs)`}
                 </button>
               </div>
 
-              {savedPapers.length === 0 ? (
+              {visibleSavedPapers.length === 0 ? (
                 <div style={{ padding: 20, textAlign: 'center', color: '#94A3B8', fontSize: '0.84rem', border: '1px dashed rgba(255,255,255,0.12)', borderRadius: 10 }}>
-                  No saved reusable papers yet. Filter questions above and click "Save Filtered" to snapshot your first paper.
+                  {savedPapersFilter === 'archived'
+                    ? 'No archived papers.'
+                    : savedPapers.length > 0
+                    ? 'No active papers match this view.'
+                    : 'No saved reusable papers yet. Filter questions above and click "Save Filtered" to snapshot your first paper.'}
+                  {savedPapersFilter === 'active' && archivedSavedPapersCount > 0 && (
+                    <button
+                      type="button"
+                      className="btn btn-ghost btn-sm"
+                      style={{ marginLeft: 10, color: '#7DD3FC' }}
+                      onClick={() => setSavedPapersFilter('archived')}
+                    >
+                      View Archived ({archivedSavedPapersCount})
+                    </button>
+                  )}
                 </div>
               ) : (
-                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(300px, 1fr))', gap: 12 }}>
-                  {savedPapers.map((sp) => (
-                    <div key={sp.id} style={{ padding: 14, borderRadius: 10, background: 'rgba(15,23,42,0.75)', border: `1px solid ${sp.is_archived ? 'rgba(148,163,184,0.2)' : 'rgba(56,189,248,0.28)'}`, opacity: sp.is_archived ? 0.65 : 1 }}>
-                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 6, marginBottom: 6 }}>
-                        <strong style={{ color: '#F8FAFC', fontSize: '0.92rem' }}>{sp.title}</strong>
-                        <span style={{ fontSize: '0.68rem', padding: '2px 7px', borderRadius: 4, background: 'rgba(56,189,248,0.15)', color: '#7DD3FC', fontWeight: 700 }}>
+                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(310px, 1fr))', gap: 12 }}>
+                  {visibleSavedPapers.map((sp) => (
+                    <div key={sp.id} style={{ padding: 14, borderRadius: 10, background: 'rgba(15,23,42,0.75)', border: `1px solid ${sp.is_archived ? 'rgba(148,163,184,0.22)' : 'rgba(56,189,248,0.28)'}`, opacity: sp.is_archived ? 0.78 : 1 }}>
+                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 8, marginBottom: 6 }}>
+                        <strong style={{ color: '#F8FAFC', fontSize: '0.92rem', lineHeight: 1.3 }}>{sp.title}</strong>
+                        <span style={{ fontSize: '0.68rem', padding: '2px 8px', borderRadius: 4, background: 'rgba(56,189,248,0.15)', color: '#7DD3FC', fontWeight: 700, whiteSpace: 'nowrap', flexShrink: 0 }}>
                           {sp.total_questions} Qs · {sp.total_marks}M
                         </span>
                       </div>
-                      <div style={{ fontSize: '0.72rem', color: '#94A3B8', marginBottom: 10 }}>
-                        {sp.department || 'All Depts'} • {sp.category || 'General'} {sp.is_archived ? '• ARCHIVED' : ''}
+                      <div style={{ fontSize: '0.72rem', color: '#94A3B8', marginBottom: 10, display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 6 }}>
+                        <span>{sp.department || 'All Depts'} • {sp.category || 'General'}</span>
+                        {sp.used_in_exams_count !== undefined && sp.used_in_exams_count > 0 && (
+                          <span style={{ padding: '1px 6px', borderRadius: 4, background: 'rgba(16,185,129,0.14)', color: '#6EE7B7', fontWeight: 600 }}>
+                            Used in {sp.used_in_exams_count} exam{sp.used_in_exams_count === 1 ? '' : 's'}
+                          </span>
+                        )}
+                        {sp.is_archived && (
+                          <span style={{ padding: '1px 6px', borderRadius: 4, background: 'rgba(148,163,184,0.18)', color: '#CBD5E1', fontWeight: 700 }}>
+                            ARCHIVED
+                          </span>
+                        )}
                       </div>
                       <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, marginBottom: 8 }}>
                         <button
@@ -927,14 +1392,39 @@ export default function QuestionControl({ defaultShowPapers = false }: { default
             </div>
           )}
 
-          {/* Question Cards List */}
+          {/* Live Sorted/Grouped Summary Bar */}
+          {!loading && filteredSortedQuestions.length > 0 && (
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12, padding: '8px 14px', borderRadius: 8, background: 'rgba(15,23,42,0.55)', border: '1px solid rgba(255,255,255,0.08)', flexWrap: 'wrap', gap: 8, fontSize: '0.8rem', color: '#CBD5E1' }}>
+              <div>
+                Showing <strong style={{ color: '#F8FAFC' }}>{filteredSortedQuestions.length}</strong> of <strong style={{ color: '#F8FAFC' }}>{archiveScopedQuestions.length}</strong> questions
+                {' · '}
+                <strong style={{ color: '#34D399' }}>{filteredTotalMarks} Total Marks</strong>
+                {dynamicSections.length > 0 && (
+                  <>
+                    {' · '}
+                    <strong style={{ color: '#FDE047' }}>{dynamicSections.length} Sections</strong>
+                  </>
+                )}
+              </div>
+              <div style={{ color: '#94A3B8', fontSize: '0.76rem' }}>
+                Sorted by <strong style={{ color: '#E2E8F0' }}>{sortBy === 'section' ? 'Section' : sortBy === 'set' ? 'Set' : sortBy === 'exam' ? 'Exam Code' : sortBy === 'marks_desc' ? 'Marks' : sortBy === 'difficulty' ? 'Difficulty' : sortBy === 'type' ? 'Type' : 'Newest'}</strong>
+                {groupBy !== 'none' && (
+                  <>
+                    {' · '}Grouped <strong style={{ color: '#E2E8F0' }}>{groupBy === 'section' ? 'by Section' : groupBy === 'set' ? 'by Set' : 'by Exam Code'}</strong>
+                  </>
+                )}
+              </div>
+            </div>
+          )}
+
+          {/* Question Cards List (Sorted & Grouped) */}
           <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
             {loading ? (
               <div style={{ textAlign: 'center', padding: '40px 0', color: '#94A3B8' }}>
                 <div className="btn-spinner" style={{ margin: '0 auto 12px' }} />
                 Loading question bank records...
               </div>
-            ) : questions.length === 0 ? (
+            ) : filteredSortedQuestions.length === 0 ? (
               <div
                 className="card"
                 style={{
@@ -949,308 +1439,380 @@ export default function QuestionControl({ defaultShowPapers = false }: { default
                   No Questions Found
                 </div>
                 <p style={{ color: '#94A3B8', fontSize: '0.85rem', margin: '4px 0 16px' }}>
-                  No questions match your current combination of College, Type, Topic, and Difficulty filters.
+                  No questions match your current combination of Section, Set, Exam Code, College, Type, Topic, and Difficulty filters.
                 </p>
                 <button
-                  onClick={() => {
-                    setFilterCollege('all');
-                    setFilterType('all');
-                    setFilterDifficulty('all');
-                    setTopicFilter('all');
-                    setSearch('');
-                  }}
+                  onClick={resetAllFilters}
                   className="btn btn-outline text-xs"
                 >
                   Reset All Filters
                 </button>
               </div>
             ) : (() => {
-              const visibleQuestions = questions.filter((q) => {
-                if (archiveFilter === 'active' && q.is_archived) return false;
-                if (archiveFilter === 'archived' && !q.is_archived) return false;
-                return true;
-              });
-              if (visibleQuestions.length === 0) {
-                return (
-                  <div className="card" style={{ padding: 32, textAlign: 'center', background: 'rgba(15, 23, 42, 0.5)', border: '1px dashed rgba(255, 255, 255, 0.15)', color: '#94A3B8' }}>
-                    No {archiveFilter === 'archived' ? 'archived' : 'active'} questions match the current filters.
-                  </div>
-                );
-              }
-              return visibleQuestions.slice((currentPage - 1) * PAGE_SIZE, currentPage * PAGE_SIZE).map((q, sliceIdx) => {
-                const idx = (currentPage - 1) * PAGE_SIZE + sliceIdx;
-                const rawType = q.question_type === 'code' ? 'coding' : q.question_type;
-                return (
-                  <div
-                    key={q.id}
-                    className="card"
-                    style={{
-                      padding: '22px 26px',
-                      borderRadius: 14,
-                      border: '1px solid rgba(255, 194, 0, 0.25)',
-                      background: 'rgba(11, 18, 38, 0.75)',
-                      boxShadow: '0 8px 24px rgba(0, 0, 0, 0.4)',
-                    }}
-                  >
-                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 16, flexWrap: 'wrap' }}>
-                      <div style={{ flex: 1, minWidth: 280 }}>
-                        {/* Badges Bar */}
-                        <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: 8, flexWrap: 'wrap' }}>
-                          <span style={{ fontSize: '0.75rem', fontWeight: 800, color: 'var(--color-text-faint)' }}>
-                            #{idx + 1}
-                          </span>
+              let runningIdx = (currentPage - 1) * PAGE_SIZE;
+              return groupedPagedQuestions.map((group) => (
+                <div key={group.key} style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+                  {groupBy !== 'none' && (
+                    <div
+                      style={{
+                        display: 'flex',
+                        justifyContent: 'space-between',
+                        alignItems: 'center',
+                        padding: '10px 16px',
+                        borderRadius: 10,
+                        background: 'linear-gradient(90deg, rgba(255,194,0,0.12) 0%, rgba(15,23,42,0.85) 100%)',
+                        border: '1px solid rgba(255,194,0,0.28)',
+                        marginTop: 4,
+                        flexWrap: 'wrap',
+                        gap: 8,
+                      }}
+                    >
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+                        <span style={{ fontSize: '0.7rem', fontWeight: 800, textTransform: 'uppercase', letterSpacing: '0.06em', color: '#FFC200', padding: '2px 7px', borderRadius: 4, background: 'rgba(255,194,0,0.16)' }}>
+                          {groupBy === 'section' ? 'Section' : groupBy === 'set' ? 'Set' : 'Exam Paper'}
+                        </span>
+                        <strong style={{ color: '#F8FAFC', fontSize: '0.96rem' }}>{group.label}</strong>
+                      </div>
+                      <span style={{ fontSize: '0.78rem', fontWeight: 700, color: '#7DD3FC', whiteSpace: 'nowrap' }}>
+                        {group.count} Q{group.count === 1 ? '' : 's'} · {group.marks} Marks
+                      </span>
+                    </div>
+                  )}
 
-                          {/* Question Type Badge */}
-                          <span
-                            style={{
-                              padding: '3px 8px',
-                              borderRadius: 4,
-                              fontSize: '0.7rem',
-                              fontWeight: 800,
-                              textTransform: 'uppercase',
-                              background:
-                                rawType === 'coding'
-                                  ? 'rgba(139, 92, 246, 0.2)'
-                                  : rawType === 'essay'
-                                  ? 'rgba(236, 72, 153, 0.2)'
-                                  : rawType === 'diagram'
-                                  ? 'rgba(245, 158, 11, 0.2)'
-                                  : rawType === 'aptitude'
-                                  ? 'rgba(16, 185, 129, 0.2)'
-                                  : 'rgba(56, 189, 248, 0.2)',
-                              color:
-                                rawType === 'coding'
-                                  ? '#A78BFA'
-                                  : rawType === 'essay'
-                                  ? '#F472B6'
-                                  : rawType === 'diagram'
-                                  ? '#FBBF24'
-                                  : rawType === 'aptitude'
-                                  ? '#34D399'
-                                  : '#38BDF8',
-                              border: `1px solid currentColor`,
-                            }}
-                          >
-                            {rawType === 'coding'
-                              ? 'Coding Challenge'
-                              : rawType === 'essay'
-                              ? 'Essay Writing'
-                              : rawType === 'diagram'
-                              ? 'Diagram Question'
-                              : rawType === 'aptitude'
-                              ? 'Analytical Aptitude'
-                              : 'MCQ'}
-                          </span>
+                  {group.items.map((q) => {
+                    runningIdx += 1;
+                    const idx = runningIdx;
+                    const rawType = q.question_type === 'code' ? 'coding' : q.question_type;
+                    const setLabel = normalizeSetLabel(q);
+                    return (
+                      <div
+                        key={q.id}
+                        className="card"
+                        style={{
+                          padding: '20px 24px',
+                          borderRadius: 14,
+                          border: '1px solid rgba(255, 194, 0, 0.22)',
+                          background: 'rgba(11, 18, 38, 0.78)',
+                          boxShadow: '0 6px 20px rgba(0, 0, 0, 0.35)',
+                        }}
+                      >
+                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 16, flexWrap: 'wrap' }}>
+                          <div style={{ flex: 1, minWidth: 280 }}>
+                            {/* Badges Bar */}
+                            <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 8, flexWrap: 'wrap' }}>
+                              <span style={{ fontSize: '0.75rem', fontWeight: 800, color: 'var(--color-text-faint)' }}>
+                                #{idx}
+                              </span>
 
-                          {/* Difficulty Badge */}
-                          <span
-                            style={{
-                              padding: '2px 8px',
-                              borderRadius: 4,
-                              fontSize: '0.7rem',
-                              fontWeight: 700,
-                              background:
-                                q.difficulty === 'Easy'
-                                  ? 'rgba(34, 197, 94, 0.15)'
-                                  : q.difficulty === 'Hard'
-                                  ? 'rgba(239, 68, 68, 0.15)'
-                                  : 'rgba(245, 158, 11, 0.15)',
-                              color:
-                                q.difficulty === 'Easy'
-                                  ? '#4ADE80'
-                                  : q.difficulty === 'Hard'
-                                  ? '#F87171'
-                                  : '#FBBF24',
-                            }}
-                          >
-                            {q.difficulty}
-                          </span>
-
-                          {/* Marks & Penalty */}
-                          <span style={{ fontSize: '0.75rem', color: '#10B981', fontWeight: 800 }}>
-                            +{q.marks} Marks
-                          </span>
-                          {q.penalty !== undefined && q.penalty > 0 && (
-                            <span style={{ fontSize: '0.75rem', color: '#EF4444', fontWeight: 700 }}>
-                              -{q.penalty} Penalty
-                            </span>
-                          )}
-
-                          {/* Topic / College */}
-                          <span style={{ fontSize: '0.75rem', color: '#CBD5E1', fontWeight: 600 }}>
-                            {q.topic}
-                          </span>
-                          {q.college_name && (
-                            <span style={{ fontSize: '0.75rem', color: '#93C5FD', fontWeight: 600 }}>
-                              {q.college_name}
-                            </span>
-                          )}
-                          {q.exam_code && (
-                            <span style={{ fontSize: '0.72rem', color: '#94A3B8', fontFamily: 'monospace' }}>
-                              [{q.exam_code}]
-                            </span>
-                          )}
-                        </div>
-
-                        {/* Question Text */}
-                        <div style={{ fontSize: '1.02rem', fontWeight: 700, color: 'var(--color-text)', lineHeight: 1.5, marginBottom: 12 }}>
-                          {q.question}
-                        </div>
-
-                        {/* Diagram Preview Thumbnail if Diagram Type */}
-                        {q.diagram_url && (
-                          <div style={{ marginBottom: 12 }}>
-                            <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-                              <img
-                                src={q.diagram_url}
-                                alt="Diagram preview"
-                                style={{
-                                  maxHeight: 120,
-                                  maxWidth: 240,
-                                  objectFit: 'cover',
-                                  borderRadius: 8,
-                                  border: '1px solid rgba(255, 194, 0, 0.3)',
-                                }}
-                                onError={(e) => {
-                                  (e.target as HTMLElement).style.display = 'none';
-                                }}
-                              />
-                              <a
-                                href={q.diagram_url}
-                                target="_blank"
-                                rel="noreferrer"
-                                style={{ fontSize: '0.75rem', color: '#FBBF24', textDecoration: 'underline' }}
-                              >
-                                Open Full Diagram &rarr;
-                              </a>
-                            </div>
-                          </div>
-                        )}
-
-                        {/* Options Grid for MCQ, Diagram, Aptitude */}
-                        {rawType !== 'coding' && (q.options || q.option_a) && (
-                          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: 8, marginTop: 8 }}>
-                            {[
-                              { label: 'A', val: q.option_a || q.options?.a },
-                              { label: 'B', val: q.option_b || q.options?.b },
-                              { label: 'C', val: q.option_c || q.options?.c },
-                              { label: 'D', val: q.option_d || q.options?.d },
-                            ].map((opt) => {
-                              const isCorrect =
-                                (q.correct_option || q.correct_answer || '').toUpperCase() === opt.label;
-                              return (
-                                <div
-                                  key={opt.label}
+                              {/* Section Badge */}
+                              {q.section && (
+                                <span
                                   style={{
-                                    padding: '8px 12px',
-                                    borderRadius: 6,
-                                    fontSize: '0.82rem',
-                                    background: isCorrect ? 'rgba(16, 185, 129, 0.15)' : 'rgba(255, 255, 255, 0.03)',
-                                    border: `1px solid ${isCorrect ? 'rgba(16, 185, 129, 0.5)' : 'rgba(255, 255, 255, 0.08)'}`,
-                                    color: isCorrect ? '#34D399' : 'var(--color-text-muted)',
-                                    display: 'flex',
-                                    alignItems: 'center',
-                                    gap: 6,
+                                    padding: '2px 8px',
+                                    borderRadius: 4,
+                                    fontSize: '0.7rem',
+                                    fontWeight: 700,
+                                    background: 'rgba(255, 194, 0, 0.14)',
+                                    color: '#FDE047',
+                                    border: '1px solid rgba(255, 194, 0, 0.3)',
                                   }}
                                 >
-                                  <strong>{opt.label}:</strong> {opt.val || '-'}
-                                  {isCorrect && <span style={{ marginLeft: 'auto', fontSize: '0.72rem', fontWeight: 800, display: 'inline-flex', alignItems: 'center', gap: 3 }}><IconCheck size={12} color='#10B981' /><span>KEY</span></span>}
-                                </div>
-                              );
-                            })}
-                          </div>
-                        )}
+                                  {q.section}
+                                </span>
+                              )}
 
-                        {/* Test Cases for Coding Challenges */}
-                        {rawType === 'coding' && (
-                          <div style={{ marginTop: 10, padding: '10px 14px', borderRadius: 8, background: 'rgba(0, 0, 0, 0.35)', border: '1px solid rgba(255, 255, 255, 0.08)' }}>
-                            <div style={{ fontSize: '0.75rem', fontWeight: 700, color: '#A78BFA', textTransform: 'uppercase', marginBottom: 4 }}>
-                              Test Cases Specification:
+                              {/* Set Badge */}
+                              {setLabel && (
+                                <span
+                                  style={{
+                                    padding: '2px 8px',
+                                    borderRadius: 4,
+                                    fontSize: '0.7rem',
+                                    fontWeight: 800,
+                                    background: 'rgba(168, 85, 247, 0.18)',
+                                    color: '#E9D5FF',
+                                    border: '1px solid rgba(192, 132, 252, 0.4)',
+                                  }}
+                                >
+                                  Set {setLabel}
+                                </span>
+                              )}
+
+                              {/* Question Type Badge */}
+                              <span
+                                style={{
+                                  padding: '2px 8px',
+                                  borderRadius: 4,
+                                  fontSize: '0.68rem',
+                                  fontWeight: 800,
+                                  textTransform: 'uppercase',
+                                  background:
+                                    rawType === 'coding'
+                                      ? 'rgba(139, 92, 246, 0.2)'
+                                      : rawType === 'essay'
+                                      ? 'rgba(236, 72, 153, 0.2)'
+                                      : rawType === 'diagram'
+                                      ? 'rgba(245, 158, 11, 0.2)'
+                                      : rawType === 'aptitude'
+                                      ? 'rgba(16, 185, 129, 0.2)'
+                                      : 'rgba(56, 189, 248, 0.2)',
+                                  color:
+                                    rawType === 'coding'
+                                      ? '#A78BFA'
+                                      : rawType === 'essay'
+                                      ? '#F472B6'
+                                      : rawType === 'diagram'
+                                      ? '#FBBF24'
+                                      : rawType === 'aptitude'
+                                      ? '#34D399'
+                                      : '#38BDF8',
+                                  border: `1px solid currentColor`,
+                                }}
+                              >
+                                {rawType === 'coding'
+                                  ? 'Coding'
+                                  : rawType === 'essay'
+                                  ? 'Essay'
+                                  : rawType === 'diagram'
+                                  ? 'Diagram'
+                                  : rawType === 'aptitude'
+                                  ? 'Aptitude'
+                                  : 'MCQ'}
+                              </span>
+
+                              {/* Difficulty Badge */}
+                              <span
+                                style={{
+                                  padding: '2px 8px',
+                                  borderRadius: 4,
+                                  fontSize: '0.7rem',
+                                  fontWeight: 700,
+                                  background:
+                                    q.difficulty === 'Easy'
+                                      ? 'rgba(34, 197, 94, 0.15)'
+                                      : q.difficulty === 'Hard'
+                                      ? 'rgba(239, 68, 68, 0.15)'
+                                      : 'rgba(245, 158, 11, 0.15)',
+                                  color:
+                                    q.difficulty === 'Easy'
+                                      ? '#4ADE80'
+                                      : q.difficulty === 'Hard'
+                                      ? '#F87171'
+                                      : '#FBBF24',
+                                }}
+                              >
+                                {q.difficulty}
+                              </span>
+
+                              {/* Marks & Penalty */}
+                              <span style={{ fontSize: '0.74rem', color: rawType === 'essay' ? '#F9A8D4' : '#10B981', fontWeight: 800 }}>
+                                {rawType === 'essay' ? 'Marks: NA (Rubric)' : `+${q.marks} Marks`}
+                              </span>
+                              {q.penalty !== undefined && q.penalty > 0 && rawType !== 'essay' && (
+                                <span style={{ fontSize: '0.74rem', color: '#EF4444', fontWeight: 700 }}>
+                                  -{q.penalty} Penalty
+                                </span>
+                              )}
+
+                              {/* Topic / Exam Code */}
+                              {q.topic && q.topic.toLowerCase() !== String(q.section || '').toLowerCase() && q.topic.toLowerCase() !== String(q.section || '').replace(/^\d+\s+/, '').toLowerCase() && (
+                                <span style={{ fontSize: '0.74rem', color: '#CBD5E1', fontWeight: 600 }}>
+                                  {q.topic}
+                                </span>
+                              )}
+                              {q.exam_code && (
+                                <span style={{ fontSize: '0.72rem', color: '#94A3B8', fontFamily: 'monospace' }}>
+                                  [{q.exam_code}]
+                                </span>
+                              )}
                             </div>
-                            {Array.isArray(q.test_cases) && q.test_cases.length > 0 ? (
-                              <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
-                                {q.test_cases.map((tc: any, tcIdx: number) => (
-                                  <div key={tcIdx} style={{ fontSize: '0.75rem', fontFamily: 'monospace', color: '#CBD5E1' }}>
-                                    <span style={{ color: tc.is_hidden ? '#F59E0B' : '#38BDF8', fontWeight: 700 }}>
-                                      [{tc.is_hidden ? 'HIDDEN' : 'PUBLIC'}]
-                                    </span>{' '}
-                                    Input: <code style={{ color: '#F8FAFC' }}>{tc.input_text || tc.input}</code> &rarr; Expected:{' '}
-                                    <code style={{ color: '#34D399' }}>{tc.expected_output || tc.output}</code>
-                                  </div>
-                                ))}
+
+                            {/* Question Text */}
+                            <div style={{ fontSize: '1rem', fontWeight: 700, color: 'var(--color-text)', lineHeight: 1.5, marginBottom: 10, whiteSpace: 'pre-wrap' }}>
+                              {q.question}
+                            </div>
+
+                            {/* Code / Pseudocode Block */}
+                            {q.starter_code && q.starter_code.trim() !== '' && (
+                              <pre
+                                style={{
+                                  margin: '0 0 12px 0',
+                                  padding: '10px 14px',
+                                  borderRadius: 8,
+                                  background: 'rgba(2, 6, 23, 0.85)',
+                                  border: '1px solid rgba(56, 189, 248, 0.25)',
+                                  color: '#E2E8F0',
+                                  fontFamily: 'ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace',
+                                  fontSize: '0.8rem',
+                                  lineHeight: 1.5,
+                                  overflowX: 'auto',
+                                  whiteSpace: 'pre',
+                                }}
+                              >
+                                {q.starter_code}
+                              </pre>
+                            )}
+
+                            {/* Diagram Preview Thumbnail */}
+                            {q.diagram_url && (
+                              <div style={{ marginBottom: 12 }}>
+                                <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+                                  <img
+                                    src={q.diagram_url}
+                                    alt="Diagram preview"
+                                    style={{
+                                      maxHeight: 130,
+                                      maxWidth: 260,
+                                      objectFit: 'contain',
+                                      borderRadius: 8,
+                                      background: '#FFFFFF',
+                                      padding: 4,
+                                      border: '1px solid rgba(255, 194, 0, 0.3)',
+                                    }}
+                                    onError={(e) => {
+                                      (e.target as HTMLElement).style.display = 'none';
+                                    }}
+                                  />
+                                  <a
+                                    href={q.diagram_url}
+                                    target="_blank"
+                                    rel="noreferrer"
+                                    style={{ fontSize: '0.75rem', color: '#FBBF24', textDecoration: 'underline' }}
+                                  >
+                                    Open Full Diagram &rarr;
+                                  </a>
+                                </div>
                               </div>
-                            ) : (
-                              <div style={{ fontSize: '0.75rem', color: '#94A3B8', fontFamily: 'monospace' }}>
-                                {typeof q.test_cases === 'string' ? q.test_cases : 'Standard test suite configured.'}
+                            )}
+
+                            {/* Steady 2×2 Side-by-Side Options Grid */}
+                            {rawType !== 'coding' && rawType !== 'essay' && (q.options || q.option_a) && (
+                              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: 8, marginTop: 8 }}>
+                                {[
+                                  { label: 'A', val: q.option_a || q.options?.a },
+                                  { label: 'B', val: q.option_b || q.options?.b },
+                                  { label: 'C', val: q.option_c || q.options?.c },
+                                  { label: 'D', val: q.option_d || q.options?.d },
+                                ].map((opt) => {
+                                  const isCorrect =
+                                    (q.correct_option || q.correct_answer || '').toUpperCase() === opt.label;
+                                  return (
+                                    <div
+                                      key={opt.label}
+                                      style={{
+                                        padding: '8px 12px',
+                                        borderRadius: 6,
+                                        fontSize: '0.82rem',
+                                        background: isCorrect ? 'rgba(16, 185, 129, 0.15)' : 'rgba(255, 255, 255, 0.03)',
+                                        border: `1px solid ${isCorrect ? 'rgba(16, 185, 129, 0.5)' : 'rgba(255, 255, 255, 0.08)'}`,
+                                        color: isCorrect ? '#34D399' : 'var(--color-text-muted)',
+                                        display: 'flex',
+                                        alignItems: 'center',
+                                        gap: 6,
+                                        minWidth: 0,
+                                      }}
+                                    >
+                                      <strong>{opt.label}.</strong>
+                                      <span style={{ overflowWrap: 'anywhere' }}>{opt.val || '-'}</span>
+                                      {isCorrect && <span style={{ marginLeft: 'auto', fontSize: '0.7rem', fontWeight: 800, display: 'inline-flex', alignItems: 'center', gap: 3, flexShrink: 0 }}><IconCheck size={12} color='#10B981' /><span>KEY</span></span>}
+                                    </div>
+                                  );
+                                })}
+                              </div>
+                            )}
+
+                            {/* Test Cases for Coding Challenges */}
+                            {rawType === 'coding' && (
+                              <div style={{ marginTop: 10, padding: '10px 14px', borderRadius: 8, background: 'rgba(0, 0, 0, 0.35)', border: '1px solid rgba(255, 255, 255, 0.08)' }}>
+                                <div style={{ fontSize: '0.75rem', fontWeight: 700, color: '#A78BFA', textTransform: 'uppercase', marginBottom: 4 }}>
+                                  Test Cases Specification:
+                                </div>
+                                {Array.isArray(q.test_cases) && q.test_cases.length > 0 ? (
+                                  <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+                                    {q.test_cases.map((tc: any, tcIdx: number) => (
+                                      <div key={tcIdx} style={{ fontSize: '0.75rem', fontFamily: 'monospace', color: '#CBD5E1' }}>
+                                        <span style={{ color: tc.is_hidden ? '#F59E0B' : '#38BDF8', fontWeight: 700 }}>
+                                          [{tc.is_hidden ? 'HIDDEN' : 'PUBLIC'}]
+                                        </span>{' '}
+                                        Input: <code style={{ color: '#F8FAFC' }}>{tc.input_text || tc.input}</code> &rarr; Expected:{' '}
+                                        <code style={{ color: '#34D399' }}>{tc.expected_output || tc.output}</code>
+                                      </div>
+                                    ))}
+                                  </div>
+                                ) : (
+                                  <div style={{ fontSize: '0.75rem', color: '#94A3B8', fontFamily: 'monospace' }}>
+                                    {typeof q.test_cases === 'string' ? q.test_cases : 'Standard test suite configured.'}
+                                  </div>
+                                )}
                               </div>
                             )}
                           </div>
-                        )}
+
+                          {/* CRUD Actions: View, Edit, Archive */}
+                          <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
+                            <button
+                              onClick={() => setViewingQuestion(q)}
+                              className="btn btn-sm"
+                              style={{
+                                background: 'rgba(56, 189, 248, 0.12)',
+                                color: '#38BDF8',
+                                border: '1px solid rgba(56, 189, 248, 0.4)',
+                                fontWeight: 700,
+                                padding: '6px 12px',
+                                display: 'flex',
+                                alignItems: 'center',
+                                gap: 4,
+                              }}
+                              title="View Full Question Details"
+                            >
+                              <span style={{ display: "inline-flex", alignItems: "center", gap: 4 }}><IconEye size={13} /><span>View</span></span>
+                            </button>
+
+                            <button
+                              onClick={() => handleOpenEditModal(q)}
+                              className="btn btn-sm"
+                              style={{
+                                background: 'rgba(255, 194, 0, 0.14)',
+                                color: '#FFC200',
+                                border: '1px solid rgba(255, 194, 0, 0.4)',
+                                fontWeight: 700,
+                                padding: '6px 12px',
+                                display: 'flex',
+                                alignItems: 'center',
+                                gap: 4,
+                              }}
+                              title="Edit Question and Options"
+                            >
+                              <span style={{ display: "inline-flex", alignItems: "center", gap: 4 }}><IconEdit size={13} /><span>Edit</span></span>
+                            </button>
+
+                            <button
+                              onClick={() => handleArchiveQuestion(q, !q.is_archived)}
+                              className="btn btn-ghost btn-sm"
+                              style={{
+                                color: q.is_archived ? '#34D399' : '#FB923C',
+                                border: `1px solid ${q.is_archived ? 'rgba(52, 211, 153, 0.35)' : 'rgba(249, 115, 22, 0.35)'}`,
+                                padding: '6px 10px',
+                                fontWeight: 700,
+                              }}
+                              title={q.is_archived ? 'Restore archived question' : 'Archive Question safely (preserves student history)'}
+                            >
+                              {q.is_archived ? 'Restore' : 'Archive'}
+                            </button>
+                          </div>
+                        </div>
                       </div>
-
-                      {/* CRUD Actions: View, Edit, Delete */}
-                      <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
-                        <button
-                          onClick={() => setViewingQuestion(q)}
-                          className="btn btn-sm"
-                          style={{
-                            background: 'rgba(56, 189, 248, 0.12)',
-                            color: '#38BDF8',
-                            border: '1px solid rgba(56, 189, 248, 0.4)',
-                            fontWeight: 700,
-                            padding: '6px 12px',
-                            display: 'flex',
-                            alignItems: 'center',
-                            gap: 4,
-                          }}
-                          title="View Full Question Details"
-                        >
-                          <span style={{ display: "inline-flex", alignItems: "center", gap: 4 }}><IconEye size={13} /><span>View</span></span>
-                        </button>
-
-                        <button
-                          onClick={() => handleOpenEditModal(q)}
-                          className="btn btn-sm"
-                          style={{
-                            background: 'rgba(255, 194, 0, 0.14)',
-                            color: '#FFC200',
-                            border: '1px solid rgba(255, 194, 0, 0.4)',
-                            fontWeight: 700,
-                            padding: '6px 12px',
-                            display: 'flex',
-                            alignItems: 'center',
-                            gap: 4,
-                          }}
-                          title="Edit Question and Options"
-                        >
-                          <span style={{ display: "inline-flex", alignItems: "center", gap: 4 }}><IconEdit size={13} /><span>Edit</span></span>
-                        </button>
-
-                        <button
-                          onClick={() => handleArchiveQuestion(q, !q.is_archived)}
-                          className="btn btn-ghost btn-sm"
-                          style={{
-                            color: q.is_archived ? '#34D399' : '#FB923C',
-                            border: `1px solid ${q.is_archived ? 'rgba(52, 211, 153, 0.35)' : 'rgba(249, 115, 22, 0.35)'}`,
-                            padding: '6px 10px',
-                            fontWeight: 700,
-                          }}
-                          title={q.is_archived ? 'Restore archived question' : 'Archive Question safely (preserves student history)'}
-                        >
-                          {q.is_archived ? 'Restore' : 'Archive'}
-                        </button>
-                      </div>
-                    </div>
-                  </div>
-                );
-              });
+                    );
+                  })}
+                </div>
+              ));
             })()}
           </div>
 
           <PaginationBar
             page={currentPage}
             pageSize={PAGE_SIZE}
-            totalItems={questions.length}
+            totalItems={filteredSortedQuestions.length}
             onPageChange={setCurrentPage}
             itemLabel="questions"
           />
@@ -1731,6 +2293,38 @@ export default function QuestionControl({ defaultShowPapers = false }: { default
                         <option value="Easy">Easy</option>
                         <option value="Medium">Medium</option>
                         <option value="Hard">Hard</option>
+                      </select>
+                    </div>
+                  </div>
+
+                  <div style={{ display: 'grid', gridTemplateColumns: '1.6fr 1fr', gap: 12 }}>
+                    <div>
+                      <label className="form-label">Section (e.g. 01 Reasoning Ability)</label>
+                      <input
+                        list="question-sections-list"
+                        className="form-input"
+                        placeholder="01 Reasoning Ability"
+                        value={form.section}
+                        onChange={(e) => setForm({ ...form, section: e.target.value })}
+                      />
+                      <datalist id="question-sections-list">
+                        {sectionSuggestions.map((sec) => (
+                          <option key={sec} value={sec} />
+                        ))}
+                      </datalist>
+                    </div>
+                    <div>
+                      <label className="form-label">Question Set</label>
+                      <select
+                        className="form-input"
+                        value={form.question_set}
+                        onChange={(e) => setForm({ ...form, question_set: e.target.value })}
+                      >
+                        <option value="">Unassigned (All Sets)</option>
+                        <option value="A">Set A</option>
+                        <option value="B">Set B</option>
+                        <option value="C">Set C</option>
+                        <option value="D">Set D</option>
                       </select>
                     </div>
                   </div>
