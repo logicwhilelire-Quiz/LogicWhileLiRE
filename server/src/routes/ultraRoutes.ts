@@ -2438,7 +2438,7 @@ router.get('/v1/exams/:examCode/lobby-stats', async (req: Request, res: Response
             .eq('exam_code', code),
           supabase
             .from('exam_codes')
-            .select('id, college_id, exam_code, exam_name, subject, total_questions, total_marks, duration_minutes, start_time, is_active, is_launched, started_at, branch, passout_year, section_id, section_ids, passing_percentage')
+            .select('id, college_id, exam_code, exam_name, subject, total_questions, total_marks, duration_minutes, start_time, is_active, is_launched, started_at, server_start_time, branch, passout_year, section_id, section_ids, passing_percentage')
             .eq('exam_code', code)
             .maybeSingle(),
           supabase
@@ -2484,10 +2484,14 @@ router.get('/v1/exams/:examCode/lobby-stats', async (req: Request, res: Response
         // If exam was started in DB but memory cache was empty (e.g. server restart), restore startedState
         const wasStartedInDb = Boolean(
           examRow.data?.is_active &&
-          (examRow.data?.is_launched || examRow.data?.started_at)
+          (examRow.data?.is_launched || examRow.data?.started_at || (examRow.data as any)?.server_start_time)
         );
         if (!startedState && wasStartedInDb && examRow.data) {
-          const rawStartMs = examRow.data.started_at ? new Date(examRow.data.started_at).getTime() : new Date(examRow.data.start_time).getTime();
+          const rawStartMs = (examRow.data as any).server_start_time
+            ? new Date((examRow.data as any).server_start_time).getTime()
+            : examRow.data.started_at
+              ? new Date(examRow.data.started_at).getTime()
+              : new Date(examRow.data.start_time).getTime();
           const dbStartMs = Number.isFinite(rawStartMs) ? rawStartMs : Date.now();
           const { broadcastExamStarted } = await import('../services/socketService');
           await broadcastExamStarted({
@@ -2528,7 +2532,26 @@ router.get('/v1/exams/:examCode/lobby-stats', async (req: Request, res: Response
     const totalActualQ = sectionBreakdown.reduce((acc, s) => acc + s.questions, 0);
     const totalActualMarks = sectionBreakdown.reduce((acc, s) => acc + s.marks, 0);
 
-    const finalStartedState = getExamStartedState(code) || startedState;
+    const dbStartedFallback = (() => {
+      const r: any = examRowData;
+      if (!r || !r.is_active) return null;
+      if (!r.is_launched && !r.started_at && !r.server_start_time) return null;
+      const ms = r.server_start_time
+        ? new Date(r.server_start_time).getTime()
+        : r.started_at
+          ? new Date(r.started_at).getTime()
+          : r.start_time
+            ? new Date(r.start_time).getTime()
+            : NaN;
+      if (!Number.isFinite(ms)) return null;
+      return {
+        exam_id: code,
+        server_start_time: ms,
+        duration_seconds: durationSec,
+        allow_late_join: true,
+      };
+    })();
+    const finalStartedState = getExamStartedState(code) || startedState || dbStartedFallback;
     const rawSections = (examRowData as any)?.section_ids || ((examRowData as any)?.section_id ? [(examRowData as any)?.section_id] : ['A']);
     const targetSections = Array.isArray(rawSections) && rawSections.length > 0 ? rawSections : ['A'];
 
