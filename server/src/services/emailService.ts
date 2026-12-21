@@ -13,10 +13,10 @@ export const MAIL_DOMAIN: string = process.env.MAIL_DOMAIN || 'logicwhilelire.co
 
 export const EMAIL_FROM: string = (() => {
   const v = process.env.EMAIL_FROM || process.env.OTP_FROM_EMAIL;
-  return v || `LogicWhileLiRE <noreply@${MAIL_DOMAIN}>`;
+  return v || `LogicWhile LiRE <noreply@${MAIL_DOMAIN}>`;
 })();
 
-export const EMAIL_FROM_NAME: string = process.env.EMAIL_FROM_NAME || 'LogicWhileLiRE';
+export const EMAIL_FROM_NAME: string = process.env.EMAIL_FROM_NAME || 'LogicWhile LiRE';
 
 export const SUPPORT_EMAIL: string = process.env.SUPPORT_EMAIL || `support@${MAIL_DOMAIN}`;
 
@@ -455,7 +455,7 @@ export async function sendWithRetry(payload: EmailPayload, maxAttempts: number =
               'Content-Type': 'application/json',
             },
             body: JSON.stringify({
-              from: 'LogicWhile LIRE <onboarding@resend.dev>',
+              from: 'LogicWhile LiRE <onboarding@resend.dev>',
               to: realRecipients,
               ...(resendBcc.length > 0 ? { bcc: resendBcc } : {}),
               subject: payload.subject,
@@ -760,7 +760,7 @@ export async function sendEmailVerificationOtpEmail(options: {
     </h2>
     <p style="margin:0 0 16px; font-size:14px; line-height:1.6; color:#cbd5e1;">
       Hello <strong style="color:#f8fafc;">${recipientName}</strong>,<br>
-      Thank you for registering on <strong>LogicWhileLiRE</strong>. To verify your email address and activate your student account, please use the one-time passcode below:
+      Thank you for registering on <strong>LogicWhile LiRE</strong>. To verify your email address and activate your student account, please use the one-time passcode below:
     </p>
     <div style="background:rgba(59,130,246,0.08); border:2px dashed #3b82f6; border-radius:12px; padding:24px; text-align:center; margin:24px 0;">
       <span style="font-family:'Courier New', monospace; font-size:36px; font-weight:800; letter-spacing:10px; color:#60a5fa; display:block;">
@@ -780,11 +780,11 @@ export async function sendEmailVerificationOtpEmail(options: {
     </p>
   `;
 
-  const text = `Hello ${recipientName},\n\nYour LogicWhileLiRE registration verification code is: ${otp}\n(Valid for ${expiresMinutes} minutes)\n\nOr click this link to verify directly:\n${link}\n\nSupport: ${SUPPORT_EMAIL}\nLogicWhile LIRE — Live • Rank • Engine.`;
+  const text = `Hello ${recipientName},\n\nYour LogicWhile LiRE registration verification code is: ${otp}\n(Valid for ${expiresMinutes} minutes)\n\nOr click this link to verify directly:\n${link}\n\nSupport: ${SUPPORT_EMAIL}\nLogicWhile LIRE — Live • Rank • Engine.`;
 
   return sendWithRetry({
     to: toEmail,
-    subject: `Verify Your LogicWhileLiRE Student Account — Code: ${otp}`,
+    subject: `Verify Your LogicWhile LiRE Student Account — Code: ${otp}`,
     text,
     html: wrapBrandTemplate('Verify Student Account', innerHtml),
     emailType: 'email_verification_otp',
@@ -818,7 +818,7 @@ export async function sendOtpEmail(
 
 /**
  * Admin & Inspector Login Verification OTP Email
- * Dispatched when staff members log into LogicWhileLiRE
+ * Dispatched when staff members log into LogicWhile LiRE
  */
 export async function sendStaffLoginOtpEmail(options: {
   toEmail: string;
@@ -854,11 +854,11 @@ export async function sendStaffLoginOtpEmail(options: {
       </span>
     </div>
     <p style="margin:0; font-size:12px; color:#94a3b8; line-height:1.5;">
-      ⚠️ Security Notice: LogicWhileLiRE staff will never ask for your one-time code. If you did not initiate this login request, change your password immediately.
+      ⚠️ Security Notice: LogicWhile LiRE staff will never ask for your one-time code. If you did not initiate this login request, change your password immediately.
     </p>
   `;
 
-  const text = `Hello ${recipientName},\n\nYour LogicWhileLiRE ${roleLabel} login verification code is: ${otp}\n(Valid for ${expiresMinutes} minutes from IP: ${ip})\n\nIf you did not initiate this login, change your password immediately.\n\nSupport: ${SUPPORT_EMAIL}\nLogicWhile LIRE — Live • Rank • Engine.`;
+  const text = `Hello ${recipientName},\n\nYour LogicWhile LiRE ${roleLabel} login verification code is: ${otp}\n(Valid for ${expiresMinutes} minutes from IP: ${ip})\n\nIf you did not initiate this login, change your password immediately.\n\nSupport: ${SUPPORT_EMAIL}\nLogicWhile LIRE — Live • Rank • Engine.`;
 
   return sendWithRetry({
     to: toEmail,
@@ -885,7 +885,7 @@ export async function sendPasswordResetEmail(
       Hello <strong style="color:#f8fafc;">${recipientName || 'User'}</strong>,
     </p>
     <p style="margin:0 0 24px; font-size:14px; line-height:1.6; color:#cbd5e1;">
-      We received a request to reset the password for your <strong>LogicWhileLiRE</strong> account. Click the button below to choose a new, secure password:
+      We received a request to reset the password for your <strong>LogicWhile LiRE</strong> account. Click the button below to choose a new, secure password:
     </p>
     <div style="text-align:center; margin:30px 0;">
       <a href="${resetLink}" style="display:inline-block; padding:14px 32px; background:linear-gradient(135deg, #1B5FB5 0%, #0A3F8F 100%); color:#ffffff; font-size:15px; font-weight:700; text-decoration:none; border-radius:8px; box-shadow:0 4px 14px rgba(27, 95, 181, 0.4); letter-spacing:0.5px;">
@@ -903,13 +903,13 @@ export async function sendPasswordResetEmail(
     </p>
   `;
 
-  const text = `Hello ${recipientName || 'User'},\n\nWe received a request to reset your password for LogicWhileLiRE.\nPlease use this link within 1 hour to set a new password:\n\n${resetLink}\n\nIf you did not request this, you can safely ignore this email.\nSupport: ${SUPPORT_EMAIL}`;
+  const text = `Hello ${recipientName || 'User'},\n\nWe received a request to reset your password for LogicWhile LiRE.\nPlease use this link within 1 hour to set a new password:\n\n${resetLink}\n\nIf you did not request this, you can safely ignore this email.\nSupport: ${SUPPORT_EMAIL}`;
 
   return sendWithRetry({
     to: toEmail,
-    subject: '🔑 Password Reset Request — LogicWhileLiRE',
+    subject: '🔑 Password Reset Request — LogicWhile LiRE',
     text,
-    html: wrapBrandTemplate('Reset Your Password — LogicWhileLiRE', innerHtml),
+    html: wrapBrandTemplate('Reset Your Password — LogicWhile LiRE', innerHtml),
     emailType: 'password_reset',
   });
 }
@@ -943,7 +943,7 @@ export async function sendExamScheduledEmail(options: {
       Dear <strong style="color:#f8fafc;">${recipientName}</strong>,
     </p>
     <p style="margin:0 0 20px; font-size:14px; line-height:1.6; color:#cbd5e1;">
-      You are scheduled to sit for <strong>${examTitle}</strong> on the <strong>LogicWhileLiRE</strong> Assessment Platform. Below are your official examination details:
+      You are scheduled to sit for <strong>${examTitle}</strong> on the <strong>LogicWhile LiRE</strong> Assessment Platform. Below are your official examination details:
     </p>
     <table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" style="background:rgba(255,255,255,0.03); border:1px solid rgba(56,189,248,0.25); border-radius:12px; margin-bottom:24px;">
       <tr>
@@ -1211,7 +1211,7 @@ export async function sendContactAutoReplyEmail(options: {
       Dear <strong style="color:#f8fafc;">${senderName}</strong>,
     </p>
     <p style="margin:0 0 20px; font-size:14px; line-height:1.6; color:#cbd5e1;">
-      Thank you for contacting <strong>LogicWhileLiRE</strong> support. Your message has been routed to our academic and technical engineering team.
+      Thank you for contacting <strong>LogicWhile LiRE</strong> support. Your message has been routed to our academic and technical engineering team.
     </p>
     <table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" style="background:rgba(255,255,255,0.03); border:1px solid rgba(255,255,255,0.08); border-radius:10px; margin-bottom:24px;">
       <tr>
@@ -1697,7 +1697,7 @@ export async function sendSystemAlertAdminEmail(options: {
       </tr>` : ''}
     </table>
     <p style="font-size:12px; color:#64748b; margin:0;">
-      Automated dispatch from LogicWhileLiRE Real-Time System Alerting Agent.
+      Automated dispatch from LogicWhile LiRE Real-Time System Alerting Agent.
     </p>
   `;
 
