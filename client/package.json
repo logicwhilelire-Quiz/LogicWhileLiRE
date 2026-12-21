@@ -11,7 +11,7 @@
     "build": "tsc -b && vite build",
     "buildVite": "tsc -b && vite build",
     "test:e2e": "node test-playwright-flows.mjs",
-    "lint": "oxlint",
+    "lint": "oxlint --ignore-pattern \"public/mediapipe/**\"",
     "preview": "vite preview"
   },
   "dependencies": {
