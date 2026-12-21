@@ -6320,9 +6320,21 @@ export async function getAttemptStatus(req: Request, res: Response): Promise<voi
     return;
   }
 
-  // Released if marked released OR if the whole exam has already started
+  // Released if marked released OR if the whole exam has already started (memory OR DB fallback)
+  let dbExamLaunched = false;
+  if (!startedState && !memoryReleased && attempt.status !== 'blocked' && attempt.status !== 'rejected') {
+    const { data: ecRow } = await supabase
+      .from('exam_codes')
+      .select('is_active, is_launched, started_at, server_start_time')
+      .eq('exam_code', code)
+      .maybeSingle();
+    dbExamLaunched = Boolean(
+      ecRow?.is_active && (ecRow?.is_launched || ecRow?.started_at || (ecRow as any)?.server_start_time)
+    );
+  }
   const isReleased = Boolean(
     startedState ||
+    dbExamLaunched ||
     memoryReleased ||
     attempt.status === 'released' ||
     attempt.override_reason === 'status:released' ||
