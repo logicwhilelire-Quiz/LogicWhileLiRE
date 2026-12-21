@@ -501,7 +501,9 @@ export async function recomputeAttemptCountsFromSavedAnswers(
   ).toUpperCase().trim();
 
   const persistedOptionOrders: Record<string, Record<string, string>> =
-    (attempt?.option_orders && typeof attempt.option_orders === 'object' ? attempt.option_orders : null) ||
+    (attempt?.option_orders && typeof attempt.option_orders === 'object' && Object.keys(attempt.option_orders).length > 0
+      ? attempt.option_orders
+      : null) ||
     (attempt?.section_timers?.__meta?.option_orders && typeof attempt.section_timers.__meta.option_orders === 'object'
       ? attempt.section_timers.__meta.option_orders
       : {});
@@ -2989,10 +2991,19 @@ export async function submitExamCodeAttempt(req: Request, res: Response): Promis
   const maxScore = evalSummary.maxScore;
   const correctCount = evalSummary.correctCount;
   const wrongCount = evalSummary.wrongCount;
+  const unansweredCount = evalSummary.unansweredCount;
   const mcqScore = evalSummary.score;
   const mcqMaxScore = evalSummary.mcqMaxScore;
   const codingQuestionsList = evalSummary.codingQuestions;
-  const topicBreakdown = evalSummary.topicBreakdown;
+  const topicBreakdown: Record<string, any> = {
+    ...evalSummary.topicBreakdown,
+    __counts: {
+      correct: correctCount,
+      wrong: wrongCount,
+      unanswered: unansweredCount,
+      max_score: maxScore,
+    },
+  };
 
   const vCount = Number(attempt.violation_count || 0);
   const adminMaxViolations = Number((exam as any)?.max_violations) > 0 ? Number((exam as any).max_violations) : 5;
@@ -3054,25 +3065,33 @@ export async function submitExamCodeAttempt(req: Request, res: Response): Promis
 
   // Server-authoritative duration: NEVER trust client-supplied time_taken_seconds
   const serverTimeTakenSeconds = Math.max(0, Math.round((Date.now() - startTime) / 1000));
-  // Update attempt record
-  const { error: updateError } = await supabase
+  // Update attempt record (persist unanswered_count with safe fallback if column not yet migrated)
+  const baseAttemptUpdate: Record<string, any> = {
+    status: finalStatus,
+    override_reason: terminationReason,
+    end_time: new Date().toISOString(),
+    score: totalScore,
+    max_score: maxScore,
+    correct_count: correctCount,
+    wrong_count: wrongCount,
+    answers: finalAnswers,
+    code_answers: codeAnswers || {},
+    time_taken_seconds: serverTimeTakenSeconds,
+    topic_breakdown: topicBreakdown,
+    violation_count: vCount,
+    session_token: isTerminatedViolation ? null : attempt.session_token,
+  };
+  let { error: updateError } = await supabase
     .from('exam_code_attempts')
-    .update({
-      status: finalStatus,
-      override_reason: terminationReason,
-      end_time: new Date().toISOString(),
-      score: totalScore,
-      max_score: maxScore,
-      correct_count: correctCount,
-      wrong_count: wrongCount,
-      answers: finalAnswers,
-      code_answers: codeAnswers || {},
-      time_taken_seconds: serverTimeTakenSeconds,
-      topic_breakdown: topicBreakdown,
-      violation_count: vCount,
-      session_token: isTerminatedViolation ? null : attempt.session_token,
-    })
+    .update({ ...baseAttemptUpdate, unanswered_count: unansweredCount })
     .eq('id', attempt.id);
+  if (updateError && /unanswered_count/i.test(String(updateError.message || ''))) {
+    const retry = await supabase
+      .from('exam_code_attempts')
+      .update(baseAttemptUpdate)
+      .eq('id', attempt.id);
+    updateError = retry.error;
+  }
 
   if (updateError) { return { statusCode: 500, body: { success: false, error: updateError.message } }; }
 
@@ -3109,7 +3128,7 @@ export async function submitExamCodeAttempt(req: Request, res: Response): Promis
 
   // Persist attempt to results table for institutional record keeping
   try {
-    await supabase.from('results').insert({
+    const baseResultInsert: Record<string, any> = {
       attempt_id: attempt.id,
       exam_id: attempt.exam_code,
       exam_code: attempt.exam_code,
@@ -3124,7 +3143,11 @@ export async function submitExamCodeAttempt(req: Request, res: Response): Promis
       answers: finalAnswers,
       time_taken_seconds: serverTimeTakenSeconds,
       submitted_at: new Date().toISOString(),
-    });
+    };
+    const { error: resErr } = await supabase.from('results').insert({ ...baseResultInsert, unanswered_count: unansweredCount });
+    if (resErr && /unanswered_count/i.test(String(resErr.message || ''))) {
+      await supabase.from('results').insert(baseResultInsert);
+    }
   } catch { }
 
   // Clear leaderboard cache for fresh rank computation
@@ -3277,10 +3300,6 @@ export async function submitExamCodeAttempt(req: Request, res: Response): Promis
   const computedTimeTaken = timeTakenSeconds > 0
     ? Number(timeTakenSeconds)
     : Math.max(1, Math.round((Date.now() - startTime) / 1000));
-  const unansweredCount = Math.max(
-    0,
-    questions.length - correctCount - wrongCount - codingQuestionsList.filter((c) => c.submitted).length
-  );
 
   // Compute live cohort rank & top leaderboard snapshot for this attempt
   let computedRank = 0;
@@ -4037,7 +4056,7 @@ export async function saveExamCodeAnswer(req: Request, res: Response): Promise<v
       for (const qRow of examQuestions) {
         const qSec = resolveQuestionSectionName(qRow);
         const secState = syncedTimersForSave?.sections?.[qSec];
-        if (secState && (secState.status === 'locked' || secState.status === 'completed')) {
+        if (secState && (secState.status === 'locked' || secState.status === 'completed' || secState.status === 'pending')) {
           lockedIds.add(String(qRow.id));
         }
       }

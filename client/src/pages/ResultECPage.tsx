@@ -12,7 +12,6 @@ import LeaderboardPodium from '../components/3d/LeaderboardPodium'
 import ShimmerText from '../components/3d/ShimmerText'
 import Confetti from '../components/Confetti'
 import LogicWhileLiRELoader from '../components/LogicWhileLiRELoader'
-import SectorRadar3D from '../components/3d/SectorRadar3D'
 import {
   IconClipboard,
   IconProhibit,
@@ -861,92 +860,8 @@ export default function ResultECPage() {
           ))}
         </div>
 
-        {/* ─── MAIN GRID: Radar + Telemetry (Solid Surfaces) ─── */}
-        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 24, marginBottom: 48 }}>
-
-          {/* 5-Sector Technical Competency Radar */}
-          <div style={{
-            background: 'var(--color-surface)',
-            border: '1px solid var(--color-border)',
-            borderRadius: 'var(--radius-lg)',
-            padding: 24,
-            boxShadow: '0 1px 4px rgba(0,0,0,0.06)'
-          }}>
-            <h3 style={{ fontFamily: 'var(--font-display)', fontSize: '1.1rem', fontWeight: 700, marginBottom: 16 }}>
-              5-Sector Competency Radar
-            </h3>
-            <SectorRadar3D
-              scores={[
-                {
-                  sector: 'Quantitative Aptitude',
-                  short: 'Quant',
-                  score: TOPICS['Quantitative Aptitude'] ?? TOPICS['Sector 1: Quant'] ?? TOPICS['Quantitative Velocity'] ?? 0,
-                  benchmark: 72,
-                  color: '#F59E0B'
-                },
-                {
-                  sector: 'Logical Reasoning',
-                  short: 'Logic',
-                  score: TOPICS['Logical Reasoning'] ?? TOPICS['Sector 2: Logic'] ?? TOPICS['Deductive Logic'] ?? 0,
-                  benchmark: 76,
-                  color: '#8B5CF6'
-                },
-                {
-                  sector: 'Core Computer Science',
-                  short: 'Core CS',
-                  score: TOPICS['Core Computer Science'] ?? TOPICS['Sector 3: Core CS'] ?? TOPICS['Systems & OS'] ?? 0,
-                  benchmark: 68,
-                  color: '#10B981'
-                },
-                {
-                  sector: 'Data Structures & Algorithms',
-                  short: 'DSA',
-                  score: TOPICS['Data Structures & Algorithms'] ?? TOPICS['Sector 4: DSA'] ?? TOPICS['Algorithms & Structures'] ?? 0,
-                  benchmark: 64,
-                  color: '#38BDF8'
-                },
-                {
-                  sector: 'Full-Stack & Systems',
-                  short: 'Full-Stack',
-                  score: TOPICS['Full-Stack & Systems'] ?? TOPICS['Sector 5: Cloud'] ?? TOPICS['Full-Stack Architecture'] ?? 0,
-                  benchmark: 71,
-                  color: '#F43F5E'
-                },
-              ]}
-              width={340}
-              height={280}
-            />
-
-            {/* Topic breakdown bars */}
-            <div style={{ marginTop: 16, display: 'flex', flexDirection: 'column', gap: 10 }}>
-              {Object.entries(TOPICS).map(([topic, score]) => (
-                <div key={topic}>
-                  <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: 4, fontSize: '0.82rem' }}>
-                    <span style={{ color: 'var(--color-text-muted)' }}>{topic}</span>
-                    <span style={{ fontWeight: 700, color: score >= 75 ? '#10B981' : score >= 50 ? '#F59E0B' : '#EF4444' }}>
-                      {score}%
-                    </span>
-                  </div>
-                  <div className="progress-bar-wrap">
-                    <motion.div
-                      className="progress-bar-fill"
-                      initial={{ width: 0 }}
-                      whileInView={{ width: `${score}%` }}
-                      viewport={{ once: true }}
-                      transition={{ duration: 1, delay: 0.2, ease: [0.16, 1, 0.3, 1] }}
-                      style={{
-                        background: score >= 75
-                          ? '#10B981'
-                          : score >= 50
-                            ? '#F59E0B'
-                            : '#EF4444',
-                      }}
-                    />
-                  </div>
-                </div>
-              ))}
-            </div>
-          </div>
+        {/* ─── MAIN GRID: Integrity & Verification Telemetry ─── */}
+        <div style={{ display: 'grid', gridTemplateColumns: '1fr', gap: 24, marginBottom: 48 }}>
 
           {/* Integrity & Performance Telemetry Card */}
           <div style={{

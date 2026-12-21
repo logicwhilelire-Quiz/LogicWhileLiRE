@@ -222,6 +222,8 @@ export default function QuizPage() {
   }, [])
 
   useEffect(() => {
+    // Reset exited flag on mount (prevents React 18 StrictMode double-mount cleanup from permanently killing camera)
+    setHasExitedExam(false)
     // Track all global video/audio tracks across the page so nothing stays running on exit
     const stopAllTracksOnHide = () => {
       try {
@@ -236,9 +238,12 @@ export default function QuizPage() {
     }
     return () => {
       stopAllTracksOnHide()
-      stopAllMediaStreams()
+      if (screenStreamRef.current) {
+        try { screenStreamRef.current.getTracks().forEach(t => t.stop()) } catch { }
+        screenStreamRef.current = null
+      }
     }
-  }, [stopAllMediaStreams])
+  }, [])
 
   /* ── Inspector Remote Actions & Integrity State ── */
   const [broadcastBanner, setBroadcastBanner] = useState('')
@@ -1767,8 +1772,18 @@ export default function QuizPage() {
                   return sl !== curSec && !updatedMap[sl]?.expired
                 })
                 if (nextIdx >= 0) {
+                  const nextQ = session.questions[nextIdx]
+                  const nextSecName = (nextQ.section || nextQ.module_name || nextQ.topic || 'General').trim() || 'General'
+                  const nextSm = (session.sectionSummary || []).find((m) => String(m?.name || m?.title || '').trim().toLowerCase() === nextSecName.toLowerCase())
                   currentQRef.current = nextIdx
                   setCurrentQ(nextIdx)
+                  setSectionGuideModal({
+                    sectionName: nextSecName,
+                    instructions: nextSm?.instructions,
+                    questionsCount: nextSm?.total_questions,
+                    marks: nextSm?.total_marks ?? 0,
+                    durationMinutes: nextSm?.duration_minutes,
+                  })
                 } else {
                   handleSubmit()
                 }

@@ -1,6 +1,6 @@
 import cron from 'node-cron';
 import { supabase } from '../db/supabase';
-import { autoSubmitExpiredSessions } from '../services/autoSubmitService';
+import { autoSubmitExpiredExamCodeAttempts, autoSubmitExpiredSessions } from '../services/autoSubmitService';
 import { recordCronRun } from '../utils/cronTelemetry';
 
 export async function runScheduleAndCleanupPass(): Promise<{ openedCount: number; closedCount: number; cleanedAttempts: number }> {
@@ -32,6 +32,11 @@ export async function runScheduleAndCleanupPass(): Promise<{ openedCount: number
       .lt('end_time', nowIso)
       .select('exam_code');
     closedCount = Array.isArray(closed) ? closed.length : 0;
+
+    // 2b. Immediately auto-submit & score any open in-progress attempts for closed exam windows
+    if (closedCount > 0) {
+      await autoSubmitExpiredExamCodeAttempts(nowIso);
+    }
 
     // 3. Clean up abandoned lobby attempts older than 12 hours
     const { data: cleaned } = await supabase

@@ -1206,11 +1206,20 @@ router.get('/results/export', requireRole('super_admin', 'admin', 'inspector', '
         const totalQ = Number(ex?.total_questions || (Number(r.correct_count || 0) + Number(r.wrong_count || 0)));
         const correct = Number(r.correct_count || 0);
         const wrong = Number(r.wrong_count || 0);
-        const skipped = Math.max(0, totalQ - correct - wrong);
+        const hasPersistedSkipped = r.unanswered_count !== null && r.unanswered_count !== undefined && Number.isFinite(Number(r.unanswered_count));
+        const hasTbCountsSkipped = r.topic_breakdown?.__counts?.unanswered !== null && r.topic_breakdown?.__counts?.unanswered !== undefined && Number.isFinite(Number(r.topic_breakdown.__counts.unanswered));
+        const skipped = hasPersistedSkipped
+          ? Math.max(0, Number(r.unanswered_count))
+          : hasTbCountsSkipped
+            ? Math.max(0, Number(r.topic_breakdown.__counts.unanswered))
+            : Math.max(0, totalQ - correct - wrong);
         const score = (r.score_override !== null && r.score_override !== undefined ? Number(r.score_override) : Number(r.score || 0)) + Number(r.grace_marks || 0);
         const maxScore = Number(r.max_score || 100);
         const tb = r.topic_breakdown && typeof r.topic_breakdown === 'object'
-          ? Object.entries(r.topic_breakdown).map(([k, v]: [string, any]) => `${k}:${v?.score ?? 0}/${v?.maxScore ?? 0}`).join('; ')
+          ? Object.entries(r.topic_breakdown)
+              .filter(([k]) => !k.startsWith('__'))
+              .map(([k, v]: [string, any]) => `${k}:${v?.score ?? 0}/${v?.maxScore ?? 0}`)
+              .join('; ')
           : '';
         return {
           exam_code: r.exam_code,
