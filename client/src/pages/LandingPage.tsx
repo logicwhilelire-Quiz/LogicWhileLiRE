@@ -30,123 +30,74 @@ function InstitutionalGridBackdrop() {
           position: 'absolute',
           inset: 0,
           backgroundImage:
-            'linear-gradient(rgba(255,180,0,0.03) 1px, transparent 1px), linear-gradient(90deg, rgba(255,180,0,0.03) 1px, transparent 1px)',
+            'linear-gradient(rgba(255,180,0,0.032) 1px, transparent 1px), linear-gradient(90deg, rgba(255,180,0,0.032) 1px, transparent 1px)',
           backgroundSize: '48px 48px',
         }}
       />
       <div
         style={{
           position: 'absolute',
-          top: '-12%',
-          left: '50%',
-          transform: 'translateX(-50%)',
-          width: 'min(920px, 95vw)',
-          height: 320,
-          background:
-            'radial-gradient(ellipse, rgba(255,180,0,0.12) 0%, rgba(43,127,255,0.08) 45%, transparent 72%)',
-          filter: 'blur(42px)',
+          top: '-10%',
+          left: '18%',
+          width: 'min(620px, 70vw)',
+          height: 360,
+          background: 'radial-gradient(ellipse, rgba(255,180,0,0.18) 0%, rgba(255,122,0,0.10) 45%, transparent 72%)',
+          filter: 'blur(54px)',
+        }}
+      />
+      <div
+        style={{
+          position: 'absolute',
+          top: '36%',
+          right: '8%',
+          width: 'min(520px, 65vw)',
+          height: 360,
+          background: 'radial-gradient(ellipse, rgba(255,122,0,0.14) 0%, rgba(29,78,216,0.16) 50%, transparent 75%)',
+          filter: 'blur(60px)',
         }}
       />
     </div>
   );
 }
 
-interface PortalCardProps {
-  icon: React.ReactNode;
-  badge: string;
-  badgeColor: string;
-  badgeBg: string;
-  title: string;
-  desc: string;
-  href: string;
-  btnId: string;
-  btnLabel: string;
-  glowColor: string;
-  delay?: number;
-}
-
-function PortalCard({
-  icon,
-  badge,
-  badgeColor,
-  badgeBg,
-  title,
-  desc,
-  href,
-  btnId,
-  btnLabel,
-  glowColor,
-  delay = 0,
-}: PortalCardProps) {
-  const [hovered, setHovered] = useState(false);
-  return (
-    <motion.div
-      initial={{ opacity: 0, y: 12 }}
-      animate={{ opacity: 1, y: 0 }}
-      transition={{ delay, duration: 0.3, ease: [0.22, 1, 0.36, 1] }}
-      onMouseEnter={() => setHovered(true)}
-      onMouseLeave={() => setHovered(false)}
-      style={{
-        background: hovered ? '#0D1942' : '#081232',
-        border: `1px solid ${hovered ? `${glowColor}66` : 'rgba(255,255,255,0.09)'}`,
-        borderRadius: 14,
-        padding: '20px 18px',
-        display: 'flex',
-        flexDirection: 'column',
-        justifyContent: 'space-between',
-        transition: 'background-color 160ms ease, border-color 160ms ease, transform 160ms ease',
-        transform: hovered ? 'translateY(-2px)' : 'translateY(0)',
-        minHeight: 220,
-      }}
-    >
-      <div>
-        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 14 }}>
-          <span style={{ display: 'inline-flex', alignItems: 'center', justifyContent: 'center' }}>{icon}</span>
-          <span
-            style={{
-              background: badgeBg,
-              color: badgeColor,
-              fontSize: '0.72rem',
-              fontWeight: 600,
-              padding: '4px 10px',
-              borderRadius: 6,
-              border: `1px solid ${badgeColor}33`,
-            }}
-          >
-            {badge}
-          </span>
-        </div>
-        <h3 style={{ fontSize: '1.2rem', fontWeight: 600, color: '#FFFFFF', margin: '0 0 8px', fontFamily: "'Rajdhani',sans-serif" }}>
-          {title}
-        </h3>
-        <p style={{ color: '#A1A9BC', fontSize: '0.84rem', lineHeight: 1.55, margin: '0 0 16px' }}>{desc}</p>
-      </div>
-      <Link
-        to={href}
-        id={btnId}
-        style={{
-          textAlign: 'center',
-          background: hovered ? '#FFB400' : 'rgba(255,255,255,0.06)',
-          color: hovered ? '#050B22' : '#E2E8F0',
-          fontWeight: 600,
-          fontSize: '0.86rem',
-          padding: '10px 16px',
-          borderRadius: 8,
-          textDecoration: 'none',
-          border: `1px solid ${hovered ? '#FFB400' : 'rgba(255,255,255,0.1)'}`,
-          display: 'block',
-        }}
-      >
-        {btnLabel} →
-      </Link>
-    </motion.div>
-  );
-}
+const STAFF_ROLES = [
+  {
+    id: 'admin' as const,
+    label: 'Admin',
+    title: 'Super Admin Portal',
+    href: '/admin',
+    btnId: 'landing-admin-login-btn',
+    desc: 'Manage colleges, departments, passing years, sections, students, exams, exports, and backups.',
+    icon: <IconHierarchy size={20} color="#FFB400" />,
+    accent: '#FFB400',
+  },
+  {
+    id: 'inspector' as const,
+    label: 'Inspector',
+    title: 'Exam Inspector Console',
+    href: '/inspector',
+    btnId: 'landing-inspector-login-btn',
+    desc: 'Launch live exams, control waiting/writing/submitted lobbies, handle violations, issues, and results.',
+    icon: <IconRadar size={20} color="#FFB400" />,
+    accent: '#FF7A00',
+  },
+  {
+    id: 'faculty' as const,
+    label: 'Faculty',
+    title: 'Faculty Workspace',
+    href: '/faculty/login',
+    btnId: 'landing-faculty-login-btn',
+    desc: 'Prepare question papers, review assigned sections, evaluate essays, and inspect scoped reports.',
+    icon: <IconBuilding size={20} color="#60A5FA" />,
+    accent: '#3B82F6',
+  },
+];
 
 export default function LandingPage() {
   const navigate = useNavigate();
   const [quickExamCode, setQuickExamCode] = useState('');
   const [quickHallTicket, setQuickHallTicket] = useState('');
+  const [selectedStaffRole, setSelectedStaffRole] = useState<'admin' | 'inspector' | 'faculty'>('admin');
   const [engineHealth, setEngineHealth] = useState<'checking' | 'online' | 'standby'>('checking');
 
   // Real-data Homepage Live Leaderboard + Inspector Staff View
@@ -284,8 +235,8 @@ export default function LandingPage() {
     <div
       style={{
         minHeight: '100vh',
-        background: '#050B22',
-        color: '#F8FAFC',
+        background: 'transparent',
+        color: 'var(--color-text)',
         fontFamily: "'Plus Jakarta Sans',-apple-system,BlinkMacSystemFont,sans-serif",
         display: 'flex',
         flexDirection: 'column',
@@ -333,16 +284,15 @@ export default function LandingPage() {
 
           <div style={{ marginBottom: 18 }}>
             <div
+              className="lw-glass"
               style={{
                 display: 'inline-flex',
                 alignItems: 'center',
-                background: '#081232',
-                border: '1px solid rgba(255, 180, 0, 0.3)',
-                borderRadius: 12,
-                padding: '12px 20px',
+                borderRadius: 16,
+                padding: '12px 22px',
               }}
             >
-              <BrandLogo size="md" variant="standard" showTagline={true} themeOverride="dark" />
+              <BrandLogo size="md" variant="standard" showTagline={true} />
             </div>
           </div>
 
@@ -354,31 +304,31 @@ export default function LandingPage() {
               margin: '0 0 14px',
               letterSpacing: '-0.02em',
               fontFamily: "'Rajdhani',sans-serif",
-              color: '#FFFFFF',
+              color: 'var(--color-text)',
             }}
           >
             <span style={{ whiteSpace: 'nowrap' }}>
               <span style={{ color: '#FF7A00' }}>Logic</span>
-              <span style={{ color: '#FFFFFF' }}>While</span>
+              <span>While</span>
               <span style={{ color: '#FFB400' }}>LiRE</span>
             </span>{' '}
             <span>Examination Portal</span>
           </h1>
 
-          {/* LiRE Acronym Triad Pill Strip */}
+          {/* Cohesive Logo-Colored Li / R / E Glass Pill Strip */}
           <div style={{ display: 'flex', justifyContent: 'center', gap: 10, flexWrap: 'wrap', marginBottom: 14 }}>
-            <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6, padding: '4px 12px', borderRadius: 999, background: 'rgba(16, 185, 129, 0.12)', border: '1px solid rgba(16, 185, 129, 0.35)', fontSize: '0.78rem', fontWeight: 700, color: '#6EE7B7' }}>
-              <strong>Li</strong> <span style={{ color: '#CBD5E1', fontWeight: 500 }}>Live Proctoring</span>
+            <span className="lw-glass" style={{ display: 'inline-flex', alignItems: 'center', gap: 6, padding: '5px 13px', borderRadius: 999, borderColor: 'rgba(255, 180, 0, 0.36)', fontSize: '0.78rem', fontWeight: 700, color: '#FFB400' }}>
+              <strong>Li</strong> <span style={{ color: 'var(--color-text-muted)', fontWeight: 500 }}>Live Proctoring</span>
             </span>
-            <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6, padding: '4px 12px', borderRadius: 999, background: 'rgba(255, 180, 0, 0.12)', border: '1px solid rgba(255, 180, 0, 0.35)', fontSize: '0.78rem', fontWeight: 700, color: '#FDE047' }}>
-              <strong>R</strong> <span style={{ color: '#CBD5E1', fontWeight: 500 }}>Rank Standing</span>
+            <span className="lw-glass" style={{ display: 'inline-flex', alignItems: 'center', gap: 6, padding: '5px 13px', borderRadius: 999, borderColor: 'rgba(255, 122, 0, 0.36)', fontSize: '0.78rem', fontWeight: 700, color: '#FF7A00' }}>
+              <strong>R</strong> <span style={{ color: 'var(--color-text-muted)', fontWeight: 500 }}>Rank Standing</span>
             </span>
-            <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6, padding: '4px 12px', borderRadius: 999, background: 'rgba(56, 189, 248, 0.12)', border: '1px solid rgba(56, 189, 248, 0.35)', fontSize: '0.78rem', fontWeight: 700, color: '#7DD3FC' }}>
-              <strong>E</strong> <span style={{ color: '#CBD5E1', fontWeight: 500 }}>Evaluation Engine</span>
+            <span className="lw-glass" style={{ display: 'inline-flex', alignItems: 'center', gap: 6, padding: '5px 13px', borderRadius: 999, borderColor: 'rgba(59, 130, 246, 0.36)', fontSize: '0.78rem', fontWeight: 700, color: '#3B82F6' }}>
+              <strong>E</strong> <span style={{ color: 'var(--color-text-muted)', fontWeight: 500 }}>Evaluation Engine</span>
             </span>
           </div>
 
-          <p style={{ fontSize: '1.02rem', color: '#CBD5E1', maxWidth: 620, margin: '0 auto 24px', lineHeight: 1.65 }}>
+          <p style={{ fontSize: '1.02rem', color: 'var(--color-text-muted)', maxWidth: 620, margin: '0 auto 24px', lineHeight: 1.65 }}>
             Secure, section-timed institutional examinations with live server clocks, deterministic shuffling, and verified scorecards.
           </p>
 
@@ -391,14 +341,14 @@ export default function LandingPage() {
                 alignItems: 'center',
                 gap: 8,
                 height: 46,
-                background: 'linear-gradient(135deg, #FF9500 0%, #FFB400 100%)',
+                background: 'linear-gradient(135deg, #FF7A00 0%, #FFB400 100%)',
                 color: '#050B22',
                 fontWeight: 800,
                 fontSize: '0.95rem',
                 padding: '0 24px',
-                borderRadius: 10,
+                borderRadius: 12,
                 textDecoration: 'none',
-                boxShadow: '0 6px 20px rgba(255, 180, 0, 0.28)',
+                boxShadow: '0 8px 24px rgba(255, 122, 0, 0.30)',
               }}
             >
               <IconLaunch size={18} color="#050B22" /> Enter Exam Code
@@ -406,19 +356,18 @@ export default function LandingPage() {
             <Link
               to="/login"
               id="hero-student-gate-btn"
+              className="lw-glass"
               style={{
                 display: 'inline-flex',
                 alignItems: 'center',
                 gap: 8,
                 height: 46,
-                background: '#0D1942',
-                color: '#FFFFFF',
+                color: 'var(--color-text)',
                 fontWeight: 700,
                 fontSize: '0.95rem',
                 padding: '0 22px',
-                borderRadius: 10,
+                borderRadius: 12,
                 textDecoration: 'none',
-                border: '1px solid rgba(255,255,255,0.2)',
               }}
             >
               <IconGraduation size={18} color="#FFB400" /> Student Sign In
@@ -426,42 +375,40 @@ export default function LandingPage() {
             <Link
               to="/staff"
               id="hero-staff-portal-btn"
+              className="lw-glass"
               style={{
                 display: 'inline-flex',
                 alignItems: 'center',
                 gap: 8,
                 height: 46,
-                background: 'rgba(15, 23, 42, 0.72)',
-                color: '#CBD5E1',
+                color: 'var(--color-text-muted)',
                 fontWeight: 600,
                 fontSize: '0.92rem',
                 padding: '0 20px',
-                borderRadius: 10,
+                borderRadius: 12,
                 textDecoration: 'none',
-                border: '1px solid rgba(148, 163, 184, 0.28)',
               }}
             >
-              <IconShield size={16} color="#94A3B8" /> Staff Portal
+              <IconShield size={16} color="#FF7A00" /> Staff Portal
             </Link>
           </div>
 
-          {/* Quick Exam Entry Form */}
+          {/* Frosted Glass Quick Exam Entry Dock */}
           <div
+            className="lw-glass"
             style={{
-              maxWidth: 720,
+              maxWidth: 740,
               margin: '0 auto',
-              background: '#081232',
-              border: '1px solid rgba(255, 180, 0, 0.28)',
-              borderRadius: 14,
-              padding: '16px 18px',
+              borderRadius: 16,
+              padding: '18px 20px',
             }}
           >
             <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 10, flexWrap: 'wrap', gap: 8 }}>
               <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
                 <IconFlash size={16} color="#FFB400" />
-                <span style={{ fontSize: '0.84rem', fontWeight: 600, color: '#FFB400' }}>Quick Exam Entry</span>
+                <span style={{ fontSize: '0.84rem', fontWeight: 700, color: '#FFB400' }}>Quick Exam Entry</span>
               </div>
-              <span style={{ fontSize: '0.76rem', color: '#94A3B8', fontWeight: 500 }}>Exam Code &amp; Hall Ticket</span>
+              <span style={{ fontSize: '0.76rem', color: 'var(--color-text-muted)', fontWeight: 500 }}>Exam Code &amp; Hall Ticket</span>
             </div>
 
             <form onSubmit={handleQuickEntry} style={{ display: 'flex', flexWrap: 'wrap', gap: 10, alignItems: 'center' }}>
@@ -472,12 +419,12 @@ export default function LandingPage() {
                 onChange={(e) => setQuickExamCode(e.target.value.toUpperCase())}
                 style={{
                   flex: '1 1 170px',
-                  height: 40,
-                  padding: '0 12px',
-                  borderRadius: 8,
-                  background: '#050B22',
-                  border: '1px solid rgba(255, 255, 255, 0.14)',
-                  color: '#F8FAFC',
+                  height: 42,
+                  padding: '0 13px',
+                  borderRadius: 10,
+                  background: 'var(--glass-bg-strong)',
+                  border: '1px solid var(--glass-border)',
+                  color: 'var(--color-text)',
                   fontSize: '0.86rem',
                   fontFamily: 'var(--font-mono, monospace)',
                 }}
@@ -489,12 +436,12 @@ export default function LandingPage() {
                 onChange={(e) => setQuickHallTicket(e.target.value)}
                 style={{
                   flex: '1 1 170px',
-                  height: 40,
-                  padding: '0 12px',
-                  borderRadius: 8,
-                  background: '#050B22',
-                  border: '1px solid rgba(255, 255, 255, 0.14)',
-                  color: '#F8FAFC',
+                  height: 42,
+                  padding: '0 13px',
+                  borderRadius: 10,
+                  background: 'var(--glass-bg-strong)',
+                  border: '1px solid var(--glass-border)',
+                  color: 'var(--color-text)',
                   fontSize: '0.86rem',
                   fontFamily: 'var(--font-mono, monospace)',
                 }}
@@ -502,12 +449,12 @@ export default function LandingPage() {
               <button
                 type="submit"
                 style={{
-                  height: 40,
-                  padding: '0 20px',
-                  borderRadius: 8,
-                  background: '#FF7A00',
+                  height: 42,
+                  padding: '0 22px',
+                  borderRadius: 10,
+                  background: 'linear-gradient(135deg, #FF7A00 0%, #FFB400 100%)',
                   color: '#050B22',
-                  fontWeight: 700,
+                  fontWeight: 800,
                   fontSize: '0.86rem',
                   border: 'none',
                   cursor: 'pointer',
@@ -515,6 +462,7 @@ export default function LandingPage() {
                   alignItems: 'center',
                   gap: 6,
                   whiteSpace: 'nowrap',
+                  boxShadow: '0 6px 18px rgba(255, 122, 0, 0.28)',
                 }}
               >
                 <IconLaunch size={16} color="#050B22" /> Start Exam
@@ -524,7 +472,7 @@ export default function LandingPage() {
         </div>
       </section>
 
-      {/* ── ENGINE CAPABILITIES BAND (Scroll-Reveal) ── */}
+      {/* ── ENGINE CAPABILITIES BAND (Frosted Glass Trio) ── */}
       <motion.section
         initial={{ opacity: 0, y: 18 }}
         whileInView={{ opacity: 1, y: 0 }}
@@ -533,132 +481,300 @@ export default function LandingPage() {
         style={{
           position: 'relative',
           zIndex: 1,
-          padding: '18px 20px 26px',
-          borderTop: '1px solid rgba(255, 180, 0, 0.14)',
-          borderBottom: '1px solid rgba(255, 180, 0, 0.12)',
-          background: 'linear-gradient(180deg, rgba(8,18,50,0.45) 0%, rgba(5,11,34,0.65) 100%)',
+          padding: '22px 20px 28px',
         }}
       >
-        <div style={{ maxWidth: 980, margin: '0 auto', display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(250px, 1fr))', gap: 14 }}>
+        <div style={{ maxWidth: 980, margin: '0 auto', display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(260px, 1fr))', gap: 16 }}>
           {[
             {
               tag: 'Proctoring Shield',
-              icon: <IconShield size={22} color="#10B981" />,
+              icon: <IconShield size={22} color="#FFB400" />,
               title: 'Zero-Trust Proctoring',
-              color: '#10B981',
+              color: '#FFB400',
               desc: 'Fullscreen lock, camera-cover blocking, single-session eviction, and Inspector Restart Exam.',
             },
             {
               tag: 'Compiler & Essay',
-              icon: <IconCode size={22} color="#38BDF8" />,
+              icon: <IconCode size={22} color="#FF7A00" />,
               title: '5-Language Sandbox',
-              color: '#38BDF8',
+              color: '#FF7A00',
               desc: 'Python, Java, C, C++, and JavaScript runner alongside diagram and timed essay sections.',
             },
             {
               tag: 'Rank & Exports',
-              icon: <IconAnalytics size={22} color="#FFB400" />,
+              icon: <IconAnalytics size={22} color="#3B82F6" />,
               title: 'Live Rank & Analytics',
-              color: '#FFB400',
-              desc: 'Deterministic shuffling, live cohort rank standings, answer sheets, and Excel/Drive backups.',
+              color: '#3B82F6',
+              desc: 'Within-section shuffling, live scorecards, and Excel, PDF & Word paper downloads.',
             },
           ].map((feat) => (
             <div
               key={feat.tag}
+              className="lw-glass"
               style={{
-                background: 'rgba(8, 18, 50, 0.85)',
-                border: `1px solid ${feat.color}33`,
-                borderRadius: 12,
-                padding: '14px 16px',
+                borderRadius: 16,
+                padding: '18px 20px',
                 display: 'flex',
                 flexDirection: 'column',
-                gap: 6,
+                gap: 8,
+                borderTop: `2px solid ${feat.color}66`,
               }}
             >
-              <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                {feat.icon}
-                <strong style={{ fontSize: '0.96rem', color: '#FFFFFF', fontFamily: "'Rajdhani',sans-serif" }}>{feat.title}</strong>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+                <span style={{ display: 'inline-flex', padding: 8, borderRadius: 10, background: `${feat.color}1C`, border: `1px solid ${feat.color}40` }}>
+                  {feat.icon}
+                </span>
+                <strong style={{ fontSize: '1.02rem', color: 'var(--color-text)', fontFamily: "'Rajdhani',sans-serif", letterSpacing: '0.01em' }}>{feat.title}</strong>
               </div>
-              <p style={{ margin: 0, fontSize: '0.8rem', lineHeight: 1.5, color: '#A1A9BC' }}>{feat.desc}</p>
+              <p style={{ margin: 0, fontSize: '0.82rem', lineHeight: 1.55, color: 'var(--color-text-muted)' }}>{feat.desc}</p>
             </div>
           ))}
         </div>
       </motion.section>
 
-      {/* ── TWO PORTAL LOGINS: CANDIDATE PORTAL & STAFF PORTAL ── */}
-      <motion.section
-        initial={{ opacity: 0, y: 18 }}
-        whileInView={{ opacity: 1, y: 0 }}
-        viewport={{ once: true, amount: 0.15 }}
-        transition={{ duration: 0.4, ease: [0.22, 1, 0.36, 1] }}
-        style={{ position: 'relative', zIndex: 1, padding: '14px 20px 56px', flex: 1 }}
+      {/* ── BALANCED 2-PANEL FROSTED GLASS PORTAL DOCK (Student + Unified Staff) ── */}
+      <section
+        style={{ position: 'relative', zIndex: 1, padding: '16px 20px 64px', flex: 1 }}
       >
         <div style={{ maxWidth: 980, margin: '0 auto' }}>
           <div style={{ textAlign: 'center', marginBottom: 24 }}>
-            <h2 style={{ fontSize: 'clamp(1.4rem,3vw,1.9rem)', fontWeight: 600, margin: '0 0 6px', color: '#FFFFFF', fontFamily: "'Rajdhani',sans-serif" }}>
-              Select Portal
+            <h2 style={{ fontSize: 'clamp(1.5rem,3vw,2rem)', fontWeight: 700, margin: '0 0 6px', color: 'var(--color-text)', fontFamily: "'Rajdhani',sans-serif" }}>
+              Choose Your <span style={{ color: '#FFB400' }}>Portal</span>
             </h2>
-            <p style={{ color: '#94A3B8', fontSize: '0.88rem', margin: 0 }}>
-              Choose Candidate Portal or Staff Portal to sign in to LogicWhileLiRE
+            <p style={{ color: 'var(--color-text-muted)', fontSize: '0.88rem', margin: 0 }}>
+              Dedicated frosted access for candidates and institutional staff on LogicWhileLiRE
             </p>
           </div>
 
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit,minmax(250px,1fr))', gap: 16 }}>
-            <PortalCard
-              icon={<IconGraduation size={26} color="#60A5FA" />}
-              badge="Student"
-              badgeColor="#60A5FA"
-              badgeBg="rgba(37,99,235,0.14)"
-              title="Student Portal"
-              desc="Sign in or enter your Exam Code to join the lobby, write your exam, and view results."
-              href="/login"
-              btnId="landing-student-login-btn"
-              btnLabel="Student Login"
-              glowColor="#3B82F6"
-              delay={0.04}
-            />
-            <PortalCard
-              icon={<IconRadar size={26} color="#A78BFA" />}
-              badge="Inspector"
-              badgeColor="#C4B5FD"
-              badgeBg="rgba(139,92,246,0.14)"
-              title="Inspector Portal"
-              desc="Control live exams, waiting/writing/submitted lobby, violations, issues, and rankings."
-              href="/inspector"
-              btnId="landing-inspector-login-btn"
-              btnLabel="Inspector Login"
-              glowColor="#8B5CF6"
-              delay={0.08}
-            />
-            <PortalCard
-              icon={<IconHierarchy size={26} color="#FFB400" />}
-              badge="Admin"
-              badgeColor="#FFB400"
-              badgeBg="rgba(255,180,0,0.14)"
-              title="Admin Portal"
-              desc="Manage colleges, departments, passing years, sections, students, exams, exports, and backups."
-              href="/admin"
-              btnId="landing-admin-login-btn"
-              btnLabel="Admin Login"
-              glowColor="#FFB400"
-              delay={0.12}
-            />
-            <PortalCard
-              icon={<IconTrophy size={26} color="#34D399" />}
-              badge="Admin & Inspector"
-              badgeColor="#34D399"
-              badgeBg="rgba(16,185,129,0.14)"
-              title="Application Leaderboard"
-              desc="Restricted rank board with complete exam-wise, college-wise, and section-wise analytics & downloads."
-              href="/leaderboard"
-              btnId="landing-leaderboard-btn"
-              btnLabel="Open Leaderboard"
-              glowColor="#10B981"
-              delay={0.16}
-            />
+          <div
+            style={{
+              display: 'grid',
+              gridTemplateColumns: 'repeat(auto-fit, minmax(320px, 1fr))',
+              gap: 20,
+              alignItems: 'stretch',
+            }}
+          >
+            {/* LEFT GLASS PANEL: STUDENT PORTAL */}
+            <div
+              className="lw-glass-strong"
+              style={{
+                borderRadius: 20,
+                padding: '28px 26px',
+                display: 'flex',
+                flexDirection: 'column',
+                justifyContent: 'space-between',
+                gap: 20,
+                borderTop: '2px solid rgba(255, 180, 0, 0.65)',
+              }}
+            >
+              <div>
+                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 16 }}>
+                  <div style={{ display: 'inline-flex', padding: 12, borderRadius: 14, background: 'rgba(255, 180, 0, 0.16)', border: '1px solid rgba(255, 180, 0, 0.38)' }}>
+                    <IconGraduation size={26} color="#FFB400" />
+                  </div>
+                  <span style={{ padding: '4px 12px', borderRadius: 999, fontSize: '0.72rem', fontWeight: 700, background: 'rgba(255, 180, 0, 0.14)', border: '1px solid rgba(255, 180, 0, 0.36)', color: '#FFB400' }}>
+                    Candidate Access
+                  </span>
+                </div>
+
+                <h3 style={{ margin: '0 0 8px', fontSize: '1.45rem', fontWeight: 700, color: 'var(--color-text)', fontFamily: "'Rajdhani',sans-serif" }}>
+                  Student Portal
+                </h3>
+                <p style={{ margin: 0, fontSize: '0.88rem', lineHeight: 1.6, color: 'var(--color-text-muted)' }}>
+                  Sign in with your Roll Number &amp; password to view allocated exams, enter the waiting lobby, complete section-timed papers, and download verified scorecards.
+                </p>
+              </div>
+
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+                <Link
+                  to="/login"
+                  id="landing-student-login-btn"
+                  style={{
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    gap: 8,
+                    height: 46,
+                    borderRadius: 12,
+                    background: 'linear-gradient(135deg, #FF7A00 0%, #FFB400 100%)',
+                    color: '#050B22',
+                    fontWeight: 800,
+                    fontSize: '0.92rem',
+                    textDecoration: 'none',
+                    boxShadow: '0 8px 22px rgba(255, 122, 0, 0.28)',
+                  }}
+                >
+                  Student Sign In →
+                </Link>
+                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
+                  <Link
+                    to="/enter-exam"
+                    className="lw-glass"
+                    style={{
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                      height: 38,
+                      borderRadius: 10,
+                      color: 'var(--color-text)',
+                      fontSize: '0.8rem',
+                      fontWeight: 600,
+                      textDecoration: 'none',
+                    }}
+                  >
+                    Enter Exam Code
+                  </Link>
+                  <Link
+                    to="/register"
+                    className="lw-glass"
+                    style={{
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                      height: 38,
+                      borderRadius: 10,
+                      color: 'var(--color-text-muted)',
+                      fontSize: '0.8rem',
+                      fontWeight: 600,
+                      textDecoration: 'none',
+                    }}
+                  >
+                    Register Student
+                  </Link>
+                </div>
+              </div>
+            </div>
+
+            {/* RIGHT GLASS PANEL: UNIFIED STAFF PORTAL (Admin | Inspector | Faculty) */}
+            {(() => {
+              const activeRole = STAFF_ROLES.find((r) => r.id === selectedStaffRole) || STAFF_ROLES[0];
+              return (
+                <div
+                  className="lw-glass-strong"
+                  style={{
+                    borderRadius: 20,
+                    padding: '28px 26px',
+                    display: 'flex',
+                    flexDirection: 'column',
+                    justifyContent: 'space-between',
+                    gap: 20,
+                    borderTop: '2px solid rgba(255, 122, 0, 0.65)',
+                  }}
+                >
+                  <div>
+                    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 16 }}>
+                      <div style={{ display: 'inline-flex', padding: 12, borderRadius: 14, background: 'rgba(255, 122, 0, 0.16)', border: '1px solid rgba(255, 122, 0, 0.38)' }}>
+                        <IconShield size={26} color="#FF7A00" />
+                      </div>
+                      <span style={{ padding: '4px 12px', borderRadius: 999, fontSize: '0.72rem', fontWeight: 700, background: 'rgba(255, 122, 0, 0.14)', border: '1px solid rgba(255, 122, 0, 0.36)', color: '#FF7A00' }}>
+                        Staff &amp; Operations
+                      </span>
+                    </div>
+
+                    <h3 style={{ margin: '0 0 12px', fontSize: '1.45rem', fontWeight: 700, color: 'var(--color-text)', fontFamily: "'Rajdhani',sans-serif" }}>
+                      Staff Portal
+                    </h3>
+
+                    {/* Segmented Glass Role Switcher */}
+                    <div
+                      role="tablist"
+                      aria-label="Select staff role"
+                      style={{
+                        display: 'grid',
+                        gridTemplateColumns: 'repeat(3, 1fr)',
+                        gap: 6,
+                        padding: 4,
+                        borderRadius: 12,
+                        background: 'var(--glass-bg)',
+                        border: '1px solid var(--glass-border)',
+                        marginBottom: 14,
+                      }}
+                    >
+                      {STAFF_ROLES.map((role) => {
+                        const active = role.id === selectedStaffRole;
+                        return (
+                          <button
+                            key={role.id}
+                            type="button"
+                            role="tab"
+                            aria-selected={active}
+                            onClick={() => setSelectedStaffRole(role.id)}
+                            style={{
+                              height: 36,
+                              borderRadius: 8,
+                              fontSize: '0.8rem',
+                              fontWeight: active ? 700 : 600,
+                              color: active ? '#050B22' : 'var(--color-text-muted)',
+                              background: active ? `linear-gradient(135deg, ${role.accent} 0%, #FFB400 100%)` : 'transparent',
+                              border: 'none',
+                              cursor: 'pointer',
+                              transition: 'background-color 140ms ease, color 140ms ease',
+                            }}
+                          >
+                            {role.label}
+                          </button>
+                        );
+                      })}
+                    </div>
+
+                    <p style={{ margin: 0, fontSize: '0.86rem', lineHeight: 1.6, color: 'var(--color-text-muted)', minHeight: 54 }}>
+                      {activeRole.desc}
+                    </p>
+                  </div>
+
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+                    <Link
+                      to={activeRole.href}
+                      id={activeRole.btnId}
+                      style={{
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'center',
+                        gap: 8,
+                        height: 46,
+                        borderRadius: 12,
+                        background: 'linear-gradient(135deg, #0A1C68 0%, #1D4ED8 100%)',
+                        color: '#FFFFFF',
+                        fontWeight: 700,
+                        fontSize: '0.92rem',
+                        textDecoration: 'none',
+                        border: '1px solid rgba(59, 130, 246, 0.45)',
+                        boxShadow: '0 8px 22px rgba(29, 78, 216, 0.28)',
+                      }}
+                    >
+                      {activeRole.icon}
+                      <span>Open {activeRole.label} Login →</span>
+                    </Link>
+
+                    <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 8 }}>
+                      {STAFF_ROLES.map((r) => (
+                        <Link
+                          key={r.id}
+                          to={r.href}
+                          className="lw-glass"
+                          style={{
+                            display: 'flex',
+                            alignItems: 'center',
+                            justifyContent: 'center',
+                            height: 36,
+                            borderRadius: 10,
+                            fontSize: '0.76rem',
+                            fontWeight: 600,
+                            color: r.id === selectedStaffRole ? '#FFB400' : 'var(--color-text-muted)',
+                            textDecoration: 'none',
+                          }}
+                        >
+                          {r.label}
+                        </Link>
+                      ))}
+                    </div>
+                  </div>
+                </div>
+              );
+            })()}
           </div>
         </div>
-      </motion.section>
+      </section>
 
       <div style={{ borderTop: '1px solid rgba(255, 180, 0, 0.16)' }}>
         <SiteFooter />
