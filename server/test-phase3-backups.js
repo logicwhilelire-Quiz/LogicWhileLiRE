@@ -251,7 +251,7 @@ async function runPhase3Tests() {
   });
 
   // ── TEST 7: Role Boundaries on Backup Endpoints ──
-  await test('Faculty is strictly blocked from backup endpoints (HTTP 403) while Inspector has equal admin rights', async () => {
+  await test('Faculty and Inspector are blocked (HTTP 403) from super_admin-only backup endpoints', async () => {
     const adminCheck = requireRole('super_admin');
 
     // Faculty check
@@ -262,12 +262,13 @@ async function runPhase3Tests() {
     assert.strictEqual(fPassed, false);
     assert.strictEqual(fRes.statusCode, 403, 'Faculty must receive HTTP 403 on backup');
 
-    // Inspector check (equal admin rights)
+    // Inspector check (blocked under approved least-privilege policy)
     const { req: iReq, res: iRes } = createMockReqRes({ role: 'inspector' });
     adminAuth(iReq, iRes, () => {});
     let iPassed = false;
     adminCheck(iReq, iRes, () => { iPassed = true; });
-    assert.strictEqual(iPassed, true, 'Inspector must have equal rights to access backup endpoints');
+    assert.strictEqual(iPassed, false, 'Inspector must be denied super_admin-only backup endpoints');
+    assert.strictEqual(iRes.statusCode, 403, 'Inspector must receive HTTP 403 on backup');
   });
 
   // ── TEST 8: Nightly Scheduler Initialization ──
