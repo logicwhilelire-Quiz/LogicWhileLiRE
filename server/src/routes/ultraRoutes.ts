@@ -8,7 +8,7 @@ import { supabase } from '../db/supabase';
 import { adminAuth, requireRole } from '../middleware/adminAuth';
 import { auditLog } from '../middleware/auditLog';
 import { answerRateLimit } from '../middleware/rateLimiter';
-import { verifyExamEntry, deterministicShuffle, validateStudentEligibility, invalidateExamCaches, getQuestionsForExamCached, recomputeAttemptCountsFromSavedAnswers } from '../controllers/examCodeController';
+import { verifyExamEntry, deterministicShuffle, validateStudentEligibility, invalidateExamCaches, getQuestionsForExamCached, recomputeAttemptCountsFromSavedAnswers, hasResolvableOptionOrdersForReadRecompute } from '../controllers/examCodeController';
 import {
   normalizeDifficulty,
   normalizeQuestionType,
@@ -1551,15 +1551,60 @@ router.get('/exam-code/:code/result', async (req: Request, res: Response) => {
     }
 
     const codeAns = attempt.code_answers || {};
-    const recomputed = await recomputeAttemptCountsFromSavedAnswers(
-      { ...attempt, exam_code: String(code).toUpperCase() },
-      qList
-    );
-
     const storedCorrect = Number(attempt.correct_answers ?? attempt.correct_count ?? 0);
     const storedWrong = Number(attempt.wrong_answers ?? attempt.wrong_count ?? 0);
-    const needsRecompute = (storedCorrect === 0 && storedWrong === 0 && recomputed.savedAnswerCount > 0) ||
-      (attempt.correct_count === undefined && attempt.correct_answers === undefined);
+    const canRecomputeOnRead = hasResolvableOptionOrdersForReadRecompute(attempt);
+
+    const recomputed = canRecomputeOnRead
+      ? await recomputeAttemptCountsFromSavedAnswers(
+          { ...attempt, exam_code: String(code).toUpperCase() },
+          qList
+        )
+      : (() => {
+          const codingQs: Array<{ id: string; title: string; marks: number; submitted: boolean }> = [];
+          let mcqMax = 0;
+          let maxSum = 0;
+          for (const q of qList || []) {
+            const qt = String(q.question_type || q.type || '').toLowerCase();
+            const isEssayQ = qt === 'essay' || qt === 'writing' || qt === 'subjective' || qt === 'descriptive';
+            const isCodingQ =
+              !isEssayQ &&
+              (qt === 'code' ||
+                qt === 'coding' ||
+                (!q.option_a &&
+                  !q.option_b &&
+                  (String(q.topic || '').toLowerCase().includes('algorithm') || String(q.topic || '').toLowerCase().includes('code'))));
+            const qMarks = isEssayQ ? 0 : Number(q.marks || 1);
+            maxSum += qMarks;
+            if (isCodingQ || isEssayQ) {
+              const ca = codeAns[q.id] !== undefined ? codeAns[q.id] : attempt.answers?.[q.id];
+              codingQs.push({
+                id: q.id,
+                title: q.question || q.question_text || (isEssayQ ? 'Essay Writing' : 'Coding Challenge'),
+                marks: qMarks,
+                submitted: typeof ca === 'string' && ca.trim().length > 0,
+              });
+            } else {
+              mcqMax += qMarks;
+            }
+          }
+          return {
+            score: Number(attempt.score ?? 0),
+            maxScore: maxSum,
+            correctCount: storedCorrect,
+            wrongCount: storedWrong,
+            unansweredCount: Number(attempt.unanswered_count ?? attempt.unanswered ?? 0),
+            mcqMaxScore: mcqMax,
+            codingQuestions: codingQs,
+            topicBreakdown: (attempt.topic_breakdown && typeof attempt.topic_breakdown === 'object') ? attempt.topic_breakdown : {},
+            savedAnswerCount: 0,
+          };
+        })();
+
+    const needsRecompute = canRecomputeOnRead && (
+      (storedCorrect === 0 && storedWrong === 0 && recomputed.savedAnswerCount > 0) ||
+      (attempt.correct_count === undefined && attempt.correct_answers === undefined)
+    );
 
     const correctCnt = needsRecompute ? recomputed.correctCount : storedCorrect;
     const wrongCnt = needsRecompute ? recomputed.wrongCount : storedWrong;

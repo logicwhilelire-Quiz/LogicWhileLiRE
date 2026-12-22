@@ -303,6 +303,83 @@ async function request(method, path, body = null, headers = {}) {
   assert.strictEqual(ecPast.wrong_count, 1, 'Dashboard past_results wrong_count should be 1');
   console.log('  ✅ [5] GET /api/student/dashboard returns real correct_count=2 and wrong_count=1');
 
+  // 6. Legacy opt_* attempt without option_orders or section_timers.__meta.option_orders
+  // MUST NOT be recomputed on read (score, correct_count, wrong_count stay preserved).
+  const legacyExamCode = 'GR-RES-LEG99';
+  const legacyAttemptId = 'att-cnt-legacy';
+  const legacySessionTok = 'tok-cnt-legacy-99';
+  await supabase.from('exam_codes').insert({
+    exam_code: legacyExamCode,
+    exam_name: 'Legacy Preserved Exam',
+    subject: 'Aptitude',
+    college_id: 80,
+    duration_minutes: 60,
+    is_active: true,
+    is_launched: true,
+  });
+  await supabase.from('questions_ec').insert({
+    id: 'q-leg-1',
+    exam_code: legacyExamCode,
+    section: '01 Reasoning',
+    topic: 'Reasoning',
+    question: 'Legacy Q1',
+    question_type: 'mcq',
+    option_a: 'A1',
+    option_b: 'B1',
+    option_c: 'C1',
+    option_d: 'D1',
+    correct_answer: 'B',
+    marks: 1,
+    penalty: 0,
+  });
+  await supabase.from('exam_code_attempts').insert({
+    id: legacyAttemptId,
+    exam_code: legacyExamCode,
+    student_id: studentId,
+    hall_ticket_no: hallTicket,
+    student_name: 'Result Verification Student',
+    status: 'completed',
+    session_token: legacySessionTok,
+    score: 0,
+    max_score: 1,
+    correct_count: 0,
+    wrong_count: 0,
+    partial_answers: { 'q-leg-1': 'opt_deadbeef1234' },
+    answers: { 'q-leg-1': 'opt_deadbeef1234' },
+    option_orders: null,
+    section_timers: {},
+  });
+
+  const { hasResolvableOptionOrdersForReadRecompute } = require('./dist/controllers/examCodeController');
+  assert.strictEqual(
+    hasResolvableOptionOrdersForReadRecompute({
+      answers: { 'q-leg-1': 'opt_deadbeef1234' },
+      option_orders: null,
+      section_timers: {},
+    }),
+    false,
+    'Legacy attempt with opt_* answers and missing option_orders must NOT recompute on read'
+  );
+
+  const legResResp = await request(
+    'GET',
+    `/api/exam-code/${legacyExamCode}/result?hallTicket=${encodeURIComponent(hallTicket)}&session_token=${encodeURIComponent(legacySessionTok)}`
+  );
+  assert.strictEqual(legResResp.status, 200);
+  assert.strictEqual(legResResp.data.data.score, 0, 'Legacy score preserved as 0');
+  assert.strictEqual(legResResp.data.data.correctAnswers, 0, 'Legacy correct_count preserved as 0');
+  assert.strictEqual(legResResp.data.data.wrongAnswers, 0, 'Legacy wrong_count preserved as 0 (not flipped to 1 wrong)');
+
+  const dashRespAfter = await request('GET', '/api/student/dashboard', null, {
+    Authorization: `Bearer ${stuToken}`,
+  });
+  assert.strictEqual(dashRespAfter.status, 200);
+  const legPast = (dashRespAfter.data.past_results || dashRespAfter.data.data?.past_results || []).find((r) => r.exam_id === legacyExamCode);
+  assert.ok(legPast, 'Legacy attempt should appear in dashboard past_results');
+  assert.strictEqual(legPast.correct_count, 0, 'Legacy dashboard correct_count preserved as 0');
+  assert.strictEqual(legPast.wrong_count, 0, 'Legacy dashboard wrong_count preserved as 0');
+  console.log('  ✅ [6] Legacy opt_* attempt without option_orders is NEVER recomputed across read endpoints');
+
   console.log('\n🎉 ALL RESULT COUNT VERIFICATION CHECKS PASSED!');
   if (server && server.close) server.close();
   process.exit(0);
