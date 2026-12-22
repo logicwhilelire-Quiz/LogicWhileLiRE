@@ -20,7 +20,7 @@ import { verifyOptionalAdmin, verifyOptionalStudent } from '../utils/requestAuth
 import { getPrimaryClientOrigin } from '../utils/url';
 import { extractLoginTelemetry } from '../utils/loginTelemetry';
 import { getCollegeAccessOptions } from '../services/collegeAccessService';
-import { recomputeAttemptCountsFromSavedAnswers } from './examCodeController';
+import { recomputeAttemptCountsFromSavedAnswers, hasResolvableOptionOrdersForReadRecompute } from './examCodeController';
 import { normalizeCorrectAnswer } from '../utils/questionNormalize';
 
 function inferCourseLabel(branchRaw?: string | null): string {
@@ -57,6 +57,7 @@ async function resolveRealAttemptCounts(ecAttempts: any[]): Promise<Map<string, 
   if (!Array.isArray(ecAttempts) || ecAttempts.length === 0) return map;
 
   const needCompute = ecAttempts.filter((a) => {
+    if (!hasResolvableOptionOrdersForReadRecompute(a)) return false;
     const c = Number(a.correct_count ?? a.correct_answers ?? 0);
     const w = Number(a.wrong_count ?? a.wrong_answers ?? 0);
     const ansObj = a.answers && typeof a.answers === 'object' ? a.answers : a.partial_answers;
@@ -93,7 +94,7 @@ async function resolveRealAttemptCounts(ecAttempts: any[]): Promise<Map<string, 
       ? a.option_orders
       : (a.section_timers?.__meta?.option_orders || {});
 
-    if (correct === 0 && wrong === 0 && qs.length > 0 && Object.keys(ansObj).length > 0) {
+    if (correct === 0 && wrong === 0 && hasResolvableOptionOrdersForReadRecompute(a) && qs.length > 0 && Object.keys(ansObj).length > 0) {
       let c = 0;
       let w = 0;
       let u = 0;
@@ -1089,7 +1090,7 @@ export async function getStudentDashboard(req: Request, res: Response): Promise<
     let maxVal = Number(ec.max_score) || 100;
     let correctCnt = Number(ec.correct_count ?? 0);
     let wrongCnt = Number(ec.wrong_count ?? 0);
-    if (correctCnt === 0 && wrongCnt === 0) {
+    if (correctCnt === 0 && wrongCnt === 0 && hasResolvableOptionOrdersForReadRecompute(ec)) {
       const recomputed = await recomputeAttemptCountsFromSavedAnswers({
         ...ec,
         hall_ticket_no: ec.hall_ticket_no || rollNumber,
@@ -1360,7 +1361,7 @@ export async function getStudentInstitutionalReport(req: Request, res: Response)
         for (const row of rData) {
           if (Number(row.correct_count || 0) === 0 && Number(row.wrong_count || 0) === 0) {
             const matchedEc = completedEcAttempts.find((a: any) => a.id === row.attempt_id);
-            if (matchedEc) {
+            if (matchedEc && hasResolvableOptionOrdersForReadRecompute(matchedEc)) {
               const rec = await recomputeAttemptCountsFromSavedAnswers({
                 ...matchedEc,
                 hall_ticket_no: matchedEc.hall_ticket_no || hallTicket,
@@ -1383,7 +1384,7 @@ export async function getStudentInstitutionalReport(req: Request, res: Response)
           let cc = Number(ec.correct_count ?? 0);
           let wc = Number(ec.wrong_count ?? 0);
           let tb = ec.topic_breakdown || null;
-          if (cc === 0 && wc === 0) {
+          if (cc === 0 && wc === 0 && hasResolvableOptionOrdersForReadRecompute(ec)) {
             const rec = await recomputeAttemptCountsFromSavedAnswers({
               ...ec,
               hall_ticket_no: ec.hall_ticket_no || hallTicket,

@@ -479,6 +479,42 @@ export interface RecomputedAttemptEvaluation {
 }
 
 /**
+ * Legacy attempts stored opaque `opt_*` answer tokens without `option_orders`
+ * or `section_timers.__meta.option_orders`. Because their original option shuffle
+ * cannot be reconstructed reliably, read paths MUST preserve stored score and
+ * correct/wrong counts instead of recomputing.
+ */
+export function hasResolvableOptionOrdersForReadRecompute(attempt: any): boolean {
+  if (!attempt || typeof attempt !== 'object') return false;
+  const topOrders =
+    attempt.option_orders && typeof attempt.option_orders === 'object'
+      ? Object.keys(attempt.option_orders).length
+      : 0;
+  const metaOrders =
+    attempt.section_timers?.__meta?.option_orders &&
+    typeof attempt.section_timers.__meta.option_orders === 'object'
+      ? Object.keys(attempt.section_timers.__meta.option_orders).length
+      : 0;
+  if (topOrders > 0 || metaOrders > 0) return true;
+
+  const combined: Record<string, any> = {
+    ...(attempt.partial_answers && typeof attempt.partial_answers === 'object' ? attempt.partial_answers : {}),
+    ...(attempt.answers && typeof attempt.answers === 'object' ? attempt.answers : {}),
+  };
+  const values = Object.values(combined);
+  if (values.length === 0) return false;
+
+  const hasOpaqueOptToken = values.some((v) => {
+    const raw =
+      typeof v === 'object' && v !== null
+        ? (v as any).option_id ?? (v as any).optionId ?? (v as any).id ?? ''
+        : v;
+    return String(raw || '').trim().toLowerCase().startsWith('opt_');
+  });
+  return !hasOpaqueOptToken;
+}
+
+/**
  * Computes authoritative score, correct/wrong/unanswered counts and topic breakdown
  * from saved MCQ/coding/essay answers and persisted Option ID mappings.
  */
@@ -2995,7 +3031,7 @@ export async function submitExamCodeAttempt(req: Request, res: Response): Promis
     let maxVal = Number(attempt.max_score ?? 100);
     let correctVal = Number(attempt.correct_count ?? 0);
     let wrongVal = Number(attempt.wrong_count ?? 0);
-    if (correctVal === 0 && wrongVal === 0) {
+    if (correctVal === 0 && wrongVal === 0 && hasResolvableOptionOrdersForReadRecompute(attempt)) {
       const recomputed = await recomputeAttemptCountsFromSavedAnswers({
         ...attempt,
         exam_code: effectiveCode,
