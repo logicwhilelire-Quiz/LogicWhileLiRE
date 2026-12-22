@@ -8,7 +8,13 @@ import {
   getCollegeAccessOptions,
   saveCollegeAccessOptions,
 } from '../services/collegeAccessService';
-import { resolveMasterLetterForStudentAnswer } from '../controllers/examCodeController';
+import {
+  invalidateExamCaches,
+  recomputeAttemptCountsFromSavedAnswers,
+  hasResolvableOptionOrdersForReadRecompute,
+  resolveMasterLetterForStudentAnswer,
+} from '../controllers/examCodeController';
+import { formatUserDbError } from '../utils/questionNormalize';
 import {
   adminAuth,
   requireRole,
@@ -249,7 +255,6 @@ router.patch(
   '/exams/:id/activate',
   requireRole('super_admin', 'inspector'),
   auditLog('TOGGLE_EXAM_ACTIVE', 'exams'),
-  validateParams(UUIDParam),
   activateExam
 );
 router.post('/exams/:id/archive', requireRole('super_admin', 'inspector'), auditLog('ARCHIVE_EXAM', 'exams'), archiveExam);
@@ -1013,31 +1018,59 @@ router.post('/results/toggle-publish', requireRole('super_admin', 'admin', 'insp
   ];
 
   try {
-    const { data: existing } = await supabase
+    const { data: existingEc } = await supabase
       .from('exam_codes')
       .select('id, exam_code, results_published')
       .in('exam_code', searchCodes)
       .limit(1);
 
-    const currentPublished = Boolean(existing?.[0]?.results_published);
-    const newPublished = publish !== undefined ? Boolean(publish) : !currentPublished;
+    const { data: existingExams } = await supabase
+      .from('exams')
+      .select('id, exam_code, results_published')
+      .in('exam_code', searchCodes)
+      .limit(1);
 
-    await supabase
-      .from('exam_codes')
-      .update({
-        results_published: newPublished,
-        updated_at: new Date().toISOString(),
-      })
-      .in('exam_code', searchCodes);
+    const matchedEc = existingEc?.[0];
+    const matchedEx = existingExams?.[0];
+    if (!matchedEc && !matchedEx) {
+      res.status(404).json({
+        success: false,
+        error: `Exam "${code}" could not be found. Refresh the results list and select a valid exam.`,
+      });
+      return;
+    }
+
+    const currentPublished = Boolean(matchedEc?.results_published ?? matchedEx?.results_published);
+    const newPublished = publish !== undefined ? Boolean(publish) : !currentPublished;
+    const nowIso = new Date().toISOString();
+
+    if (matchedEc) {
+      const { error: ecUpdErr } = await supabase
+        .from('exam_codes')
+        .update({ results_published: newPublished, updated_at: nowIso })
+        .eq('id', matchedEc.id);
+      if (ecUpdErr) {
+        res.status(500).json({ success: false, error: formatUserDbError(ecUpdErr, 'Could not update result publication status.') });
+        return;
+      }
+    }
+    if (matchedEx) {
+      await supabase
+        .from('exams')
+        .update({ results_published: newPublished, updated_at: nowIso })
+        .eq('id', matchedEx.id);
+    }
+
+    invalidateExamCaches(String(matchedEc?.exam_code || matchedEx?.exam_code || code).toUpperCase());
 
     res.json({
       success: true,
-      exam_code: code,
+      exam_code: String(matchedEc?.exam_code || matchedEx?.exam_code || code).toUpperCase(),
       results_published: newPublished,
       message: newPublished ? 'Results are now live to candidates.' : 'Results are now hidden from candidates.',
     });
   } catch (err: any) {
-    res.status(500).json({ success: false, error: err?.message });
+    res.status(500).json({ success: false, error: formatUserDbError(err, 'Could not update result publication status.') });
   }
 });
 
@@ -1045,7 +1078,7 @@ router.post('/results/toggle-publish', requireRole('super_admin', 'admin', 'insp
 router.post('/results/recalculate', requireRole('super_admin', 'admin', 'inspector'), async (req, res) => {
   const { examCode } = req.body;
   if (!examCode) {
-    res.status(400).json({ success: false, error: 'examCode is required' });
+    res.status(400).json({ success: false, error: 'Please select an exam code before recalculating results.' });
     return;
   }
 
@@ -1061,59 +1094,38 @@ router.post('/results/recalculate', requireRole('super_admin', 'admin', 'inspect
   try {
     const { data: questions } = await supabase
       .from('questions_ec')
-      .select('id, correct_answer, marks, penalty, negative_marks')
+      .select('id, exam_code, question, question_text, question_type, topic, section, option_a, option_b, option_c, option_d, correct_answer, marks, penalty, negative_marks')
       .in('exam_code', searchCodes);
 
     if (!questions || questions.length === 0) {
-      res.status(404).json({ success: false, error: 'No questions found for this exam code' });
+      res.status(404).json({ success: false, error: 'No questions are assigned to this exam yet.' });
       return;
     }
 
-    const qMap = new Map(questions.map((q) => [String(q.id), q]));
-
     const { data: attempts } = await supabase
       .from('exam_code_attempts')
-      .select('id, answers, max_score')
+      .select('id, exam_code, hall_ticket_no, hall_ticket, answers, partial_answers, code_answers, option_orders, section_timers, max_score')
       .in('exam_code', searchCodes);
 
     let recalculatedCount = 0;
     if (attempts && attempts.length > 0) {
       for (const att of attempts) {
-        const answers = att.answers || {};
-        let totalScore = 0;
-        let correctCount = 0;
-        let wrongCount = 0;
-        let maxScore = 0;
-
-        const candKey = String((att as any).hall_ticket_no || (att as any).hall_ticket || att.id || 'GUEST').toUpperCase().trim();
-        for (const [qid, q] of qMap.entries()) {
-          const qMarks = Number(q.marks || 1);
-          maxScore += qMarks;
-          const givenAns = answers[qid];
-          if (givenAns === undefined || givenAns === null || givenAns === '') continue;
-
-          const resolved = resolveMasterLetterForStudentAnswer(q, givenAns, String(code).toUpperCase(), candKey) || String(givenAns).trim().toUpperCase();
-          const normCorr = String(q.correct_answer || '').trim().toUpperCase();
-
-          if (resolved === normCorr) {
-            correctCount++;
-            totalScore += qMarks;
-          } else {
-            wrongCount++;
-            const pen = Number(q.penalty ?? q.negative_marks ?? 0);
-            totalScore -= pen;
-          }
+        if (!hasResolvableOptionOrdersForReadRecompute(att)) {
+          continue;
         }
-
-        totalScore = Math.max(0, Math.round(totalScore * 100) / 100);
+        const evalSummary = await recomputeAttemptCountsFromSavedAnswers(
+          { ...att, exam_code: String(att.exam_code || code).toUpperCase() },
+          questions
+        );
 
         await supabase
           .from('exam_code_attempts')
           .update({
-            score: totalScore,
-            max_score: maxScore,
-            correct_count: correctCount,
-            wrong_count: wrongCount,
+            score: evalSummary.score,
+            max_score: evalSummary.maxScore,
+            correct_count: evalSummary.correctCount,
+            wrong_count: evalSummary.wrongCount,
+            unanswered_count: evalSummary.unansweredCount,
             updated_at: new Date().toISOString(),
           })
           .eq('id', att.id);
@@ -1128,7 +1140,7 @@ router.post('/results/recalculate', requireRole('super_admin', 'admin', 'inspect
       recalculated_count: recalculatedCount,
     });
   } catch (err: any) {
-    res.status(500).json({ success: false, error: err?.message });
+    res.status(500).json({ success: false, error: formatUserDbError(err, 'Could not recalculate results right now. Try again shortly.') });
   }
 });
 

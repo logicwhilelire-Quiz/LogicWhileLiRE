@@ -26,6 +26,7 @@ import {
   updateQuestionBankItem,
   archiveQuestionBankItem,
   listColleges,
+  extractErrorMessage,
 } from '../../lib/api';
 import LiveExamConfirmModal, { type AffectedLiveExamItem } from '../../components/admin/LiveExamConfirmModal';
 
@@ -150,6 +151,13 @@ export default function QuestionControl({ defaultShowPapers = false }: { default
   const [examCodesList, setExamCodesList] = useState<Array<{ exam_code: string; exam_name?: string; branch?: string }>>([]);
   const [loading, setLoading] = useState(false);
   const [actionMsg, setActionMsg] = useState('');
+  const [actionTone, setActionTone] = useState<'success' | 'error'>('success');
+
+  const showActionFeedback = (msg: string, tone: 'success' | 'error' = 'success', ms = 4500) => {
+    setActionTone(tone);
+    setActionMsg(msg);
+    if (ms > 0) setTimeout(() => setActionMsg(''), ms);
+  };
 
   // Modals & Saved Papers Controls
   const [isModalOpen, setIsModalOpen] = useState(false);
@@ -414,18 +422,21 @@ export default function QuestionControl({ defaultShowPapers = false }: { default
       );
     }
 
+    setActionMsg('');
     try {
       if (editingQuestion) {
-        await updateQuestionBankItem(editingQuestion.id, payload);
-        setActionMsg('Question updated successfully.');
+        const res = await updateQuestionBankItem(editingQuestion.id, payload);
+        showActionFeedback(
+          res?.data?.message || 'Question and options updated successfully.',
+          'success'
+        );
       } else {
         await createQuestionBankItem(payload);
-        setActionMsg('Question created and added to master bank.');
+        showActionFeedback('Question created and added to master bank.', 'success');
       }
       setIsModalOpen(false);
       setEditingQuestion(null);
       loadQuestions();
-      setTimeout(() => setActionMsg(''), 4000);
     } catch (err: any) {
       const data = err?.response?.data;
       if (err?.response?.status === 409 && data?.code === 'LIVE_EXAM_CONFIRMATION_REQUIRED') {
@@ -436,8 +447,7 @@ export default function QuestionControl({ defaultShowPapers = false }: { default
           onProceed: async () => submitQuestionForm(true),
         });
       } else {
-        setActionMsg(`[ERROR] ${data?.error || err?.message || 'Failed to save question.'}`);
-        setTimeout(() => setActionMsg(''), 5000);
+        showActionFeedback(extractErrorMessage(err, 'Could not save the question. Check your options and try again.'), 'error', 6000);
       }
     }
   };
@@ -448,15 +458,15 @@ export default function QuestionControl({ defaultShowPapers = false }: { default
   };
 
   const handleArchiveQuestion = async (q: QuestionItem, archived = true, confirmLiveExam = false) => {
+    setActionMsg('');
     try {
       const res = await archiveQuestionBankItem(
         q.id,
         archived,
         confirmLiveExam ? { confirm_live_exam: true } : undefined
       );
-      setActionMsg(res.data?.message || (archived ? 'Question archived safely.' : 'Question restored.'));
+      showActionFeedback(res.data?.message || (archived ? 'Question archived safely.' : 'Question restored.'), 'success');
       loadQuestions();
-      setTimeout(() => setActionMsg(''), 4000);
     } catch (err: any) {
       const data = err?.response?.data;
       if (err?.response?.status === 409 && data?.code === 'LIVE_EXAM_CONFIRMATION_REQUIRED') {
@@ -469,8 +479,7 @@ export default function QuestionControl({ defaultShowPapers = false }: { default
           onProceed: async () => handleArchiveQuestion(q, archived, true),
         });
       } else {
-        setActionMsg(`[ERROR] ${data?.error || 'Failed to update question archive state'}`);
-        setTimeout(() => setActionMsg(''), 5000);
+        showActionFeedback(extractErrorMessage(err, 'Could not update question archive state. Refresh and try again.'), 'error', 6000);
       }
     }
   };
@@ -773,12 +782,13 @@ export default function QuestionControl({ defaultShowPapers = false }: { default
           {actionMsg && (
             <div
               className="animate-slide-up"
+              role="status"
               style={{
                 padding: '12px 18px',
                 borderRadius: 8,
-                background: 'rgba(16, 185, 129, 0.12)',
-                border: '1px solid rgba(16, 185, 129, 0.3)',
-                color: '#10B981',
+                background: actionTone === 'error' ? 'rgba(239, 68, 68, 0.14)' : 'rgba(16, 185, 129, 0.12)',
+                border: actionTone === 'error' ? '1px solid rgba(239, 68, 68, 0.45)' : '1px solid rgba(16, 185, 129, 0.3)',
+                color: actionTone === 'error' ? '#FCA5A5' : '#10B981',
                 fontWeight: 600,
                 fontSize: '0.88rem',
                 marginBottom: 20,
@@ -1206,10 +1216,10 @@ export default function QuestionControl({ defaultShowPapers = false }: { default
                       }, { headers: token ? { Authorization: `Bearer ${token}` } : {} });
                       const savedTitle = newPaperTitle.trim();
                       setNewPaperTitle('');
-                      setActionMsg(`Saved reusable paper "${savedTitle}" (${Math.min(120, activeBank.length)} snapshot questions).`);
+                      showActionFeedback(`Saved reusable paper "${savedTitle}" (${Math.min(120, activeBank.length)} snapshot questions).`, 'success');
                       loadSavedPapers();
                     } catch (err: any) {
-                      setActionMsg(`[ERROR] ${err?.response?.data?.error || err.message}`);
+                      showActionFeedback(extractErrorMessage(err, 'Could not save paper to library. Try again.'), 'error', 6000);
                     } finally {
                       setPaperSaving(false);
                     }
@@ -1338,9 +1348,9 @@ export default function QuestionControl({ defaultShowPapers = false }: { default
                                 a.download = `${sp.title.replace(/[^a-zA-Z0-9_-]+/g, '_')}.${fmt}`;
                                 a.click();
                                 URL.revokeObjectURL(url);
-                                setActionMsg(`Downloaded "${sp.title}" as ${fmt.toUpperCase()}.`);
+                                showActionFeedback(`Downloaded "${sp.title}" as ${fmt.toUpperCase()}.`, 'success');
                               } catch (err: any) {
-                                setActionMsg(`[ERROR] ${err?.response?.data?.error || err.message || 'Download failed'}`);
+                                showActionFeedback(extractErrorMessage(err, 'Could not download paper. Refresh and try again.'), 'error', 6000);
                               }
                             }}
                           >
@@ -1382,9 +1392,9 @@ export default function QuestionControl({ defaultShowPapers = false }: { default
                               const r = await axios.post(`${API_BASE_URL}/api/admin/question-papers/${sp.id}/apply-to-exam`, { exam_code: targetCode }, {
                                 headers: token ? { Authorization: `Bearer ${token}` } : {},
                               });
-                              setActionMsg(`Applied "${sp.title}" (${r.data.applied_questions} Qs) to Exam ${targetCode}.`);
+                              showActionFeedback(`Applied "${sp.title}" (${r.data.applied_questions} Qs) to Exam ${targetCode}.`, 'success');
                             } catch (err: any) {
-                              setActionMsg(`[ERROR] ${err?.response?.data?.error || err.message}`);
+                              showActionFeedback(extractErrorMessage(err, 'Could not apply paper to target exam. Check the exam code and try again.'), 'error', 6000);
                             }
                           }}
                         >
@@ -2446,11 +2456,11 @@ export default function QuestionControl({ defaultShowPapers = false }: { default
                         },
                         { headers: token ? { Authorization: `Bearer ${token}` } : {} }
                       );
-                      setActionMsg(`Updated saved paper "${editingPaper.title}".`);
+                      showActionFeedback(`Updated saved paper "${editingPaper.title}".`, 'success');
                       setEditingPaper(null);
                       loadSavedPapers();
                     } catch (err: any) {
-                      setActionMsg(`[ERROR] ${err?.response?.data?.error || err.message}`);
+                      showActionFeedback(extractErrorMessage(err, 'Could not save paper changes. Check the paper details and try again.'), 'error', 6000);
                     } finally {
                       setEditPaperSaving(false);
                     }

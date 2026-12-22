@@ -6309,7 +6309,7 @@ export async function confirmImportQuestions(req: Request, res: Response): Promi
         options: r.options,
         correct_option: r.correct_answer.toLowerCase(),
         correct_answer: r.correct_answer,
-        marks: Number(r.marks) > 0 ? Number(r.marks) : 1,
+        marks: r.question_type === 'essay' ? 0 : (Number(r.marks) > 0 ? Number(r.marks) : 1),
         penalty: r.penalty,
         negative_marks: r.negative_marks,
         topic: r.topic,
@@ -6350,16 +6350,17 @@ export async function confirmImportQuestions(req: Request, res: Response): Promi
         const secKey = secName.toLowerCase();
         const prev = secByLower.get(secKey);
         const rawDur = Number(r._section_duration || 0);
+        const rowMarks = r.question_type === 'essay' ? 0 : (Number(r.marks) > 0 ? Number(r.marks) : 1);
         if (!prev) {
           secByLower.set(secKey, {
             name: secName,
             type: r.question_type === 'coding' ? 'coding' : r.question_type === 'essay' ? 'essay' : 'mcq',
-            marks: Number(r.marks || 1),
+            marks: rowMarks,
             ...(rawDur > 0 ? { duration_minutes: rawDur } : {}),
             instructions: `${secName} section`,
           });
         } else {
-          prev.marks = Number(prev.marks || 0) + Number(r.marks || 1);
+          prev.marks = Number(prev.marks || 0) + rowMarks;
           if (rawDur > 0 && !prev.duration_minutes) prev.duration_minutes = rawDur;
         }
       }
@@ -8012,7 +8013,12 @@ export async function updateExamCodeSettings(req: Request, res: Response): Promi
   }
 
   if (updErr) {
-    res.status(isDbValueTooLongError(updErr) ? 400 : 500).json({ success: false, error: formatDbError(updErr) });
+    console.error('[updateExamCodeSettings] DB update error:', formatDbError(updErr));
+    const { formatUserDbError } = await import('../utils/questionNormalize');
+    res.status(isDbValueTooLongError(updErr) ? 400 : 500).json({
+      success: false,
+      error: formatUserDbError(updErr, 'Could not save exam settings. Check the entered values and try again.'),
+    });
     return;
   }
 
