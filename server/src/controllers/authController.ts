@@ -1949,7 +1949,7 @@ export async function getStudentInstitutionalReport(req: Request, res: Response)
     res.json({
       success: true,
       hasAttempts,
-      selectedExamCode: focusAttempt?.exam_code || examCode,
+      selectedExamCode: focusAttempt?.exam_code || null,
       student: {
         id: student.id,
         name: student.name || `${student.first_name || ''} ${student.last_name || ''}`.trim() || 'Candidate',
