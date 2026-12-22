@@ -92,7 +92,7 @@ function buildSectionDurationMap(sectionMeta?: PaperExportMeta['sectionMeta']): 
 }
 
 /**
- * Generates an Excel (.xlsx) workbook buffer matching the LogicWhileLiRE importer columns.
+ * Generates an Excel (.xlsx) workbook buffer matching the LogicWhile LiRE importer columns.
  */
 export function buildPaperXlsxBuffer(meta: PaperExportMeta, questions: ExportableQuestion[]): { buffer: Buffer; filename: string } {
   const secDurMap = buildSectionDurationMap(meta.sectionMeta);
@@ -163,7 +163,7 @@ export async function buildPaperPdfBuffer(meta: PaperExportMeta, questions: Expo
     // Header Band
     doc.rect(leftX, doc.y, pageW, 60).fill('#0F172A');
     const hdrY = doc.y + 10;
-    doc.fillColor('#FFB400').font('Helvetica-Bold').fontSize(10).text('LogicWhileLiRE  •  Official Question Paper', leftX + 14, hdrY);
+    doc.fillColor('#FFB400').font('Helvetica-Bold').fontSize(10).text('LogicWhile LiRE  •  Official Question Paper', leftX + 14, hdrY);
     doc.fillColor('#FFFFFF').font('Helvetica-Bold').fontSize(15).text(meta.title, leftX + 14, hdrY + 14, { width: pageW - 28, ellipsis: true });
     const subParts = [
       meta.code ? `Code: ${meta.code}` : '',
@@ -286,7 +286,7 @@ export async function buildPaperPdfBuffer(meta: PaperExportMeta, questions: Expo
     for (let i = 0; i < range.count; i++) {
       doc.switchToPage(range.start + i);
       doc.fillColor('#94A3B8').font('Helvetica').fontSize(7.5)
-        .text(`LogicWhileLiRE  •  ${meta.title}  •  Page ${i + 1} of ${range.count}`, leftX, doc.page.height - 28, { width: pageW, align: 'center' });
+        .text(`LogicWhile LiRE  •  ${meta.title}  •  Page ${i + 1} of ${range.count}`, leftX, doc.page.height - 28, { width: pageW, align: 'center' });
     }
 
     doc.end();
@@ -341,7 +341,7 @@ export async function buildPaperDocxBuffer(meta: PaperExportMeta, questions: Exp
   };
 
   const bodyParts: string[] = [];
-  bodyParts.push(pXml('LogicWhileLiRE  •  Official Question Paper', { bold: true, color: 'D97706', size: 10, spaceAfter: 40 }));
+  bodyParts.push(pXml('LogicWhile LiRE  •  Official Question Paper', { bold: true, color: 'D97706', size: 10, spaceAfter: 40 }));
   bodyParts.push(pXml(meta.title, { bold: true, color: '0F172A', size: 18, spaceAfter: 60 }));
   const summaryLine = [
     meta.code ? `Exam Code: ${meta.code}` : '',

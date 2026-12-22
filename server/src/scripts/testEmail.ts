@@ -19,7 +19,7 @@ import { emailQueue } from '../services/emailQueue';
 
 async function main() {
   console.log('\n========================================================================');
-  console.log('📧 LogicWhileLiRE — MULTI-TEMPLATE EMAIL VERIFICATION SUITE');
+  console.log('📧 LogicWhile LiRE — MULTI-TEMPLATE EMAIL VERIFICATION SUITE');
   console.log('========================================================================\n');
 
   // Parse recipient email from CLI arguments (handles npm run test-email -- address@example.com)
@@ -148,7 +148,7 @@ async function main() {
           senderName: 'Dr. Suresh Varma',
           referenceId: `REF-${Date.now().toString().slice(-6)}-PILOT`,
           subject: 'Campus Sandbox Pilot Onboarding',
-          message: 'We would like to pilot LogicWhileLiRE for our 650 CSE candidates in the upcoming semester.',
+          message: 'We would like to pilot LogicWhile LiRE for our 650 CSE candidates in the upcoming semester.',
         }),
     },
     {
@@ -159,7 +159,7 @@ async function main() {
           senderEmail: targetEmail!,
           referenceId: `REF-${Date.now().toString().slice(-6)}-PILOT`,
           subject: 'Campus Sandbox Pilot Onboarding',
-          message: 'We would like to pilot LogicWhileLiRE for our 650 CSE candidates in the upcoming semester.',
+          message: 'We would like to pilot LogicWhile LiRE for our 650 CSE candidates in the upcoming semester.',
           institution: 'VR Siddhartha Engineering College',
           candidateCount: '650 candidates',
         }),

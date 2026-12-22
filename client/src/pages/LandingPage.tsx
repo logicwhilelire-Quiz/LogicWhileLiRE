@@ -1,6 +1,5 @@
 import { useEffect, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
-import { motion } from 'framer-motion';
 import SiteHeader from '../components/SiteHeader';
 import SiteFooter from '../components/SiteFooter';
 import BrandLogo from '../components/BrandLogo';
@@ -193,17 +192,23 @@ export default function LandingPage() {
           </div>
 
           <div style={{ marginBottom: 18 }}>
-            <div
+            <a
+              href="https://logicwhile.com"
+              target="_blank"
+              rel="noopener noreferrer"
+              aria-label="LogicWhile — Visit logicwhile.com"
+              title="Visit LogicWhile (logicwhile.com)"
               className="lw-glass"
               style={{
                 display: 'inline-flex',
                 alignItems: 'center',
                 borderRadius: 18,
                 padding: '12px 24px',
+                textDecoration: 'none',
               }}
             >
               <BrandLogo size="md" variant="standard" showTagline={true} />
-            </div>
+            </a>
           </div>
 
           <h1
@@ -387,11 +392,7 @@ export default function LandingPage() {
       </section>
 
       {/* ── ENGINE CAPABILITIES BAND (Frosted Glass Trio) ── */}
-      <motion.section
-        initial={{ opacity: 0, y: 18 }}
-        whileInView={{ opacity: 1, y: 0 }}
-        viewport={{ once: true, amount: 0.15 }}
-        transition={{ duration: 0.4, ease: [0.22, 1, 0.36, 1] }}
+      <section
         style={{
           position: 'relative',
           zIndex: 1,
@@ -444,15 +445,11 @@ export default function LandingPage() {
             </div>
           ))}
         </div>
-      </motion.section>
+      </section>
 
       {/* ── SELECT THE PORTAL (Student + Staff Glassmorphic Modules) ── */}
-      <motion.section
+      <section
         id="select-portal"
-        initial={{ opacity: 0, y: 18 }}
-        whileInView={{ opacity: 1, y: 0 }}
-        viewport={{ once: true, amount: 0.1 }}
-        transition={{ duration: 0.4, ease: [0.22, 1, 0.36, 1] }}
         style={{ position: 'relative', zIndex: 1, padding: '20px 20px 64px', flex: 1 }}
       >
         <div style={{ maxWidth: 1020, margin: '0 auto' }}>
@@ -817,7 +814,7 @@ export default function LandingPage() {
             ))}
           </div>
         </div>
-      </motion.section>
+      </section>
 
       <SiteFooter />
     </div>

@@ -9,6 +9,7 @@ export interface ParsedDocxRow {
   'Option B': string;
   'Option C': string;
   'Option D': string;
+  'Option E'?: string;
   'Correct Answer': string;
   Marks: number;
   Difficulty: string;
@@ -202,8 +203,8 @@ export function parseDocxQuestions(buffer: Buffer): Record<string, any>[] {
   let currentDuration = 20;
   let activeQ: {
     textLines: string[];
-    options: Record<'A' | 'B' | 'C' | 'D', string>;
-    lastOptionKey: 'A' | 'B' | 'C' | 'D' | null;
+    options: Record<'A' | 'B' | 'C' | 'D' | 'E', string>;
+    lastOptionKey: 'A' | 'B' | 'C' | 'D' | 'E' | null;
     answerLetter: string;
     answerRaw: string;
     explanationLines: string[];
@@ -264,12 +265,12 @@ export function parseDocxQuestions(buffer: Buffer): Record<string, any>[] {
     // Resolve answer by matching option text or numeric index if letter wasn't explicitly extracted
     if (!isEssay && !isCoding && !activeQ.answerLetter && activeQ.answerRaw) {
       const rawAns = activeQ.answerRaw.trim();
-      const optList = [activeQ.options.A, activeQ.options.B, activeQ.options.C, activeQ.options.D];
+      const optList = [activeQ.options.A, activeQ.options.B, activeQ.options.C, activeQ.options.D, activeQ.options.E];
       const textIdx = optList.findIndex((o) => o && o.trim().toLowerCase() === rawAns.toLowerCase());
       if (textIdx >= 0) {
-        activeQ.answerLetter = ['A', 'B', 'C', 'D'][textIdx];
-      } else if (/^[1-4]$/.test(rawAns)) {
-        activeQ.answerLetter = ['A', 'B', 'C', 'D'][Number(rawAns) - 1];
+        activeQ.answerLetter = ['A', 'B', 'C', 'D', 'E'][textIdx];
+      } else if (/^[1-5]$/.test(rawAns)) {
+        activeQ.answerLetter = ['A', 'B', 'C', 'D', 'E'][Number(rawAns) - 1];
       }
     }
 
@@ -283,6 +284,7 @@ export function parseDocxQuestions(buffer: Buffer): Record<string, any>[] {
       'Option B': isEssay || isCoding ? '-' : activeQ.options.B,
       'Option C': isEssay || isCoding ? '-' : activeQ.options.C,
       'Option D': isEssay || isCoding ? '-' : activeQ.options.D,
+      ...(!isEssay && !isCoding && activeQ.options.E ? { 'Option E': activeQ.options.E } : {}),
       'Correct Answer': isEssay ? 'A' : isCoding ? (activeQ.answerRaw || 'solve()') : activeQ.answerLetter,
       Marks: isEssay ? 0 : (activeMarksVal > 0 ? activeMarksVal : (isCoding ? 10 : 1)),
       Difficulty: 'Medium',
@@ -303,10 +305,10 @@ export function parseDocxQuestions(buffer: Buffer): Record<string, any>[] {
       continue;
     }
     if (inAnswerKey) {
-      const km = line.match(/^Q(\d+)\s*(?:\[[^\]]*\])?\s*(?:→|->|:|=)\s*([A-D]|Subjective[^\s—-]*)(?:\s*[—-]\s*(.*))?$/i);
+      const km = line.match(/^Q(\d+)\s*(?:\[[^\]]*\])?\s*(?:→|->|:|=)\s*([A-E]|Subjective[^\s—-]*)(?:\s*[—-]\s*(.*))?$/i);
       if (km) {
         answerKeyByIdx.set(Number(km[1]) - 1, {
-          ans: /^[A-D]$/i.test(km[2]) ? km[2].toUpperCase() : 'A',
+          ans: /^[A-E]$/i.test(km[2]) ? km[2].toUpperCase() : 'A',
           explanation: (km[3] || '').trim(),
         });
       }
@@ -337,7 +339,7 @@ export function parseDocxQuestions(buffer: Buffer): Record<string, any>[] {
       const marksFromMeta = isMetaOnly ? firstBody.match(/(\d+(?:\.\d+)?)\s*Marks?/i) : null;
       activeQ = {
         textLines: isMetaOnly ? [] : [firstBody],
-        options: { A: '', B: '', C: '', D: '' },
+        options: { A: '', B: '', C: '', D: '', E: '' },
         lastOptionKey: null,
         answerLetter: '',
         answerRaw: '',
@@ -350,20 +352,20 @@ export function parseDocxQuestions(buffer: Buffer): Record<string, any>[] {
 
     if (!activeQ) continue;
 
-    // Option lines: support "A. text", "A) text", "(A) text", "a. text", "Option A: text", or inline "A. foo  B. bar"
-    const inlineOptMatches = [...line.matchAll(/(?:^|\s{2,})(?:Option\s+)?\(?([A-Da-d])\)?[.):]\s*([^\n]+?)(?=(?:\s{2,}(?:Option\s+)?\(?[A-Da-d]\)?[.):]\s)|$)/g)];
+    // Option lines: support "A. text", "A) text", "(A) text", "a. text", "Option A: text" through E, or inline "A. foo  B. bar"
+    const inlineOptMatches = [...line.matchAll(/(?:^|\s{2,})(?:Option\s+)?\(?([A-Ea-e])\)?[.):]\s*([^\n]+?)(?=(?:\s{2,}(?:Option\s+)?\(?[A-Ea-e]\)?[.):]\s)|$)/g)];
     if (inlineOptMatches.length > 1 && !activeQ.seenAnswer) {
       for (const om of inlineOptMatches) {
-        const key = om[1].toUpperCase() as 'A' | 'B' | 'C' | 'D';
+        const key = om[1].toUpperCase() as 'A' | 'B' | 'C' | 'D' | 'E';
         activeQ.options[key] = om[2].trim();
         activeQ.lastOptionKey = key;
       }
       continue;
     }
 
-    const optMatch = line.match(/^(?:Option\s+)?\(?([A-Da-d])\)?[.):]\s*(.+)$/);
+    const optMatch = line.match(/^(?:Option\s+)?\(?([A-Ea-e])\)?[.):]\s*(.+)$/);
     if (optMatch && !activeQ.seenAnswer) {
-      const key = optMatch[1].toUpperCase() as 'A' | 'B' | 'C' | 'D';
+      const key = optMatch[1].toUpperCase() as 'A' | 'B' | 'C' | 'D' | 'E';
       activeQ.options[key] = optMatch[2].trim();
       activeQ.lastOptionKey = key;
       continue;
@@ -376,13 +378,13 @@ export function parseDocxQuestions(buffer: Buffer): Record<string, any>[] {
       activeQ.lastOptionKey = null;
       const body = ansMatch[1].trim();
       activeQ.answerRaw = body;
-      const letterMatch = body.match(/^(?:(?:Option|Choice)\s*[:\-]?\s*)?\(?([A-D])\)?(?:[.):\-\s]|$)/i);
+      const letterMatch = body.match(/^(?:(?:Option|Choice)\s*[:\-]?\s*)?\(?([A-E])\)?(?:[.):\-\s]|$)/i);
       if (letterMatch) {
         activeQ.answerLetter = letterMatch[1].toUpperCase();
       } else {
-        const numMatch = body.match(/^(?:Option\s*)?([1-4])(?:[.):\-\s]|$)/i);
+        const numMatch = body.match(/^(?:Option\s*)?([1-5])(?:[.):\-\s]|$)/i);
         if (numMatch) {
-          activeQ.answerLetter = ['A', 'B', 'C', 'D'][Number(numMatch[1]) - 1];
+          activeQ.answerLetter = ['A', 'B', 'C', 'D', 'E'][Number(numMatch[1]) - 1];
         }
       }
       continue;
@@ -404,7 +406,7 @@ export function parseDocxQuestions(buffer: Buffer): Record<string, any>[] {
     results.forEach((row, idx) => {
       const k = answerKeyByIdx.get(idx);
       if (!k) return;
-      if (String(row['Question Type'] || '').toLowerCase() !== 'essay' && /^[A-D]$/.test(k.ans)) {
+      if (String(row['Question Type'] || '').toLowerCase() !== 'essay' && /^[A-E]$/.test(k.ans)) {
         row['Correct Answer'] = k.ans;
       }
       if (k.explanation && !row.Explanation) {

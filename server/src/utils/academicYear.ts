@@ -1,6 +1,6 @@
 /**
  * academicYear.ts
- * LogicWhileLiRE — Dynamic Study Year Derivation & Section Targeting Engine
+ * LogicWhile LiRE — Dynamic Study Year Derivation & Section Targeting Engine
  *
  * Automatically derives student study year (1st, 2nd, 3rd, 4th Year)
  * from passout_year and the current academic calendar.

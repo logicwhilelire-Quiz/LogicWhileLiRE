@@ -186,7 +186,7 @@ export function generateTotpUri(username: string, issuer: string, secret: string
  * Generate a QR code as a data URL (PNG)
  */
 export async function generateTotpQrDataUrl(username: string, issuerOrSecret: string, secret?: string): Promise<string> {
-  const issuer = secret ? issuerOrSecret : 'LogicWhileLiRE';
+  const issuer = secret ? issuerOrSecret : 'LogicWhile LiRE';
   const sec = secret || issuerOrSecret;
   const plainSec = resolvePlainSecret(sec);
   const uri = generateTotpUri(username, issuer, plainSec);

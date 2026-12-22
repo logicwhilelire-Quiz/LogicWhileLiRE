@@ -136,7 +136,7 @@ async function run() {
     assert.ok(sampleHtml.includes(`src="${logoUrl}"`), 'Email HTML must embed hosted logo via src URL (not CID attachment)');
     assert.ok(!sampleHtml.includes('cid:'), 'Email HTML must strictly avoid CID embedded attachments');
     assert.ok(sampleHtml.includes('support@logicwhilelire.com'), 'Email HTML footer must include official support email');
-    assert.ok(sampleHtml.includes('LogicWhileLiRE') || sampleHtml.includes('LogicWhileLiRE'), 'Email HTML must include official platform brand signature');
+    assert.ok(/LogicWhile\s*LiRE/i.test(sampleHtml), 'Email HTML must include official platform brand signature');
     pass(2, 'Brand template guarantees hosted frontend logo and standard support footer');
 
     // ── 2. ALL 8 EMAIL TEMPLATES DISPATCH & GENERATION ────────────

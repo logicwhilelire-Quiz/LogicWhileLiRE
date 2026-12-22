@@ -196,7 +196,7 @@ const handleHealthCheck = async (_req: express.Request, res: express.Response) =
   const outboundMailDisabled = process.env.DISABLE_OUTBOUND_MAIL === 'true';
   res.status(200).json({
     status: isHealthy ? 'ok' : 'degraded',
-    service: 'LogicWhileLiRE Assessment Engine',
+    service: 'LogicWhile LiRE Assessment Engine',
     version: '4.0.0',
     environment: process.env.NODE_ENV || 'development',
     app_env: appEnv,
@@ -245,7 +245,7 @@ app.get('/api/public/catalog', async (_req, res) => {
 });
 app.get('/api/version', (_req, res) => {
   res.setHeader('Cache-Control', 'public, max-age=300');
-  res.json({ status: 'ok', version: '4.0.0', service: 'LogicWhileLiRE Assessment Engine' });
+  res.json({ status: 'ok', version: '4.0.0', service: 'LogicWhile LiRE Assessment Engine' });
 });
 
 // Readiness check (live database probe — bypasses cache)
@@ -255,7 +255,7 @@ app.get('/api/ready', async (_req, res) => {
   res.status(statusCode).json({
     status: dbStatus.connected ? 'ready' : 'degraded',
     ready: dbStatus.connected,
-    service: 'LogicWhileLiRE Assessment Engine',
+    service: 'LogicWhile LiRE Assessment Engine',
     database: {
       connected: dbStatus.connected,
       latency_ms: dbStatus.latencyMs,
@@ -297,7 +297,7 @@ app.use('/api/sectors', sectorRoutes);
 // Exam Code System (Hall Ticket + Code entry, No OTP)
 app.use('/api', examCodeRoutes);
 
-// LogicWhileLiRE Autonomous Assessment Engine routes (execute, AI, proctor, leaderboard, create-exam-wizard)
+// LogicWhile LiRE Autonomous Assessment Engine routes (execute, AI, proctor, leaderboard, create-exam-wizard)
 app.use('/api', ultraRoutes);
 
 // Master Inspector Command & Candidate Communication Engine (Broadcasts, Reprimands, Emails, Receipts)

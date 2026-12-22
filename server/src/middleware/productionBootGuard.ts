@@ -2,7 +2,7 @@ import 'dotenv/config';
 import path from 'path';
 
 /**
- * LogicWhileLiRE — Production Boot Guard
+ * LogicWhile LiRE — Production Boot Guard
  * Validates all required secrets and configuration before server starts.
  * Throws immediately with a clear message if anything is insecure or missing.
  */
@@ -239,7 +239,7 @@ export function runProductionBootGuard(): void {
 
   if (errors.length > 0) {
     const formatted = errors.map((e) => ` - ${e}`).join('\n');
-    console.error('\n❌ [FATAL] LogicWhileLiRE Production Boot Guard aborted startup:\n' + formatted);
+    console.error('\n❌ [FATAL] LogicWhile LiRE Production Boot Guard aborted startup:\n' + formatted);
     throw new Error(`Production environment validation failed:\n${formatted}`);
   }
 

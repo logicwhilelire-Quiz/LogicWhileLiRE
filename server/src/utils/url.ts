@@ -1,5 +1,5 @@
 /**
- * LogicWhileLiRE — URL and Origin Resolution Utilities
+ * LogicWhile LiRE — URL and Origin Resolution Utilities
  * Resolves single canonical client origins from multiple comma-delimited environment settings.
  */
 

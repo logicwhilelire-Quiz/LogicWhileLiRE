@@ -1231,19 +1231,19 @@ export async function createCollege(req: Request, res: Response): Promise<void> 
       const { sendWithRetry } = await import('../services/emailService');
       const safeCollegeName = cleanName.replace(/[<>]/g, '');
       const safePhone = String(contact_phone || 'Not provided').replace(/[<>]/g, '');
-      const subject = `Welcome to LogicWhileLiRE — Thank You for Registering ${cleanName}`;
+      const subject = `Welcome to LogicWhile LiRE — Thank You for Registering ${cleanName}`;
       const html = `
         <div style="font-family:Inter,Segoe UI,Arial,sans-serif;background:#071024;color:#e2e8f0;padding:28px;border-radius:12px;max-width:600px;margin:0 auto;">
-          <h2 style="color:#FFB400;margin:0 0 12px;">Welcome to LogicWhileLiRE</h2>
+          <h2 style="color:#FFB400;margin:0 0 12px;">Welcome to LogicWhile LiRE</h2>
           <p style="margin:0 0 12px;line-height:1.6;">Dear Principal / HOD,</p>
-          <p style="margin:0 0 12px;line-height:1.6;">Thank you for registering <strong>${safeCollegeName}</strong> (${normalized}) and being a part of our journey with <strong>LogicWhileLiRE</strong>. Your institution is now onboarded for secure, server-controlled assessments and placement readiness drives.</p>
+          <p style="margin:0 0 12px;line-height:1.6;">Thank you for registering <strong>${safeCollegeName}</strong> (${normalized}) and being a part of our journey with <strong>LogicWhile LiRE</strong>. Your institution is now onboarded for secure, server-controlled assessments and placement readiness drives.</p>
           <div style="background:rgba(255,255,255,0.05);border:1px solid rgba(255,180,0,0.28);border-radius:8px;padding:12px 14px;margin:16px 0;font-size:14px;">
             <div><strong>Institution Code:</strong> ${normalized}</div>
             <div><strong>Registered Contact Email:</strong> ${principalEmail}</div>
             <div><strong>Registered Contact Phone:</strong> ${safePhone}</div>
           </div>
           <p style="margin:0 0 12px;line-height:1.6;">Our team will coordinate with you for scheduling, exam codes, and live reporting.</p>
-          <p style="margin:18px 0 0;color:#94a3b8;font-size:13px;">Warm regards,<br/><strong style="color:#FFB400;">LogicWhileLiRE Team</strong><br/><a href="https://logicwhile.com" style="color:#38BDF8;">https://logicwhile.com</a></p>
+          <p style="margin:18px 0 0;color:#94a3b8;font-size:13px;">Warm regards,<br/><strong style="color:#FFB400;">LogicWhile LiRE Team</strong><br/><a href="https://logicwhile.com" style="color:#38BDF8;">https://logicwhile.com</a></p>
         </div>
       `;
       const text = `Welcome to LogicWhileLiRE. Dear Principal / HOD, thank you for registering ${cleanName} (${normalized}) and being a part of our journey with LogicWhileLiRE. Contact: ${principalEmail} | ${safePhone}.`;
@@ -5183,7 +5183,7 @@ export async function downloadSampleQuestionsTemplate(req: Request, res: Respons
         'Penalty': 0.75,
         'Difficulty': 'Hard',
         'Starter Code': '',
-        'Diagram URL': 'https://images.unsplash.com/photo-1558494949-ef010cbdcc31?w=800',
+        'Diagram URL': '/question-images/image1.png',
         'Test Cases': '',
         'Explanation': 'Ingress Envoy terminates TLS and validates JWT bearer tokens at the edge.',
       },

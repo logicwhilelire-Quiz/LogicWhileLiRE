@@ -100,7 +100,7 @@ function generateSectionPdfReport(
       doc.pipe(stream);
 
       // Header
-      doc.fontSize(18).font('Helvetica-Bold').fillColor('#0A192F').text('LogicWhileLiRE Assessment Report', { align: 'center' });
+      doc.fontSize(18).font('Helvetica-Bold').fillColor('#0A192F').text('LogicWhile LiRE Assessment Report', { align: 'center' });
       doc.fontSize(10).font('Helvetica').fillColor('#64748B').text('Live Rank Engine • Official Institutional Audit', { align: 'center' });
       doc.moveDown(0.8);
 
