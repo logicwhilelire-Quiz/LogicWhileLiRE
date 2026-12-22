@@ -64,6 +64,10 @@ interface PastResult {
   exam_id: string;
   exam_code?: string;
   exam_title: string;
+  status?: string;
+  results_published?: boolean;
+  essay_rating?: string | null;
+  violation_count?: number;
   total_score: number;
   max_score: number;
   percentage: number;
@@ -72,6 +76,18 @@ interface PastResult {
   unanswered?: number;
   time_taken_seconds: number;
   graded_at: string;
+}
+
+interface InProgressAttempt {
+  id: string;
+  exam_code: string;
+  exam_title: string;
+  status: string;
+  remaining_seconds: number;
+  current_section: string;
+  answered_count: number;
+  started_at: string | null;
+  resume_path: string;
 }
 
 interface StudentIssueItem {
@@ -98,6 +114,7 @@ export default function StudentDashboardPage() {
   const [loading, setLoading] = useState(true);
   const [student, setStudent] = useState<StudentProfile | null>(null);
   const [upcomingExams, setUpcomingExams] = useState<UpcomingExam[]>([]);
+  const [inProgressAttempts, setInProgressAttempts] = useState<InProgressAttempt[]>([]);
   const [pastResults, setPastResults] = useState<PastResult[]>([]);
   const [rank, setRank] = useState<StudentRank | null>(null);
 
@@ -198,6 +215,9 @@ export default function StudentDashboardPage() {
             return true;
           });
           setUpcomingExams(dedupedExams);
+          setInProgressAttempts(
+            Array.isArray(res.data.in_progress_attempts) ? res.data.in_progress_attempts : []
+          );
           setPastResults(
             Array.isArray(res.data.past_results) ? res.data.past_results : []
           );
@@ -207,6 +227,7 @@ export default function StudentDashboardPage() {
         // Fallback to local student if available rather than kicking to /login
         if (localCandidate) {
           setUpcomingExams([]);
+          setInProgressAttempts([]);
           setPastResults([]);
           setRank(null);
         }
@@ -1001,6 +1022,76 @@ export default function StudentDashboardPage() {
             </div>
           </section>
 
+          {/* In-Progress Assessments (Resume unfinished attempts cleanly) */}
+          {inProgressAttempts.length > 0 && (
+            <section style={{ marginBottom: 24 }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12 }}>
+                <h2 style={{ fontSize: '1.15rem', fontWeight: 700, margin: 0, color: '#FDE68A' }}>
+                  In-Progress Assessments — Resume
+                </h2>
+                <span style={{ fontSize: '0.75rem', color: '#FBBF24', fontWeight: 700 }}>
+                  {inProgressAttempts.length} active attempt{inProgressAttempts.length !== 1 ? 's' : ''}
+                </span>
+              </div>
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+                {inProgressAttempts.map((att) => {
+                  const minsLeft = Math.floor((att.remaining_seconds || 0) / 60);
+                  const secsLeft = (att.remaining_seconds || 0) % 60;
+                  const statusLabel =
+                    att.status === 'waiting' || att.status === 'waiting_lobby' || att.status === 'lobby'
+                      ? 'Waiting Lobby'
+                      : att.status === 'paused'
+                        ? 'Paused — Resume'
+                        : 'In progress, resume';
+                  return (
+                    <div
+                      key={att.id}
+                      style={{
+                        background: 'rgba(245, 158, 11, 0.1)',
+                        border: '1.5px solid rgba(251, 191, 36, 0.45)',
+                        borderRadius: 12,
+                        padding: '16px 20px',
+                        display: 'flex',
+                        flexWrap: 'wrap',
+                        alignItems: 'center',
+                        justifyContent: 'space-between',
+                        gap: 14,
+                      }}
+                    >
+                      <div>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap', marginBottom: 4 }}>
+                          <h4 style={{ fontSize: '1rem', fontWeight: 800, margin: 0, color: '#F8FAFC' }}>
+                            {att.exam_title}
+                          </h4>
+                          <span style={{ fontSize: '0.72rem', fontWeight: 800, padding: '2px 9px', borderRadius: 999, background: 'rgba(251, 191, 36, 0.2)', border: '1px solid rgba(251, 191, 36, 0.45)', color: '#FDE68A' }}>
+                            {statusLabel}
+                          </span>
+                        </div>
+                        <div style={{ fontSize: '0.8rem', color: '#CBD5E1', display: 'flex', gap: 12, flexWrap: 'wrap' }}>
+                          <span>Code: <strong style={{ fontFamily: 'monospace', color: '#FFBE00' }}>{att.exam_code}</strong></span>
+                          <span>•</span>
+                          <span>Section: <strong>{att.current_section}</strong></span>
+                          <span>•</span>
+                          <span>Time left: <strong style={{ color: '#34D399' }}>{minsLeft}m {String(secsLeft).padStart(2, '0')}s</strong></span>
+                          <span>•</span>
+                          <span>Saved answers: <strong>{att.answered_count}</strong></span>
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => handleLaunchExam(att.exam_code)}
+                        className="btn btn-primary text-xs"
+                        style={{ padding: '9px 16px', fontWeight: 800, background: 'linear-gradient(135deg, #FF7A00 0%, #EA580C 100%)' }}
+                      >
+                        Resume Exam &rarr;
+                      </button>
+                    </div>
+                  );
+                })}
+              </div>
+            </section>
+          )}
+
           {/* Past Assessment Results & Historical Records */}
           <section>
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 16 }}>
@@ -1044,19 +1135,55 @@ export default function StudentDashboardPage() {
                     }}
                   >
                     <div>
-                      <h4 style={{ fontSize: '0.98rem', fontWeight: 700, margin: '0 0 6px 0', color: '#f8fafc' }}>
-                        {result.exam_title}
-                      </h4>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap', marginBottom: 6 }}>
+                        <h4 style={{ fontSize: '0.98rem', fontWeight: 700, margin: 0, color: '#f8fafc' }}>
+                          {result.exam_title}
+                        </h4>
+                        <span
+                          style={{
+                            fontSize: '0.7rem',
+                            fontWeight: 800,
+                            padding: '2px 8px',
+                            borderRadius: 999,
+                            background: /terminated/i.test(String(result.status || ''))
+                              ? 'rgba(239, 68, 68, 0.16)'
+                              : /auto_submitted/i.test(String(result.status || ''))
+                                ? 'rgba(245, 158, 11, 0.16)'
+                                : 'rgba(16, 185, 129, 0.16)',
+                            color: /terminated/i.test(String(result.status || ''))
+                              ? '#FCA5A5'
+                              : /auto_submitted/i.test(String(result.status || ''))
+                                ? '#FDE68A'
+                                : '#34D399',
+                            border: '1px solid rgba(255,255,255,0.14)',
+                          }}
+                        >
+                          {/terminated/i.test(String(result.status || ''))
+                            ? 'Terminated'
+                            : /auto_submitted/i.test(String(result.status || ''))
+                              ? 'Auto-Submitted'
+                              : 'Submitted'}
+                        </span>
+                      </div>
                       <div style={{ fontSize: '0.8rem', color: '#94a3b8', display: 'flex', gap: 12, flexWrap: 'wrap' }}>
-                        <span>Completed on {new Date(result.graded_at).toLocaleDateString()}</span>
-                        <span>•</span>
-                        <span>Correct: <strong style={{ color: '#4ade80' }}>{result.correct_count}</strong></span>
-                        <span>•</span>
-                        <span>Wrong: <strong style={{ color: '#f87171' }}>{result.wrong_count}</strong></span>
-                        {result.unanswered !== undefined && (
+                        <span>{result.graded_at ? `Updated ${new Date(result.graded_at).toLocaleDateString()}` : 'Recorded'}</span>
+                        {result.results_published !== false ? (
                           <>
                             <span>•</span>
-                            <span>Unanswered: <strong style={{ color: '#fbbf24' }}>{result.unanswered}</strong></span>
+                            <span>Correct: <strong style={{ color: '#4ade80' }}>{result.correct_count}</strong></span>
+                            <span>•</span>
+                            <span>Wrong: <strong style={{ color: '#f87171' }}>{result.wrong_count}</strong></span>
+                            {result.unanswered !== undefined && (
+                              <>
+                                <span>•</span>
+                                <span>Skipped: <strong style={{ color: '#fbbf24' }}>{result.unanswered}</strong></span>
+                              </>
+                            )}
+                          </>
+                        ) : (
+                          <>
+                            <span>•</span>
+                            <span style={{ color: '#FDE68A', fontWeight: 600 }}>Awaiting Admin Result Publication</span>
                           </>
                         )}
                         {result.time_taken_seconds > 0 && (
@@ -1070,12 +1197,20 @@ export default function StudentDashboardPage() {
 
                     <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
                       <div style={{ textAlign: 'right' }}>
-                        <div style={{ fontSize: '1.25rem', fontWeight: 800, color: result.percentage >= 70 ? '#4ade80' : result.percentage >= 50 ? '#facc15' : '#f87171' }}>
-                          {result.percentage}%
-                        </div>
-                        <div style={{ fontSize: '0.75rem', color: '#94a3b8' }}>
-                          Score: {result.total_score} / {result.max_score}
-                        </div>
+                        {result.results_published !== false ? (
+                          <>
+                            <div style={{ fontSize: '1.25rem', fontWeight: 800, color: result.percentage >= 70 ? '#4ade80' : result.percentage >= 50 ? '#facc15' : '#f87171' }}>
+                              {result.percentage}%
+                            </div>
+                            <div style={{ fontSize: '0.75rem', color: '#94a3b8' }}>
+                              Score: {result.total_score} / {result.max_score}
+                            </div>
+                          </>
+                        ) : (
+                          <div style={{ fontSize: '0.78rem', fontWeight: 700, color: '#FDE68A' }}>
+                            Score Pending Release
+                          </div>
+                        )}
                       </div>
 
                       {result.exam_code && (

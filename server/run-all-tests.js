@@ -39,6 +39,7 @@ const testFiles = [
   'test-master-build-phase6.js',
   'test-result-counts-fix.js',
   'test-focus2-error-and-edit.js',
+  'test-focus4-to-7-parity.js',
   'test-route-guards-rbac.js',
 ];
 

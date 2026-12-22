@@ -18,6 +18,7 @@ import MagneticButton from '../../components/3d/MagneticButton'
 import FlightPathLines from '../../components/3d/FlightPathLines'
 import ShimmerText from '../../components/3d/ShimmerText'
 import CandidateViolationTimelineModal from '../../components/CandidateViolationTimelineModal'
+import LiveCameraGrid, { type CamSnapshotItem } from '../../components/admin/LiveCameraGrid'
 import AdminSidebar from '../../components/layout/AdminSidebar'
 
 import {
@@ -145,7 +146,7 @@ export default function AdminMonitorPage() {
   const [bulkRestartBusy, setBulkRestartBusy] = useState(false)
   const [selectedStudent, setSelectedStudent] = useState<StudentTile | null>(null)
   const [monitorTab, setMonitorTab] = useState<'wall' | 'cameras' | 'lobby' | 'roster'>('wall')
-  const [camSnapshots, setCamSnapshots] = useState<Record<string, { hallTicket: string; studentName: string; faceStatus: string; violationCount: number; dataUrl: string; updatedAt: number }>>({})
+  const [camSnapshots, setCamSnapshots] = useState<Record<string, CamSnapshotItem>>({})
   const [connected, setConnected] = useState(false)
   const [socketConnected, setSocketConnected] = useState(false)
   const [loading, setLoading] = useState(false)
@@ -514,13 +515,17 @@ export default function AdminMonitorPage() {
     sock.on('cam:snapshot', (snap: any) => {
       const ht = String(snap?.hallTicket || '').toUpperCase().trim()
       const url = typeof snap?.dataUrl === 'string' ? snap.dataUrl : ''
-      if (!ht || !url.startsWith('data:image/jpeg;base64,')) return
+      const isStatusHeartbeat = url === '' && snap?.hasCamera === false
+      if (!ht || (!url.startsWith('data:image/jpeg;base64,') && !isStatusHeartbeat)) return
       setCamSnapshots(prev => ({
         ...prev,
         [ht]: {
           hallTicket: ht,
           studentName: String(snap.studentName || ht),
-          faceStatus: String(snap.faceStatus || 'ok'),
+          attemptId: snap.attemptId ? String(snap.attemptId) : undefined,
+          currentSection: snap.currentSection ? String(snap.currentSection) : undefined,
+          faceStatus: String(snap.faceStatus || (isStatusHeartbeat ? 'camera_disabled' : 'ok')),
+          hasCamera: snap.hasCamera !== false && url.length > 0,
           violationCount: Number(snap.violationCount || 0),
           dataUrl: url,
           updatedAt: Number(snap.updatedAt || Date.now()),
@@ -1656,76 +1661,15 @@ export default function AdminMonitorPage() {
             </GlowCard>
           ) : monitorTab === 'cameras' ? (
             <GlowCard noPadding style={{ padding: 18 }}>
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12, flexWrap: 'wrap', gap: 8 }}>
-                <div>
-                  <h3 style={{ margin: 0, fontSize: '0.96rem', fontWeight: 800, color: '#F8FAFC' }}>
-                    Live Candidate Camera Grid (By Roll Number)
-                  </h3>
-                  <div style={{ fontSize: '0.72rem', color: '#94A3B8', marginTop: 2 }}>
-                    Periodic ephemeral snapshots (~8s refresh) &bull; Zero video recording stored
-                  </div>
-                </div>
-                <span style={{ fontSize: '0.72rem', color: '#A78BFA', fontWeight: 700 }}>
-                  {Object.keys(camSnapshots).length} streaming
-                </span>
-              </div>
-              {(() => {
-                const sorted = Object.values(camSnapshots)
-                  .filter(c => Date.now() - c.updatedAt < 45_000)
-                  .sort((a, b) => a.hallTicket.localeCompare(b.hallTicket))
-                if (sorted.length === 0) {
-                  return (
-                    <div style={{ padding: 36, textAlign: 'center', color: '#94A3B8', fontSize: '0.84rem', border: '1px dashed rgba(255,255,255,0.14)', borderRadius: 10 }}>
-                      No active camera snapshots received yet. Live thumbnails appear automatically as students write the exam.
-                    </div>
-                  )
-                }
-                return (
-                  <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(150px, 1fr))', gap: 10 }}>
-                    {sorted.map(cam => {
-                      const bad = ['multiple', 'camera_covered', 'camera_disabled', 'detector_error'].includes(cam.faceStatus)
-                      const warn = ['no_face', 'looking_away'].includes(cam.faceStatus)
-                      const borderCol = bad ? '#EF4444' : warn ? '#F59E0B' : '#10B981'
-                      const matchedStudent = students.find(s => String(s.hallTicket || s.id).toUpperCase() === cam.hallTicket)
-                      return (
-                        <button
-                          key={cam.hallTicket}
-                          type="button"
-                          onClick={() => { if (matchedStudent) setTimelineCandidate(matchedStudent) }}
-                          style={{
-                            padding: 6,
-                            borderRadius: 10,
-                            border: `2px solid ${borderCol}`,
-                            background: '#081022',
-                            color: '#F8FAFC',
-                            textAlign: 'left',
-                            cursor: matchedStudent ? 'pointer' : 'default',
-                          }}
-                        >
-                          <img
-                            src={cam.dataUrl}
-                            alt={`Camera ${cam.hallTicket}`}
-                            style={{ width: '100%', height: 92, objectFit: 'cover', borderRadius: 6, display: 'block', background: '#050814' }}
-                          />
-                          <div style={{ marginTop: 5, display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 4 }}>
-                            <span style={{ fontFamily: 'monospace', fontSize: '0.72rem', fontWeight: 800, color: '#38BDF8', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                              {cam.hallTicket}
-                            </span>
-                            {cam.violationCount > 0 && (
-                              <span style={{ fontSize: '0.64rem', fontWeight: 800, color: '#FCA5A5', background: 'rgba(239,68,68,0.2)', padding: '1px 5px', borderRadius: 999 }}>
-                                {cam.violationCount}
-                              </span>
-                            )}
-                          </div>
-                          <div style={{ fontSize: '0.64rem', color: '#94A3B8', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                            {cam.faceStatus}
-                          </div>
-                        </button>
-                      )
-                    })}
-                  </div>
-                )
-              })()}
+              <LiveCameraGrid
+                examCode={examCode}
+                candidates={filteredStudents.map((s) => ({ ...s, hallTicket: s.hallTicket || s.id }))}
+                camSnapshots={camSnapshots}
+                onWarn={(c) => handleSendWarning(c as StudentTile)}
+                onTerminate={(c) => handleTerminateStudent(c as StudentTile)}
+                onDismissStrike={() => { if (examCode) loadSnapshot(examCode, true) }}
+                onOpenAudit={(c) => setTimelineCandidate(c as StudentTile)}
+              />
             </GlowCard>
           ) : monitorTab === 'lobby' ? (
             <GlowCard style={{ padding: 20 }}>

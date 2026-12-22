@@ -1718,12 +1718,29 @@ export default function QuizPage() {
       })
     } catch { }
 
-      // Periodic ephemeral camera snapshot (120x90 JPEG every 8s — zero recording stored anywhere)
-      const camSnapTimer = setInterval(() => {
+      // Periodic ephemeral camera snapshot (120x90 JPEG at 1.5s + every 8s — zero recording stored anywhere)
+      const emitCameraSnapshot = () => {
         if (!activeSocket?.connected || hasTerminatedRef.current || submitting) return
         try {
+          const curQ = session?.questions?.[currentQRef.current]
+          const currentSec = String(curQ?.section || curQ?.module_name || curQ?.topic || 'General')
+          const faceEl = document.querySelector('[data-face-status]')
+          const fStatus = faceEl?.getAttribute('data-face-status') || 'ok'
           const videoEl = document.querySelector('video')
-          if (!videoEl || videoEl.videoWidth <= 0) return
+          if (!videoEl || videoEl.videoWidth <= 0) {
+            activeSocket.emit('cam:snapshot', {
+              examCode: examCode.toUpperCase(),
+              hallTicket: String(hallTicket || '').toUpperCase(),
+              studentName: session?.candidateName || hallTicket,
+              attemptId: (session as any)?.attemptId,
+              currentSection: currentSec,
+              faceStatus: fStatus === 'ok' ? 'camera_disabled' : fStatus,
+              hasCamera: false,
+              violationCount: violationRef.current || 0,
+              dataUrl: '',
+            })
+            return
+          }
           const c = document.createElement('canvas')
           c.width = 120
           c.height = 90
@@ -1731,21 +1748,25 @@ export default function QuizPage() {
           if (!ctx) return
           ctx.drawImage(videoEl, 0, 0, 120, 90)
           const dataUrl = c.toDataURL('image/jpeg', 0.4)
-          const faceEl = document.querySelector('[data-face-status]')
-          const fStatus = faceEl?.getAttribute('data-face-status') || 'ok'
           activeSocket.emit('cam:snapshot', {
             examCode: examCode.toUpperCase(),
             hallTicket: String(hallTicket || '').toUpperCase(),
             studentName: session?.candidateName || hallTicket,
+            attemptId: (session as any)?.attemptId,
+            currentSection: currentSec,
             faceStatus: fStatus,
+            hasCamera: true,
             violationCount: violationRef.current || 0,
             dataUrl,
           })
         } catch { }
-      }, 8000)
+      }
+      const initialSnapTimer = setTimeout(emitCameraSnapshot, 1500)
+      const camSnapTimer = setInterval(emitCameraSnapshot, 8000)
 
     return () => {
       clearInterval(interval)
+      clearTimeout(initialSnapTimer)
       clearInterval(camSnapTimer)
       window.removeEventListener('online', handleNetworkOrFocus)
       window.removeEventListener('focus', handleNetworkOrFocus)

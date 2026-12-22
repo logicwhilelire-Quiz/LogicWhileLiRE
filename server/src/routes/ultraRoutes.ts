@@ -1684,10 +1684,26 @@ router.get('/exam-code/:code/result', async (req: Request, res: Response) => {
       }
     } catch { }
 
+    let examResultsPublished = true;
+    try {
+      const { data: exMetaRow } = await supabase
+        .from('exam_codes')
+        .select('results_published')
+        .eq('exam_code', code)
+        .maybeSingle();
+      if (exMetaRow && exMetaRow.results_published !== undefined && exMetaRow.results_published !== null) {
+        examResultsPublished = Boolean(exMetaRow.results_published);
+      }
+    } catch { }
+
     res.json({
       success: true,
       data: {
         status: attempt.status,
+        results_published: examResultsPublished,
+        essay_rating: (attempt as any).essay_rating || (attempt.topic_breakdown as any)?.__essay_ai?.rating || null,
+        essay_eval_status: (attempt as any).essay_eval_status || ((attempt as any).essay_rating ? 'completed' : null),
+        essay_rubric_reasons: (attempt as any).essay_rubric_reasons || (attempt.topic_breakdown as any)?.__essay_ai?.rubricReasons || null,
         violation_count: realViolations,
         violations: realViolations,
         is_terminated: isTerminated,

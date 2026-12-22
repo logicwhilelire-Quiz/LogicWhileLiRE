@@ -1076,14 +1076,191 @@ export async function getStudentDashboard(req: Request, res: Response): Promise<
     });
   }
 
-  // 2b. Also fetch completed exam_code_attempts
+  // 2b. Also fetch ALL exam_code_attempts (unfinished + submitted + terminated)
   const safeStudentId = sanitizePostgrestValue(student.id);
   const { data: ecAttempts } = await supabase
     .from('exam_code_attempts')
-    .select('id, exam_code, hall_ticket_no, hall_ticket, student_id, score, max_score, correct_count, wrong_count, unanswered_count, violation_count, answers, partial_answers, option_orders, section_timers, topic_breakdown, status, started_at, submitted_at, end_time, time_taken_seconds, exam_codes:exam_code(exam_code, exam_name, subject, duration_minutes)')
+    .select('id, exam_code, hall_ticket_no, hall_ticket, student_id, score, max_score, correct_count, wrong_count, unanswered_count, violation_count, answers, partial_answers, code_answers, option_orders, section_timers, topic_breakdown, status, essay_rating, essay_eval_status, started_at, start_time, submitted_at, end_time, time_taken_seconds, exam_codes:exam_code(exam_code, exam_name, subject, duration_minutes, end_time, is_active, is_launched, results_published)')
     .or([rollNumber ? `hall_ticket_no.ilike.${rollNumber}` : null, rollNumber ? `hall_ticket.ilike.${rollNumber}` : null, safeStudentId ? `student_id.eq.${safeStudentId}` : null].filter(Boolean).join(',') || `hall_ticket_no.ilike.${rollNumber}`);
 
-  const completedEc = (ecAttempts || []).filter((a: any) => ['submitted', 'completed', 'auto_submitted_expired', 'terminated_cheating', 'terminated_violation', 'auto_submitted_violation'].includes(String(a.status || '')) || Number(a.score) > 0);
+  const TERMINAL_EC_STATUSES = new Set([
+    'submitted',
+    'completed',
+    'auto_submitted_expired',
+    'terminated_cheating',
+    'terminated_violation',
+    'auto_submitted_violation',
+  ]);
+  const IN_PROGRESS_EC_STATUSES = new Set([
+    'in_progress',
+    'started',
+    'writing',
+    'waiting',
+    'waiting_lobby',
+    'lobby',
+    'paused',
+    'released',
+    'approved',
+  ]);
+
+  const inProgressAttempts: Array<{
+    id: string;
+    exam_code: string;
+    exam_title: string;
+    status: string;
+    remaining_seconds: number;
+    current_section: string;
+    answered_count: number;
+    started_at: string | null;
+    resume_path: string;
+  }> = [];
+
+  const nowMs = Date.now();
+  const completedEc: any[] = [];
+  const ecMetaByCode = new Map<string, any>();
+  const attemptExamCodes = Array.from(
+    new Set((ecAttempts || []).map((a: any) => String(a.exam_code || '').trim().toUpperCase()).filter(Boolean))
+  );
+  if (attemptExamCodes.length > 0) {
+    try {
+      const { data: ecRows } = await supabase
+        .from('exam_codes')
+        .select('exam_code, exam_name, subject, duration_minutes, end_time, is_active, is_launched, results_published')
+        .in('exam_code', attemptExamCodes);
+      for (const row of ecRows || []) {
+        const k = String(row.exam_code || '').trim().toUpperCase();
+        if (k) ecMetaByCode.set(k, row);
+      }
+    } catch { }
+  }
+
+  for (const rawAttempt of ecAttempts || []) {
+    const ec = { ...rawAttempt };
+    const statusStr = String(ec.status || '').toLowerCase();
+    const joinedMeta: any = Array.isArray(ec.exam_codes)
+      ? ec.exam_codes[0]
+      : (ec.exam_codes && typeof ec.exam_codes === 'object' ? ec.exam_codes : null);
+    const ecMeta: any = joinedMeta || ecMetaByCode.get(String(ec.exam_code || '').trim().toUpperCase()) || null;
+    if (!ec.exam_codes && ecMeta) ec.exam_codes = ecMeta;
+    const examEndMs = ecMeta?.end_time ? new Date(ecMeta.end_time).getTime() : NaN;
+    const isExamClosed = Boolean(
+      (Number.isFinite(examEndMs) && nowMs >= examEndMs) ||
+      ecMeta?.is_active === false
+    );
+
+    if (TERMINAL_EC_STATUSES.has(statusStr) || Number(ec.score) > 0) {
+      completedEc.push(ec);
+      continue;
+    }
+
+    if (IN_PROGRESS_EC_STATUSES.has(statusStr)) {
+      if (isExamClosed) {
+        // Exam window closed -> auto-submit & score unfinished attempt so it moves into history
+        const endIso = (ecMeta?.end_time && Number.isFinite(examEndMs)) ? new Date(examEndMs).toISOString() : new Date(nowMs).toISOString();
+        const shouldRecalc = hasResolvableOptionOrdersForReadRecompute(ec);
+        let finalScore = Number(ec.score || 0);
+        let finalMax = Number(ec.max_score || 0);
+        let finalCorrect = Number(ec.correct_count || 0);
+        let finalWrong = Number(ec.wrong_count || 0);
+        let finalUnanswered = Number(ec.unanswered_count ?? 0);
+        let finalBreakdown = ec.topic_breakdown || null;
+        if (shouldRecalc) {
+          const rec = await recomputeAttemptCountsFromSavedAnswers({
+            ...ec,
+            hall_ticket_no: ec.hall_ticket_no || rollNumber,
+          });
+          finalScore = rec.score;
+          finalMax = rec.maxScore || finalMax;
+          finalCorrect = rec.correctCount;
+          finalWrong = rec.wrongCount;
+          finalUnanswered = rec.unansweredCount;
+          finalBreakdown = {
+            ...(rec.topicBreakdown || {}),
+            __counts: { correct: finalCorrect, wrong: finalWrong, unanswered: finalUnanswered, max_score: finalMax },
+            ...(ec.section_timers ? { __section_timers: ec.section_timers } : {}),
+          };
+        }
+        try {
+          await supabase
+            .from('exam_code_attempts')
+            .update({
+              status: 'auto_submitted_expired',
+              end_time: endIso,
+              submitted_at: endIso,
+              score: finalScore,
+              max_score: finalMax || 100,
+              correct_count: finalCorrect,
+              wrong_count: finalWrong,
+              unanswered_count: finalUnanswered,
+              ...(finalBreakdown ? { topic_breakdown: finalBreakdown } : {}),
+            })
+            .eq('id', ec.id);
+        } catch { }
+        ec.status = 'auto_submitted_expired';
+        ec.end_time = endIso;
+        ec.submitted_at = endIso;
+        ec.score = finalScore;
+        if (finalMax > 0) ec.max_score = finalMax;
+        ec.correct_count = finalCorrect;
+        ec.wrong_count = finalWrong;
+        ec.unanswered_count = finalUnanswered;
+        if (finalBreakdown) ec.topic_breakdown = finalBreakdown;
+        completedEc.push(ec);
+        continue;
+      }
+
+      // Exam window is still open -> expose as "In progress, resume" card
+      const stObj = (ec.section_timers && typeof ec.section_timers === 'object') ? ec.section_timers : {};
+      const stSections = (stObj.sections && typeof stObj.sections === 'object') ? stObj.sections : {};
+      let activeSec = String(stObj.__meta?.active_section || '').trim();
+      let remainingSec = 0;
+      const sectionEntries = Object.entries(stSections) as Array<[string, any]>;
+      if (sectionEntries.length > 0) {
+        const activeEntry = activeSec
+          ? sectionEntries.find(([name]) => name.toLowerCase() === activeSec.toLowerCase())
+          : sectionEntries.find(([, info]) => !info?.expired && Number(info?.remaining_seconds ?? 0) > 0);
+        if (activeEntry) {
+          if (!activeSec) activeSec = activeEntry[0];
+          remainingSec = Math.max(0, Math.round(Number(activeEntry[1]?.remaining_seconds ?? 0)));
+        }
+        // Fallback sum of all non-expired remaining section seconds if current section has 0 left
+        if (remainingSec <= 0) {
+          remainingSec = sectionEntries.reduce((acc, [, info]) => acc + (info?.expired ? 0 : Math.max(0, Math.round(Number(info?.remaining_seconds ?? 0)))), 0);
+        }
+      }
+      if (remainingSec <= 0) {
+        const durSec = Math.max(60, Number(ecMeta?.duration_minutes || 60) * 60);
+        const startMs = ec.start_time || ec.started_at ? new Date(ec.start_time || ec.started_at).getTime() : NaN;
+        if (Number.isFinite(startMs)) {
+          const elapsedSec = Math.max(0, Math.floor((nowMs - startMs) / 1000));
+          remainingSec = Math.max(0, durSec - elapsedSec);
+        } else {
+          remainingSec = durSec;
+        }
+      }
+
+      const mergedAns = {
+        ...(ec.partial_answers && typeof ec.partial_answers === 'object' ? ec.partial_answers : {}),
+        ...(ec.answers && typeof ec.answers === 'object' ? ec.answers : {}),
+        ...(ec.code_answers && typeof ec.code_answers === 'object' ? ec.code_answers : {}),
+      };
+      const answeredCnt = Object.values(mergedAns).filter((v) => v !== undefined && v !== null && String(v).trim() !== '').length;
+      const isLobbyWait = statusStr === 'waiting' || statusStr === 'waiting_lobby' || statusStr === 'lobby';
+      const codeUpper = String(ec.exam_code || '').toUpperCase();
+      inProgressAttempts.push({
+        id: String(ec.id),
+        exam_code: codeUpper,
+        exam_title: (ecMeta?.exam_name || codeUpper),
+        status: statusStr,
+        remaining_seconds: remainingSec,
+        current_section: activeSec || (isLobbyWait ? 'Waiting Lobby' : 'Section 1'),
+        answered_count: answeredCnt,
+        started_at: ec.start_time || ec.started_at || null,
+        resume_path: isLobbyWait ? `/lobby/${encodeURIComponent(codeUpper)}` : `/exam-code/${encodeURIComponent(codeUpper)}`,
+      });
+    }
+  }
+
   const realCountsMap = await resolveRealAttemptCounts(completedEc);
   for (const ec of completedEc) {
     let scoreVal = Number(ec.score) || 0;
@@ -1103,6 +1280,7 @@ export async function getStudentDashboard(req: Request, res: Response): Promise<
       }
     }
     const ecName = (ec.exam_codes as any)?.exam_name || ec.exam_code;
+    const ecPublished = (ec.exam_codes as any)?.results_published !== false;
     const counts = realCountsMap.get(String(ec.id)) || {
       correct_count: Number(ec.correct_count ?? 0),
       wrong_count: Number(ec.wrong_count ?? 0),
@@ -1118,6 +1296,8 @@ export async function getStudentDashboard(req: Request, res: Response): Promise<
       max_score: maxVal,
       percentage: maxVal > 0 ? Math.round((scoreVal / maxVal) * 100) : 0,
       status: ec.status || 'completed',
+      results_published: ecPublished,
+      essay_rating: ec.essay_rating || ec.topic_breakdown?.__essay_ai?.rating || null,
       correct_count: counts.correct_count ?? correctCnt,
       wrong_count: counts.wrong_count ?? wrongCnt,
       unanswered: (ec as any).unanswered_count ?? ec.topic_breakdown?.__counts?.unanswered ?? counts.unanswered ?? 0,
@@ -1183,6 +1363,7 @@ export async function getStudentDashboard(req: Request, res: Response): Promise<
       address: student.address || null,
     },
     upcoming_exams: upcomingExams,
+    in_progress_attempts: inProgressAttempts,
     past_results: pastResults,
     rank: {
       college_rank: pastResults.length > 0 ? Math.min(globalRank, 15) : null,

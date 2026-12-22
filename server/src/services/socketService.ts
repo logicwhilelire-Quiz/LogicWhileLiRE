@@ -696,21 +696,29 @@ export function initSocketIO(httpServer: HttpServer): IOServer {
       examCode?: string;
       hallTicket?: string;
       studentName?: string;
+      attemptId?: string;
+      currentSection?: string;
       faceStatus?: string;
+      hasCamera?: boolean;
       dataUrl?: string;
       violationCount?: number;
     }) => {
       const code = String(data?.examCode || '').toUpperCase().trim();
       const ht = String(data?.hallTicket || '').toUpperCase().trim();
       const url = typeof data?.dataUrl === 'string' ? data.dataUrl : '';
-      if (!code || !ht || !url.startsWith('data:image/jpeg;base64,') || url.length > 40000) return;
+      const hasValidImage = url.startsWith('data:image/jpeg;base64,') && url.length <= 45000;
+      const isStatusHeartbeat = url === '' && data?.hasCamera === false;
+      if (!code || !ht || (!hasValidImage && !isStatusHeartbeat)) return;
       io?.to(`monitor:${code}`).emit('cam:snapshot', {
         examCode: code,
         hallTicket: ht,
         studentName: String(data?.studentName || ht).slice(0, 80),
-        faceStatus: String(data?.faceStatus || 'ok').slice(0, 32),
+        attemptId: data?.attemptId ? String(data.attemptId).slice(0, 64) : undefined,
+        currentSection: data?.currentSection ? String(data.currentSection).slice(0, 80) : undefined,
+        faceStatus: String(data?.faceStatus || (isStatusHeartbeat ? 'camera_disabled' : 'ok')).slice(0, 32),
+        hasCamera: data?.hasCamera !== false && hasValidImage,
         violationCount: Number(data?.violationCount || 0),
-        dataUrl: url,
+        dataUrl: hasValidImage ? url : '',
         updatedAt: Date.now(),
       });
     });

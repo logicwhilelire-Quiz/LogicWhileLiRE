@@ -38,6 +38,10 @@ export interface CodingQuestionItem {
 
 interface ResultData {
   status?: string
+  results_published?: boolean
+  essay_rating?: string | null
+  essay_eval_status?: string | null
+  essay_rubric_reasons?: Record<string, string> | string[] | null
   is_terminated?: boolean
   termination_reason?: string
   score: number
@@ -182,6 +186,8 @@ export default function ResultECPage() {
   const isLeaderboardStaff = hasStaffToken() && String(staffUser.role || '').toLowerCase() === 'inspector'
   const leaderboardRoute = examCode ? `/leaderboard/${examCode}` : '/leaderboard'
   const showLeaderboardBtn = Boolean(examCode && isLeaderboardStaff)
+  const isStaffViewer = hasStaffToken()
+  const isResultsPendingPublish = result?.results_published === false && !isStaffViewer
   void lbPublished
 
   useEffect(() => {
@@ -414,6 +420,35 @@ export default function ResultECPage() {
       <SiteHeader />
 
       <div className="page-content" style={{ paddingTop: 96, position: 'relative', zIndex: 1 }}>
+        {isResultsPendingPublish && (
+          <div style={{ maxWidth: 680, margin: '40px auto', padding: '32px 28px', background: 'var(--color-surface)', border: '1.5px solid rgba(255,180,0,0.45)', borderRadius: 16, textAlign: 'center' }}>
+            <div style={{ display: 'inline-flex', padding: '6px 14px', borderRadius: 999, background: 'rgba(255,180,0,0.14)', color: '#FFB400', fontWeight: 800, fontSize: '0.78rem', marginBottom: 14 }}>
+              RESULTS PENDING PUBLICATION
+            </div>
+            <h2 style={{ fontSize: '1.5rem', fontWeight: 800, marginBottom: 10 }}>
+              Submission Recorded Safely
+            </h2>
+            <p style={{ color: 'var(--color-text-muted)', fontSize: '0.94rem', lineHeight: 1.65, marginBottom: 20 }}>
+              Your responses for <strong>{examCode}</strong> have been saved and locked. Your complete closing scorecard (marks, accuracy, section times, integrity, and essay rating) will appear here as soon as the administrator publishes results.
+            </p>
+            <div style={{ display: 'flex', justifyContent: 'center', gap: 16, flexWrap: 'wrap', fontSize: '0.84rem', color: 'var(--color-text-faint)', marginBottom: 22 }}>
+              <span>Status: <strong>{isTerminated ? 'Terminated' : 'Submitted'}</strong></span>
+              <span>&bull;</span>
+              <span>Recorded Violations: <strong>{Number((activeResult as any).violation_count ?? (activeResult as any).violations ?? 0)}</strong></span>
+              {resolvedTimeTaken > 0 && (
+                <>
+                  <span>&bull;</span>
+                  <span>Time Taken: <strong>{Math.floor(resolvedTimeTaken / 60)}m {resolvedTimeTaken % 60}s</strong></span>
+                </>
+              )}
+            </div>
+            <button type="button" onClick={() => navigate('/student/dashboard')} className="btn btn-primary">
+              Back to Student Dashboard
+            </button>
+          </div>
+        )}
+        {!isResultsPendingPublish && (
+        <>
 
         {/* ─── SECURITY TERMINATION ALERT BANNER ─── */}
         {isTerminated && (
@@ -639,7 +674,20 @@ export default function ResultECPage() {
                             </div>
                           </div>
                           <div>
-                            {isAttempted ? (
+                            {Number(cq.marks) === 0 && activeResult.essay_rating ? (
+                              <span style={{
+                                padding: '4px 10px',
+                                borderRadius: 6,
+                                background: 'rgba(16, 185, 129, 0.16)',
+                                border: '1px solid rgba(16, 185, 129, 0.45)',
+                                color: '#34D399',
+                                fontSize: '0.74rem',
+                                fontWeight: 800,
+                                whiteSpace: 'nowrap',
+                              }}>
+                                Essay Rating: {activeResult.essay_rating}
+                              </span>
+                            ) : isAttempted ? (
                               <span style={{
                                 padding: '4px 10px',
                                 borderRadius: 6,
@@ -654,7 +702,7 @@ export default function ResultECPage() {
                                 whiteSpace: 'nowrap',
                               }}>
                                 <IconFileText size={14} color="#FFB400" />
-                                <span>Submitted, pending manual review</span>
+                                <span>{Number(cq.marks) === 0 ? 'Pending evaluation' : 'Submitted, pending manual review'}</span>
                               </span>
                             ) : (
                               <span style={{
@@ -1163,6 +1211,23 @@ export default function ResultECPage() {
             </MagneticButton>
           </Link>
         </motion.div>
+        {!isResultsPendingPublish && activeResult.essay_rubric_reasons && typeof activeResult.essay_rubric_reasons === 'object' && (
+          <div style={{ maxWidth: 820, margin: '0 auto 32px', padding: '18px 22px', background: 'var(--color-surface)', border: '1px solid var(--color-border)', borderRadius: 12 }}>
+            <div style={{ fontWeight: 800, fontSize: '0.9rem', marginBottom: 8 }}>
+              Essay Evaluation Breakdown ({activeResult.essay_rating || 'Pending evaluation'} &bull; Marks: NA)
+            </div>
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: 10, fontSize: '0.8rem', color: 'var(--color-text-muted)' }}>
+              {Object.entries(activeResult.essay_rubric_reasons).map(([k, v]) => (
+                <div key={k} style={{ padding: '8px 10px', borderRadius: 8, background: 'rgba(255,255,255,0.03)', border: '1px solid var(--color-border)' }}>
+                  <div style={{ fontWeight: 700, textTransform: 'capitalize', color: 'var(--color-text)', marginBottom: 2 }}>{k}</div>
+                  <div>{String(v)}</div>
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
+        </>
+        )}
       </div>
       <SiteFooter />
     </div>
