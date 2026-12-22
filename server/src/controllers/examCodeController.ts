@@ -57,7 +57,22 @@ import {
   broadcastStudentBlocked,
   broadcastAttemptReset,
   getExamStartedState,
+  checkConcurrentDeviceConflict,
+  evictPriorAttemptSockets,
+  touchActiveExamClient,
+  releaseActiveExamClient,
 } from '../services/socketService';
+
+function getRequestDeviceMeta(req: Request): { deviceId?: string; tabId?: string; providedToken?: string } {
+  const rawDev = req.body?.device_id || req.body?.deviceId || req.body?.deviceFingerprint || req.query?.device_id || req.query?.deviceId || req.headers['x-device-id'];
+  const rawTab = req.body?.tab_id || req.body?.tabId || req.query?.tab_id || req.query?.tabId || req.headers['x-tab-id'];
+  const rawTok = req.body?.session_token || req.body?.sessionToken || req.query?.session_token || req.query?.sessionToken;
+  return {
+    deviceId: rawDev ? String(rawDev).trim().slice(0, 128) : undefined,
+    tabId: rawTab ? String(rawTab).trim().slice(0, 128) : undefined,
+    providedToken: rawTok ? String(rawTok).trim().slice(0, 256) : undefined,
+  };
+}
 
 // ─────────────────────────────────────────────
 // SESSION TOKEN UTILITIES  (1a: concurrent-session block)
@@ -2388,8 +2403,26 @@ export async function verifyExamEntry(req: Request, res: Response): Promise<void
     .limit(1);
   const existing = Array.isArray(existingRows) && existingRows.length > 0 ? existingRows[0] : null;
 
+  const { deviceId, tabId, providedToken } = getRequestDeviceMeta(req);
+
   if (existing) {
     if (existing.status === 'in_progress' || existing.status === 'active') {
+      const deviceConflict = checkConcurrentDeviceConflict({
+        examCode: ec,
+        hallTicket: canonicalRoll,
+        deviceId,
+        tabId,
+        sessionToken: providedToken,
+      });
+      if (deviceConflict.conflict) {
+        res.status(409).json({
+          success: false,
+          code: deviceConflict.code || 'CONCURRENT_DEVICE_ACTIVE',
+          error: deviceConflict.message,
+        });
+        return;
+      }
+
       // ── 1a: Concurrent-session block ──────────────────────────────────────
       // Issue a FRESH session_token so any previously-open browser is evicted.
       // The new token is returned to THIS caller; the old tab's token no longer
@@ -2399,6 +2432,15 @@ export async function verifyExamEntry(req: Request, res: Response): Promise<void
         .from('exam_code_attempts')
         .update({ session_token: freshToken, last_resumed_at: new Date().toISOString() })
         .eq('id', existing.id);
+
+      evictPriorAttemptSockets({
+        examCode: ec,
+        hallTicket: canonicalRoll,
+        attemptId: String(existing.id),
+        sessionToken: freshToken,
+        deviceId,
+        tabId,
+      });
 
       res.json({
         success: true,
@@ -2428,11 +2470,36 @@ export async function verifyExamEntry(req: Request, res: Response): Promise<void
     }
 
     if (existing.status === 'waiting_verification' || existing.status === 'in_lobby' || existing.status === 'released') {
+      const deviceConflict = checkConcurrentDeviceConflict({
+        examCode: ec,
+        hallTicket: canonicalRoll,
+        deviceId,
+        tabId,
+        sessionToken: providedToken,
+      });
+      if (deviceConflict.conflict) {
+        res.status(409).json({
+          success: false,
+          code: deviceConflict.code || 'CONCURRENT_DEVICE_ACTIVE',
+          error: deviceConflict.message,
+        });
+        return;
+      }
+
       const freshToken = generateSessionToken();
       await supabase
         .from('exam_code_attempts')
         .update({ session_token: freshToken, last_resumed_at: new Date().toISOString() })
         .eq('id', existing.id);
+
+      evictPriorAttemptSockets({
+        examCode: ec,
+        hallTicket: canonicalRoll,
+        attemptId: String(existing.id),
+        sessionToken: freshToken,
+        deviceId,
+        tabId,
+      });
 
       const isRel = Boolean(isExamStarted || memoryReleased || existing.status === 'released' || existing.override_reason === 'status:released');
       if (!isDemoExam && !isRel) {
@@ -2597,6 +2664,15 @@ export async function verifyExamEntry(req: Request, res: Response): Promise<void
     return;
   }
 
+  touchActiveExamClient({
+    examCode: ec,
+    hallTicket: canonicalRoll,
+    attemptId: String(attempt.id),
+    deviceId,
+    tabId,
+    sessionToken: newToken,
+  });
+
   const isReleasedNow = Boolean(isExamStarted || memoryReleased);
   if (!isDemoExam && !isReleasedNow) {
     res.status(403).json({
@@ -2749,6 +2825,18 @@ export async function getExamCodeQuestions(req: Request, res: Response): Promise
       .limit(1)
       .maybeSingle();
     activeAttemptRecord = attRec || null;
+  }
+
+  if (activeAttemptRecord && (studentHt || activeAttemptRecord.hall_ticket_no)) {
+    const reqMeta = getRequestDeviceMeta(req);
+    touchActiveExamClient({
+      examCode: exam.exam_code || ec,
+      hallTicket: String(activeAttemptRecord.hall_ticket_no || studentHt),
+      attemptId: String(activeAttemptRecord.id),
+      deviceId: reqMeta.deviceId,
+      tabId: reqMeta.tabId,
+      sessionToken: session_token ? String(session_token) : undefined,
+    });
   }
 
   const effectiveCode = exam.exam_code || ec;
@@ -3026,6 +3114,16 @@ export async function submitExamCodeAttempt(req: Request, res: Response): Promis
     res.status(404).json({ success: false, error: 'Exam not found or unavailable for your section', code: 'EXAM_NOT_FOUND' });
     return;
   }
+
+  const reqMetaResume = getRequestDeviceMeta(req);
+  touchActiveExamClient({
+    examCode: code,
+    hallTicket: String(studentHt || attempt.hall_ticket_no || ''),
+    attemptId: String(attempt.id),
+    deviceId: reqMetaResume.deviceId,
+    tabId: reqMetaResume.tabId,
+    sessionToken: session_token ? String(session_token) : undefined,
+  });
   if (['completed', 'submitted', 'auto_submitted_expired'].includes(String(attempt.status || ''))) {
     let scoreVal = Number(attempt.score ?? 0);
     let maxVal = Number(attempt.max_score ?? 100);
@@ -3617,6 +3715,7 @@ export async function submitExamCodeAttempt(req: Request, res: Response): Promis
       if (q.explanation) reviewItem.explanation = q.explanation;
     }
     return reviewItem;
+  releaseActiveExamClient(effectiveCode, canonicalCandidate, false);
   });
 
   // Queue non-blocking result scorecard + leaderboard + attempted/unattempted question summary email
@@ -4183,10 +4282,29 @@ export async function saveExamCodeAnswer(req: Request, res: Response): Promise<v
     return;
   }
 
+  const reqMetaResume = getRequestDeviceMeta(req);
+  touchActiveExamClient({
+    examCode: code,
+    hallTicket: String(studentHt || attempt.hall_ticket_no || ''),
+    attemptId: String(attempt.id),
+    deviceId: reqMetaResume.deviceId,
+    tabId: reqMetaResume.tabId,
+    sessionToken: session_token ? String(session_token) : undefined,
+  });
+
   const existing = { ...((attempt.partial_answers as Record<string, string>) || {}) };
   const existingCode = { ...((attempt.code_answers as Record<string, string>) || {}) };
   let codeDirty = false;
   const reqType = String(req.body?.type || '').toLowerCase();
+  const reqMeta = getRequestDeviceMeta(req);
+  touchActiveExamClient({
+    examCode: code,
+    hallTicket: String(studentHt || attempt.hall_ticket_no || ''),
+    attemptId: String(attempt.id),
+    deviceId: reqMeta.deviceId,
+    tabId: reqMeta.tabId,
+    sessionToken: session_token ? String(session_token) : undefined,
+  });
 
   // Enforce closed-exam lock on answer saving (#2): bypass stale metadata cache with a live DB status/end_time read
   let liveExamRow: any = exam;
@@ -4421,6 +4539,16 @@ export async function getExamCodeResumeState(req: Request, res: Response): Promi
     res.status(404).json({ success: false, error: 'Exam not found or unavailable for your section', code: 'EXAM_NOT_FOUND' });
     return;
   }
+
+  const reqMetaResume = getRequestDeviceMeta(req);
+  touchActiveExamClient({
+    examCode: code,
+    hallTicket: String(studentHt || attempt.hall_ticket_no || ''),
+    attemptId: String(attempt.id),
+    deviceId: reqMetaResume.deviceId,
+    tabId: reqMetaResume.tabId,
+    sessionToken: session_token ? String(session_token) : undefined,
+  });
 
   let syncedTimersForResume = attempt.section_timers || null;
   const { getAuthoritativeExamClock } = await import('../services/socketService');
@@ -7353,6 +7481,7 @@ export async function resetStudentAttempt(req: Request, res: Response): Promise<
     );
 
     broadcastAttemptReset({ examCode: code, hallTicket: restarted.hall_ticket_no });
+    releaseActiveExamClient(code, restarted.hall_ticket_no, true);
     res.json({
       success: true,
       mode: 'restored_restart',
@@ -7387,6 +7516,7 @@ export async function resetStudentAttempt(req: Request, res: Response): Promise<
   }
 
   broadcastAttemptReset({ examCode: code, hallTicket: updated.hall_ticket_no });
+  releaseActiveExamClient(code, updated.hall_ticket_no, true);
   res.json({ success: true, message: `Attempt for student ${updated.hall_ticket_no} has been reset to Waiting Hall`, attempt: updated });
 }
 

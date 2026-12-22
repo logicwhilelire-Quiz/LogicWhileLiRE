@@ -3,6 +3,7 @@ import { useNavigate, Link } from 'react-router-dom';
 import axios from 'axios';
 import { getStudentDashboard, authLogout } from '../lib/api';
 import { API_BASE_URL } from '../lib/config';
+import { getClientDeviceId, getClientTabId, setStoredTabToken } from '../lib/deviceIdentity';
 import BrandLogo from '../components/BrandLogo';
 import AnimatedPage from '../components/AnimatedPage';
 import ThemeToggle from '../components/ui/ThemeToggle';
@@ -319,11 +320,17 @@ export default function StudentDashboardPage() {
 
     try {
       const BASE = API_BASE_URL;
+      const devId = getClientDeviceId();
+      const tabId = getClientTabId();
       const { data } = await axios.get(
         `${BASE}/api/exam-code/${encodeURIComponent(targetCode)}/verify`,
-        { params: { hallTicket } }
+        {
+          params: { hallTicket, device_id: devId, tab_id: tabId },
+          headers: { 'x-device-id': devId, 'x-tab-id': tabId },
+        }
       );
       if (data.success || data.valid) {
+        if (data.session_token) setStoredTabToken(targetCode, data.session_token);
         const attemptData = JSON.stringify({
           attemptId: data.attempt_id || data.attemptId || `att_${Date.now()}`,
           examCode: targetCode,

@@ -44,7 +44,16 @@ import {
   getAdminStudentPreview,
   updateExamCodeSettings,
   toggleExamLeaderboardPublish,
+  verifyAttemptToken,
 } from '../controllers/examCodeController';
+import {
+  checkConcurrentDeviceConflict,
+  evictPriorAttemptSockets,
+  touchActiveExamClient,
+  releaseActiveExamClient,
+  recordEphemeralCamSnapshot,
+  getEphemeralCamSnapshots,
+} from '../services/socketService';
 import { extractQuestionOptions, normalizeQuestionType } from '../utils/questionNormalize';
 import { buildExamSectionSummary } from '../utils/examSections';
 import {
@@ -123,6 +132,9 @@ router.get('/exam-code/:code/verify', enterExamRateLimit, (req, res) => {
   req.body = {
     examCode: req.params.code,
     hallTicket: req.query.hallTicket || req.body?.hallTicket,
+    device_id: req.query.device_id || req.query.deviceId || req.headers['x-device-id'] || req.body?.device_id,
+    tab_id: req.query.tab_id || req.query.tabId || req.headers['x-tab-id'] || req.body?.tab_id,
+    session_token: req.query.session_token || req.query.sessionToken || req.body?.session_token,
   };
   return verifyExamEntry(req, res);
 });
@@ -130,6 +142,9 @@ router.post('/exam-code/:code/verify', enterExamRateLimit, (req, res) => {
   req.body = {
     examCode: req.params.code,
     hallTicket: req.body?.hallTicket || req.query.hallTicket,
+    device_id: req.body?.device_id || req.body?.deviceId || req.headers['x-device-id'] || req.query.device_id,
+    tab_id: req.body?.tab_id || req.body?.tabId || req.headers['x-tab-id'] || req.query.tab_id,
+    session_token: req.body?.session_token || req.body?.sessionToken || req.query.session_token,
   };
   return verifyExamEntry(req, res);
 });
@@ -137,6 +152,9 @@ router.post('/exam-code/:code/validate', enterExamRateLimit, (req, res) => {
   req.body = {
     examCode: req.params.code,
     hallTicket: req.body?.hallTicket || req.query.hallTicket,
+    device_id: req.body?.device_id || req.body?.deviceId || req.headers['x-device-id'] || req.query.device_id,
+    tab_id: req.body?.tab_id || req.body?.tabId || req.headers['x-tab-id'] || req.query.tab_id,
+    session_token: req.body?.session_token || req.body?.sessionToken || req.query.session_token,
   };
   return verifyExamEntry(req, res);
 });
@@ -414,8 +432,28 @@ const handleExamCodeStart = async (req: any, res: any) => {
     const timeLeftSeconds = Math.max(1, Math.floor((officialStartTime + durationMs - nowMs) / 1000));
     const endTimeIso = new Date(officialStartTime + durationMs).toISOString();
 
-    // Record active attempt in exam_code_attempts & rotate single-session token on concurrent re-entry
+    // Record active attempt in exam_code_attempts & enforce strict single-device execution
     const providedToken = String(req.query.session_token || req.body?.session_token || '').trim();
+    const deviceId = String(req.query.device_id || req.query.deviceId || req.body?.device_id || req.headers['x-device-id'] || '').trim() || undefined;
+    const tabId = String(req.query.tab_id || req.query.tabId || req.body?.tab_id || req.headers['x-tab-id'] || '').trim() || undefined;
+
+    if (!isDemoExam && hallTicket !== 'GUEST' && existingAttemptId) {
+      const deviceConflict = checkConcurrentDeviceConflict({
+        examCode: effectiveCode,
+        hallTicket,
+        deviceId,
+        tabId,
+        sessionToken: providedToken || undefined,
+      });
+      if (deviceConflict.conflict) {
+        return res.status(409).json({
+          success: false,
+          code: deviceConflict.code || 'CONCURRENT_DEVICE_ACTIVE',
+          error: deviceConflict.message,
+        });
+      }
+    }
+
     const isAlreadyEnteredQuiz = existingAttemptOverride === 'status:quiz_entered';
     const isSameSessionContinuing = Boolean(providedToken && existingAttemptToken && providedToken === existingAttemptToken);
     const shouldRotateToken = Boolean(isAlreadyEnteredQuiz && existingAttemptToken && !isSameSessionContinuing);
@@ -459,6 +497,28 @@ const handleExamCodeStart = async (req: any, res: any) => {
         success: false,
         error: 'Database error recording active exam session. Please retry.',
       });
+    }
+
+    if (!isDemoExam && hallTicket !== 'GUEST') {
+      if (shouldRotateToken) {
+        evictPriorAttemptSockets({
+          examCode: effectiveCode,
+          hallTicket,
+          attemptId: activeAttemptId || undefined,
+          sessionToken: freshSessionToken,
+          deviceId,
+          tabId,
+        });
+      } else {
+        touchActiveExamClient({
+          examCode: effectiveCode,
+          hallTicket,
+          attemptId: activeAttemptId || undefined,
+          deviceId,
+          tabId,
+          sessionToken: freshSessionToken,
+        });
+      }
     }
 
     return res.json({
@@ -631,5 +691,82 @@ router.post('/admin/attempts/:id/evaluate', adminAuth, requireRole('super_admin'
 router.post('/admin/attempts/:id/ai-evaluate-preview', adminAuth, requireRole('super_admin', 'inspector', 'faculty'), aiEvaluateAttemptPreview);
 router.post('/admin/attempts/:id/ai-retry-essay', adminAuth, requireRole('super_admin', 'inspector', 'faculty'), retryAttemptEssayAiEvaluation);
 
+
+// Ephemeral HTTP fallback for live camera preview (RAM-only, zero DB/disk recording)
+router.post('/exam-code/:code/cam-snapshot', async (req, res) => {
+  const code = String(req.params.code || req.body?.examCode || '').toUpperCase().trim();
+  const hallTicket = String(req.body?.hallTicket || '').toUpperCase().trim();
+  const attemptId = String(req.body?.attemptId || '').trim();
+  const sessionToken = req.body?.session_token ? String(req.body.session_token).trim() : undefined;
+  const deviceId = req.body?.device_id ? String(req.body.device_id).trim() : undefined;
+  const tabId = req.body?.tab_id ? String(req.body.tab_id).trim() : undefined;
+
+  if (!code || !hallTicket) {
+    return res.status(400).json({ success: false, error: 'examCode and hallTicket required' });
+  }
+
+  if (attemptId && sessionToken) {
+    const tc = await verifyAttemptToken(attemptId, code, sessionToken, hallTicket);
+    if (!tc.valid) {
+      return res.status(tc.evicted ? 409 : 403).json({
+        success: false,
+        code: tc.evicted ? 'SESSION_EVICTED' : 'INVALID_ATTEMPT',
+      });
+    }
+  }
+
+  touchActiveExamClient({
+    examCode: code,
+    hallTicket,
+    attemptId: attemptId || undefined,
+    deviceId,
+    tabId,
+    sessionToken,
+  });
+
+  const snap = recordEphemeralCamSnapshot({
+    examCode: code,
+    hallTicket,
+    studentName: req.body?.studentName,
+    attemptId: attemptId || undefined,
+    currentSection: req.body?.currentSection,
+    faceStatus: req.body?.faceStatus,
+    hasCamera: req.body?.hasCamera,
+    dataUrl: req.body?.dataUrl,
+    violationCount: req.body?.violationCount,
+  });
+
+  return res.json({ success: true, stored_in_db: false, accepted: Boolean(snap) });
+});
+
+router.get(
+  '/admin/exam-codes/:code/cam-snapshots',
+  adminAuth,
+  requireRole('super_admin', 'admin', 'inspector'),
+  (req, res) => {
+    const code = String(req.params.code || '').toUpperCase().trim();
+    const snapshots = getEphemeralCamSnapshots(code);
+    return res.json({ success: true, exam_code: code, stored_in_db: false, snapshots });
+  }
+);
+
+router.post(
+  '/admin/exam-codes/:code/release-device',
+  adminAuth,
+  requireRole('super_admin', 'admin', 'inspector'),
+  auditLog('RELEASE_DEVICE_LOCK', 'exam_code_attempts'),
+  (req, res) => {
+    const code = String(req.params.code || '').toUpperCase().trim();
+    const hallTicket = String(req.body?.hallTicket || '').toUpperCase().trim();
+    if (!code || !hallTicket) {
+      return res.status(400).json({ success: false, error: 'Exam code and hallTicket are required' });
+    }
+    releaseActiveExamClient(code, hallTicket, true);
+    return res.json({
+      success: true,
+      message: `Device lock cleared for ${hallTicket}. Student can now switch to a new device.`,
+    });
+  }
+);
 
 export default router;

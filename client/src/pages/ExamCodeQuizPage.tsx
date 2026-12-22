@@ -4,6 +4,7 @@ import { motion, AnimatePresence } from 'framer-motion'
 import axios from 'axios'
 import { io as connectSocket, Socket } from 'socket.io-client'
 import { API_BASE_URL, SOCKET_URL } from '../lib/config'
+import { getClientDeviceId, getClientTabId, setStoredTabToken } from '../lib/deviceIdentity'
 import { supabase } from '../lib/supabaseClient'
 import ExamQuestionCard from '../components/exam/ExamQuestionCard'
 import ExamCodeEditor from '../components/exam/ExamCodeEditor'
@@ -194,6 +195,9 @@ export default function QuizPage() {
   const sessionIdRef = useRef<string | undefined>(undefined)
   const attemptIdRef = useRef<string | undefined>(undefined)
   const sessionTokenRef = useRef<string | undefined>(undefined)
+  const sessionRef = useRef<ExamSession | null>(null)
+  sessionRef.current = session
+  const activeExamSocketRef = useRef<Socket | null>(null)
   const realtimeChannelRef = useRef<ReturnType<typeof supabase.channel> | null>(null)
   const serverClockOffsetRef = useRef<number>(0)
   const sessionStartedAtRef = useRef<number>(0)
@@ -323,9 +327,10 @@ export default function QuizPage() {
         setLastAutoSavedAt(new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' }))
       }
     } catch (err: any) {
-      if (err?.response?.data?.code === 'SESSION_EVICTED' || (err?.response?.status === 409 && err?.response?.data?.error?.includes('device'))) {
+      if (err?.response?.data?.code === 'SESSION_EVICTED' || err?.response?.data?.code === 'CONCURRENT_DEVICE_ACTIVE' || (err?.response?.status === 409 && err?.response?.data?.error?.includes('device'))) {
         hasTerminatedRef.current = true
-        setTerminationReason('Your exam session was opened on another device or browser tab. Only one active session is permitted.')
+        stopAllMediaStreams()
+        setTerminationReason('Your exam session was opened on another device or browser tab. Only one active device/session is permitted.')
         setIsTerminated(true)
         return
       }
@@ -356,16 +361,30 @@ export default function QuizPage() {
       if (!existingToken) {
         try {
           existingToken = sessionStorage.getItem(`lw_tab_token_${examCode.toUpperCase()}`) || undefined
+          if (!existingToken) {
+            const prevAtt = JSON.parse(localStorage.getItem('logicwhilelire_attempt') || '{}')
+            if (prevAtt?.examCode === examCode.toUpperCase() && prevAtt?.session_token) {
+              existingToken = String(prevAtt.session_token)
+            }
+          }
         } catch { }
       }
+      const devId = getClientDeviceId()
+      const tabId = getClientTabId()
       const { data } = await axios.get(`${BASE}/api/exam-code/${examCode}/start`, {
-        params: { hallTicket, ...(existingToken ? { session_token: existingToken } : {}) },
+        params: {
+          hallTicket,
+          device_id: devId,
+          tab_id: tabId,
+          ...(existingToken ? { session_token: existingToken } : {}),
+        },
+        headers: { 'x-device-id': devId, 'x-tab-id': tabId },
         timeout: 20000,
       })
       if (!data.success) throw new Error(data.message)
       if (data.session_token) {
+        setStoredTabToken(examCode, String(data.session_token))
         try {
-          sessionStorage.setItem(`lw_tab_token_${examCode.toUpperCase()}`, String(data.session_token))
           const prev = JSON.parse(localStorage.getItem('logicwhilelire_attempt') || '{}')
           localStorage.setItem('logicwhilelire_attempt', JSON.stringify({
             ...prev,
@@ -727,6 +746,18 @@ export default function QuizPage() {
             examName: (e as any)?.response?.data?.exam_name || examCode,
           },
         })
+        return
+      }
+
+      const errCode = (e as any)?.response?.data?.code
+      if (errCode === 'CONCURRENT_DEVICE_ACTIVE' || errCode === 'SESSION_EVICTED') {
+        hasTerminatedRef.current = true
+        stopAllMediaStreams()
+        setTerminationReason(
+          (e as any)?.response?.data?.error ||
+            'This exam is already open on another device. Only one device can write the exam at a time.'
+        )
+        setIsTerminated(true)
         return
       }
 
@@ -1554,14 +1585,32 @@ export default function QuizPage() {
 
     const syncFromServerClock = async () => {
       try {
+        const devId = getClientDeviceId()
+        const tabId = getClientTabId()
         const { data: ts } = await axios.get(`${BASE}/api/exam-code/${encodeURIComponent(examCode)}/timer-state`, {
           params: {
             attemptId: attemptIdRef.current || undefined,
             hallTicket: hallTicket || undefined,
+            session_token: sessionTokenRef.current || undefined,
+            device_id: devId,
+            tab_id: tabId,
           },
+          headers: { 'x-device-id': devId, 'x-tab-id': tabId },
           timeout: 6000,
         })
         if (!ts?.success) return
+
+        if (ts.evicted || ts.code === 'SESSION_EVICTED' || ts.code === 'CONCURRENT_DEVICE_ACTIVE') {
+          if (!hasTerminatedRef.current && !submitting) {
+            hasTerminatedRef.current = true
+            stopAllMediaStreams()
+            setTerminationReason(
+              ts.message || 'Your exam session was opened on another device or browser tab. Only one active device is allowed.'
+            )
+            setIsTerminated(true)
+          }
+          return
+        }
 
         if (ts.stopped || ts.control_state === 'stopped') {
           if (!hasTerminatedRef.current && !submitting) {
@@ -1623,20 +1672,76 @@ export default function QuizPage() {
     window.addEventListener('online', handleNetworkOrFocus)
     window.addEventListener('focus', handleNetworkOrFocus)
 
-    // Live Socket.IO listener during active exam for instant Pause / Resume / Stop & 1s server ticks
+    // Live Socket.IO listener during active exam for instant Pause / Resume / Stop, Single-Device Lock & Live Cam Push
     let activeSocket: Socket | null = null
+    let snapshotSeq = 0
+    const emitCameraSnapshot = (forceHttp = false) => {
+      if (hasTerminatedRef.current || submitting) return
+      try {
+        snapshotSeq += 1
+        const latestSess = sessionRef.current || session
+        const curQ = latestSess?.questions?.[currentQRef.current]
+        const currentSec = String(curQ?.section || curQ?.module_name || curQ?.topic || 'General')
+        const faceEl = document.querySelector('[data-face-status]')
+        const fStatus = faceEl?.getAttribute('data-face-status') || 'ok'
+        const videoEl =
+          (document.querySelector('video[data-proctor-video="true"]') as HTMLVideoElement | null) ||
+          (document.querySelector('video') as HTMLVideoElement | null)
+        let dataUrl = ''
+        let hasCam = false
+        if (videoEl && videoEl.readyState >= 2 && videoEl.videoWidth > 0) {
+          const c = document.createElement('canvas')
+          c.width = 160
+          c.height = 120
+          const ctx = c.getContext('2d')
+          if (ctx) {
+            ctx.drawImage(videoEl, 0, 0, 160, 120)
+            dataUrl = c.toDataURL('image/jpeg', 0.45)
+            hasCam = dataUrl.startsWith('data:image/jpeg;base64,')
+          }
+        }
+        const snapPayload = {
+          examCode: examCode.toUpperCase(),
+          hallTicket: String(hallTicket || '').toUpperCase(),
+          studentName: latestSess?.candidateName || hallTicket,
+          attemptId: attemptIdRef.current || (latestSess as any)?.attemptId,
+          session_token: sessionTokenRef.current,
+          device_id: getClientDeviceId(),
+          tab_id: getClientTabId(),
+          currentSection: currentSec,
+          faceStatus: hasCam ? fStatus : (fStatus === 'ok' ? 'camera_disabled' : fStatus),
+          hasCamera: hasCam,
+          violationCount: violationRef.current || 0,
+          dataUrl,
+        }
+        if (activeSocket?.connected) {
+          activeSocket.emit('cam:snapshot', snapPayload)
+        }
+        // Dual-transport HTTP RAM fallback (initial frame, socket offline, or every ~16s) so Render/firewall never hides live cams
+        if (forceHttp || !activeSocket?.connected || snapshotSeq === 1 || snapshotSeq % 2 === 0) {
+          axios.post(`${BASE}/api/exam-code/${encodeURIComponent(examCode)}/cam-snapshot`, snapPayload, { timeout: 6000 }).catch(() => { })
+        }
+      } catch { }
+    }
+
     try {
       activeSocket = connectSocket(SOCKET_URL, {
         transports: ['websocket', 'polling'],
         reconnection: true,
         timeout: 10000,
       })
+      activeExamSocketRef.current = activeSocket
       activeSocket.on('connect', () => {
         activeSocket?.emit('exam:join', {
           attemptId: attemptIdRef.current || `att_${examCode}_${hallTicket}`,
           examCode: examCode.toUpperCase(),
+          hallTicket: String(hallTicket || '').toUpperCase(),
+          sessionToken: sessionTokenRef.current,
+          deviceId: getClientDeviceId(),
+          tabId: getClientTabId(),
         })
         syncFromServerClock()
+        setTimeout(() => emitCameraSnapshot(false), 600)
         // Flush any offline-queued violations ONCE on reconnect (deduplicated via idempotency_key on server)
         try {
           const qKey = `lw_pending_violations_${String(examCode || '').toUpperCase()}_${String(hallTicket || '').toUpperCase()}`
@@ -1691,6 +1796,19 @@ export default function QuizPage() {
         }
         syncFromServerClock()
       })
+      activeSocket.on('SESSION_EVICTED', (evt: any) => {
+        if (!hasTerminatedRef.current && !submitting) {
+          hasTerminatedRef.current = true
+          stopAllMediaStreams()
+          setTerminationReason(
+            evt?.message || 'Your exam session was opened on another device or browser tab. Only one active device is permitted.'
+          )
+          setIsTerminated(true)
+        }
+      })
+      activeSocket.on('monitor:request_snapshots', () => {
+        emitCameraSnapshot(true)
+      })
       activeSocket.on('EXAM_STOPPED', () => {
         if (!hasTerminatedRef.current && !submitting) {
           hasTerminatedRef.current = true
@@ -1718,51 +1836,9 @@ export default function QuizPage() {
       })
     } catch { }
 
-      // Periodic ephemeral camera snapshot (120x90 JPEG at 1.5s + every 8s — zero recording stored anywhere)
-      const emitCameraSnapshot = () => {
-        if (!activeSocket?.connected || hasTerminatedRef.current || submitting) return
-        try {
-          const curQ = session?.questions?.[currentQRef.current]
-          const currentSec = String(curQ?.section || curQ?.module_name || curQ?.topic || 'General')
-          const faceEl = document.querySelector('[data-face-status]')
-          const fStatus = faceEl?.getAttribute('data-face-status') || 'ok'
-          const videoEl = document.querySelector('video')
-          if (!videoEl || videoEl.videoWidth <= 0) {
-            activeSocket.emit('cam:snapshot', {
-              examCode: examCode.toUpperCase(),
-              hallTicket: String(hallTicket || '').toUpperCase(),
-              studentName: session?.candidateName || hallTicket,
-              attemptId: (session as any)?.attemptId,
-              currentSection: currentSec,
-              faceStatus: fStatus === 'ok' ? 'camera_disabled' : fStatus,
-              hasCamera: false,
-              violationCount: violationRef.current || 0,
-              dataUrl: '',
-            })
-            return
-          }
-          const c = document.createElement('canvas')
-          c.width = 120
-          c.height = 90
-          const ctx = c.getContext('2d')
-          if (!ctx) return
-          ctx.drawImage(videoEl, 0, 0, 120, 90)
-          const dataUrl = c.toDataURL('image/jpeg', 0.4)
-          activeSocket.emit('cam:snapshot', {
-            examCode: examCode.toUpperCase(),
-            hallTicket: String(hallTicket || '').toUpperCase(),
-            studentName: session?.candidateName || hallTicket,
-            attemptId: (session as any)?.attemptId,
-            currentSection: currentSec,
-            faceStatus: fStatus,
-            hasCamera: true,
-            violationCount: violationRef.current || 0,
-            dataUrl,
-          })
-        } catch { }
-      }
-      const initialSnapTimer = setTimeout(emitCameraSnapshot, 1500)
-      const camSnapTimer = setInterval(emitCameraSnapshot, 8000)
+      // Periodic ephemeral camera snapshot (160x120 JPEG at 1.5s + every 8s — zero recording stored anywhere)
+      const initialSnapTimer = setTimeout(() => emitCameraSnapshot(true), 1500)
+      const camSnapTimer = setInterval(() => emitCameraSnapshot(false), 8000)
 
     return () => {
       clearInterval(interval)
@@ -1770,7 +1846,12 @@ export default function QuizPage() {
       clearInterval(camSnapTimer)
       window.removeEventListener('online', handleNetworkOrFocus)
       window.removeEventListener('focus', handleNetworkOrFocus)
-      activeSocket?.disconnect()
+      if (activeSocket) {
+        try {
+          activeSocket.emit('exam:leave', { examCode: examCode.toUpperCase(), hallTicket: String(hallTicket || '').toUpperCase() })
+        } catch { }
+        activeSocket.disconnect()
+      }
     }
   }, [examCode, hallTicket, session?.examCode, isInWaitingList, isTerminated, submitting])
 

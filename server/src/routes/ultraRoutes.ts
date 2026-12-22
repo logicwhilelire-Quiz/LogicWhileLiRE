@@ -2318,6 +2318,9 @@ router.get(
       }
       const attemptId = String(req.query.attemptId || req.query.attempt_id || '').trim();
       const hallTicket = sanitizePostgrestValue(req.query.hallTicket || req.query.hall_ticket || '').toUpperCase();
+      const providedToken = String(req.query.session_token || req.query.sessionToken || '').trim();
+      const providedDeviceId = String(req.query.device_id || req.query.deviceId || req.headers['x-device-id'] || '').trim() || undefined;
+      const providedTabId = String(req.query.tab_id || req.query.tabId || req.headers['x-tab-id'] || '').trim() || undefined;
 
       const { data: exam } = await supabase
         .from('exam_codes')
@@ -2325,7 +2328,7 @@ router.get(
         .eq('exam_code', code)
         .maybeSingle();
 
-      const { getAuthoritativeExamClock } = await import('../services/socketService');
+      const { getAuthoritativeExamClock, touchActiveExamClient } = await import('../services/socketService');
       const fallbackDur = Math.max(60, Number(exam?.duration_minutes || 60) * 60);
       const clock = getAuthoritativeExamClock(
         code,
@@ -2334,9 +2337,10 @@ router.get(
       );
 
       let syncedSections: any = null;
+      let sessionEvicted = false;
       if (attemptId || hallTicket) {
         try {
-          let attQuery = supabase.from('exam_code_attempts').select('id, section_timers, hall_ticket_no').eq('exam_code', code);
+          let attQuery = supabase.from('exam_code_attempts').select('id, section_timers, hall_ticket_no, session_token, status').eq('exam_code', code);
           if (attemptId) {
             attQuery = attQuery.eq('id', attemptId);
           } else if (hallTicket) {
@@ -2344,6 +2348,18 @@ router.get(
           }
           const { data: att } = await attQuery.order('created_at', { ascending: false }).limit(1).maybeSingle();
           if (att) {
+            if (att.session_token && providedToken && String(att.session_token) !== providedToken) {
+              sessionEvicted = true;
+            } else {
+              touchActiveExamClient({
+                examCode: code,
+                hallTicket: String(att.hall_ticket_no || hallTicket || ''),
+                attemptId: String(att.id),
+                deviceId: providedDeviceId,
+                tabId: providedTabId,
+                sessionToken: providedToken || undefined,
+              });
+            }
             const qs = await getQuestionsForExamCached(code);
             if (qs && qs.length > 0) {
               const { syncServerSectionTimers } = await import('../utils/sectionShuffleAndTimers');
@@ -2369,6 +2385,7 @@ router.get(
       return res.json({
         success: true,
         ...clock,
+        ...(sessionEvicted ? { evicted: true, code: 'SESSION_EVICTED', message: 'Your exam session was opened on another device or browser tab.' } : {}),
         ...(syncedSections ? { section_timers: syncedSections, active_section: syncedSections.active_section } : {}),
       });
     } catch (err: any) {

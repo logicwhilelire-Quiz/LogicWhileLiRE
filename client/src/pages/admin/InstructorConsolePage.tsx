@@ -495,7 +495,44 @@ export default function InstructorConsolePage() {
       })
       .catch(() => {});
 
+    const pullEphemeralCams = async () => {
+      try {
+        const staffTok =
+          localStorage.getItem('inspector_token') ||
+          sessionStorage.getItem('inspector_token') ||
+          localStorage.getItem('admin_token') ||
+          sessionStorage.getItem('admin_token') ||
+          adminToken ||
+          "";
+        const res = await axios.get(`${BASE}/api/admin/exam-codes/${encodeURIComponent(currentCode)}/cam-snapshots`, {
+          headers: staffTok ? { Authorization: `Bearer ${staffTok}` } : {},
+          timeout: 6000,
+        });
+        const list = res.data?.snapshots;
+        if (Array.isArray(list) && list.length > 0) {
+          setCamSnapshots((prev) => {
+            const next = { ...prev };
+            for (const snap of list) {
+              const ht = String(snap?.hallTicket || "").toUpperCase().trim();
+              if (!ht) continue;
+              const prevItem = next[ht];
+              if (!prevItem || Number(snap.updatedAt || 0) >= Number(prevItem.updatedAt || 0)) {
+                next[ht] = snap;
+              }
+            }
+            return next;
+          });
+        }
+      } catch { }
+    };
+    pullEphemeralCams();
+    const camPollInterval = setInterval(() => {
+      if (typeof document !== "undefined" && document.hidden) return;
+      pullEphemeralCams();
+    }, 10000);
+
     return () => {
+      clearInterval(camPollInterval);
       socket.disconnect();
     };
   }, [currentCode, adminToken]);

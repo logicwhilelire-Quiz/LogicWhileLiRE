@@ -681,12 +681,47 @@ export default function AdminMonitorPage() {
   useEffect(() => {
     if (!examCode) return
     subscribe(examCode)
+    const pullEphemeralCams = async () => {
+      try {
+        const staffTok =
+          localStorage.getItem('inspector_token') ||
+          sessionStorage.getItem('inspector_token') ||
+          localStorage.getItem('admin_token') ||
+          sessionStorage.getItem('admin_token') ||
+          ''
+        const res = await axios.get(`${BASE_URL}/api/admin/exam-codes/${encodeURIComponent(examCode.toUpperCase())}/cam-snapshots`, {
+          headers: staffTok ? { Authorization: `Bearer ${staffTok}` } : {},
+          timeout: 6000,
+        })
+        const list = res.data?.snapshots
+        if (Array.isArray(list) && list.length > 0) {
+          setCamSnapshots(prev => {
+            const next = { ...prev }
+            for (const snap of list) {
+              const ht = String(snap?.hallTicket || '').toUpperCase().trim()
+              if (!ht) continue
+              const prevItem = next[ht]
+              if (!prevItem || Number(snap.updatedAt || 0) >= Number(prevItem.updatedAt || 0)) {
+                next[ht] = snap
+              }
+            }
+            return next
+          })
+        }
+      } catch { }
+    }
+    pullEphemeralCams()
+    const camPoll = setInterval(() => {
+      if (typeof document !== 'undefined' && document.hidden) return
+      pullEphemeralCams()
+    }, 10000)
     const poll = setInterval(() => {
       if (typeof document !== 'undefined' && document.hidden) return
       loadSnapshot(examCode, true)
     }, 12000)
     return () => {
       clearInterval(poll)
+      clearInterval(camPoll)
       if (channelRef.current) supabase.removeChannel(channelRef.current)
       if (broadcastChannelRef.current) supabase.removeChannel(broadcastChannelRef.current)
       if (socketRef.current) socketRef.current.disconnect()
@@ -1649,6 +1684,7 @@ export default function AdminMonitorPage() {
             <GlowCard noPadding style={{ padding: 18 }}>
               <LiveGridWall
                 students={filteredStudents}
+                camSnapshots={camSnapshots}
                 selectedId={selectedStudent?.id}
                 onSelectStudent={s => setSelectedStudent(s)}
                 onWarnStudent={handleSendWarning}

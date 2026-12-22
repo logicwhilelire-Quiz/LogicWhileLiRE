@@ -117,6 +117,275 @@ export function getAuthoritativeExamClock(
   };
 }
 
+// ─── Volatile RAM-Only Single-Device Lock & Ephemeral Camera Snapshot Registry ───
+// Note: Zero DB writes, zero disk writes, bounded TTL cleanup.
+const ACTIVE_CLIENT_TTL_MS = 60_000;
+const CAM_SNAPSHOT_TTL_MS = 90_000;
+const MAX_CAMS_PER_EXAM = 500;
+
+export interface ActiveExamClient {
+  examCode: string;
+  hallTicket: string;
+  attemptId?: string;
+  deviceId?: string;
+  tabId?: string;
+  sessionToken?: string;
+  socketId?: string;
+  lastSeenMs: number;
+}
+
+export interface EphemeralCamSnapshot {
+  examCode: string;
+  hallTicket: string;
+  studentName: string;
+  attemptId?: string;
+  currentSection?: string;
+  faceStatus: string;
+  hasCamera: boolean;
+  violationCount: number;
+  dataUrl: string;
+  updatedAt: number;
+}
+
+const activeExamClients = new Map<string, ActiveExamClient>();
+const socketToActiveExamKey = new Map<string, string>();
+const reentryTransferClearances = new Map<string, number>();
+const ephemeralCamSnapshots = new Map<string, Map<string, EphemeralCamSnapshot>>();
+
+function activeClientKey(examCode: string, hallTicket: string): string {
+  return `${String(examCode || '').toUpperCase().trim()}::${String(hallTicket || '').toUpperCase().trim()}`;
+}
+
+function isClientSocketConnected(socketId?: string): boolean {
+  if (!socketId || !io) return false;
+  return Boolean(io.sockets.sockets.get(socketId)?.connected);
+}
+
+export function checkConcurrentDeviceConflict(params: {
+  examCode: string;
+  hallTicket: string;
+  deviceId?: string;
+  tabId?: string;
+  sessionToken?: string;
+}): { conflict: boolean; code?: string; message?: string } {
+  const code = String(params.examCode || '').toUpperCase().trim();
+  const ht = String(params.hallTicket || '').toUpperCase().trim();
+  const incomingDevice = String(params.deviceId || '').trim();
+  if (!code || !ht || !incomingDevice) {
+    return { conflict: false };
+  }
+
+  const key = activeClientKey(code, ht);
+  const existing = activeExamClients.get(key);
+  if (!existing || !existing.deviceId) {
+    return { conflict: false };
+  }
+
+  const clearedAt = reentryTransferClearances.get(key) || 0;
+  if (clearedAt > existing.lastSeenMs) {
+    return { conflict: false };
+  }
+
+  const socketAlive = isClientSocketConnected(existing.socketId);
+  const recentlyActive = Date.now() - existing.lastSeenMs < ACTIVE_CLIENT_TTL_MS;
+  if (!socketAlive && !recentlyActive) {
+    return { conflict: false };
+  }
+
+  if (existing.deviceId !== incomingDevice) {
+    return {
+      conflict: true,
+      code: 'CONCURRENT_DEVICE_ACTIVE',
+      message:
+        'This exam is already active on another device. Only one device can write the exam at a time. Continue on your original device or ask your administrator/inspector to authorize a device switch.',
+    };
+  }
+
+  return { conflict: false };
+}
+
+export function touchActiveExamClient(params: {
+  examCode: string;
+  hallTicket: string;
+  attemptId?: string;
+  deviceId?: string;
+  tabId?: string;
+  sessionToken?: string;
+  socketId?: string;
+}): void {
+  const code = String(params.examCode || '').toUpperCase().trim();
+  const ht = String(params.hallTicket || '').toUpperCase().trim();
+  if (!code || !ht) return;
+  const key = activeClientKey(code, ht);
+  const prev = activeExamClients.get(key);
+  activeExamClients.set(key, {
+    examCode: code,
+    hallTicket: ht,
+    attemptId: params.attemptId || prev?.attemptId,
+    deviceId: params.deviceId || prev?.deviceId,
+    tabId: params.tabId || prev?.tabId,
+    sessionToken: params.sessionToken || prev?.sessionToken,
+    socketId: params.socketId !== undefined ? params.socketId : prev?.socketId,
+    lastSeenMs: Date.now(),
+  });
+}
+
+export function evictPriorAttemptSockets(params: {
+  examCode: string;
+  hallTicket: string;
+  attemptId?: string;
+  keepSocketId?: string;
+  sessionToken?: string;
+  deviceId?: string;
+  tabId?: string;
+  reason?: string;
+}): number {
+  const code = String(params.examCode || '').toUpperCase().trim();
+  const ht = String(params.hallTicket || '').toUpperCase().trim();
+  if (!code || !ht) return 0;
+
+  const key = activeClientKey(code, ht);
+  const prev = activeExamClients.get(key);
+  let evictedCount = 0;
+  const reasonMsg =
+    params.reason ||
+    'Your exam session was opened on another device or browser tab. Only one active device is permitted.';
+
+  const evictSocketById = (sockId?: string) => {
+    if (!sockId || sockId === params.keepSocketId || !io) return;
+    const oldSock = io.sockets.sockets.get(sockId);
+    if (!oldSock) return;
+    try {
+      oldSock.emit('SESSION_EVICTED', {
+        event: 'SESSION_EVICTED',
+        code: 'SESSION_EVICTED',
+        examCode: code,
+        hallTicket: ht,
+        message: reasonMsg,
+      });
+      oldSock.leave(`exam:${code}`);
+      if (params.attemptId) oldSock.leave(`exam:${params.attemptId}`);
+      setTimeout(() => {
+        try { oldSock.disconnect(true); } catch { /* ignore */ }
+      }, 120);
+      evictedCount++;
+    } catch { /* non-blocking socket cleanup */ }
+  };
+
+  if (prev?.socketId) {
+    evictSocketById(prev.socketId);
+    socketToActiveExamKey.delete(prev.socketId);
+  }
+  for (const [sid, mappedKey] of socketToActiveExamKey.entries()) {
+    if (mappedKey === key && sid !== params.keepSocketId) {
+      evictSocketById(sid);
+      socketToActiveExamKey.delete(sid);
+    }
+  }
+
+  touchActiveExamClient({
+    examCode: code,
+    hallTicket: ht,
+    attemptId: params.attemptId,
+    deviceId: params.deviceId,
+    tabId: params.tabId,
+    sessionToken: params.sessionToken,
+    socketId: params.keepSocketId,
+  });
+  if (params.keepSocketId) {
+    socketToActiveExamKey.set(params.keepSocketId, key);
+  }
+
+  return evictedCount;
+}
+
+export function releaseActiveExamClient(
+  examCode: string,
+  hallTicket?: string,
+  markTransferCleared = false
+): void {
+  const code = String(examCode || '').toUpperCase().trim();
+  const ht = String(hallTicket || '').toUpperCase().trim();
+  if (!code || !ht) return;
+  const key = activeClientKey(code, ht);
+  if (markTransferCleared) {
+    evictPriorAttemptSockets({
+      examCode: code,
+      hallTicket: ht,
+      reason: 'Your active device session was released by an administrator/inspector.',
+    });
+    reentryTransferClearances.set(key, Date.now());
+  }
+  const existing = activeExamClients.get(key);
+  if (existing?.socketId) {
+    socketToActiveExamKey.delete(existing.socketId);
+  }
+  activeExamClients.delete(key);
+}
+
+export function recordEphemeralCamSnapshot(data: {
+  examCode?: string;
+  hallTicket?: string;
+  studentName?: string;
+  attemptId?: string;
+  currentSection?: string;
+  faceStatus?: string;
+  hasCamera?: boolean;
+  dataUrl?: string;
+  violationCount?: number;
+}): EphemeralCamSnapshot | null {
+  const code = String(data?.examCode || '').toUpperCase().trim();
+  const ht = String(data?.hallTicket || '').toUpperCase().trim();
+  const url = typeof data?.dataUrl === 'string' ? data.dataUrl : '';
+  const hasValidImage = url.startsWith('data:image/jpeg;base64,') && url.length <= 55000;
+  const isStatusHeartbeat = url === '' && data?.hasCamera === false;
+  if (!code || !ht || (!hasValidImage && !isStatusHeartbeat)) return null;
+
+  const snap: EphemeralCamSnapshot = {
+    examCode: code,
+    hallTicket: ht,
+    studentName: String(data?.studentName || ht).slice(0, 80),
+    attemptId: data?.attemptId ? String(data.attemptId).slice(0, 64) : undefined,
+    currentSection: data?.currentSection ? String(data.currentSection).slice(0, 80) : undefined,
+    faceStatus: String(data?.faceStatus || (isStatusHeartbeat ? 'camera_disabled' : 'ok')).slice(0, 32),
+    hasCamera: data?.hasCamera !== false && hasValidImage,
+    violationCount: Number(data?.violationCount || 0),
+    dataUrl: hasValidImage ? url : '',
+    updatedAt: Date.now(),
+  };
+
+  let examCams = ephemeralCamSnapshots.get(code);
+  if (!examCams) {
+    examCams = new Map();
+    ephemeralCamSnapshots.set(code, examCams);
+  }
+  examCams.set(ht, snap);
+  if (examCams.size > MAX_CAMS_PER_EXAM) {
+    const oldestKey = examCams.keys().next().value;
+    if (oldestKey) examCams.delete(oldestKey);
+  }
+
+  io?.to(`monitor:${code}`).emit('cam:snapshot', snap);
+  return snap;
+}
+
+export function getEphemeralCamSnapshots(examCode: string): EphemeralCamSnapshot[] {
+  const code = String(examCode || '').toUpperCase().trim();
+  if (!code) return [];
+  const examCams = ephemeralCamSnapshots.get(code);
+  if (!examCams) return [];
+  const now = Date.now();
+  const fresh: EphemeralCamSnapshot[] = [];
+  for (const [ht, snap] of examCams.entries()) {
+    if (now - snap.updatedAt > CAM_SNAPSHOT_TTL_MS) {
+      examCams.delete(ht);
+    } else {
+      fresh.push(snap);
+    }
+  }
+  return fresh;
+}
+
 // In-memory registry of released students so supervisor release and start dispatch never fail
 export const releasedStudentsByExam = new Map<string, Set<string>>();
 export const releasedAllExams = new Set<string>();
@@ -391,10 +660,13 @@ export function initSocketIO(httpServer: HttpServer): IOServer {
     console.log(`[Socket.io] Client connected: ${socket.id}`);
 
     // Exam timer room
-    socket.on('exam:join', async ({ attemptId, examCode }: {
+    socket.on('exam:join', async ({ attemptId, examCode, hallTicket, sessionToken, deviceId, tabId }: {
       attemptId: string;
       examCode: string;
+      hallTicket?: string;
       sessionToken?: string;
+      deviceId?: string;
+      tabId?: string;
     }) => {
       if (!attemptId || !examCode) return;
       const code = examCode.toUpperCase();
@@ -410,16 +682,78 @@ export function initSocketIO(httpServer: HttpServer): IOServer {
         return;
       }
 
-      const { data: att } = await supabase
-        .from('exam_code_attempts')
-        .select('hall_ticket_no')
-        .eq('id', attemptId)
-        .maybeSingle();
+      const isUuidAtt = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(String(attemptId));
+      let att: any = null;
+      if (isUuidAtt) {
+        const { data: byId } = await supabase
+          .from('exam_code_attempts')
+          .select('id, hall_ticket_no, status, session_token')
+          .eq('id', attemptId)
+          .maybeSingle();
+        att = byId;
+      } else if (hallTicket) {
+        const { data: byHt } = await supabase
+          .from('exam_code_attempts')
+          .select('id, hall_ticket_no, status, session_token')
+          .eq('exam_code', code)
+          .eq('hall_ticket_no', String(hallTicket).toUpperCase().trim())
+          .order('created_at', { ascending: false })
+          .limit(1)
+          .maybeSingle();
+        att = byHt;
+      }
 
-      const isEligible = await validateStudentEligibility(exam, att?.hall_ticket_no);
+      const resolvedHt = String(att?.hall_ticket_no || hallTicket || '').toUpperCase().trim();
+      const isEligible = await validateStudentEligibility(exam, resolvedHt || undefined);
       if (!isEligible) {
         socket.emit('error', { status: 404, code: 'EXAM_NOT_FOUND', message: 'Exam not found or unavailable for your section' });
         return;
+      }
+
+      if (att && ['terminated', 'Terminated - violation', 'terminated_cheating', 'terminated_violation', 'completed', 'submitted', 'auto_submitted_expired'].includes(att.status)) {
+        socket.emit('SESSION_ENDED', { event: 'SESSION_ENDED', code: 'SESSION_ENDED', examCode: code, status: att.status });
+        return;
+      }
+
+      if (att?.session_token && sessionToken && String(att.session_token) !== String(sessionToken)) {
+        socket.emit('SESSION_EVICTED', {
+          event: 'SESSION_EVICTED',
+          code: 'SESSION_EVICTED',
+          examCode: code,
+          message: 'Your exam session is already active in another browser or device.',
+        });
+        return;
+      }
+
+      if (resolvedHt && deviceId) {
+        const conflict = checkConcurrentDeviceConflict({
+          examCode: code,
+          hallTicket: resolvedHt,
+          deviceId,
+          tabId,
+          sessionToken,
+        });
+        if (conflict.conflict) {
+          socket.emit('SESSION_EVICTED', {
+            event: 'SESSION_EVICTED',
+            code: conflict.code || 'CONCURRENT_DEVICE_ACTIVE',
+            examCode: code,
+            message: conflict.message,
+          });
+          return;
+        }
+      }
+
+      if (resolvedHt) {
+        evictPriorAttemptSockets({
+          examCode: code,
+          hallTicket: resolvedHt,
+          attemptId: att?.id ? String(att.id) : String(attemptId),
+          keepSocketId: socket.id,
+          sessionToken: sessionToken || att?.session_token,
+          deviceId,
+          tabId,
+        });
       }
 
       const room = `exam:${attemptId}`;
@@ -438,6 +772,23 @@ export function initSocketIO(httpServer: HttpServer): IOServer {
           await sendTimerTickToRoom(room, examCode);
         }, 1000);
         timerIntervals.set(room, interval);
+      }
+    });
+
+    socket.on('exam:leave', (payload?: { examCode?: string; hallTicket?: string }) => {
+      const mappedKey = socketToActiveExamKey.get(socket.id);
+      if (mappedKey) {
+        socketToActiveExamKey.delete(socket.id);
+        const entry = activeExamClients.get(mappedKey);
+        if (entry && entry.socketId === socket.id) {
+          activeExamClients.delete(mappedKey);
+        }
+      } else if (payload?.examCode && payload?.hallTicket) {
+        const key = activeClientKey(payload.examCode, payload.hallTicket);
+        const entry = activeExamClients.get(key);
+        if (entry && entry.socketId === socket.id) {
+          activeExamClients.delete(key);
+        }
       }
     });
 
@@ -623,6 +974,11 @@ export function initSocketIO(httpServer: HttpServer): IOServer {
       socket.join(`monitor:${code}`);
       socket.join('staff:monitors');
       scheduleThrottledRoomUpdate(code);
+      // Immediately push any fresh RAM-cached camera thumbnails and pull live frames from active students
+      for (const cachedSnap of getEphemeralCamSnapshots(code)) {
+        socket.emit('cam:snapshot', cachedSnap);
+      }
+      io?.to(`exam:${code}`).emit('monitor:request_snapshots', { examCode: code, timestamp: Date.now() });
     });
 
     // Leaderboard room — STRICTLY Admin & Inspector only
@@ -703,28 +1059,19 @@ export function initSocketIO(httpServer: HttpServer): IOServer {
       dataUrl?: string;
       violationCount?: number;
     }) => {
-      const code = String(data?.examCode || '').toUpperCase().trim();
-      const ht = String(data?.hallTicket || '').toUpperCase().trim();
-      const url = typeof data?.dataUrl === 'string' ? data.dataUrl : '';
-      const hasValidImage = url.startsWith('data:image/jpeg;base64,') && url.length <= 45000;
-      const isStatusHeartbeat = url === '' && data?.hasCamera === false;
-      if (!code || !ht || (!hasValidImage && !isStatusHeartbeat)) return;
-      io?.to(`monitor:${code}`).emit('cam:snapshot', {
-        examCode: code,
-        hallTicket: ht,
-        studentName: String(data?.studentName || ht).slice(0, 80),
-        attemptId: data?.attemptId ? String(data.attemptId).slice(0, 64) : undefined,
-        currentSection: data?.currentSection ? String(data.currentSection).slice(0, 80) : undefined,
-        faceStatus: String(data?.faceStatus || (isStatusHeartbeat ? 'camera_disabled' : 'ok')).slice(0, 32),
-        hasCamera: data?.hasCamera !== false && hasValidImage,
-        violationCount: Number(data?.violationCount || 0),
-        dataUrl: hasValidImage ? url : '',
-        updatedAt: Date.now(),
-      });
+      recordEphemeralCamSnapshot(data);
     });
 
     socket.on('disconnect', () => {
       console.log(`[Socket.io] Client disconnected: ${socket.id}`);
+      const activeKey = socketToActiveExamKey.get(socket.id);
+      if (activeKey) {
+        socketToActiveExamKey.delete(socket.id);
+        const entry = activeExamClients.get(activeKey);
+        if (entry && entry.socketId === socket.id) {
+          entry.socketId = undefined;
+        }
+      }
       const cleanupEmptyRoom = (code: string) => {
         const remaining = lobbyConnections.get(code)?.size ?? 0;
         if (remaining === 0) {
