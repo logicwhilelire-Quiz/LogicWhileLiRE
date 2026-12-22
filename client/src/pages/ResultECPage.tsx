@@ -73,7 +73,7 @@ interface ResultData {
   coding_questions?: CodingQuestionItem[]
   hasCodingQuestions?: boolean
   has_coding_questions?: boolean
-  section_times?: Record<string, { elapsed_seconds: number; allocated_seconds: number; status: string }>
+  section_times?: Record<string, { elapsed_seconds: number; allocated_seconds: number; status: string; order?: number }>
   answer_reveal_enabled?: boolean
   highlights?: {
     caliber_band?: string
@@ -1061,7 +1061,14 @@ export default function ResultECPage() {
               </span>
             </div>
             <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(210px, 1fr))', gap: 12 }}>
-              {Object.entries(activeResult.section_times).map(([secName, info]) => {
+              {Object.entries(activeResult.section_times)
+                .sort(([nameA, a], [nameB, b]) => {
+                  const oa = Number.isFinite(Number(a?.order)) ? Number(a.order) : Number.MAX_SAFE_INTEGER;
+                  const ob = Number.isFinite(Number(b?.order)) ? Number(b.order) : Number.MAX_SAFE_INTEGER;
+                  if (oa !== ob) return oa - ob;
+                  return String(nameA).localeCompare(String(nameB), undefined, { numeric: true, sensitivity: 'base' });
+                })
+                .map(([secName, info]) => {
                 const elapsed = Number(info?.elapsed_seconds || 0);
                 const alloc = Number(info?.allocated_seconds || 0);
                 return (
@@ -1111,7 +1118,14 @@ export default function ResultECPage() {
               )}
             </div>
             <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: 10 }}>
-              {activeResult.highlights.sections.map((sec) => (
+              {[...activeResult.highlights.sections]
+                .sort((a: any, b: any) => {
+                  const oa = Number.isFinite(Number(a?.order)) ? Number(a.order) : Number.MAX_SAFE_INTEGER
+                  const ob = Number.isFinite(Number(b?.order)) ? Number(b.order) : Number.MAX_SAFE_INTEGER
+                  if (oa !== ob) return oa - ob
+                  return String(a.section).localeCompare(String(b.section), undefined, { numeric: true, sensitivity: 'base' })
+                })
+                .map((sec) => (
                 <div key={sec.section} style={{ background: 'var(--color-bg)', border: '1px solid var(--color-border)', borderRadius: 10, padding: '10px 12px' }}>
                   <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.8rem', fontWeight: 700, marginBottom: 6 }}>
                     <span>{sec.section}</span>

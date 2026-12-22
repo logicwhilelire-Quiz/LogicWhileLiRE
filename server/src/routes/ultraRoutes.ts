@@ -1649,14 +1649,25 @@ router.get('/exam-code/:code/result', async (req: Request, res: Response) => {
             ? Number(attempt.unanswered)
             : Math.max(0, (qList || []).length - correctCnt - wrongCnt - codingQList.filter((c) => c.submitted).length))));
 
-    const sectionTimes: Record<string, { elapsed_seconds: number; allocated_seconds: number; status: string }> = {};
+    const sectionTimes: Record<string, { elapsed_seconds: number; allocated_seconds: number; status: string; order: number }> = {};
     const timerSections = (attempt.section_timers as any)?.sections || (attempt.topic_breakdown as any)?.__section_timers?.sections;
     if (timerSections && typeof timerSections === 'object') {
-      for (const [section, timer] of Object.entries(timerSections) as Array<[string, any]>) {
+      const orderedSecEntries = Object.entries(timerSections).sort(([nameA, a]: [string, any], [nameB, b]: [string, any]) => {
+        const oa = Number.isFinite(Number(a?.order)) ? Number(a.order) : Number.MAX_SAFE_INTEGER;
+        const ob = Number.isFinite(Number(b?.order)) ? Number(b.order) : Number.MAX_SAFE_INTEGER;
+        if (oa !== ob) return oa - ob;
+        return String(nameA).localeCompare(String(nameB), undefined, { numeric: true, sensitivity: 'base' });
+      });
+      orderedSecEntries.forEach(([section, timer]: [string, any], idx: number) => {
         const allocated = Number(timer?.duration_seconds ?? timer?.total_seconds ?? timer?.total ?? 0);
         const remaining = Number(timer?.remaining_seconds ?? timer?.remaining ?? 0);
-        sectionTimes[section] = { elapsed_seconds: Number(timer?.elapsed_seconds ?? Math.max(0, allocated - remaining)), allocated_seconds: allocated, status: String(timer?.status || 'completed') };
-      }
+        sectionTimes[section] = {
+          elapsed_seconds: Number(timer?.elapsed_seconds ?? Math.max(0, allocated - remaining)),
+          allocated_seconds: allocated,
+          status: String(timer?.status || 'completed'),
+          order: Number.isFinite(Number(timer?.order)) ? Number(timer.order) : idx,
+        };
+      });
     }
     let examResultsPublished = true;
     try {
@@ -1811,11 +1822,17 @@ router.get('/exam-code/:code/result', async (req: Request, res: Response) => {
       });
     }
 
-    const sectionHighlights = Array.from(secAggMap.values()).map((s) => {
-      const attempted = s.correct + s.wrong;
-      const acc = attempted > 0 ? Math.round((s.correct / attempted) * 100) : 0;
-      return { ...s, accuracy_pct: acc };
-    });
+    const sectionHighlights = Array.from(secAggMap.values())
+      .map((s) => {
+        const attempted = s.correct + s.wrong;
+        const acc = attempted > 0 ? Math.round((s.correct / attempted) * 100) : 0;
+        const stInfo = sectionTimes[s.section];
+        return { ...s, accuracy_pct: acc, order: stInfo?.order ?? Number.MAX_SAFE_INTEGER };
+      })
+      .sort((a, b) => {
+        if (a.order !== b.order) return a.order - b.order;
+        return a.section.localeCompare(b.section, undefined, { numeric: true, sensitivity: 'base' });
+      });
     const rankedSecs = sectionHighlights.filter((s) => s.max_score > 0 && (s.correct + s.wrong + s.unanswered) > 0);
     const strongestSec = rankedSecs.length > 0 ? [...rankedSecs].sort((a, b) => b.accuracy_pct - a.accuracy_pct)[0] : null;
     const weakestSec = rankedSecs.length > 1 ? [...rankedSecs].sort((a, b) => a.accuracy_pct - b.accuracy_pct)[0] : null;

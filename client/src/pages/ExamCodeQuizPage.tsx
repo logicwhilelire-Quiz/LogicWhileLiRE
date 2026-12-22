@@ -2944,16 +2944,16 @@ export default function QuizPage() {
           maxWidth: 1480,
           width: '100%',
           margin: '0 auto',
-          padding: '8px 18px 2px',
+          padding: '6px 14px 2px',
           boxSizing: 'border-box',
           display: 'flex',
           alignItems: 'center',
-          gap: 8,
+          gap: 6,
           overflowX: 'auto',
           flexShrink: 0,
         }}
       >
-        <span style={{ fontSize: '0.68rem', fontWeight: 800, color: '#94A3B8', textTransform: 'uppercase', letterSpacing: '0.07em', whiteSpace: 'nowrap', flexShrink: 0 }}>
+        <span style={{ fontSize: '0.66rem', fontWeight: 800, color: '#94A3B8', textTransform: 'uppercase', letterSpacing: '0.07em', whiteSpace: 'nowrap', flexShrink: 0 }}>
           Sections:
         </span>
         {entries.map(([label, bucket]) => {

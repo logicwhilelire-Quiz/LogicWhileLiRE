@@ -3564,12 +3564,18 @@ export async function submitExamCodeAttempt(req: Request, res: Response): Promis
 
   const pctValue = maxScore > 0 ? Math.round((totalScore / maxScore) * 100) : 0;
 
-  // Build per-section time summary & answer-reveal-gated question review
-  const sectionTimesSummary: Record<string, { elapsed_seconds: number; allocated_seconds: number; status: string }> = {};
+  // Build per-section time summary (strictly in section sequence) & answer-reveal-gated question review
+  const sectionTimesSummary: Record<string, { elapsed_seconds: number; allocated_seconds: number; status: string; order: number }> = {};
   const rawSecTimers = (attempt.section_timers && (attempt.section_timers as any).sections)
     || (topicBreakdown as any)?.__section_timers?.sections;
   if (rawSecTimers && typeof rawSecTimers === 'object') {
-    for (const [secName, info] of Object.entries(rawSecTimers) as Array<[string, any]>) {
+    const orderedSecEntries = Object.entries(rawSecTimers).sort(([nameA, a]: [string, any], [nameB, b]: [string, any]) => {
+      const oa = Number.isFinite(Number(a?.order)) ? Number(a.order) : Number.MAX_SAFE_INTEGER;
+      const ob = Number.isFinite(Number(b?.order)) ? Number(b.order) : Number.MAX_SAFE_INTEGER;
+      if (oa !== ob) return oa - ob;
+      return String(nameA).localeCompare(String(nameB), undefined, { numeric: true, sensitivity: 'base' });
+    });
+    orderedSecEntries.forEach(([secName, info]: [string, any], idx: number) => {
       const totalS = Number(info?.duration_seconds ?? info?.total_seconds ?? info?.total ?? 0);
       const remS = Number(info?.remaining_seconds ?? info?.remaining ?? 0);
       let elapsedS = Number(info?.elapsed_seconds ?? NaN);
@@ -3588,8 +3594,9 @@ export async function submitExamCodeAttempt(req: Request, res: Response): Promis
         elapsed_seconds: Math.max(0, Math.round(elapsedS)),
         allocated_seconds: Math.max(0, Math.round(totalS)),
         status: String(info?.status || 'completed'),
+        order: Number.isFinite(Number(info?.order)) ? Number(info.order) : idx,
       };
-    }
+    });
   }
 
   let answerRevealEnabled = Boolean((exam as any).show_answers_in_review);
@@ -4684,6 +4691,33 @@ export async function advanceExamSection(req: Request, res: Response): Promise<v
     (preCheckTimers.sections[reqFromSec].status === 'locked' ||
       preCheckTimers.sections[reqFromSec].status === 'completed')
   ) {
+    const existingPartialRace = { ...((attempt.partial_answers as Record<string, string>) || {}) };
+    if (req.body.answers && typeof req.body.answers === 'object') {
+      for (const [qId, val] of Object.entries(req.body.answers)) {
+        if (val !== null && val !== undefined) existingPartialRace[String(qId)] = String(val);
+      }
+    }
+    const existingCodeRace = { ...((attempt.code_answers as Record<string, string>) || {}) };
+    let codeRaceDirty = false;
+    if (req.body.codeAnswers && typeof req.body.codeAnswers === 'object') {
+      for (const [qId, val] of Object.entries(req.body.codeAnswers)) {
+        if (val !== null && val !== undefined) {
+          existingCodeRace[String(qId)] = String(val);
+          existingPartialRace[String(qId)] = String(val);
+          codeRaceDirty = true;
+        }
+      }
+    }
+    try {
+      await supabase
+        .from('exam_code_attempts')
+        .update({
+          section_timers: preCheckTimers,
+          partial_answers: existingPartialRace,
+          ...(codeRaceDirty ? { code_answers: existingCodeRace } : {}),
+        })
+        .eq('id', attempt.id);
+    } catch { /* non-blocking race sync */ }
     res.json({
       success: true,
       already_advanced: true,
