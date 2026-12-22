@@ -1024,7 +1024,7 @@ router.get('/live-leaderboard', async (req: Request, res: Response) => {
 
     let examQuery = supabase
       .from('exam_codes')
-      .select('id, exam_code, exam_name, branch, passout_year, sections, total_marks, duration_minutes, is_active, is_launched, is_leaderboard_public, is_archived, college_id, started_at, created_at')
+      .select('id, exam_code, exam_name, branch, passout_year, section_id, section_ids, total_marks, duration_minutes, is_active, is_launched, is_leaderboard_public, is_archived, college_id, started_at, created_at')
       .order('is_launched', { ascending: false })
       .order('created_at', { ascending: false })
       .limit(40);
@@ -1066,7 +1066,7 @@ router.get('/live-leaderboard', async (req: Request, res: Response) => {
         college_id: e.college_id ? String(e.college_id) : '',
         college_name: colInfo?.college_name || '',
         branch: e.branch || '',
-        sections: Array.isArray(e.sections) ? e.sections : [],
+        sections: Array.isArray(e.section_ids) ? e.section_ids : e.section_id ? [e.section_id] : [],
         passout_year: e.passout_year || null,
         total_marks: Number(e.total_marks || 0),
         duration_minutes: Number(e.duration_minutes || 60),
@@ -1850,8 +1850,25 @@ router.get('/exam-code/:code/result', async (req: Request, res: Response) => {
 
     let examHistory: any[] = [];
     try {
-      const { data: previous } = await supabase.from('exam_code_attempts').select('id, score, max_score, status, started_at, submitted_at, time_taken_seconds').eq('exam_code', code).eq('hall_ticket_no', htRaw).neq('id', attempt.id).order('created_at', { ascending: false }).limit(20);
-      examHistory = previous || [];
+      const { data: previous } = await supabase
+        .from('exam_code_attempts')
+        .select('id, exam_code, score, max_score, correct_count, wrong_count, status, start_time, created_at, end_time, submitted_at, time_taken_seconds')
+        .or(`hall_ticket_no.ilike.${htRaw},hall_ticket.ilike.${htRaw}`)
+        .in('status', ['completed', 'submitted', 'auto_submitted_expired', 'auto_submitted', 'terminated', 'terminated - violation', 'terminated_cheating', 'terminated_violation', 'auto_submitted_violation'])
+        .neq('id', attempt.id)
+        .order('created_at', { ascending: false })
+        .limit(20);
+      examHistory = (previous || []).map((p: any) => {
+        const sc = /terminated/i.test(String(p.status || '')) ? 0 : Number(p.score || 0);
+        const mx = Number(p.max_score || 0);
+        return {
+          ...p,
+          score: sc,
+          max_score: mx,
+          percentage: mx > 0 ? Math.round((sc / mx) * 100) : 0,
+          submitted_at: p.submitted_at || p.end_time || p.start_time || p.created_at,
+        };
+      });
     } catch { }
     let rankNum = 0;
     let totalCands = 0;

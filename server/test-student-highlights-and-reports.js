@@ -185,14 +185,40 @@ async function reqJson(baseUrl, method, reqPath, body = null, headers = {}) {
     assert.strictEqual(rAlice.data.data.highlights.strongest_section, 'Reasoning Ability');
     console.log('  ✅ [2] Result endpoint includes Complete Answer Sheet, Official Key & Highlights');
 
-    // 3. Student Dashboard shows past terminated_cheating attempt + real Institutional Rank
+    // 3. Student Dashboard & Institutional Report show past terminated_cheating + completed attempts + Institutional Rank
     const dashBob = await reqJson(baseUrl, 'GET', '/api/student/dashboard', null, { Authorization: `Bearer ${stu2Tok}` });
     assert.strictEqual(dashBob.status, 200, `Dashboard failed: ${dashBob.status}`);
     assert.strictEqual(dashBob.data.past_results.length, 1, 'Terminated attempt must appear in Student Dashboard past_results');
     assert.strictEqual(dashBob.data.past_results[0].status, 'terminated_cheating');
     assert.ok(dashBob.data.rank.college_rank >= 1, 'Institutional college_rank populated');
     assert.ok(dashBob.data.rank.college_total_students >= 2, 'college_total_students reflects real cohort');
-    console.log('  ✅ [3] Terminated & completed attempts + Institutional Rank appear cleanly in Student Dashboard');
+
+    const instRepAlice = await reqJson(baseUrl, 'GET', `/api/student/report/${stu1.hall_ticket}`, null, { Authorization: `Bearer ${stu1Tok}` });
+    assert.strictEqual(instRepAlice.status, 200, `Institutional report failed: ${instRepAlice.status}`);
+    assert.strictEqual(instRepAlice.data.hasAttempts, true, 'Institutional report must include attempts');
+
+    // Previous attempt in another exam appears in Previous Exam History on ResultECPage
+    await supabase.from('exam_code_attempts').insert({
+      id: 'att-hr-prev',
+      exam_code: 'ZZ-RPT-OLD',
+      hall_ticket_no: stu1.hall_ticket,
+      student_id: stu1.id,
+      student_name: stu1.name,
+      status: 'completed',
+      score: 8,
+      max_score: 10,
+      correct_count: 8,
+      wrong_count: 2,
+      submitted_at: new Date(Date.now() - 86400000).toISOString(),
+    });
+    const rAliceWithHistory = await reqJson(baseUrl, 'GET', `/api/exam-code/${examCode}/result?hallTicket=${stu1.hall_ticket}`, null, { Authorization: `Bearer ${stu1Tok}` });
+    assert.strictEqual(rAliceWithHistory.status, 200);
+    assert.ok(
+      Array.isArray(rAliceWithHistory.data.data.history) &&
+        rAliceWithHistory.data.data.history.some((h) => h.exam_code === 'ZZ-RPT-OLD' && h.percentage === 80),
+      'Previous exam history must include prior completed exams across exam codes'
+    );
+    console.log('  ✅ [3] Past results, Institutional Report, Rank & Previous Exam History verified across exams');
 
     // 4. Admin Excel, PDF & JSON reports work for numeric exam_codes.id (909) AND examCode
     const repJson = await reqJson(baseUrl, 'GET', `/api/admin/exam-codes/909/report`, null, { Authorization: `Bearer ${adminToken}` });

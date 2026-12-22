@@ -1077,11 +1077,30 @@ export async function getStudentDashboard(req: Request, res: Response): Promise<
   }
 
   // 2b. Also fetch ALL exam_code_attempts (unfinished + submitted + terminated)
+  // Note: production `exam_code_attempts` uses `start_time` / `created_at` (no `started_at` column).
   const safeStudentId = sanitizePostgrestValue(student.id);
-  const { data: ecAttempts } = await supabase
+  const htOrFilter = [
+    rollNumber ? `hall_ticket_no.ilike.${rollNumber}` : null,
+    rollNumber ? `hall_ticket.ilike.${rollNumber}` : null,
+    safeStudentId ? `student_id.eq.${safeStudentId}` : null,
+  ].filter(Boolean).join(',') || `hall_ticket_no.ilike.${rollNumber}`;
+
+  let ecAttempts: any[] | null = null;
+  const ecQueryRes = await supabase
     .from('exam_code_attempts')
-    .select('id, exam_code, hall_ticket_no, hall_ticket, student_id, score, max_score, correct_count, wrong_count, unanswered_count, violation_count, answers, partial_answers, code_answers, option_orders, section_timers, topic_breakdown, status, essay_rating, essay_eval_status, started_at, start_time, submitted_at, end_time, time_taken_seconds, exam_codes:exam_code(exam_code, exam_name, subject, duration_minutes, end_time, is_active, is_launched, results_published)')
-    .or([rollNumber ? `hall_ticket_no.ilike.${rollNumber}` : null, rollNumber ? `hall_ticket.ilike.${rollNumber}` : null, safeStudentId ? `student_id.eq.${safeStudentId}` : null].filter(Boolean).join(',') || `hall_ticket_no.ilike.${rollNumber}`);
+    .select('id, exam_code, hall_ticket_no, hall_ticket, student_id, score, max_score, correct_count, wrong_count, unanswered_count, violation_count, answers, partial_answers, code_answers, option_orders, section_timers, topic_breakdown, status, essay_rating, essay_eval_status, start_time, created_at, submitted_at, end_time, time_taken_seconds, exam_codes:exam_code(exam_code, exam_name, subject, duration_minutes, end_time, is_active, is_launched, results_published)')
+    .or(htOrFilter);
+
+  if (ecQueryRes.error) {
+    console.warn('[getStudentDashboard] primary exam_code_attempts query warning, falling back to select(*):', ecQueryRes.error.message);
+    const fallbackRes = await supabase
+      .from('exam_code_attempts')
+      .select('*')
+      .or(htOrFilter);
+    ecAttempts = fallbackRes.data || [];
+  } else {
+    ecAttempts = ecQueryRes.data || [];
+  }
 
   const TERMINAL_EC_STATUSES = new Set([
     'submitted',
@@ -1234,7 +1253,7 @@ export async function getStudentDashboard(req: Request, res: Response): Promise<
       }
       if (remainingSec <= 0) {
         const durSec = Math.max(60, Number(ecMeta?.duration_minutes || 60) * 60);
-        const startMs = ec.start_time || ec.started_at ? new Date(ec.start_time || ec.started_at).getTime() : NaN;
+        const startMs = ec.start_time || ec.created_at ? new Date(ec.start_time || ec.created_at).getTime() : NaN;
         if (Number.isFinite(startMs)) {
           const elapsedSec = Math.max(0, Math.floor((nowMs - startMs) / 1000));
           remainingSec = Math.max(0, durSec - elapsedSec);
@@ -1259,7 +1278,7 @@ export async function getStudentDashboard(req: Request, res: Response): Promise<
         remaining_seconds: remainingSec,
         current_section: activeSec || (isLobbyWait ? 'Waiting Lobby' : 'Section 1'),
         answered_count: answeredCnt,
-        started_at: ec.start_time || ec.started_at || null,
+        started_at: ec.start_time || ec.created_at || null,
         resume_path: isLobbyWait ? `/lobby/${encodeURIComponent(codeUpper)}` : `/exam-code/${encodeURIComponent(codeUpper)}`,
       });
     }
@@ -1308,7 +1327,7 @@ export async function getStudentDashboard(req: Request, res: Response): Promise<
       violation_count: Number((ec as any).violation_count || 0),
       section_times: secTimes,
       time_taken_seconds: Number(ec.time_taken_seconds) || 0,
-      graded_at: ec.submitted_at || ec.end_time || ec.started_at,
+      graded_at: ec.submitted_at || ec.end_time || ec.start_time || ec.created_at,
     });
   }
 
@@ -1571,11 +1590,20 @@ export async function getStudentInstitutionalReport(req: Request, res: Response)
     const safeReportStudentId = sanitizePostgrestValue(student.id);
     const safeReportEmail = sanitizePostgrestValue(student.email);
 
-    // 1. Fetch exam_code_attempts
-    const { data: ecAttempts } = await supabase
+    // 1. Fetch exam_code_attempts (start_time/created_at on real schema, with select('*') fallback)
+    const reportFilter = `hall_ticket_no.ilike.${hallTicket},hall_ticket.ilike.${hallTicket},student_id.eq.${safeReportStudentId}`;
+    let ecAttempts: any[] | null = null;
+    const ecRepRes = await supabase
       .from('exam_code_attempts')
-      .select('id, exam_code, hall_ticket_no, score, max_score, correct_count, wrong_count, answers, partial_answers, option_orders, section_timers, topic_breakdown, status, started_at, submitted_at, time_taken_seconds, exam_codes:exam_code(exam_code, exam_name, subject, duration_minutes)')
-      .or(`hall_ticket_no.ilike.${hallTicket},student_id.eq.${safeReportStudentId}`);
+      .select('id, exam_code, hall_ticket_no, score, max_score, correct_count, wrong_count, unanswered_count, answers, partial_answers, code_answers, option_orders, section_timers, topic_breakdown, status, start_time, created_at, end_time, submitted_at, time_taken_seconds, exam_codes:exam_code(exam_code, exam_name, subject, duration_minutes)')
+      .or(reportFilter);
+    if (ecRepRes.error) {
+      console.warn('[getStudentInstitutionalReport] primary attempts query warning, falling back:', ecRepRes.error.message);
+      const fbRep = await supabase.from('exam_code_attempts').select('*').or(reportFilter);
+      ecAttempts = fbRep.data || [];
+    } else {
+      ecAttempts = ecRepRes.data || [];
+    }
 
     // 2. Fetch participants & results
     const { data: participants } = await supabase
@@ -1656,7 +1684,7 @@ export async function getStudentInstitutionalReport(req: Request, res: Response)
             wrong_count: wc,
             time_taken_seconds: Number(ec.time_taken_seconds) || 0,
             topic_breakdown: tb,
-            graded_at: ec.submitted_at || ec.started_at,
+            graded_at: ec.submitted_at || ec.end_time || ec.start_time || ec.created_at,
           });
         }
       }
