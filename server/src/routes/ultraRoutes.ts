@@ -1784,7 +1784,12 @@ router.post(
         validationErrors.push(`Question #${i + 1}: at least Option A and Option B are required for MCQ`);
       }
 
-      const correctAnswer = normalizeCorrectAnswer(q.correct_answer || q.correct_option, dbType);
+      const correctAnswer = normalizeCorrectAnswer(
+        q.correct_answer ?? q.correct_option,
+        dbType,
+        [option_a, option_b, option_c, option_d],
+        typeof q.correct_option === 'number' || String(q.correct_option ?? '').trim() === '0'
+      );
       if (dbType === 'mcq' && !['A', 'B', 'C', 'D'].includes(correctAnswer)) {
         validationErrors.push(`Question #${i + 1}: correct_answer must be A, B, C, or D (got "${q.correct_answer}")`);
       }

@@ -15,6 +15,12 @@ import {
   normalizeQuestionType,
   extractQuestionOptions,
   normalizeCorrectAnswer,
+  normalizeSpreadsheetHeader,
+  readSpreadsheetRowsWithRowNumbers,
+  detectZeroBasedAnswerSheet,
+  detectAnswerKeyMode,
+  detectAmbiguousNumericAnswer,
+  resolveMcqAnswerKey,
   resolveImportExamCode,
   formatDbError,
   preserveFormattedText,
@@ -143,6 +149,7 @@ const RAW_QUESTIONS_CACHE_TTL_MS = 30000; // 30s TTL
 const rawQuestionsInFlight = new Map<string, Promise<any[]>>();
 
 const inFlightSubmissions = new Map<string, Promise<any>>();
+const inFlightEntryLocks = new Map<string, Promise<void>>();
 const studentEligibilityCache = new Map<string, { timestamp: number; eligible: boolean }>();
 const ELIGIBILITY_CACHE_TTL_MS = 30000; // 30s TTL per candidate/exam pair
 
@@ -2324,13 +2331,26 @@ export async function verifyExamEntry(req: Request, res: Response): Promise<void
     return;
   }
 
-  // 3. Check for existing attempt
-  const { data: existing } = await supabase
+  // 3 & 5. Per-(examCode, candidate) mutex prevents concurrent double-clicks from creating duplicate lobby attempts
+  const entryLockKey = `${ec}:${String(canonicalRoll || ht).toUpperCase().trim()}`;
+  const prevEntryLock = inFlightEntryLocks.get(entryLockKey) || Promise.resolve();
+  let releaseEntryLock!: () => void;
+  const nextEntryLock = new Promise<void>((resolve) => {
+    releaseEntryLock = resolve;
+  });
+  inFlightEntryLocks.set(entryLockKey, prevEntryLock.then(() => nextEntryLock));
+
+  await prevEntryLock;
+  try {
+  // 3. Check for existing attempt (use limit(1) ordered desc so PGRST116 never hides an existing row)
+  const { data: existingRows } = await supabase
     .from('exam_code_attempts')
     .select('id, status, score, max_score, start_time, override_reason')
     .or(`hall_ticket_no.eq.${sanitizePostgrestValue(ht)},hall_ticket_no.eq.${sanitizePostgrestValue(canonicalRoll)}`)
     .eq('exam_code', ec)
-    .maybeSingle();
+    .order('created_at', { ascending: false })
+    .limit(1);
+  const existing = Array.isArray(existingRows) && existingRows.length > 0 ? existingRows[0] : null;
 
   if (existing) {
     if (existing.status === 'in_progress' || existing.status === 'active') {
@@ -2516,6 +2536,26 @@ export async function verifyExamEntry(req: Request, res: Response): Promise<void
     insertError = fallback.error;
   }
 
+  if (insertError && String(insertError.code || '') === '23505') {
+    // Another concurrent server instance won the race and inserted the row; recover it cleanly
+    const { data: raceWinners } = await supabase
+      .from('exam_code_attempts')
+      .select('id, status, score, max_score, start_time, override_reason')
+      .or(`hall_ticket_no.eq.${sanitizePostgrestValue(ht)},hall_ticket_no.eq.${sanitizePostgrestValue(canonicalRoll)}`)
+      .eq('exam_code', ec)
+      .order('created_at', { ascending: false })
+      .limit(1);
+    const raceExisting = Array.isArray(raceWinners) && raceWinners.length > 0 ? raceWinners[0] : null;
+    if (raceExisting) {
+      await supabase
+        .from('exam_code_attempts')
+        .update({ session_token: newToken, last_resumed_at: new Date().toISOString() })
+        .eq('id', raceExisting.id);
+      attempt = raceExisting;
+      insertError = null;
+    }
+  }
+
   if (insertError || !attempt) {
     res.status(500).json({ success: false, error: 'Failed to create attempt. Please try again.' });
     return;
@@ -2576,6 +2616,12 @@ export async function verifyExamEntry(req: Request, res: Response): Promise<void
       ? 'You have been released by your exam supervisor. You may proceed to instructions.'
       : 'Registered in Waiting Hall. Please wait for an administrator or inspector to release you.',
   });
+  } finally {
+    releaseEntryLock();
+    if (inFlightEntryLocks.get(entryLockKey) === nextEntryLock) {
+      inFlightEntryLocks.delete(entryLockKey);
+    }
+  }
 }
 
 // ─────────────────────────────────────────────
@@ -2660,7 +2706,7 @@ export async function getExamCodeQuestions(req: Request, res: Response): Promise
   } else if (studentHt) {
     const { data: attRec } = await supabase
       .from('exam_code_attempts')
-      .select('id, section_timers')
+      .select('id, hall_ticket_no, section_timers, option_orders, topic_breakdown')
       .eq('exam_code', exam.exam_code || ec)
       .eq('hall_ticket_no', String(studentHt).toUpperCase().trim())
       .order('created_at', { ascending: false })
@@ -2679,9 +2725,20 @@ export async function getExamCodeQuestions(req: Request, res: Response): Promise
   }
 
   // Questions shuffled strictly WITHIN each section; persisted order honored across refresh
-  const canonicalCandidate = String(studentHt || req.query.candidateId || attemptId || req.query.hallTicket || 'GUEST').toUpperCase().trim();
+  const canonicalCandidate = String(
+    studentHt ||
+    activeAttemptRecord?.hall_ticket_no ||
+    req.query.candidateId ||
+    attemptId ||
+    req.query.hallTicket ||
+    'GUEST'
+  ).toUpperCase().trim();
   const studentIdentifier = `${canonicalCandidate}_${effectiveCode}`;
-  const persistedOrder = activeAttemptRecord?.section_timers?.__meta?.question_order;
+  const persistedTimers =
+    activeAttemptRecord?.section_timers ||
+    activeAttemptRecord?.topic_breakdown?.__section_timers ||
+    null;
+  const persistedOrder = persistedTimers?.__meta?.question_order;
   const shouldShuffleQuestions = (exam as any)?.shuffle_questions !== false && (exam as any)?.is_randomized !== false;
   const orderedQuestions = shuffleQuestionsWithinSections(
     questions || [],
@@ -2706,7 +2763,9 @@ export async function getExamCodeQuestions(req: Request, res: Response): Promise
     const shuffledOpts = shouldShuffleOptions
       ? shuffleOptionsWithPinning(opts, q.pinned_options, studentSeed)
       : opts;
-    const persistedQMap = activeAttemptRecord?.section_timers?.__meta?.option_orders?.[String(q.id)];
+    const persistedQMap =
+      activeAttemptRecord?.option_orders?.[String(q.id)] ||
+      persistedTimers?.__meta?.option_orders?.[String(q.id)];
     const reversePersistedKeyToOptId: Record<string, string> = {};
     if (persistedQMap && typeof persistedQMap === 'object') {
       for (const [optId, masterKey] of Object.entries(persistedQMap)) {
@@ -2779,7 +2838,7 @@ export async function getExamCodeQuestions(req: Request, res: Response): Promise
       Math.max(0, Number(activeAttemptRecord?.time_extended_seconds || 0))
     );
     const syncedTimers = syncServerSectionTimers(
-      activeAttemptRecord?.section_timers,
+      persistedTimers,
       sanitizedQuestions,
       sectionSummary,
       totalDurSecs,
@@ -2800,17 +2859,23 @@ export async function getExamCodeQuestions(req: Request, res: Response): Promise
       try {
         const { error: stErr } = await supabase
           .from('exam_code_attempts')
-          .update({ section_timers: syncedTimers })
+          .update({ section_timers: syncedTimers, option_orders: optionOrdersMap })
           .eq('id', activeAttemptRecord.id);
         if (stErr) {
-          const prevTb =
-            activeAttemptRecord.topic_breakdown && typeof activeAttemptRecord.topic_breakdown === 'object'
-              ? activeAttemptRecord.topic_breakdown
-              : {};
-          await supabase
+          const retryTimers = await supabase
             .from('exam_code_attempts')
-            .update({ topic_breakdown: { ...prevTb, __section_timers: syncedTimers } })
+            .update({ section_timers: syncedTimers })
             .eq('id', activeAttemptRecord.id);
+          if (retryTimers.error) {
+            const prevTb =
+              activeAttemptRecord.topic_breakdown && typeof activeAttemptRecord.topic_breakdown === 'object'
+                ? activeAttemptRecord.topic_breakdown
+                : {};
+            await supabase
+              .from('exam_code_attempts')
+              .update({ topic_breakdown: { ...prevTb, __section_timers: syncedTimers } })
+              .eq('id', activeAttemptRecord.id);
+          }
         }
       } catch { /* best-effort persist */ }
     }
@@ -3188,9 +3253,10 @@ export async function submitExamCodeAttempt(req: Request, res: Response): Promis
     }
   } catch { }
 
-  // Clear leaderboard cache for fresh rank computation
+  // Clear leaderboard & exam caches for fresh rank computation
   try {
     leaderboardCache.delete(code);
+    invalidateExamCaches(effectiveCode);
   } catch { }
 
   // Non-blocking AI essay rubric evaluation when essay question(s) exist
@@ -3332,7 +3398,7 @@ export async function submitExamCodeAttempt(req: Request, res: Response): Promis
   // Trigger throttled room telemetry (<= 1 update per second per room)
   try {
     const { scheduleThrottledRoomUpdate } = await import('../services/socketService');
-    scheduleThrottledRoomUpdate(code);
+    scheduleThrottledRoomUpdate(effectiveCode);
   } catch { }
 
   const computedTimeTaken = timeTakenSeconds > 0
@@ -4227,7 +4293,7 @@ export async function saveExamCodeAnswer(req: Request, res: Response): Promise<v
   // Trigger throttled room telemetry (<= 1 update per second per room)
   try {
     const { scheduleThrottledRoomUpdate } = await import('../services/socketService');
-    scheduleThrottledRoomUpdate(code);
+    scheduleThrottledRoomUpdate(exam?.exam_code || code);
   } catch { }
 
   res.json({
@@ -4499,20 +4565,36 @@ export async function advanceExamSection(req: Request, res: Response): Promise<v
     }
   );
 
-  // Also persist any buffered answers supplied in body before locking section
+  // Also persist any buffered MCQ/coding/essay answers supplied in body before locking section
   const existingPartial = { ...((attempt.partial_answers as Record<string, string>) || {}) };
   if (req.body.answers && typeof req.body.answers === 'object') {
     for (const [qId, val] of Object.entries(req.body.answers)) {
       if (val !== null && val !== undefined) existingPartial[String(qId)] = String(val);
     }
   }
+  const existingCodeAns = { ...((attempt.code_answers as Record<string, string>) || {}) };
+  let codeAnsDirty = false;
+  if (req.body.codeAnswers && typeof req.body.codeAnswers === 'object') {
+    for (const [qId, val] of Object.entries(req.body.codeAnswers)) {
+      if (val !== null && val !== undefined) {
+        existingCodeAns[String(qId)] = String(val);
+        existingPartial[String(qId)] = String(val);
+        codeAnsDirty = true;
+      }
+    }
+  }
+
+  const advUpdatePayload: Record<string, any> = {
+    section_timers: updatedTimers,
+    partial_answers: existingPartial,
+  };
+  if (codeAnsDirty) {
+    advUpdatePayload.code_answers = existingCodeAns;
+  }
 
   const { error: advUpdErr } = await supabase
     .from('exam_code_attempts')
-    .update({
-      section_timers: updatedTimers,
-      partial_answers: existingPartial,
-    })
+    .update(advUpdatePayload)
     .eq('id', attempt.id);
 
   if (advUpdErr && (String(advUpdErr.code || '') === '42703' || String(advUpdErr.code || '') === 'PGRST204')) {
@@ -4741,16 +4823,26 @@ export async function importQuestionsForExamCode(req: Request, res: Response): P
   const { data: ec } = await supabase.from('exam_codes').select('exam_code').eq('id', id).single();
   if (!ec) { res.status(404).json({ success: false, error: 'Exam code not found' }); return; }
 
-  // Parse Excel preserving raw formatting, line breaks, and code indentation
-  const workbook = XLSX.read(req.file.buffer, { type: 'buffer' });
-  const sheetName = workbook.SheetNames.includes('Questions') ? 'Questions' : workbook.SheetNames[0];
-  const sheet = workbook.Sheets[sheetName];
-  const rows = XLSX.utils.sheet_to_json<Record<string, any>>(sheet, { defval: '', raw: true });
+  const origName = (req.file.originalname || '').toLowerCase();
+  const mime = (req.file.mimetype || '').toLowerCase();
+  let rowsWithNumbers: Array<{ row: Record<string, any>; rowNumber: number }> = [];
+  if (origName.endsWith('.docx') || mime === 'application/vnd.openxmlformats-officedocument.wordprocessingml.document') {
+    const parsedDocx = parseDocxQuestions(req.file.buffer);
+    rowsWithNumbers = parsedDocx.map((r, idx) => ({ row: r, rowNumber: idx + 2 }));
+  } else if (origName.endsWith('.pdf') || mime === 'application/pdf') {
+    const parsedPdf = parsePdfQuestions(req.file.buffer);
+    rowsWithNumbers = parsedPdf.map((r, idx) => ({ row: r, rowNumber: idx + 2 }));
+  } else {
+    const parsedSheet = readSpreadsheetRowsWithRowNumbers(XLSX, req.file.buffer, origName, mime);
+    rowsWithNumbers = parsedSheet.rows;
+  }
 
-  if (rows.length === 0) {
-    res.status(400).json({ success: false, error: 'Excel file is empty' });
+  if (rowsWithNumbers.length === 0) {
+    res.status(400).json({ success: false, error: 'Uploaded file has no question rows' });
     return;
   }
+
+  const useZeroBasedImport = detectZeroBasedAnswerSheet(rowsWithNumbers.map((x) => x.row));
 
   // Fetch existing questions for duplicate detection
   const { data: existingDbQuestions } = await supabase
@@ -4769,14 +4861,13 @@ export async function importQuestionsForExamCode(req: Request, res: Response): P
   const duplicates: string[] = [];
   const report: Array<{ row_number: number; question: string; type: string; status: 'saved' | 'rejected'; reason: string }> = [];
 
-  for (let i = 0; i < rows.length; i++) {
-    const row = rows[i];
-    const rowNum = i + 2; // Excel row (header=1)
+  for (let i = 0; i < rowsWithNumbers.length; i++) {
+    const { row, rowNumber: rowNum } = rowsWithNumbers[i];
 
     const normRaw: Record<string, string> = {};
     const normTrim: Record<string, string> = {};
     for (const [k, v] of Object.entries(row)) {
-      const keyNorm = k.trim().toLowerCase().replace(/[\s_-]/g, '');
+      const keyNorm = normalizeSpreadsheetHeader(k);
       normRaw[keyNorm] = preserveFormattedText(v);
       normTrim[keyNorm] = String(v ?? '').trim();
     }
@@ -4820,27 +4911,41 @@ export async function importQuestionsForExamCode(req: Request, res: Response): P
 
     const rawQType = normTrim['questiontype'] || normTrim['type'] || normTrim['qtype'] || 'mcq';
     const qTypeLower = rawQType.toLowerCase();
-    const isCodeType = qTypeLower === 'code' || qTypeLower === 'coding' || qTypeLower === 'programming';
+    const isEssayType = ['essay', 'writing', 'english_writing', 'subjective', 'descriptive'].includes(qTypeLower);
+    const isCodeType = !isEssayType && (qTypeLower === 'code' || qTypeLower === 'coding' || qTypeLower === 'programming' || qTypeLower === 'dsa');
     if (isCodeType && (!optA || !optB)) {
       optA = 'Code Submission';
       optB = '-';
       optC = '-';
       optD = '-';
+    } else if (isEssayType && (!optA || !optB)) {
+      optA = 'Essay Response';
+      optB = '-';
+      optC = '-';
+      optD = '-';
     }
+
+    const rawKeyField =
+      normTrim['correctanswers'] ||
+      normTrim['correctanswer'] ||
+      normTrim['correctoption'] ||
+      normTrim['correctoptions'] ||
+      normTrim['correctkey'] ||
+      normTrim['answerkey'] ||
+      normTrim['key'] ||
+      normTrim['correctindex'] ||
+      normTrim['answerindex'] ||
+      normTrim['correct'] ||
+      String(row['Correct Answer(s)'] ?? row['Correct Answer'] ?? row['Correct'] ?? row['CorrectAnswer'] ?? '').trim();
 
     let correctRaw = isCodeType
       ? preserveFormattedText(normRaw['correctanswer'] || normRaw['correct'] || normRaw['correctoption'] || row['Correct Answer'] || '')
-      : String(normTrim['correctindex'] || normTrim['correct'] || normTrim['correctoption'] || normTrim['correctanswer'] || row['Correct'] || row['CorrectAnswer'] || '').toUpperCase();
-
-    if (!isCodeType) {
-      if (correctRaw === '0') correctRaw = 'A';
-      else if (correctRaw === '1') correctRaw = 'B';
-      else if (correctRaw === '2') correctRaw = 'C';
-      else if (correctRaw === '3') correctRaw = 'D';
-    }
+      : isEssayType
+        ? 'A'
+        : resolveMcqAnswerKey(rawKeyField, [optA, optB, optC, optD], useZeroBasedImport, true).toUpperCase();
 
     const marksRaw = normTrim['marks'] || normTrim['score'] || normTrim['points'] || String(row['Marks'] ?? '').trim();
-    const marks = marksRaw === '' ? 1 : Number(marksRaw);
+    const marks = isEssayType ? 0 : (marksRaw === '' ? 1 : Number(marksRaw));
     const college = normTrim['college'] || normTrim['collegecode'] || normTrim['collegename'] || normTrim['campus'] || '';
     const department = normTrim['department'] || normTrim['dept'] || normTrim['branch'] || normTrim['branchcode'] || '';
     const year = normTrim['year'] || normTrim['passoutyear'] || normTrim['academicyear'] || normTrim['batch'] || '';
@@ -4854,16 +4959,16 @@ export async function importQuestionsForExamCode(req: Request, res: Response): P
 
     const rowErrs: string[] = [];
     if (!question.trim()) rowErrs.push('Question is empty');
-    if (!isCodeType && (!optA.trim() || !optB.trim() || !optC.trim() || !optD.trim())) {
+    if (!isCodeType && !isEssayType && (!optA.trim() || !optB.trim() || !optC.trim() || !optD.trim())) {
       rowErrs.push('Options A, B, C, and D are required');
     }
-    if (!isCodeType && !['A', 'B', 'C', 'D'].includes(correctRaw)) {
+    if (!isCodeType && !isEssayType && !['A', 'B', 'C', 'D'].includes(correctRaw)) {
       rowErrs.push('Correct Answer must be A, B, C, or D');
     }
     if (isCodeType && !correctRaw.trim()) {
       rowErrs.push('Correct Answer / reference solution is required for Coding question');
     }
-    if (isNaN(marks) || marks <= 0) {
+    if (!isEssayType && (isNaN(marks) || marks <= 0)) {
       rowErrs.push('Marks must be a positive number');
     }
 
@@ -4909,7 +5014,7 @@ export async function importQuestionsForExamCode(req: Request, res: Response): P
       option_b: optB,
       option_c: optC,
       option_d: optD,
-      correct_answer: isCodeType ? correctRaw : normalizeCorrectAnswer(correctRaw, normalizedDbType),
+      correct_answer: isCodeType ? correctRaw : normalizeCorrectAnswer(correctRaw, normalizedDbType, [optA, optB, optC, optD], useZeroBasedImport),
       marks,
       penalty: 0,
       negative_marks: 0,
@@ -4987,10 +5092,10 @@ export async function importQuestionsForExamCode(req: Request, res: Response): P
 
   res.json({
     success: true,
-    total_rows: rows.length,
+    total_rows: rowsWithNumbers.length,
     inserted_count: validRows.length,
     duplicate_count: duplicates.length,
-    skipped_count: rows.length - validRows.length,
+    skipped_count: rowsWithNumbers.length - validRows.length,
     duplicates,
     validation_errors: errors,
     report,
@@ -5178,6 +5283,7 @@ export async function downloadSampleQuestionsTemplate(req: Request, res: Respons
 export async function validateAndPreviewQuestions(req: Request, res: Response): Promise<void> {
   try {
     let rows: any[] = [];
+    let rowNumbers: number[] = [];
     if (req.file) {
       const origName = (req.file.originalname || '').toLowerCase();
       const mime = (req.file.mimetype || '').toLowerCase();
@@ -5189,18 +5295,21 @@ export async function validateAndPreviewQuestions(req: Request, res: Response): 
         mime === 'application/pdf';
       if (isDocx) {
         rows = parseDocxQuestions(req.file.buffer);
+        rowNumbers = rows.map((_, idx) => idx + 2);
       } else if (isPdf) {
         rows = parsePdfQuestions(req.file.buffer);
+        rowNumbers = rows.map((_, idx) => idx + 2);
       } else {
-        const workbook = XLSX.read(req.file.buffer, { type: 'buffer' });
-        const sheetName = workbook.SheetNames.includes('Questions') ? 'Questions' : workbook.SheetNames[0];
-        const sheet = workbook.Sheets[sheetName];
-        rows = XLSX.utils.sheet_to_json<Record<string, any>>(sheet, { defval: '', raw: true });
+        const parsedSheet = readSpreadsheetRowsWithRowNumbers(XLSX, req.file.buffer, origName, mime);
+        rows = parsedSheet.rows.map((x) => x.row);
+        rowNumbers = parsedSheet.rows.map((x) => x.rowNumber);
       }
     } else if (Array.isArray(req.body.questions)) {
       rows = req.body.questions;
+      rowNumbers = rows.map((_, idx) => idx + 2);
     } else if (Array.isArray(req.body.rows)) {
       rows = req.body.rows;
+      rowNumbers = rows.map((_, idx) => idx + 2);
     }
 
     if (rows.length === 0) {
@@ -5247,59 +5356,49 @@ export async function validateAndPreviewQuestions(req: Request, res: Response): 
 
     // Detect whether numeric key column uses 0-based (0..3) or 1-based (1..5) indexing across the whole sheet
     const explicitKeyHeaders = ['correctanswers', 'correctanswer', 'correctoption', 'correctoptions', 'correctkey', 'answerkey', 'key', 'correct'];
-    let sheetHasZeroKey = false;
-    let sheetHasIndexHeader = false;
-    for (const r of rows) {
-      for (const k of Object.keys(r)) {
-        const ck = k.trim().toLowerCase().replace(/[\s_\-()]/g, '');
-        if (ck === 'correctindex' || ck === 'answerindex') {
-          sheetHasIndexHeader = true;
-        }
-        if (explicitKeyHeaders.includes(ck) || ck === 'correctindex' || ck === 'answerindex') {
-          const val = String(r[k] ?? '').trim();
-          if (val === '0') sheetHasZeroKey = true;
-        }
-      }
-    }
-    const useZeroBasedIndex = sheetHasIndexHeader || sheetHasZeroKey;
-    const mapKeyToLetter = (rawVal: string, hasExplicitCol: boolean): string => {
-      const trimmed = String(rawVal || '').trim();
-      if (!trimmed) return '';
-      if (/^[0-5]$/.test(trimmed)) {
-        const num = Number(trimmed);
-        const idx = useZeroBasedIndex ? num : num - 1;
-        return ['A', 'B', 'C', 'D', 'E'][idx] || trimmed;
-      }
-      const m = trimmed.match(/^(?:option\s*)?\(?([a-e])\)?[.:]?$/i);
-      if (m) return m[1].toUpperCase();
-      return hasExplicitCol ? trimmed : '';
-    };
+    const { useZeroBased: useZeroBasedIndex, hasIndexHeader: sheetHasIndexHeader } = detectAnswerKeyMode(rows);
+    const mapKeyToLetter = (rawVal: string, hasExplicitCol: boolean, opts: string[] = [], isIdxCol = false): string =>
+      resolveMcqAnswerKey(rawVal, opts, useZeroBasedIndex, hasExplicitCol, isIdxCol);
     const stripBoldMarkdown = (s: string) => s.replace(/\*\*(.+?)\*\*/gs, '$1');
 
     const preview: any[] = [];
     const allErrors: string[] = [];
+    const allWarnings: string[] = [];
     const seenQuestions = new Map<string, number>();
     let validCount = 0;
     let invalidCount = 0;
+    let warningCount = 0;
     let duplicateCount = 0;
 
     for (let i = 0; i < rows.length; i++) {
       const row = rows[i];
-      const rowNum = i + 2;
+      const rowNum = rowNumbers[i] ?? (i + 2);
       const rowErrors: string[] = [];
+      const rowWarnings: string[] = [];
 
       const normRaw: Record<string, string> = {};
       const normTrim: Record<string, string> = {};
       const keys = Object.keys(row);
       for (const k of keys) {
-        const cleanKey = k.trim().toLowerCase().replace(/[\s_\-()]/g, '');
+        const cleanKey = normalizeSpreadsheetHeader(k);
         normRaw[cleanKey] = preserveFormattedText(row[k]);
         normTrim[cleanKey] = String(row[k] ?? '').trim();
       }
 
-      // Positional 5-column legacy format detection
+      // Positional 5-column legacy format detection (only when NO named spreadsheet headers exist)
+      const hasAnyKnownNamedHeader = keys.some((k) => {
+        const ck = normalizeSpreadsheetHeader(k);
+        return [
+          'type', 'questiontype', 'qtype', 'question', 'questiontext', 'prompt', 'problem',
+          'optiona', 'optionb', 'optionc', 'optiond', 'option1', 'option2', 'option3', 'option4',
+          'correctanswer', 'correctanswers', 'correctoption', 'correctoptions', 'correctkey',
+          'answerkey', 'correctindex', 'answerindex', 'marks', 'section', 'topic', 'difficulty',
+          'diagramurl', 'imagereference', 'imageref', 'testcases',
+        ].includes(ck);
+      });
       const isPositional5Col =
         keys.length >= 5 &&
+        !hasAnyKnownNamedHeader &&
         !normTrim['type'] &&
         !normTrim['questiontype'] &&
         !normTrim['question'] &&
@@ -5333,6 +5432,8 @@ export async function validateAndPreviewQuestions(req: Request, res: Response): 
       let diagramUrl = '';
       let testCases = '';
       let explanation = '';
+      let rawAnswerSource = '';
+      let rowUsesIndexHeader = false;
       let tags = '';
       let wordLimitMin: number | undefined;
       let wordLimitMax: number | undefined;
@@ -5344,7 +5445,10 @@ export async function validateAndPreviewQuestions(req: Request, res: Response): 
         optB = preserveFormattedText(row[keys[2]]);
         optC = preserveFormattedText(row[keys[3]]);
         optD = preserveFormattedText(row[keys[4]]);
-        if (keys.length > 5) correct = String(row[keys[5]] ?? '').trim().toUpperCase();
+        if (keys.length > 5) {
+          rawAnswerSource = String(row[keys[5]] ?? '').trim();
+          correct = mapKeyToLetter(rawAnswerSource, true, [optA, optB, optC, optD]);
+        }
         if (keys.length > 6 && String(row[keys[6]] ?? '').trim() !== '') {
           const m = Number(String(row[keys[6]]).trim());
           if (isNaN(m) || m <= 0) marksInvalidReason = 'Marks must be a positive number greater than 0';
@@ -5390,9 +5494,18 @@ export async function validateAndPreviewQuestions(req: Request, res: Response): 
           return explicitKeyHeaders.includes(ck) || ck === 'correctindex' || ck === 'answerindex';
         });
         const fallbackAnswerRaw = !hasExplicitKeyCol ? (normTrim['answer'] || '') : '';
+        const rowUsesIndexKey = Boolean(
+          sheetHasIndexHeader &&
+          !normTrim['correctanswers'] &&
+          !normTrim['correctanswer'] &&
+          !normTrim['correctoption'] &&
+          (normTrim['correctindex'] || normTrim['answerindex'])
+        );
+        rawAnswerSource = explicitKeyRaw || fallbackAnswerRaw;
+        rowUsesIndexHeader = rowUsesIndexKey;
         correct = explicitKeyRaw
-          ? mapKeyToLetter(explicitKeyRaw, true)
-          : mapKeyToLetter(fallbackAnswerRaw, false);
+          ? mapKeyToLetter(explicitKeyRaw, true, [optA, optB, optC, optD, optE], rowUsesIndexKey)
+          : mapKeyToLetter(fallbackAnswerRaw, false, [optA, optB, optC, optD, optE], false);
         const marksRawStr = normTrim['marks'] || normTrim['score'] || normTrim['points'] || String(row['Marks'] ?? '').trim();
         if (marksRawStr !== '') {
           const parsedM = Number(marksRawStr);
@@ -5669,12 +5782,27 @@ export async function validateAndPreviewQuestions(req: Request, res: Response): 
         (d) => d.toLowerCase() === difficulty.toLowerCase()
       ) || 'Medium';
 
+      const isOptionBasedType = ['MCQ', 'Pseudocode', 'Diagram', 'Aptitude'].includes(canonicalType);
+      if (isOptionBasedType && rawAnswerSource) {
+        const numWarn = detectAmbiguousNumericAnswer(
+          rawAnswerSource,
+          [optA, optB, optC, optD, optE],
+          useZeroBasedIndex,
+          rowUsesIndexHeader
+        );
+        if (numWarn) rowWarnings.push(numWarn);
+      }
+
       const isValid = rowErrors.length === 0;
       if (isValid) {
         validCount++;
       } else {
         invalidCount++;
         allErrors.push(`Row ${rowNum}: ${rowErrors.join('; ')}`);
+      }
+      if (rowWarnings.length > 0) {
+        warningCount++;
+        allWarnings.push(`Row ${rowNum}: ${rowWarnings.join('; ')}`);
       }
 
       preview.push({
@@ -5707,6 +5835,7 @@ export async function validateAndPreviewQuestions(req: Request, res: Response): 
         duplicate: isDuplicate,
         duplicate_of_row: duplicateOfRow,
         errors: rowErrors,
+        warnings: rowWarnings,
       });
     }
 
@@ -5727,10 +5856,12 @@ export async function validateAndPreviewQuestions(req: Request, res: Response): 
       total_rows: rows.length,
       valid_count: validCount,
       invalid_count: invalidCount,
+      warning_count: warningCount,
       duplicate_count: duplicateCount,
       section_durations: secDurationSummary,
       preview: preview,
       errors: allErrors,
+      warnings: allWarnings,
       can_import: validCount > 0,
     });
   } catch (err: any) {

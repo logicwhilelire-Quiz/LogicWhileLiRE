@@ -129,7 +129,7 @@ export default function SiteHeader() {
             />
             <span style={{ fontWeight: 700, fontSize: '12px', letterSpacing: '0.01em', whiteSpace: 'nowrap' }}>
               <span style={{ color: '#FF7A00' }}>Logic</span>
-              <span style={{ color: '#FFFFFF' }}>While</span>
+              <span style={{ color: '#FFFFFF' }}>While</span>{' '}
               <span style={{ color: '#FFB400' }}>LiRE</span>
             </span>
             <span style={{ color: '#64748B' }}>·</span>
@@ -158,8 +158,11 @@ export default function SiteHeader() {
       <header
         className={`site-header ${scrolled ? 'scrolled' : ''}`}
         style={{
-          background: scrolled ? '#050B22' : '#07134B',
-          borderBottom: '2px solid rgba(255, 180, 0, 0.65)',
+          background: scrolled ? 'rgba(5, 11, 34, 0.86)' : 'rgba(7, 19, 75, 0.78)',
+          backdropFilter: 'blur(22px) saturate(175%)',
+          WebkitBackdropFilter: 'blur(22px) saturate(175%)',
+          borderBottom: '1px solid rgba(255, 180, 0, 0.45)',
+          boxShadow: 'inset 0 1px 0 rgba(255, 255, 255, 0.14)',
           height: '64px',
           padding: '0 24px',
           display: 'flex',
@@ -258,13 +261,23 @@ export default function SiteHeader() {
           </nav>
 
           {/* Mobile Menu Button */}
-          <div style={{ display: 'none' }} className="mobile-menu-wrap">
-            <ThemeToggle className="mobile-theme-toggle" />
+          <div className="mobile-menu-wrap">
+            <ThemeToggle className="mobile-theme-toggle" compact />
             <button
               className="btn btn-ghost btn-sm mobile-menu-btn"
               onClick={() => setMenuOpen(!menuOpen)}
               aria-label="Toggle menu"
-              style={{ color: '#FFFFFF', fontSize: '1.4rem', display: 'inline-flex', alignItems: 'center', justifyContent: 'center' }}
+              style={{
+                color: '#FFFFFF',
+                fontSize: '1.25rem',
+                display: 'inline-flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                padding: '6px 10px',
+                borderRadius: 10,
+                background: 'rgba(255, 255, 255, 0.08)',
+                border: '1px solid rgba(255, 255, 255, 0.18)',
+              }}
             >
               {menuOpen ? <IconCross size={18} color="#FFFFFF" /> : <IconMenu size={18} color="#FFFFFF" />}
             </button>
@@ -284,13 +297,15 @@ export default function SiteHeader() {
                 top: '100%',
                 left: 0,
                 right: 0,
-                background: '#002147',
-                borderBottom: '2px solid #EAA812',
+                background: 'rgba(7, 19, 75, 0.94)',
+                backdropFilter: 'blur(24px) saturate(180%)',
+                WebkitBackdropFilter: 'blur(24px) saturate(180%)',
+                borderBottom: '1px solid rgba(255, 180, 0, 0.5)',
                 padding: '16px 24px',
                 display: 'flex',
                 flexDirection: 'column',
-                gap: 10,
-                boxShadow: '0 12px 30px rgba(0,0,0,0.5)',
+                gap: 8,
+                boxShadow: '0 18px 36px rgba(2, 6, 23, 0.65)',
               }}
             >
               <Link

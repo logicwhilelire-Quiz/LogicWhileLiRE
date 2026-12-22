@@ -62,7 +62,17 @@ export default function SiteFooter() {
 
   return (
     <>
-      <footer className="site-footer" style={{ borderTop: '1px solid var(--color-border)', background: 'var(--color-surface, #090D1A)', position: 'relative', zIndex: 10 }}>
+      <footer
+        className="site-footer"
+        style={{
+          borderTop: '1px solid var(--glass-border)',
+          background: 'var(--glass-bg-strong)',
+          backdropFilter: 'blur(22px) saturate(170%)',
+          WebkitBackdropFilter: 'blur(22px) saturate(170%)',
+          position: 'relative',
+          zIndex: 10,
+        }}
+      >
         <div className="footer-grid">
           {/* Brand Column */}
           <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
@@ -76,10 +86,10 @@ export default function SiteFooter() {
             </Link>
 
             <p className="footer-tagline" style={{ maxWidth: 360, color: 'var(--color-text-muted)', fontSize: '0.9rem', lineHeight: 1.6 }}>
-              <strong style={{ color: '#FF7A00' }}>LogicWhile</strong> <span style={{ color: '#FFB400', fontWeight: 700 }}>› Assessment Portal</span>. Synchronized institutional examinations, proctored assessments, and verified performance scorecards.
+              <strong style={{ color: 'var(--lw-orange-text, #FF7A00)' }}>LogicWhile</strong> <span style={{ color: 'var(--lw-gold-text, #FFB400)', fontWeight: 700 }}>› Assessment Portal</span>. Synchronized institutional examinations, proctored assessments, and verified performance scorecards.
             </p>
 
-            <div style={{ fontSize: '0.84rem', fontWeight: 700, color: '#FFB400' }}>
+            <div style={{ fontSize: '0.84rem', fontWeight: 700, color: 'var(--lw-gold-text, #FFB400)' }}>
               Elevating Coding Knowledge
             </div>
           </div>
@@ -89,7 +99,7 @@ export default function SiteFooter() {
             <div
               className="footer-col-title"
               style={{
-                color: '#FFB400',
+                color: 'var(--lw-gold-text, #FFB400)',
                 fontFamily: 'var(--font-display)',
                 fontWeight: 700,
                 fontSize: '0.92rem',
@@ -101,20 +111,17 @@ export default function SiteFooter() {
               Portals
             </div>
             <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-              <Link to="/enter-exam" className="footer-link">
-                Enter Exam Code
-              </Link>
               <Link to="/login" className="footer-link">
                 Student Portal
               </Link>
-              <Link to="/faculty/login" className="footer-link">
-                Faculty Portal
+              <Link to="/enter-exam" className="footer-link">
+                Enter Exam Code
               </Link>
-              <Link to="/inspector" className="footer-link">
-                Inspector Console
+              <Link to="/register" className="footer-link">
+                Student Registration
               </Link>
-              <Link to="/admin" className="footer-link">
-                Admin Portal
+              <Link to="/staff" className="footer-link">
+                Staff Portal
               </Link>
             </div>
           </div>
@@ -124,7 +131,7 @@ export default function SiteFooter() {
             <div
               className="footer-col-title"
               style={{
-                color: '#FFB400',
+                color: 'var(--lw-gold-text, #FFB400)',
                 fontFamily: 'var(--font-display)',
                 fontWeight: 700,
                 fontSize: '0.92rem',
@@ -161,7 +168,7 @@ export default function SiteFooter() {
             <div
               className="footer-col-title"
               style={{
-                color: '#FFB400',
+                color: 'var(--lw-gold-text, #FFB400)',
                 fontFamily: 'var(--font-display)',
                 fontWeight: 700,
                 fontSize: '0.92rem',
@@ -199,7 +206,7 @@ export default function SiteFooter() {
         {/* Bottom Bar */}
         <div className="footer-bottom" style={{ borderColor: 'var(--color-border)', display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 12, padding: '20px 24px' }}>
           <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap', fontSize: '0.86rem' }}>
-            <span>© 2026 <strong>LogicWhileLiRE</strong> Assessment Platform. All rights reserved.</span>
+            <span>© 2026 <strong>LogicWhile LiRE</strong> Assessment Platform. All rights reserved.</span>
           </div>
           <span style={{ display: 'flex', gap: 20, alignItems: 'center' }}>
             <button
@@ -303,7 +310,7 @@ export default function SiteFooter() {
                       {activeModal === 'privacy' && 'Candidate Privacy Policy'}
                       {activeModal === 'security' && 'Examination Conduct Rules'}
                     </h3>
-                    <div style={{ fontSize: '0.78rem', color: '#94a3b8' }}>LogicWhileLiRE Institutional Assessment</div>
+                    <div style={{ fontSize: '0.78rem', color: '#94a3b8' }}>LogicWhile LiRE Institutional Assessment</div>
                   </div>
                 </div>
 
@@ -340,7 +347,7 @@ export default function SiteFooter() {
 
                 {activeModal === 'privacy' && (
                   <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
-                    <p style={{ margin: 0 }}>LogicWhileLiRE protects candidate data and handles examination records strictly for academic evaluation.</p>
+                    <p style={{ margin: 0 }}>LogicWhile LiRE protects candidate data and handles examination records strictly for academic evaluation.</p>
                     <div><strong style={{ color: '#38bdf8' }}>1. Camera Verification:</strong> Webcam checks run locally in your browser during proctored exams.</div>
                     <div><strong style={{ color: '#38bdf8' }}>2. Academic Records:</strong> Only your institutional identifier, name, and assessment responses are stored for grading and scorecards.</div>
                   </div>

@@ -1,7 +1,13 @@
 import * as XLSX from 'xlsx';
 import { z } from 'zod';
 import { supabase } from '../db/supabase';
-import { normalizeDifficulty, normalizeQuestionType } from '../utils/questionNormalize';
+import {
+  normalizeDifficulty,
+  normalizeQuestionType,
+  normalizeSpreadsheetHeader,
+  detectZeroBasedAnswerSheet,
+  resolveMcqAnswerKey,
+} from '../utils/questionNormalize';
 
 export const questionRowSchema = z.object({
   question: z.string().min(1, 'Question text is required'),
@@ -78,12 +84,20 @@ export interface ParseResult {
 export function parseAndValidateXlsx(buffer: Buffer): ParseResult {
   let workbook: XLSX.WorkBook;
   try {
-    workbook = XLSX.read(buffer, { type: 'buffer' });
+    // Support UTF-8 CSV with BOM cleanly as well as .xlsx binary buffers
+    const isLikelyUtf8Csv =
+      buffer.subarray(0, 3).equals(Buffer.from([0xef, 0xbb, 0xbf])) ||
+      (buffer.subarray(0, 4).toString('hex') !== '504b0304' && !buffer.subarray(0, 4).equals(Buffer.from([0xd0, 0xcf, 0x11, 0xe0])));
+    if (isLikelyUtf8Csv) {
+      workbook = XLSX.read(buffer.toString('utf8').replace(/^\uFEFF/, ''), { type: 'string', raw: false });
+    } else {
+      workbook = XLSX.read(buffer, { type: 'buffer' });
+    }
   } catch {
-    return { valid: false, rows: [], errors: [{ row: 0, errors: ['Failed to parse Excel file. Ensure it is a valid .xlsx file.'] }] };
+    return { valid: false, rows: [], errors: [{ row: 0, errors: ['Failed to parse Excel/CSV file. Ensure it is a valid .xlsx or .csv file.'] }] };
   }
 
-  const sheetName = workbook.SheetNames[0];
+  const sheetName = workbook.SheetNames.includes('Questions') ? 'Questions' : workbook.SheetNames[0];
   if (!sheetName) {
     return { valid: false, rows: [], errors: [{ row: 0, errors: ['The Excel file has no sheets.'] }] };
   }
@@ -98,7 +112,7 @@ export function parseAndValidateXlsx(buffer: Buffer): ParseResult {
 
   // Detect whether row 0 is a header row
   const firstRow = matrix[0] || [];
-  const firstRowStr = firstRow.map((c) => String(c).toLowerCase().trim()).join(' ');
+  const firstRowStr = firstRow.map((c) => String(c).replace(/^\uFEFF/, '').toLowerCase().trim()).join(' ');
   const hasHeader =
     firstRowStr.includes('question') ||
     firstRowStr.includes('option') ||
@@ -109,20 +123,7 @@ export function parseAndValidateXlsx(buffer: Buffer): ParseResult {
 
   // Detect whether numeric answer keys in this sheet are 0-based (0..3) or 1-based (1..5)
   const explicitKeyCols = ['correctanswers', 'correctanswer', 'correctoption', 'correctoptions', 'correctkey', 'answerkey', 'key', 'correct'];
-  let sheetHasIndexHeader = false;
-  let sheetHasZeroKey = false;
-  if (hasHeader) {
-    for (const r of rawRows) {
-      for (const [k, v] of Object.entries(r)) {
-        const ck = k.trim().toLowerCase().replace(/[\s_\-()]/g, '');
-        if (ck === 'correctindex' || ck === 'answerindex') sheetHasIndexHeader = true;
-        if (explicitKeyCols.includes(ck) || ck === 'correctindex' || ck === 'answerindex') {
-          if (String(v ?? '').trim() === '0') sheetHasZeroKey = true;
-        }
-      }
-    }
-  }
-  const useZeroBasedKeys = sheetHasIndexHeader || sheetHasZeroKey;
+  const useZeroBasedKeys = hasHeader ? detectZeroBasedAnswerSheet(rawRows) : false;
 
   const dataRows = hasHeader ? rawRows : matrix;
   const validRows: QuestionRow[] = [];
@@ -131,6 +132,13 @@ export function parseAndValidateXlsx(buffer: Buffer): ParseResult {
   for (let i = 0; i < dataRows.length; i++) {
     const rowNum = hasHeader ? i + 2 : i + 1;
     const raw = dataRows[i];
+
+    // Skip completely blank trailing rows
+    if (Array.isArray(raw)) {
+      if (raw.every((cell) => String(cell ?? '').trim() === '')) continue;
+    } else if (Object.values(raw).every((cell) => String(cell ?? '').trim() === '')) {
+      continue;
+    }
 
     let qText = '';
     let optA = '';
@@ -171,10 +179,10 @@ export function parseAndValidateXlsx(buffer: Buffer): ParseResult {
         marksRaw = raw[7] !== undefined && raw[7] !== '' ? raw[7] : 1;
       }
     } else {
-      // Object with headers (strip spaces, underscores, hyphens, parentheses so "Correct Answer(s)" -> "correctanswers")
+      // Object with headers (strip BOM, spaces, underscores, hyphens, parentheses)
       const normObj: Record<string, unknown> = {};
       for (const [k, v] of Object.entries(raw)) {
-        normObj[k.trim().toLowerCase().replace(/[\s_\-()]/g, '')] = v;
+        normObj[normalizeSpreadsheetHeader(k)] = v;
       }
 
       qText = String(
@@ -267,15 +275,13 @@ export function parseAndValidateXlsx(buffer: Buffer): ParseResult {
       ).trim();
     }
 
-    // Convert numeric keys smartly (0-based when header is *index or sheet contains 0; otherwise 1-based 1->A, 2->B, 3->C, 4->D)
-    let correctOption = correctRaw.toLowerCase();
-    if (/^[0-4]$/.test(correctOption)) {
-      const idx = useZeroBasedKeys ? Number(correctOption) : Number(correctOption) - 1;
-      if (idx >= 0 && idx <= 3) correctOption = ['a', 'b', 'c', 'd'][idx];
-    } else {
-      const m = correctOption.match(/^(?:option\s*)?\(?([a-d])\)?[.:]?$/i);
-      if (m) correctOption = m[1].toLowerCase();
-    }
+    // Resolve answer key (supports 0-based vs 1-based numbers, Option B / (B) / B. text, and exact option text match)
+    let correctOption = resolveMcqAnswerKey(
+      correctRaw,
+      [optA, optB, optC, optD],
+      useZeroBasedKeys,
+      true
+    ).toLowerCase();
 
     // Handle Programming / DSA / Essay questions where MCQ options are not applicable
     if (qType === 'coding' || qType === 'programming' || qType === 'dsa') {

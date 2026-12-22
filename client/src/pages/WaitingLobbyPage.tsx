@@ -232,22 +232,29 @@ export default function WaitingLobbyPage() {
       ''
     ).toUpperCase().trim();
     const myName = displayName || candidate?.name || 'Student Candidate';
-    const effectiveAttId = extra?.attemptId || (location.state as any)?.attemptId;
+    let prevAttempt: Record<string, any> = {};
+    try {
+      prevAttempt = JSON.parse(localStorage.getItem('logicwhilelire_attempt') || localStorage.getItem('lw_attempt') || '{}') || {};
+    } catch { }
+    const effectiveAttId = extra?.attemptId || (location.state as any)?.attemptId || prevAttempt.attemptId || prevAttempt.attempt_id;
     const sStart = extra?.serverStartTime ?? startPayload?.server_start_time;
     const dSec = extra?.durationSeconds ?? (startPayload?.duration_seconds || examDurationSeconds);
 
     const currentAttempt = {
+      ...prevAttempt,
       examCode: contestId.toUpperCase(),
       hallTicket: myHt,
       studentName: myName,
       attemptId: effectiveAttId,
+      session_token: prevAttempt.session_token || (location.state as any)?.sessionToken,
       serverStartTime: sStart,
       durationSeconds: dSec,
       isReleased: true,
       examDetails: {
-        exam_name: contestId.toUpperCase(),
+        ...(prevAttempt.examDetails || {}),
+        exam_name: examMeta.exam_name || prevAttempt.examDetails?.exam_name || contestId.toUpperCase(),
         duration_minutes: Math.round(dSec / 60),
-        total_questions: examMeta.total_questions || 0,
+        total_questions: examMeta.total_questions || prevAttempt.examDetails?.total_questions || 0,
       },
     };
     try {
@@ -614,8 +621,8 @@ export default function WaitingLobbyPage() {
       <div
         style={{
           minHeight: "100vh",
-          background: "#081326",
-          color: "#F8FAFC",
+          background: "transparent",
+          color: "var(--color-text)",
           padding: "20px 16px 40px",
           display: "flex",
           flexDirection: "column",
@@ -635,30 +642,30 @@ export default function WaitingLobbyPage() {
               flexDirection: "column",
               alignItems: "center",
               justifyContent: "center",
-              background: "rgba(0, 33, 71, 0.95)",
-              backdropFilter: "blur(6px)",
+              background: "rgba(5, 11, 34, 0.72)",
+              backdropFilter: "blur(8px)",
             }}
           >
             <div
+              className="lw-glass-strong"
               style={{
-                background: "#0B1A30",
-                border: "2px solid #EAA812",
-                borderRadius: 14,
+                border: "2px solid var(--lw-gold-text, #EAA812)",
+                borderRadius: 16,
                 padding: "36px 48px",
                 textAlign: "center",
                 maxWidth: 500,
                 width: "90%",
-                boxShadow: "0 24px 60px rgba(0,0,0,0.7)",
+                boxShadow: "0 24px 60px rgba(0,0,0,0.45)",
               }}
             >
               <div style={{ display: "inline-flex", padding: 18, borderRadius: "50%", background: "rgba(234, 168, 18, 0.15)", border: "2px solid rgba(234, 168, 18, 0.4)", marginBottom: 16 }}>
-                <IconFlash size={44} color="#EAA812" />
+                <IconFlash size={44} color="var(--lw-gold-text, #EAA812)" />
               </div>
               <div
                 style={{
                   fontSize: "1.8rem",
                   fontWeight: 900,
-                  color: "#EAA812",
+                  color: "var(--lw-gold-text, #EAA812)",
                   letterSpacing: "0.04em",
                   textTransform: "uppercase",
                   marginBottom: 6,
@@ -666,14 +673,14 @@ export default function WaitingLobbyPage() {
               >
                 Exam Initialized!
               </div>
-              <div style={{ fontSize: "0.95rem", color: "#CBD5E1", marginBottom: 24, lineHeight: 1.5 }}>
+              <div style={{ fontSize: "0.95rem", color: "var(--color-text-muted)", marginBottom: 24, lineHeight: 1.5 }}>
                 The proctor has unlocked the assessment session. Synchronous timer is running.
               </div>
               <button
                 onClick={handleManualStart}
                 style={{
-                  background: "#EAA812",
-                  color: "#002147",
+                  background: "linear-gradient(135deg, #FF7A00 0%, #FFB400 100%)",
+                  color: "#050B22",
                   border: "none",
                   borderRadius: 8,
                   padding: "14px 32px",
@@ -701,21 +708,21 @@ export default function WaitingLobbyPage() {
               flexDirection: "column",
               alignItems: "center",
               justifyContent: "center",
-              background: "rgba(15, 23, 42, 0.95)",
+              background: "rgba(15, 23, 42, 0.72)",
               backdropFilter: "blur(8px)",
               padding: 20,
             }}
           >
             <div
+              className="lw-glass-strong"
               style={{
-                background: "#0B1A30",
                 border: "2px solid #EF4444",
-                borderRadius: 14,
+                borderRadius: 16,
                 padding: "36px 40px",
                 textAlign: "center",
                 maxWidth: 480,
                 width: "90%",
-                boxShadow: "0 24px 60px rgba(239, 68, 68, 0.35)",
+                boxShadow: "0 24px 60px rgba(239, 68, 68, 0.25)",
               }}
             >
               <div style={{ display: "inline-flex", padding: 18, borderRadius: "50%", background: "rgba(239, 68, 68, 0.15)", border: "2px solid rgba(239, 68, 68, 0.4)", marginBottom: 16 }}>
@@ -725,7 +732,7 @@ export default function WaitingLobbyPage() {
                 style={{
                   fontSize: "1.6rem",
                   fontWeight: 900,
-                  color: "#EF4444",
+                  color: "#DC2626",
                   letterSpacing: "0.04em",
                   textTransform: "uppercase",
                   marginBottom: 8,
@@ -733,15 +740,15 @@ export default function WaitingLobbyPage() {
               >
                 {isBlocked ? "Candidate Entry Suspended" : "Session Access Rejected"}
               </div>
-              <div style={{ fontSize: "0.92rem", color: "#CBD5E1", marginBottom: 24, lineHeight: 1.5 }}>
+              <div style={{ fontSize: "0.92rem", color: "var(--color-text-muted)", marginBottom: 24, lineHeight: 1.5 }}>
                 {blockReason || rejectReason || "Your examination session has been flagged or suspended by the proctoring supervisor."}
               </div>
               <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
                 <button
                   onClick={() => setShowProctorDesk(true)}
                   style={{
-                    background: "#EAA812",
-                    color: "#002147",
+                    background: "linear-gradient(135deg, #FF7A00 0%, #FFB400 100%)",
+                    color: "#050B22",
                     border: "none",
                     borderRadius: 8,
                     padding: "12px 24px",
@@ -754,10 +761,9 @@ export default function WaitingLobbyPage() {
                 </button>
                 <button
                   onClick={handleLogout}
+                  className="lw-glass"
                   style={{
-                    background: "rgba(255,255,255,0.08)",
-                    border: "1px solid rgba(255,255,255,0.2)",
-                    color: "#E2E8F0",
+                    color: "var(--color-text)",
                     borderRadius: 8,
                     padding: "10px 24px",
                     fontSize: "0.88rem",
@@ -774,18 +780,19 @@ export default function WaitingLobbyPage() {
 
         {/* Top Institutional Header */}
         <div
+          className="lw-glass-strong"
           style={{
             width: "100%",
             maxWidth: 1080,
             display: "flex",
             justifyContent: "space-between",
             alignItems: "center",
+            flexWrap: "wrap",
+            gap: 12,
             marginBottom: 20,
             padding: "12px 20px",
-            background: "#002147",
-            border: "1px solid rgba(234, 168, 18, 0.3)",
-            borderRadius: 10,
-            boxShadow: "0 6px 18px rgba(0, 0, 0, 0.35)",
+            border: "1px solid var(--glass-border)",
+            borderRadius: 14,
           }}
         >
           <div style={{ display: "flex", alignItems: "center", gap: 14 }}>
@@ -795,34 +802,34 @@ export default function WaitingLobbyPage() {
               rel="noopener noreferrer"
               aria-label="LogicWhile — Visit logicwhile.com"
               title="Visit LogicWhile (logicwhile.com)"
-              style={{ textDecoration: 'none', display: 'inline-flex', alignItems: 'center', filter: 'drop-shadow(0 0 6px rgba(255, 180, 0, 0.35))' }}
+              style={{ textDecoration: 'none', display: 'inline-flex', alignItems: 'center' }}
             >
               <BrandLogo size="sm" variant="standard" />
             </a>
-            <div style={{ borderLeft: "1px solid rgba(255,255,255,0.2)", paddingLeft: 12 }}>
-              <div style={{ fontSize: "0.92rem", fontWeight: 800, color: "#FFFFFF", letterSpacing: "0.02em" }}>
+            <div style={{ borderLeft: "1px solid var(--color-border)", paddingLeft: 12 }}>
+              <div style={{ fontSize: "0.92rem", fontWeight: 800, color: "var(--color-text)", letterSpacing: "0.02em" }}>
                 SYNCHRONOUS ASSESSMENT LOBBY
               </div>
-              <div style={{ fontSize: "0.72rem", color: "#EAA812", fontWeight: 600 }}>
-                {examMeta.exam_name ? `${examMeta.exam_name} • ` : ''}Room: {contestId.toUpperCase()} • LogicWhileLiRE
+              <div style={{ fontSize: "0.72rem", color: "var(--lw-gold-text, #EAA812)", fontWeight: 700 }}>
+                {examMeta.exam_name ? `${examMeta.exam_name} • ` : ''}Room: {contestId.toUpperCase()} • LogicWhile LiRE
               </div>
             </div>
           </div>
 
-          <div style={{ display: "flex", alignItems: "center", gap: 12 }}>
+          <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
             <div
               style={{
                 display: "inline-flex",
                 alignItems: "center",
                 gap: 8,
                 padding: "6px 14px",
-                borderRadius: 6,
-                background: connected ? "rgba(16,185,129,0.15)" : "rgba(239,68,68,0.15)",
+                borderRadius: 8,
+                background: connected ? "rgba(16,185,129,0.14)" : "rgba(239,68,68,0.14)",
                 border: `1px solid ${connected ? "rgba(16,185,129,0.4)" : "rgba(239,68,68,0.4)"}`,
                 fontSize: "0.78rem",
                 fontFamily: "monospace",
                 fontWeight: 700,
-                color: connected ? "#34D399" : "#F87171",
+                color: connected ? "var(--lw-emerald-text, #34D399)" : "#DC2626",
               }}
             >
               <span
@@ -834,17 +841,16 @@ export default function WaitingLobbyPage() {
                 }}
               />
               <span>SOCKET: {connected ? "CONNECTED" : "RECONNECTING..."}</span>
-              {latency !== null && <span style={{ color: "#EAA812" }}>({latency}ms)</span>}
+              {latency !== null && <span style={{ color: "var(--lw-gold-text, #EAA812)" }}>({latency}ms)</span>}
             </div>
             <ThemeToggle />
             <button
               onClick={handleLogout}
+              className="lw-glass"
               style={{
-                background: "rgba(255,255,255,0.08)",
-                border: "1px solid rgba(255,255,255,0.18)",
-                color: "#E2E8F0",
+                color: "var(--color-text)",
                 padding: "6px 14px",
-                borderRadius: 6,
+                borderRadius: 8,
                 fontSize: "0.78rem",
                 fontWeight: 700,
                 cursor: "pointer",
@@ -861,7 +867,7 @@ export default function WaitingLobbyPage() {
             width: "100%",
             maxWidth: 1080,
             display: "grid",
-            gridTemplateColumns: "repeat(auto-fit, minmax(340px, 1fr))",
+            gridTemplateColumns: "repeat(auto-fit, minmax(310px, 1fr))",
             gap: 20,
           }}
         >
@@ -869,12 +875,11 @@ export default function WaitingLobbyPage() {
           <div style={{ display: "flex", flexDirection: "column", gap: 18 }}>
             {/* Candidate Gate Clearance Card */}
             <div
+              className="lw-glass-strong"
               style={{
                 padding: 22,
-                background: "#0E1A2E",
-                border: "1px solid rgba(234, 168, 18, 0.25)",
-                borderRadius: 10,
-                boxShadow: "0 8px 24px rgba(0,0,0,0.3)",
+                border: "1px solid var(--glass-border)",
+                borderRadius: 14,
               }}
             >
               <div
@@ -884,7 +889,7 @@ export default function WaitingLobbyPage() {
                   alignItems: "center",
                   marginBottom: 14,
                   paddingBottom: 10,
-                  borderBottom: "1px solid rgba(255,255,255,0.1)",
+                  borderBottom: "1px solid var(--color-border)",
                 }}
               >
                 <div
@@ -893,22 +898,22 @@ export default function WaitingLobbyPage() {
                     fontWeight: 800,
                     textTransform: "uppercase",
                     letterSpacing: "0.08em",
-                    color: "#EAA812",
+                    color: "var(--lw-gold-text, #EAA812)",
                     display: "flex",
                     alignItems: "center",
                     gap: 6,
                   }}
                 >
-                  <IconShield size={14} color="#EAA812" />
+                  <IconShield size={14} color="var(--lw-gold-text, #EAA812)" />
                   <span>Candidate Gate Clearance</span>
                 </div>
                 <div
                   style={{
-                    background: "rgba(16,185,129,0.15)",
-                    color: "#34D399",
+                    background: "rgba(16,185,129,0.14)",
+                    color: "var(--lw-emerald-text, #34D399)",
                     border: "1px solid rgba(16,185,129,0.35)",
                     padding: "3px 8px",
-                    borderRadius: 4,
+                    borderRadius: 6,
                     fontSize: "0.72rem",
                     fontWeight: 800,
                     display: "inline-flex",
@@ -916,47 +921,46 @@ export default function WaitingLobbyPage() {
                     gap: 4,
                   }}
                 >
-                  <IconCheck size={12} color="#34D399" />
+                  <IconCheck size={12} color="var(--lw-emerald-text, #34D399)" />
                   <span>VERIFIED CLAIM</span>
                 </div>
               </div>
 
               <div style={{ marginBottom: 16 }}>
-                <div style={{ fontSize: "1.25rem", fontWeight: 800, color: "#FFFFFF", marginBottom: 8 }}>
+                <div style={{ fontSize: "1.25rem", fontWeight: 800, color: "var(--color-text)", marginBottom: 8 }}>
                   {displayName}
                 </div>
                 <div
+                  className="lw-glass"
                   style={{
                     display: "grid",
                     gridTemplateColumns: "1fr 1fr",
                     gap: 8,
-                    background: "rgba(0, 33, 71, 0.35)",
-                    border: "1px solid rgba(255,255,255,0.08)",
-                    borderRadius: 8,
+                    borderRadius: 10,
                     padding: "10px 12px",
                   }}
                 >
                   <div>
-                    <div style={{ fontSize: "0.66rem", color: "#94A3B8", textTransform: "uppercase", fontWeight: 700 }}>Roll / Hall Ticket</div>
-                    <div style={{ fontSize: "0.84rem", color: "#FFB400", fontFamily: "monospace", fontWeight: 800 }}>
+                    <div style={{ fontSize: "0.66rem", color: "var(--color-text-muted)", textTransform: "uppercase", fontWeight: 700 }}>Roll / Hall Ticket</div>
+                    <div style={{ fontSize: "0.84rem", color: "var(--lw-gold-text, #FFB400)", fontFamily: "monospace", fontWeight: 800 }}>
                       {candidate?.roll_number || candidate?.hall_ticket || "22B91A0501"}
                     </div>
                   </div>
                   <div>
-                    <div style={{ fontSize: "0.66rem", color: "#94A3B8", textTransform: "uppercase", fontWeight: 700 }}>Academic Section</div>
-                    <div style={{ fontSize: "0.84rem", color: "#EAA812", fontWeight: 800 }}>
+                    <div style={{ fontSize: "0.66rem", color: "var(--color-text-muted)", textTransform: "uppercase", fontWeight: 700 }}>Academic Section</div>
+                    <div style={{ fontSize: "0.84rem", color: "var(--lw-orange-text, #EAA812)", fontWeight: 800 }}>
                       {candidate?.section || "Section A"}
                     </div>
                   </div>
                   <div>
-                    <div style={{ fontSize: "0.66rem", color: "#94A3B8", textTransform: "uppercase", fontWeight: 700 }}>Course &amp; Branch</div>
-                    <div style={{ fontSize: "0.82rem", color: "#E2E8F0", fontWeight: 700 }}>
+                    <div style={{ fontSize: "0.66rem", color: "var(--color-text-muted)", textTransform: "uppercase", fontWeight: 700 }}>Course &amp; Branch</div>
+                    <div style={{ fontSize: "0.82rem", color: "var(--color-text)", fontWeight: 700 }}>
                       {inferCourseFromBranch(examMeta.branch || candidate?.branch_code)} • {examMeta.branch || candidate?.branch_code || "CSE"}
                     </div>
                   </div>
                   <div>
-                    <div style={{ fontSize: "0.66rem", color: "#94A3B8", textTransform: "uppercase", fontWeight: 700 }}>Campus Clearance</div>
-                    <div style={{ fontSize: "0.78rem", color: "#34D399", fontWeight: 700, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
+                    <div style={{ fontSize: "0.66rem", color: "var(--color-text-muted)", textTransform: "uppercase", fontWeight: 700 }}>Campus Clearance</div>
+                    <div style={{ fontSize: "0.78rem", color: "var(--lw-emerald-text, #34D399)", fontWeight: 700, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
                       {candidate?.college_name || "Institutional Campus"}
                     </div>
                   </div>
@@ -967,17 +971,17 @@ export default function WaitingLobbyPage() {
                     marginTop: 10,
                     padding: "6px 10px",
                     background: "rgba(234, 168, 18, 0.08)",
-                    border: "1px solid rgba(234, 168, 18, 0.2)",
+                    border: "1px solid rgba(234, 168, 18, 0.25)",
                     borderRadius: 6,
                     fontSize: "0.72rem",
-                    color: "#CBD5E1",
+                    color: "var(--color-text-muted)",
                     display: "flex",
                     justifyContent: "space-between",
                     alignItems: "center",
                   }}
                 >
-                  <span style={{ color: "#94A3B8" }}>Gate Pass Auth:</span>
-                  <span style={{ fontFamily: "monospace", color: "#EAA812", fontWeight: 800 }}>
+                  <span style={{ color: "var(--color-text-muted)" }}>Gate Pass Auth:</span>
+                  <span style={{ fontFamily: "monospace", color: "var(--lw-gold-text, #EAA812)", fontWeight: 800 }}>
                     {candidate?.student_gate_pass || "Verified Session Clearance"}
                   </span>
                 </div>
@@ -993,7 +997,7 @@ export default function WaitingLobbyPage() {
                     ? "linear-gradient(135deg, #10B981, #059669)"
                     : isReleased
                       ? "rgba(16, 185, 129, 0.14)"
-                      : "rgba(255,255,255,0.08)",
+                      : "var(--glass-bg)",
                   boxShadow: examStarted ? "0 4px 16px rgba(16,185,129,0.35)" : "none",
                   fontSize: "0.88rem",
                   fontWeight: 800,
@@ -1002,8 +1006,8 @@ export default function WaitingLobbyPage() {
                   padding: "13px 18px",
                   borderRadius: 8,
                   cursor: examStarted ? "pointer" : "not-allowed",
-                  color: examStarted ? "#FFFFFF" : isReleased ? "#34D399" : "#64748B",
-                  border: examStarted ? "none" : isReleased ? "1px solid rgba(16,185,129,0.38)" : "1px solid rgba(255,255,255,0.12)",
+                  color: examStarted ? "#FFFFFF" : isReleased ? "var(--lw-emerald-text, #34D399)" : "var(--color-text-muted)",
+                  border: examStarted ? "none" : isReleased ? "1px solid rgba(16,185,129,0.38)" : "1px solid var(--glass-border)",
                   transition: "all 0.25s ease",
                   display: "flex",
                   alignItems: "center",
@@ -1018,12 +1022,12 @@ export default function WaitingLobbyPage() {
                   </>
                 ) : isReleased ? (
                   <>
-                    <IconCheck size={16} color="#34D399" />
+                    <IconCheck size={16} color="var(--lw-emerald-text, #34D399)" />
                     <span>Approved by Supervisor • Awaiting Start Signal...</span>
                   </>
                 ) : (
                   <>
-                    <IconClock size={16} color="#64748B" />
+                    <IconClock size={16} color="var(--color-text-muted)" />
                     <span>Awaiting Supervisor Dispatch Signal...</span>
                   </>
                 )}
@@ -1037,10 +1041,10 @@ export default function WaitingLobbyPage() {
                   width: "100%",
                   marginTop: 10,
                   background: "transparent",
-                  color: "#EAA812",
-                  border: "1px solid rgba(234,168,18,0.4)",
+                  color: "var(--lw-gold-text, #EAA812)",
+                  border: "1px solid rgba(234,168,18,0.45)",
                   padding: "10px 16px",
-                  borderRadius: 6,
+                  borderRadius: 8,
                   cursor: "pointer",
                   fontSize: "0.82rem",
                   fontWeight: 700,
@@ -1051,20 +1055,19 @@ export default function WaitingLobbyPage() {
                   transition: "all 0.2s ease",
                 }}
               >
-                <IconAlert size={14} color="#EAA812" />
+                <IconAlert size={14} color="var(--lw-gold-text, #EAA812)" />
                 <span>Report Issue / Contact Proctor</span>
               </button>
             </div>
 
             {/* Assessment Timer Box */}
             <div
+              className="lw-glass-strong"
               style={{
                 padding: "24px 22px",
                 textAlign: "center",
-                background: "#0E1A2E",
-                border: examStarted ? "1.5px solid rgba(16, 185, 129, 0.45)" : "1.5px solid rgba(234, 168, 18, 0.35)",
+                border: examStarted ? "1.5px solid rgba(16, 185, 129, 0.45)" : "1.5px solid rgba(234, 168, 18, 0.4)",
                 borderRadius: 14,
-                boxShadow: examStarted ? "0 8px 30px rgba(16,185,129,0.15)" : "0 8px 30px rgba(234,168,18,0.12)",
               }}
             >
               <div
@@ -1072,7 +1075,7 @@ export default function WaitingLobbyPage() {
                   fontSize: "0.78rem",
                   textTransform: "uppercase",
                   letterSpacing: "0.08em",
-                  color: examStarted ? "#34D399" : "#EAA812",
+                  color: examStarted ? "var(--lw-emerald-text, #34D399)" : "var(--lw-gold-text, #EAA812)",
                   fontWeight: 800,
                   marginBottom: 10,
                   display: "flex",
@@ -1090,16 +1093,15 @@ export default function WaitingLobbyPage() {
                   fontSize: "3.6rem",
                   fontWeight: 900,
                   fontFamily: "var(--font-mono, monospace)",
-                  color: examStarted ? "#34D399" : "#EAA812",
+                  color: examStarted ? "var(--lw-emerald-text, #34D399)" : "var(--lw-gold-text, #EAA812)",
                   letterSpacing: "0.05em",
                   lineHeight: 1,
                   margin: "8px 0 12px",
-                  textShadow: examStarted ? "0 0 20px rgba(52,211,153,0.35)" : "0 0 20px rgba(234,168,18,0.35)",
                 }}
               >
                 {examStarted ? "LIVE NOW" : timeFormatted}
               </div>
-              <div style={{ fontSize: "0.82rem", color: "#94A3B8", marginTop: 4, lineHeight: 1.5 }}>
+              <div style={{ fontSize: "0.82rem", color: "var(--color-text-muted)", marginTop: 4, lineHeight: 1.5 }}>
                 {examStarted
                   ? "Assessment is live on authoritative server • Synchronized dispatch active"
                   : "Expected Launch Window: Synchronous Dispatch • All candidates start simultaneously"}
@@ -1108,11 +1110,11 @@ export default function WaitingLobbyPage() {
 
             {/* Pre-Assessment Verification */}
             <div
+              className="lw-glass-strong"
               style={{
                 padding: "18px 20px",
-                background: "#0E1A2E",
-                border: "1px solid rgba(255,255,255,0.1)",
-                borderRadius: 10,
+                border: "1px solid var(--glass-border)",
+                borderRadius: 14,
               }}
             >
               <div
@@ -1121,7 +1123,7 @@ export default function WaitingLobbyPage() {
                   fontWeight: 800,
                   textTransform: "uppercase",
                   letterSpacing: "0.06em",
-                  color: "#EAA812",
+                  color: "var(--lw-gold-text, #EAA812)",
                   marginBottom: 10,
                 }}
               >
@@ -1136,16 +1138,16 @@ export default function WaitingLobbyPage() {
                   { ok: true, label: "Dynamic question & option SWAP randomized" },
                 ].map((item, i) => (
                   <div key={i} style={{ display: "flex", alignItems: "center", gap: 10, fontSize: "0.82rem" }}>
-                    <span style={{ color: item.ok ? "#34D399" : "#F59E0B", fontWeight: 800, display: "inline-flex", alignItems: "center" }}>
-                      {item.ok ? <IconCheck size={14} color="#34D399" /> : <IconClock size={14} color="#F59E0B" />}
+                    <span style={{ color: item.ok ? "var(--lw-emerald-text, #34D399)" : "var(--lw-gold-text, #F59E0B)", fontWeight: 800, display: "inline-flex", alignItems: "center" }}>
+                      {item.ok ? <IconCheck size={14} color="var(--lw-emerald-text, #34D399)" /> : <IconClock size={14} color="var(--lw-gold-text, #F59E0B)" />}
                     </span>
-                    <span style={{ color: "#E2E8F0" }}>{item.label}</span>
+                    <span style={{ color: "var(--color-text)" }}>{item.label}</span>
                   </div>
                 ))}
               </div>
-              <div style={{ marginTop: 12, paddingTop: 12, borderTop: "1px solid rgba(255,255,255,0.08)" }}>
+              <div style={{ marginTop: 12, paddingTop: 12, borderTop: "1px solid var(--color-border)" }}>
                 <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 8 }}>
-                  <span style={{ fontSize: "0.72rem", fontWeight: 800, color: camCheckStatus === 'verified' ? '#34D399' : '#F87171', textTransform: 'uppercase' }}>
+                  <span style={{ fontSize: "0.72rem", fontWeight: 800, color: camCheckStatus === 'verified' ? 'var(--lw-emerald-text, #34D399)' : '#DC2626', textTransform: 'uppercase' }}>
                     {camCheckStatus === 'verified' ? 'Camera Ready (Full Frame)' : 'Pre-Lobby Camera Verification'}
                   </span>
                   <button
@@ -1153,8 +1155,8 @@ export default function WaitingLobbyPage() {
                     onClick={runLobbyCameraCheck}
                     style={{
                       background: "rgba(255, 180, 0, 0.14)",
-                      border: "1px solid rgba(255, 180, 0, 0.42)",
-                      color: "#FFD000",
+                      border: "1px solid rgba(255, 180, 0, 0.45)",
+                      color: "var(--lw-gold-text, #FFD000)",
                       borderRadius: 6,
                       padding: "4px 10px",
                       fontSize: "0.72rem",
@@ -1180,7 +1182,7 @@ export default function WaitingLobbyPage() {
                   }}
                 />
                 {camCheckStatus === 'denied' && (
-                  <div style={{ fontSize: "0.74rem", color: "#FCA5A5", background: "rgba(239,68,68,0.12)", border: "1px solid rgba(239,68,68,0.35)", borderRadius: 6, padding: "7px 10px" }}>
+                  <div style={{ fontSize: "0.74rem", color: "#DC2626", background: "rgba(239,68,68,0.12)", border: "1px solid rgba(239,68,68,0.35)", borderRadius: 6, padding: "7px 10px" }}>
                     {camCheckError || "Camera permission is required before entering the exam room."}
                   </div>
                 )}
@@ -1188,7 +1190,7 @@ export default function WaitingLobbyPage() {
                 {/* Face Detection Model Preload (progress + retry before exam starts) */}
                 <div
                   data-testid="lobby-face-model-preload"
-                  style={{ marginTop: 10, paddingTop: 10, borderTop: "1px solid rgba(255,255,255,0.08)" }}
+                  style={{ marginTop: 10, paddingTop: 10, borderTop: "1px solid var(--color-border)" }}
                 >
                   <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 6, gap: 8 }}>
                     <span
@@ -1198,10 +1200,10 @@ export default function WaitingLobbyPage() {
                         textTransform: "uppercase",
                         color:
                           facePreload.status === 'ready'
-                            ? '#34D399'
+                            ? 'var(--lw-emerald-text, #34D399)'
                             : facePreload.status === 'error'
-                            ? '#F87171'
-                            : '#FFB400',
+                            ? '#DC2626'
+                            : 'var(--lw-gold-text, #FFB400)',
                       }}
                     >
                       {facePreload.status === 'ready'
@@ -1217,7 +1219,7 @@ export default function WaitingLobbyPage() {
                         style={{
                           background: "rgba(239, 68, 68, 0.16)",
                           border: "1px solid rgba(239, 68, 68, 0.45)",
-                          color: "#FCA5A5",
+                          color: "#DC2626",
                           borderRadius: 6,
                           padding: "3px 10px",
                           fontSize: "0.71rem",
@@ -1229,7 +1231,7 @@ export default function WaitingLobbyPage() {
                       </button>
                     )}
                   </div>
-                  <div style={{ width: "100%", height: 6, borderRadius: 999, background: "rgba(148,163,184,0.18)", overflow: "hidden" }}>
+                  <div style={{ width: "100%", height: 6, borderRadius: 999, background: "rgba(148,163,184,0.22)", overflow: "hidden" }}>
                     <div
                       style={{
                         width: `${facePreload.status === 'ready' ? 100 : facePreload.percent}%`,
@@ -1246,12 +1248,12 @@ export default function WaitingLobbyPage() {
                     />
                   </div>
                   {facePreload.status === 'loading' && (
-                    <div style={{ fontSize: "0.68rem", color: "#94A3B8", marginTop: 4 }}>
+                    <div style={{ fontSize: "0.68rem", color: "var(--color-text-muted)", marginTop: 4 }}>
                       {formatMB(facePreload.loadedBytes)} / {formatMB(facePreload.totalBytes)} downloaded — cached locally so exam starts instantly
                     </div>
                   )}
                   {facePreload.status === 'error' && (
-                    <div style={{ fontSize: "0.7rem", color: "#FCA5A5", marginTop: 4 }}>
+                    <div style={{ fontSize: "0.7rem", color: "#DC2626", marginTop: 4 }}>
                       {facePreload.error || 'Unable to download face detection model. Please retry.'}
                     </div>
                   )}
@@ -1263,19 +1265,18 @@ export default function WaitingLobbyPage() {
           {/* Column 2: Proctoring Warnings & Exam Rules */}
           <div style={{ display: "flex", flexDirection: "column", gap: 18 }}>
             <div
+              className="lw-glass-strong"
               style={{
-                background: "#0E1A2E",
-                border: "1px solid rgba(239, 68, 68, 0.25)",
-                borderRadius: 10,
+                border: "1px solid rgba(239, 68, 68, 0.30)",
+                borderRadius: 14,
                 padding: "16px",
-                boxShadow: "0 8px 24px rgba(0,0,0,0.3)",
                 display: "flex",
                 flexDirection: "column",
                 gap: 10,
               }}
             >
-                <div style={{ fontSize: "0.82rem", fontWeight: 800, textTransform: "uppercase", color: "#F87171", letterSpacing: "0.06em", display: "flex", alignItems: "center", gap: 6 }}>
-                  <IconShield size={14} color="#F87171" />
+                <div style={{ fontSize: "0.82rem", fontWeight: 800, textTransform: "uppercase", color: "#DC2626", letterSpacing: "0.06em", display: "flex", alignItems: "center", gap: 6 }}>
+                  <IconShield size={14} color="#DC2626" />
                   <span>Institutional Proctoring &amp; Lockdown Perimeter</span>
                 </div>
 
@@ -1286,12 +1287,12 @@ export default function WaitingLobbyPage() {
                     { title: "Clipboard & Hotkey Guard", desc: "Copy, cut, paste, and screen capture shortcuts are intercepted during live evaluation.", ok: true },
                     { title: "Offline Answer Vault", desc: "Even if Wi-Fi momentarily drops, answers buffer locally and auto-sync upon reconnection.", ok: true },
                   ].map((rule, idx) => (
-                    <div key={idx} style={{ background: "rgba(0, 20, 45, 0.4)", border: "1px solid rgba(255,255,255,0.08)", borderRadius: 6, padding: "8px 10px" }}>
-                      <div style={{ display: "flex", alignItems: "center", gap: 6, fontWeight: 800, color: "#F1F5F9" }}>
-                        <IconCheck size={12} color="#10B981" />
+                    <div key={idx} className="lw-glass" style={{ borderRadius: 8, padding: "8px 10px" }}>
+                      <div style={{ display: "flex", alignItems: "center", gap: 6, fontWeight: 800, color: "var(--color-text)" }}>
+                        <IconCheck size={12} color="var(--lw-emerald-text, #10B981)" />
                         <span>{rule.title}</span>
                       </div>
-                      <div style={{ fontSize: "0.7rem", color: "#94A3B8", marginTop: 2 }}>
+                      <div style={{ fontSize: "0.7rem", color: "var(--color-text-muted)", marginTop: 2 }}>
                         {rule.desc}
                       </div>
                     </div>
@@ -1301,10 +1302,9 @@ export default function WaitingLobbyPage() {
 
             {/* Compact Gateway Strip */}
             <div
+              className="lw-glass"
               style={{
-                background: "#07101E",
-                border: "1px solid rgba(255,255,255,0.08)",
-                borderRadius: 8,
+                borderRadius: 10,
                 padding: "8px 12px",
                 display: "flex",
                 alignItems: "center",
@@ -1313,20 +1313,20 @@ export default function WaitingLobbyPage() {
                 fontFamily: "monospace",
               }}
             >
-              <div style={{ display: "flex", alignItems: "center", gap: 6, color: "#94A3B8" }}>
+              <div style={{ display: "flex", alignItems: "center", gap: 6, color: "var(--color-text-muted)" }}>
                 <IconRadio size={12} color={connected ? "#10B981" : "#F59E0B"} />
                 <span>
                   Gateway: {connected ? `Live Sync Ready (${latency ?? "-"}ms)` : "Reconnecting socket mesh..."}
                 </span>
               </div>
-              <span style={{ color: "#34D399", fontWeight: 700 }}>Awaiting Admin Start</span>
+              <span style={{ color: "var(--lw-emerald-text, #34D399)", fontWeight: 700 }}>Awaiting Admin Start</span>
             </div>
           </div>
         </div>
 
-        <div style={{ marginTop: 20, fontSize: "0.8rem", color: "#64748B" }}>
+        <div style={{ marginTop: 20, fontSize: "0.8rem", color: "var(--color-text-muted)" }}>
           Need to re-enter or check your credentials?{" "}
-          <Link to="/enter-exam" style={{ color: "#EAA812", fontWeight: 700, textDecoration: "underline" }}>
+          <Link to="/enter-exam" style={{ color: "var(--lw-gold-text, #EAA812)", fontWeight: 700, textDecoration: "underline" }}>
             Return to Assessment Entrance Gate
           </Link>
         </div>

@@ -203,10 +203,12 @@ export function parseDocxQuestions(buffer: Buffer): Record<string, any>[] {
   let activeQ: {
     textLines: string[];
     options: Record<'A' | 'B' | 'C' | 'D', string>;
+    lastOptionKey: 'A' | 'B' | 'C' | 'D' | null;
     answerLetter: string;
     answerRaw: string;
     explanationLines: string[];
     seenAnswer: boolean;
+    marks: number;
   } | null = null;
 
   const flushQuestion = () => {
@@ -259,7 +261,19 @@ export function parseDocxQuestions(buffer: Buffer): Record<string, any>[] {
       .join('\n')
       .trim();
 
-    const activeMarksVal = (activeQ as any).marks;
+    // Resolve answer by matching option text or numeric index if letter wasn't explicitly extracted
+    if (!isEssay && !isCoding && !activeQ.answerLetter && activeQ.answerRaw) {
+      const rawAns = activeQ.answerRaw.trim();
+      const optList = [activeQ.options.A, activeQ.options.B, activeQ.options.C, activeQ.options.D];
+      const textIdx = optList.findIndex((o) => o && o.trim().toLowerCase() === rawAns.toLowerCase());
+      if (textIdx >= 0) {
+        activeQ.answerLetter = ['A', 'B', 'C', 'D'][textIdx];
+      } else if (/^[1-4]$/.test(rawAns)) {
+        activeQ.answerLetter = ['A', 'B', 'C', 'D'][Number(rawAns) - 1];
+      }
+    }
+
+    const activeMarksVal = activeQ.marks;
     results.push({
       Section: currentSection,
       'Section Duration': currentDuration,
@@ -269,7 +283,7 @@ export function parseDocxQuestions(buffer: Buffer): Record<string, any>[] {
       'Option B': isEssay || isCoding ? '-' : activeQ.options.B,
       'Option C': isEssay || isCoding ? '-' : activeQ.options.C,
       'Option D': isEssay || isCoding ? '-' : activeQ.options.D,
-      'Correct Answer': isEssay ? 'A' : isCoding ? (activeQ.answerRaw || 'solve()') : (activeQ.answerLetter || 'A'),
+      'Correct Answer': isEssay ? 'A' : isCoding ? (activeQ.answerRaw || 'solve()') : activeQ.answerLetter,
       Marks: isEssay ? 0 : (activeMarksVal > 0 ? activeMarksVal : (isCoding ? 10 : 1)),
       Difficulty: 'Medium',
       Topic: currentSection.replace(/^\d+\s+/, '') || 'General',
@@ -324,39 +338,61 @@ export function parseDocxQuestions(buffer: Buffer): Record<string, any>[] {
       activeQ = {
         textLines: isMetaOnly ? [] : [firstBody],
         options: { A: '', B: '', C: '', D: '' },
+        lastOptionKey: null,
         answerLetter: '',
         answerRaw: '',
         explanationLines: [],
         seenAnswer: false,
         marks: marksFromMeta ? Number(marksFromMeta[1]) : 0,
-      } as any;
+      };
       continue;
     }
 
     if (!activeQ) continue;
 
-    // Option lines: "A. text"
-    const optMatch = line.match(/^([ABCD])\.\s*(.+)$/);
-    if (optMatch && !activeQ.seenAnswer) {
-      activeQ.options[optMatch[1] as 'A' | 'B' | 'C' | 'D'] = optMatch[2].trim();
+    // Option lines: support "A. text", "A) text", "(A) text", "a. text", "Option A: text", or inline "A. foo  B. bar"
+    const inlineOptMatches = [...line.matchAll(/(?:^|\s{2,})(?:Option\s+)?\(?([A-Da-d])\)?[.):]\s*([^\n]+?)(?=(?:\s{2,}(?:Option\s+)?\(?[A-Da-d]\)?[.):]\s)|$)/g)];
+    if (inlineOptMatches.length > 1 && !activeQ.seenAnswer) {
+      for (const om of inlineOptMatches) {
+        const key = om[1].toUpperCase() as 'A' | 'B' | 'C' | 'D';
+        activeQ.options[key] = om[2].trim();
+        activeQ.lastOptionKey = key;
+      }
       continue;
     }
 
-    // Answer line: "Answer: A. 65 km" or "Answer: Model essay"
-    const ansMatch = line.match(/^Answer:\s*(.+)$/i);
+    const optMatch = line.match(/^(?:Option\s+)?\(?([A-Da-d])\)?[.):]\s*(.+)$/);
+    if (optMatch && !activeQ.seenAnswer) {
+      const key = optMatch[1].toUpperCase() as 'A' | 'B' | 'C' | 'D';
+      activeQ.options[key] = optMatch[2].trim();
+      activeQ.lastOptionKey = key;
+      continue;
+    }
+
+    // Answer line: support "Answer:", "Correct Answer:", "Ans:", "Key:", "Correct Option:"
+    const ansMatch = line.match(/^(?:Correct\s+Answer|Correct\s+Option|Answer|Ans|Key)\s*[:\-–]\s*(.+)$/i);
     if (ansMatch) {
       activeQ.seenAnswer = true;
+      activeQ.lastOptionKey = null;
       const body = ansMatch[1].trim();
       activeQ.answerRaw = body;
-      const letterMatch = body.match(/^([ABCD])(?:\.|\b)/i);
+      const letterMatch = body.match(/^(?:(?:Option|Choice)\s*[:\-]?\s*)?\(?([A-D])\)?(?:[.):\-\s]|$)/i);
       if (letterMatch) {
         activeQ.answerLetter = letterMatch[1].toUpperCase();
+      } else {
+        const numMatch = body.match(/^(?:Option\s*)?([1-4])(?:[.):\-\s]|$)/i);
+        if (numMatch) {
+          activeQ.answerLetter = ['A', 'B', 'C', 'D'][Number(numMatch[1]) - 1];
+        }
       }
       continue;
     }
 
     if (activeQ.seenAnswer) {
       activeQ.explanationLines.push(line);
+    } else if (activeQ.lastOptionKey) {
+      // Multi-line option continuation before Answer line
+      activeQ.options[activeQ.lastOptionKey] = `${activeQ.options[activeQ.lastOptionKey]}\n${line}`.trim();
     } else {
       activeQ.textLines.push(line);
     }

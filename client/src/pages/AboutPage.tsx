@@ -57,7 +57,7 @@ export default function AboutPage() {
                 margin: '0 auto',
               }}
             >
-              <strong>LogicWhileLiRE (Live • Rank • Engine)</strong> is the specialized autonomous examination and engineering assessment platform built for institutional scale, algorithmic fairness, and uncompromising proctoring integrity.
+              <strong>LogicWhile LiRE (Live • Rank • Engine)</strong> is the specialized autonomous examination and engineering assessment platform built for institutional scale, algorithmic fairness, and uncompromising proctoring integrity.
             </p>
           </div>
 
@@ -116,10 +116,10 @@ export default function AboutPage() {
                     margin: '4px 0',
                   }}
                 >
-                  LogicWhileLiRE Engine
+                  LogicWhile LiRE Engine
                 </h2>
                 <p style={{ margin: 0, color: 'var(--color-text-muted)', fontSize: '0.95rem' }}>
-                  <strong>LogicWhileLiRE</strong> operates as our dedicated Institutional Online Examination &amp; Live Rank Engine platform.
+                  <strong>LogicWhile LiRE</strong> operates as our dedicated Institutional Online Examination &amp; Live Rank Engine platform.
                 </p>
               </div>
             </div>
@@ -149,7 +149,7 @@ export default function AboutPage() {
             </div>
           </motion.div>
 
-          {/* Core Philosophy Section: Official LogicWhileLiRE Triad */}
+          {/* Core Philosophy Section: Official LogicWhile LiRE Triad */}
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(240px, 1fr))', gap: 20, marginBottom: 48 }}>
             <div
               style={{

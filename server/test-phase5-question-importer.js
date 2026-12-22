@@ -100,13 +100,13 @@ async function runTests() {
 
     const colKeys = Object.keys(sampleRows[0]);
     assert(
-      colKeys.includes('Type') &&
+      (colKeys.includes('Question Type') || colKeys.includes('Type')) &&
       colKeys.includes('Question') &&
       colKeys.includes('Option A') &&
       colKeys.includes('Correct Answer') &&
       colKeys.includes('Diagram URL') &&
       colKeys.includes('Test Cases'),
-      'Questions sheet contains all required columns: Type, Question, Options, Correct Answer, Diagram URL, Test Cases'
+      'Questions sheet contains all required columns: Question Type, Question, Option A..D, Correct Answer, Diagram URL, Test Cases'
     );
 
     // ----------------------------------------------------
@@ -353,14 +353,21 @@ async function runTests() {
       'All returned questions have difficulty Easy'
     );
 
-    // Filter by College ID = 3 (VRSEC)
-    const collegeFilterRes = await fetch(`${BASE_URL}/api/admin/questions?college_id=3`, {
+    // Filter by College ID for VRSEC (dynamically resolved so mock ID 1 or DB ID works)
+    const colsRes = await fetch(`${BASE_URL}/api/admin/colleges`, {
+      headers: { 'Authorization': `Bearer ${adminToken}` },
+    });
+    const colsData = await colsRes.json();
+    const vrsecCol = (colsData.colleges || []).find((c) => /VRSEC/i.test(String(c.college_code || c.code || '')));
+    const targetCollegeId = vrsecCol?.id ?? 1;
+
+    const collegeFilterRes = await fetch(`${BASE_URL}/api/admin/questions?college_id=${targetCollegeId}`, {
       headers: { 'Authorization': `Bearer ${adminToken}` },
     });
     const collegeFilterData = await collegeFilterRes.json();
     assert(
       collegeFilterRes.status === 200 && collegeFilterData.questions.length > 0,
-      `Filter college_id=3 returned ${collegeFilterData.questions.length} questions associated with VRSEC exams`
+      `Filter college_id=${targetCollegeId} returned ${collegeFilterData.questions.length} questions associated with VRSEC exams`
     );
 
     // ----------------------------------------------------
@@ -403,7 +410,7 @@ async function runTests() {
     assert(Boolean(foundQuestion), 'Found newly created question in listQuestions via search filter');
     assert(foundQuestion.diagram_url?.includes('518770660439'), 'Diagram URL preserved in question bank record');
 
-    // Update question
+    // Update question (include confirm_live_exam=true when updating questions on active exams)
     const updateRes = await fetch(`${BASE_URL}/api/admin/questions/${createdId}`, {
       method: 'PATCH',
       headers: authHeaders,
@@ -411,28 +418,41 @@ async function runTests() {
         marks: 8,
         difficulty: 'Medium',
         correct_answer: 'B',
+        confirm_live_exam: true,
       }),
     });
     const updateData = await updateRes.json();
     assert(updateRes.status === 200 && updateData.success, 'PATCH /api/admin/questions/:id updated marks and difficulty');
     assert(updateData.question.marks === 8, `Marks updated to 8 (was ${foundQuestion.marks})`);
 
-    // Delete question
+    // Verify hard delete is intentionally blocked (archive-only retention policy) and archive works
     const deleteRes = await fetch(`${BASE_URL}/api/admin/questions/${createdId}`, {
       method: 'DELETE',
       headers: authHeaders,
     });
     const deleteData = await deleteRes.json();
-    assert(deleteRes.status === 200 && deleteData.success, 'DELETE /api/admin/questions/:id deleted question successfully');
+    assert(
+      deleteRes.status === 409 && deleteData.code === 'HARD_DELETE_DISABLED',
+      'DELETE /api/admin/questions/:id enforces archive-only policy (409 HARD_DELETE_DISABLED)'
+    );
 
-    // Confirm deletion
+    const archiveRes = await fetch(`${BASE_URL}/api/admin/questions/${createdId}/archive`, {
+      method: 'POST',
+      headers: authHeaders,
+      body: JSON.stringify({ confirm_live_exam: true }),
+    });
+    const archiveData = await archiveRes.json();
+    assert(archiveRes.status === 200 && archiveData.success, 'POST /api/admin/questions/:id/archive archived question cleanly');
+
+    // Confirm archived status in question bank listing
     const verifyDelRes = await fetch(`${BASE_URL}/api/admin/questions?search=CRUD TEST`, {
       headers: { 'Authorization': `Bearer ${adminToken}` },
     });
     const verifyDelData = await verifyDelRes.json();
+    const archivedRow = (verifyDelData.questions || []).find((q) => q.id === createdId);
     assert(
-      !verifyDelData.questions.some((q) => q.id === createdId),
-      'Question successfully purged from database'
+      !archivedRow || archivedRow.is_archived === true,
+      'Archived question is either excluded from active view or marked is_archived=true'
     );
 
     console.log('\n====================================================');

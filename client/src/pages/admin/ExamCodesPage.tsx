@@ -187,8 +187,8 @@ export default function ExamCodesPage() {
       } catch {
         // Optional hierarchy preload
       }
-    } catch {
-      // Silently maintain existing state
+    } catch (err: any) {
+      setError(err?.response?.data?.error || err?.message || 'Failed to load exam codes from server.');
     } finally {
       setLoading(false);
     }
@@ -198,8 +198,25 @@ export default function ExamCodesPage() {
 
   async function handleCreate(e: React.FormEvent) {
     e.preventDefault();
-    setSaving(true);
     setError('');
+    setSuccess('');
+    if (!form.college_id) {
+      setError('Please select a target College.');
+      return;
+    }
+    if (!form.exam_name.trim() || !form.subject.trim()) {
+      setError('Exam Name and Subject are required.');
+      return;
+    }
+    if (!(Number(form.duration_minutes) > 0) || !(Number(form.total_questions) > 0)) {
+      setError('Duration and Total Questions must be greater than 0.');
+      return;
+    }
+    if (form.start_time && form.end_time && new Date(form.end_time) <= new Date(form.start_time)) {
+      setError('End time must be after Start time.');
+      return;
+    }
+    setSaving(true);
     try {
       const payload = {
         college_id: form.college_id,
@@ -238,6 +255,7 @@ export default function ExamCodesPage() {
         data: { is_active: !ec.is_active, ...(confirmLiveExam ? { confirm_live_exam: true } : {}) },
       });
       setExamCodes(prev => prev.map(c => c.id === ec.id ? { ...c, is_active: !c.is_active } : c));
+      setSuccess(`Exam code ${ec.exam_code} is now ${!ec.is_active ? 'ACTIVE' : 'INACTIVE'}.`);
     } catch (err: any) {
       const data = err?.response?.data;
       if (err?.response?.status === 409 && data?.code === 'LIVE_EXAM_CONFIRMATION_REQUIRED') {

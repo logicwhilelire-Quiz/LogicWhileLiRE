@@ -3110,9 +3110,9 @@ export async function listQuestions(req: Request, res: Response): Promise<void> 
         return;
       }
     } else if (college_id && college_id !== 'all') {
-      const cId = parseInt(String(college_id), 10);
+      const cIdStr = String(college_id).trim();
       targetCodes = (examCodesList || [])
-        .filter((ec: any) => ec.college_id === cId)
+        .filter((ec: any) => String(ec.college_id ?? '').trim() === cIdStr)
         .map((ec: any) => ec.exam_code);
       if (targetCodes.length === 0) {
         res.json({ success: true, count: 0, questions: [] });

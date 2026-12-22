@@ -321,7 +321,7 @@ export default function ResultECPage() {
 
   if (loading) return (
     <div className="page-center" style={{ minHeight: '100vh', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-      <LogicWhileLiRELoader size="lg" message="Computing LogicWhileLiRE authoritative score & sector analytics..." />
+      <LogicWhileLiRELoader size="lg" message="Computing LogicWhile LiRE authoritative score & sector analytics..." />
     </div>
   )
 

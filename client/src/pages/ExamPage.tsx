@@ -237,7 +237,7 @@ export default function ExamPage() {
       <div className="page-center" style={{ minHeight: '100vh', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
         <LogicWhileLiRELoader
           size="lg"
-          message="Initializing secure LogicWhileLiRE exam environment..."
+          message="Initializing secure LogicWhile LiRE exam environment..."
         />
       </div>
     );

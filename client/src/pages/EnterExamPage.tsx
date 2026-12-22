@@ -13,7 +13,7 @@ import { IconLock, IconAlert, IconShield, IconFileText, IconFlash } from '../com
 
 function ExamEntryBg() {
   return (
-    <div style={{ position: 'fixed', inset: 0, pointerEvents: 'none', zIndex: 0, overflow: 'hidden', background: 'radial-gradient(ellipse at 50% 0%, #0A1C68 0%, #050B22 65%, #030718 100%)' }}>
+    <div className="lw-auth-shell" style={{ position: 'fixed', inset: 0, pointerEvents: 'none', zIndex: 0, overflow: 'hidden' }}>
       <div style={{ position: 'absolute', inset: 0, background: 'radial-gradient(ellipse at 50% 15%, rgba(255,180,0,0.11) 0%, transparent 65%)' }} />
       <div style={{ position: 'absolute', inset: 0, opacity: 0.25, backgroundImage: 'linear-gradient(rgba(255,180,0,0.08) 1px,transparent 1px),linear-gradient(90deg,rgba(255,180,0,0.08) 1px,transparent 1px)', backgroundSize: '40px 40px' }} />
     </div>
@@ -247,7 +247,7 @@ export default function EnterExamPage() {
           }
           localStorage.setItem('student_user', JSON.stringify(candidateProfile))
 
-          navigate(`/contest/${encodeURIComponent(form.examCode.trim().toUpperCase())}/waiting-lobby`, {
+          navigate(`/waiting-lobby/${encodeURIComponent(form.examCode.trim().toUpperCase())}`, {
             state: {
               candidate: candidateProfile,
               hallTicket: canonicalHt,
@@ -288,17 +288,17 @@ export default function EnterExamPage() {
           className={shaking ? 'shake-animation' : ''}
         >
           {/* Premium Exam Card */}
-          <div style={{ background: 'linear-gradient(155deg, rgba(10, 28, 104, 0.65) 0%, rgba(5, 11, 34, 0.95) 100%)', backdropFilter: 'blur(24px)', WebkitBackdropFilter: 'blur(24px)', borderRadius: 20, border: '1.5px solid rgba(255,180,0,0.45)', boxShadow: '0 24px 64px rgba(0,0,0,0.65),0 0 50px rgba(255,180,0,0.14),inset 0 1px 0 rgba(255,255,255,0.08)', overflow: 'hidden' }}>
+          <div className="lw-enter-card" style={{ borderRadius: 20, border: '1.5px solid rgba(255,180,0,0.45)', overflow: 'hidden' }}>
             {/* Institutional Header Strip */}
-            <div style={{ background: 'linear-gradient(135deg,#07134B 0%,#0A1C68 100%)', color: '#FFFFFF', padding: '22px 28px', textAlign: 'center', borderBottom: '2.5px solid #FFB400', position: 'relative', overflow: 'hidden' }}>
+            <div style={{ backgroundColor: '#07134B', backgroundImage: 'linear-gradient(135deg,#07134B 0%,#0A1C68 100%)', color: '#FFFFFF', padding: '22px 28px', textAlign: 'center', borderBottom: '2.5px solid #FFB400', position: 'relative', overflow: 'hidden' }}>
               <div style={{ position: 'absolute', top: 0, left: 0, right: 0, height: '100%', background: 'radial-gradient(ellipse at 50% 0%,rgba(255,180,0,0.14) 0%,transparent 70%)', pointerEvents: 'none' }} />
               <div style={{ fontSize: '0.66rem', fontWeight: 800, letterSpacing: '0.08em', textTransform: 'uppercase', marginBottom: 10, position: 'relative' }}>
-                <span style={{ color: '#FF7A00' }}>Logic</span><span style={{ color: '#FFFFFF' }}>While</span><span style={{ color: '#FFD000' }}>LiRE</span> <span style={{ color: '#CBD5E1' }}>Examination Gate</span>
+                <span style={{ color: '#FF7A00' }}>Logic</span><span style={{ color: '#FFFFFF' }}>While</span>{' '}<span style={{ color: '#FFD000' }}>LiRE</span> <span style={{ color: '#CBD5E1' }}>Examination Gate</span>
               </div>
               <div style={{ display: 'inline-flex', alignItems: 'center', justifyContent: 'center', marginBottom: 10, position: 'relative' }}>
                 <BrandLogo size="sm" variant="standard" showTagline={true} themeOverride="dark" />
               </div>
-              <h1 style={{ fontSize: '1.25rem', fontWeight: 900, margin: '0 0 4px', letterSpacing: '0.04em', fontFamily: "'Rajdhani',sans-serif", position: 'relative' }}>EXAMINATION ENTRANCE GATE</h1>
+              <h1 style={{ fontSize: '1.25rem', fontWeight: 900, margin: '0 0 4px', letterSpacing: '0.04em', fontFamily: "'Rajdhani',sans-serif", color: '#FFFFFF', position: 'relative' }}>EXAMINATION ENTRANCE GATE</h1>
               <p style={{ fontSize: '0.78rem', color: '#FFD000', margin: 0, fontWeight: 700, position: 'relative' }}>
                 <span style={{ display: 'inline-block', width: 6, height: 6, borderRadius: '50%', background: '#FF7A00', marginRight: 6, verticalAlign: 'middle', animation: 'eePulse 2s ease-in-out infinite' }} />
                 Enter with Hall Ticket &amp; Assigned Exam Code
@@ -310,46 +310,46 @@ export default function EnterExamPage() {
               <form onSubmit={handleSubmit} style={{ display: 'flex', flexDirection: 'column', gap: 20 }}>
                 {/* Exam Code */}
                 <div>
-                  <label htmlFor="examCode" style={{ display: 'block', fontSize: '0.72rem', fontWeight: 800, color: '#EAA812', textTransform: 'uppercase', letterSpacing: '0.07em', marginBottom: 7 }}>1. EXAM CODE *</label>
+                  <label htmlFor="examCode" style={{ display: 'block', fontSize: '0.72rem', fontWeight: 800, color: 'var(--lw-gold-text, #EAA812)', textTransform: 'uppercase', letterSpacing: '0.07em', marginBottom: 7 }}>1. EXAM CODE *</label>
                   <input
                     id="examCode" type="text" required
                     placeholder="Enter Exam Code (e.g. FSD2026)"
                     value={form.examCode}
                     onChange={e => handleChange('examCode', e.target.value)}
                     autoComplete="off" spellCheck={false} maxLength={20}
-                    style={{ width: '100%', padding: '13px 16px', fontSize: '1.05rem', fontFamily: "'JetBrains Mono',monospace", fontWeight: 700, letterSpacing: '0.08em', borderRadius: 10, border: '1.5px solid rgba(234,168,18,0.3)', background: 'rgba(234,168,18,0.06)', color: '#FFFFFF', outline: 'none', boxSizing: 'border-box', transition: 'all 0.25s ease' }}
+                    style={{ width: '100%', padding: '13px 16px', fontSize: '1.05rem', fontFamily: "'JetBrains Mono',monospace", fontWeight: 700, letterSpacing: '0.08em', borderRadius: 10, border: '1.5px solid rgba(234,168,18,0.35)', background: 'var(--glass-bg)', color: 'var(--color-text)', outline: 'none', boxSizing: 'border-box', transition: 'all 0.25s ease' }}
                     onFocus={e => { e.target.style.borderColor = '#EAA812'; e.target.style.boxShadow = '0 0 0 3px rgba(234,168,18,0.2)'; }}
-                    onBlur={e => { e.target.style.borderColor = 'rgba(234,168,18,0.3)'; e.target.style.boxShadow = 'none'; }}
+                    onBlur={e => { e.target.style.borderColor = 'rgba(234,168,18,0.35)'; e.target.style.boxShadow = 'none'; }}
                   />
                   <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginTop: 6 }}>
-                    <span style={{ fontSize: '0.73rem', color: '#64748B' }}>Provided by your administrator or examination department</span>
+                    <span style={{ fontSize: '0.73rem', color: 'var(--color-text-muted)' }}>Provided by your administrator or examination department</span>
                   </div>
                 </div>
 
                 {/* Hall Ticket */}
                 <div>
-                  <label htmlFor="hallTicket" style={{ display: 'block', fontSize: '0.72rem', fontWeight: 800, color: '#EAA812', textTransform: 'uppercase', letterSpacing: '0.07em', marginBottom: 7 }}>2. HALL TICKET / ROLL NUMBER *</label>
+                  <label htmlFor="hallTicket" style={{ display: 'block', fontSize: '0.72rem', fontWeight: 800, color: 'var(--lw-gold-text, #EAA812)', textTransform: 'uppercase', letterSpacing: '0.07em', marginBottom: 7 }}>2. HALL TICKET / ROLL NUMBER *</label>
                   <input
                     id="hallTicket" type="text" required
                     placeholder="Enter hall ticket or roll number"
                     value={form.hallTicket}
                     onChange={e => handleChange('hallTicket', e.target.value)}
                     autoComplete="off" spellCheck={false} maxLength={32}
-                    style={{ width: '100%', padding: '13px 16px', fontSize: '1.05rem', fontFamily: "'JetBrains Mono',monospace", fontWeight: 700, letterSpacing: '0.05em', borderRadius: 10, border: '1.5px solid rgba(234,168,18,0.3)', background: 'rgba(234,168,18,0.06)', color: '#FFFFFF', outline: 'none', boxSizing: 'border-box', transition: 'all 0.25s ease' }}
+                    style={{ width: '100%', padding: '13px 16px', fontSize: '1.05rem', fontFamily: "'JetBrains Mono',monospace", fontWeight: 700, letterSpacing: '0.05em', borderRadius: 10, border: '1.5px solid rgba(234,168,18,0.35)', background: 'var(--glass-bg)', color: 'var(--color-text)', outline: 'none', boxSizing: 'border-box', transition: 'all 0.25s ease' }}
                     onFocus={e => { e.target.style.borderColor = '#EAA812'; e.target.style.boxShadow = '0 0 0 3px rgba(234,168,18,0.2)'; }}
-                    onBlur={e => { e.target.style.borderColor = 'rgba(234,168,18,0.3)'; e.target.style.boxShadow = 'none'; }}
+                    onBlur={e => { e.target.style.borderColor = 'rgba(234,168,18,0.35)'; e.target.style.boxShadow = 'none'; }}
                   />
-                  <div style={{ fontSize: '0.73rem', color: '#475569', marginTop: 5 }}>Your official student registration or university roll number</div>
+                  <div style={{ fontSize: '0.73rem', color: 'var(--color-text-muted)', marginTop: 5 }}>Your official student registration or university roll number</div>
                 </div>
 
                 {/* Password Verification Required when not already authenticated */}
                 {!hasStudentToken && (
                   <div>
                     <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 7 }}>
-                      <label htmlFor="examEntryPassword" style={{ display: 'block', fontSize: '0.72rem', fontWeight: 800, color: '#EAA812', textTransform: 'uppercase', letterSpacing: '0.07em', margin: 0 }}>
+                      <label htmlFor="examEntryPassword" style={{ display: 'block', fontSize: '0.72rem', fontWeight: 800, color: 'var(--lw-gold-text, #EAA812)', textTransform: 'uppercase', letterSpacing: '0.07em', margin: 0 }}>
                         3. ACCOUNT PASSWORD *
                       </label>
-                      <Link to="/forgot-password?portal=student" style={{ fontSize: '0.73rem', color: '#FFD000', textDecoration: 'none', fontWeight: 700 }}>
+                      <Link to="/forgot-password?portal=student" style={{ fontSize: '0.73rem', color: 'var(--lw-gold-text, #FFD000)', textDecoration: 'none', fontWeight: 700 }}>
                         Forgot / Activate via OTP?
                       </Link>
                     </div>
@@ -361,9 +361,9 @@ export default function EnterExamPage() {
                       value={form.password}
                       onChange={e => handleChange('password', e.target.value)}
                       autoComplete="current-password"
-                      style={{ width: '100%', padding: '13px 16px', fontSize: '1rem', borderRadius: 10, border: '1.5px solid rgba(234,168,18,0.3)', background: 'rgba(234,168,18,0.06)', color: '#FFFFFF', outline: 'none', boxSizing: 'border-box', transition: 'all 0.25s ease' }}
+                      style={{ width: '100%', padding: '13px 16px', fontSize: '1rem', borderRadius: 10, border: '1.5px solid rgba(234,168,18,0.35)', background: 'var(--glass-bg)', color: 'var(--color-text)', outline: 'none', boxSizing: 'border-box', transition: 'all 0.25s ease' }}
                     />
-                    <div style={{ fontSize: '0.72rem', color: '#94A3B8', marginTop: 5 }}>
+                    <div style={{ fontSize: '0.72rem', color: 'var(--color-text-muted)', marginTop: 5 }}>
                       Password or prior Email OTP sign-in is required (hall-ticket-only entry disabled).
                     </div>
                   </div>
@@ -413,22 +413,22 @@ export default function EnterExamPage() {
                 </button>
 
                 {/* Official Candidate Assistance & Instructions */}
-                <div style={{ marginTop: 16, paddingTop: 14, borderTop: '1px solid rgba(255, 255, 255, 0.08)', textAlign: 'left' }}>
+                <div style={{ marginTop: 16, paddingTop: 14, borderTop: '1px solid var(--color-border)', textAlign: 'left' }}>
                   <div style={{ display: 'flex', alignItems: 'center', gap: 6, marginBottom: 6 }}>
-                    <IconFileText size={15} color="#38BDF8" />
-                    <span style={{ fontSize: '0.76rem', fontWeight: 800, color: '#38BDF8', letterSpacing: '0.04em', textTransform: 'uppercase' }}>
+                    <IconFileText size={15} color="var(--lw-blue-text, #38BDF8)" />
+                    <span style={{ fontSize: '0.76rem', fontWeight: 800, color: 'var(--lw-blue-text, #38BDF8)', letterSpacing: '0.04em', textTransform: 'uppercase' }}>
                       Candidate Examination Assistance
                     </span>
                   </div>
-                  <p style={{ margin: 0, fontSize: '0.74rem', color: '#94A3B8', lineHeight: 1.5 }}>
+                  <p style={{ margin: 0, fontSize: '0.74rem', color: 'var(--color-text-muted)', lineHeight: 1.5 }}>
                     Enter your official <strong>Exam Code</strong> provided by your institution alongside your registered <strong>Hall Ticket / Roll Number</strong>. For credential assistance or section verification, contact your institutional invigilator.
                   </p>
                 </div>
               </form>
 
               {/* Security Note */}
-              <div style={{ marginTop: 20, fontSize: '0.74rem', color: '#475569', textAlign: 'center', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 6 }}>
-                <IconShield size={14} color="#64748B" />
+              <div style={{ marginTop: 20, fontSize: '0.74rem', color: 'var(--color-text-muted)', textAlign: 'center', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 6 }}>
+                <IconShield size={14} color="var(--color-text-muted)" />
                 <span>Synchronous assessment engine • Zero OTP required • Exam code system</span>
               </div>
             </div>

@@ -34,7 +34,7 @@ export const AntiLeakWatermark: React.FC<AntiLeakWatermarkProps> = ({
 
   const secondaryLine = useMemo(() => {
     const code = String(examCode || 'EXAM').trim().toUpperCase();
-    return showExamCode ? `${code} · LogicWhileLiRE` : 'LogicWhileLiRE';
+    return showExamCode ? `${code} · LogicWhile LiRE` : 'LogicWhile LiRE';
   }, [examCode, showExamCode]);
 
   const cells = useMemo(() => Array.from({ length: 40 }, (_, i) => i), []);

@@ -10,7 +10,7 @@ export interface BrandLogoProps {
 }
 
 /**
- * Official LogicWhileLiRE Master Brand Logo Component (Elevated Edition)
+ * Official LogicWhile LiRE Master Brand Logo Component (Elevated Edition)
  * Crafted with elevated golden circuit glow, holographic bevel, and high-fidelity typography.
  * 
  * Emblem elements:
@@ -70,7 +70,7 @@ export default function BrandLogo({
     hero: { h: 360, markW: 360, fontSize: 52, subSize: 20,  tagSize: 17,  gap: 24 },
   }[size];
 
-  // LogicWhileLiRE Official Logo Color Palette (Navy #0A1C68 · Orange #FF7A00 · Gold #FFB400)
+  // LogicWhile LiRE Official Logo Color Palette (Navy #0A1C68 · Orange #FF7A00 · Gold #FFB400)
   const goldGlow    = isDark ? 'rgba(255, 180, 0, 0.55)' : 'rgba(255, 180, 0, 0.35)';
   const navyAccent  = isDark ? '#FFFFFF' : '#0A1C68';
   const orangeColor = '#FF7A00';
@@ -104,7 +104,7 @@ export default function BrandLogo({
         >
           <img
             src="/brand/logicwhilelire-official.png"
-            alt="LogicWhileLiRE Official Logo"
+            alt="LogicWhile LiRE Official Logo"
             style={{
               height: dims.h,
               width: dims.h,
@@ -133,7 +133,7 @@ export default function BrandLogo({
           maxWidth: '100%',
           position: 'relative',
         }}
-        aria-label="LogicWhileLiRE Assessment Sub-Branch · Elevating Coding Knowledge"
+        aria-label="LogicWhile LiRE Assessment Sub-Branch · Elevating Coding Knowledge"
       >
         <div
           style={{
@@ -173,12 +173,12 @@ export default function BrandLogo({
             }}
           >
             <span style={{ display: 'inline-block', width: 6, height: 6, borderRadius: '50%', background: orangeColor, boxShadow: `0 0 6px ${orangeColor}` }} />
-            <span>LogicWhileLiRE</span>
+            <span>LogicWhile LiRE</span>
           </div>
 
           <img
             src="/brand/logicwhilelire-official.png"
-            alt="LogicWhileLiRE Assessment Division"
+            alt="LogicWhile LiRE Assessment Division"
             style={{
               maxWidth: size === 'hero' ? 440 : size === 'lg' ? 320 : size === 'xl' ? 380 : 270,
               width: '100%',
@@ -236,7 +236,7 @@ export default function BrandLogo({
         userSelect: 'none',
         position: 'relative',
       }}
-      aria-label="LogicWhileLiRE Assessment Sub-Branch · Elevating Coding Knowledge"
+      aria-label="LogicWhile LiRE Assessment Sub-Branch · Elevating Coding Knowledge"
     >
       {/* Official Elevated Emblem Mark Image */}
       <div
@@ -270,9 +270,9 @@ export default function BrandLogo({
 
       {/* Typography Lockup Column */}
       <div style={{ display: 'flex', flexDirection: 'column', justifyContent: 'center', lineHeight: 1.15, minWidth: 0 }}>
-        {/* Wordmark: single cohesive LogicWhileLiRE (no gap, no split box) */}
+        {/* Wordmark: single cohesive LogicWhile LiRE (no gap, no split box) */}
         <div
-          title="LogicWhileLiRE — Live Rank Engine"
+          title="LogicWhile LiRE — Live Rank Engine"
           style={{
             fontFamily: "var(--font-display, 'Rajdhani', 'Plus Jakarta Sans', system-ui, sans-serif)",
             fontSize: dims.fontSize + 2,
@@ -287,7 +287,7 @@ export default function BrandLogo({
           <span style={{ color: orangeColor, textShadow: isDark ? '0 0 12px rgba(255, 122, 0, 0.32)' : 'none' }}>
             Logic
           </span>
-          <span style={{ color: isDark ? '#FFFFFF' : '#0A1C68' }}>
+          <span style={{ color: isDark ? '#FFFFFF' : '#0A1C68', marginRight: '0.24em' }}>
             While
           </span>
           <span

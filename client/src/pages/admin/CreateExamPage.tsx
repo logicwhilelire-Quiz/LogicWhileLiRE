@@ -1350,18 +1350,22 @@ function Step5QuestionPaper({
         {(form.section_meta || []).length > 0 && (
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(260px, 1fr))', gap: 10, marginBottom: 12 }}>
             {(form.section_meta || []).map((sec, idx) => (
-              <div key={`${sec.name}-${idx}`} style={{ padding: '10px 12px', borderRadius: 8, background: 'rgba(255,255,255,0.03)', border: '1px solid rgba(255,255,255,0.1)', display: 'flex', flexDirection: 'column', gap: 6 }}>
+              <div key={idx} style={{ padding: '10px 12px', borderRadius: 8, background: 'rgba(255,255,255,0.03)', border: '1px solid rgba(255,255,255,0.1)', display: 'flex', flexDirection: 'column', gap: 6 }}>
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 6 }}>
                   <input
                     type="text"
                     className="form-input"
                     value={sec.name}
                     onChange={(e) => {
+                      const prevName = sec.name
                       const val = e.target.value
                       setForm(p => ({
                         ...p,
                         section_meta: (p.section_meta || []).map((item, i) => i === idx ? { ...item, name: val } : item),
                       }))
+                      if (prevName && val.trim() && prevName !== val) {
+                        setQuestions(qs => qs.map(q => ((q.section || '').trim() === prevName.trim() ? { ...q, section: val } : q)))
+                      }
                     }}
                     style={{ fontSize: '0.78rem', fontWeight: 800, padding: '3px 7px', flex: 1 }}
                   />

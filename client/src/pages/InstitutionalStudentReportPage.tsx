@@ -764,7 +764,7 @@ export default function InstitutionalStudentReportPage() {
           <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: 8 }}>
             <IconCpu size={20} color="#FFD000" />
             <h4 style={{ margin: 0, fontSize: '0.94rem', fontWeight: 800, color: '#FFD000' }}>
-              LogicWhileLiRE Assessment Intelligence &bull; {hasAttempts ? 'Official Diagnostic Evaluation' : 'Pre-Exam Enrollment Status'}
+              LogicWhile LiRE Assessment Intelligence &bull; {hasAttempts ? 'Official Diagnostic Evaluation' : 'Pre-Exam Enrollment Status'}
             </h4>
           </div>
           {hasAttempts ? (

@@ -125,20 +125,260 @@ export function extractQuestionOptions(q: Record<string, any>, dbType: DbQuestio
 }
 
 /**
+ * Normalizes a spreadsheet/document header key by stripping UTF-8 BOM, zero-width spaces,
+ * whitespace, underscores, hyphens, and parentheses.
+ */
+export function normalizeSpreadsheetHeader(rawKey: string): string {
+  return String(rawKey ?? '')
+    .replace(/[\uFEFF\u200B-\u200D\u2060]/g, '')
+    .trim()
+    .toLowerCase()
+    .replace(/[\s_\-()]/g, '');
+}
+
+/**
+ * Parses an Excel (.xlsx/.xls) or CSV (.csv) buffer cleanly, stripping UTF-8 BOM on CSVs
+ * and filtering out completely empty trailing rows while preserving 1-based Excel row numbers.
+ */
+export function readSpreadsheetRowsWithRowNumbers(
+  XLSXLib: typeof import('xlsx'),
+  buffer: Buffer,
+  originalName = '',
+  mime = ''
+): { rows: Array<{ row: Record<string, any>; rowNumber: number }>; matrix: unknown[][] } {
+  const lowerName = String(originalName || '').toLowerCase();
+  const lowerMime = String(mime || '').toLowerCase();
+  const isCsv =
+    lowerName.endsWith('.csv') ||
+    lowerMime.includes('csv') ||
+    lowerMime === 'text/plain';
+
+  let workbook: import('xlsx').WorkBook;
+  if (isCsv) {
+    // Decode UTF-8 cleanly and strip BOM (\uFEFF) so first column header isn't corrupted
+    const csvText = buffer.toString('utf8').replace(/^\uFEFF/, '');
+    workbook = XLSXLib.read(csvText, { type: 'string', raw: false });
+  } else {
+    workbook = XLSXLib.read(buffer, { type: 'buffer' });
+  }
+
+  const sheetName = workbook.SheetNames.includes('Questions') ? 'Questions' : workbook.SheetNames[0];
+  if (!sheetName) {
+    return { rows: [], matrix: [] };
+  }
+
+  const sheet = workbook.Sheets[sheetName];
+  const matrix: unknown[][] = XLSXLib.utils.sheet_to_json(sheet, { header: 1, defval: '', blankrows: true });
+  const rawObjects = XLSXLib.utils.sheet_to_json<Record<string, any>>(sheet, { defval: '', raw: true, blankrows: true });
+
+  const rows: Array<{ row: Record<string, any>; rowNumber: number }> = [];
+  for (let i = 0; i < rawObjects.length; i++) {
+    const raw = rawObjects[i];
+    const cleanObj: Record<string, any> = {};
+    let hasAnyValue = false;
+    for (const [k, v] of Object.entries(raw)) {
+      const cleanKey = String(k).replace(/[\uFEFF\u200B-\u200D\u2060]/g, '').trim();
+      cleanObj[cleanKey] = v;
+      if (String(v ?? '').trim() !== '') {
+        hasAnyValue = true;
+      }
+    }
+    if (!hasAnyValue) continue;
+    rows.push({ row: cleanObj, rowNumber: i + 2 });
+  }
+
+  return { rows, matrix };
+}
+
+const EXPLICIT_ANSWER_KEY_HEADERS = new Set([
+  'correctanswers',
+  'correctanswer',
+  'correctoption',
+  'correctoptions',
+  'correctkey',
+  'answerkey',
+  'key',
+  'correct',
+  'correctindex',
+  'answerindex',
+]);
+
+/**
+ * Detects whether a sheet uses an explicit `*index` column header (`Correct Index`, `Answer Index`)
+ * and whether its numeric keys are 0-based (contains `0` or `*index` header).
+ */
+export function detectAnswerKeyMode(rows: Array<Record<string, any>>): {
+  useZeroBased: boolean;
+  hasIndexHeader: boolean;
+} {
+  let hasIndexHeader = false;
+  let hasZeroValue = false;
+  for (const r of rows) {
+    for (const [k, v] of Object.entries(r)) {
+      const ck = normalizeSpreadsheetHeader(k);
+      if (ck === 'correctindex' || ck === 'answerindex') hasIndexHeader = true;
+      if (EXPLICIT_ANSWER_KEY_HEADERS.has(ck)) {
+        if (String(v ?? '').trim() === '0') hasZeroValue = true;
+      }
+    }
+  }
+  return {
+    useZeroBased: hasIndexHeader || hasZeroValue,
+    hasIndexHeader,
+  };
+}
+
+export function detectZeroBasedAnswerSheet(rows: Array<Record<string, any>>): boolean {
+  return detectAnswerKeyMode(rows).useZeroBased;
+}
+
+/**
+ * Resolves an MCQ answer key from letter ("A", "(B)", "Option C", "C. Paris"),
+ * numeric index (0-based or 1-based), or exact option text match.
+ *
+ * Canonical Ambiguous Numeric Rule:
+ *  - If `isIndexHeader` is true (column is `Correct Index` / `Answer Index`),
+ *    bare numeric values `0..4` are ALWAYS treated as positional option indices
+ *    before comparing option texts.
+ *  - Otherwise (for `Correct Answer` / `Correct Option` / `Answer Key`), if the
+ *    trimmed answer uniquely matches one of `options` (case-insensitive), exact
+ *    option-text match takes precedence (so options ["1","2","3","4"] + "2" -> B,
+ *    and options ["4","3","2","1"] + "2" -> C). If no unique option-text match
+ *    exists, bare digits fall back to positional indexing (1->A..4->D by default,
+ *    or 0->A..3->D when `useZeroBased` is true).
+ */
+export function resolveMcqAnswerKey(
+  rawVal: unknown,
+  options: Array<string | undefined | null>,
+  useZeroBased = false,
+  hasExplicitCol = true,
+  isIndexHeader = false
+): string {
+  const trimmed = String(rawVal ?? '').replace(/[\uFEFF\u200B-\u200D\u2060]/g, '').trim();
+  if (!trimmed) return '';
+
+  // 0. If explicit *Index header and bare digit, index wins unconditionally
+  if (isIndexHeader && /^[0-5]$/.test(trimmed)) {
+    const num = Number(trimmed);
+    const idx = useZeroBased ? num : num - 1;
+    if (idx >= 0 && idx <= 4) return ['A', 'B', 'C', 'D', 'E'][idx];
+    return trimmed;
+  }
+
+  // 1. Exact option text match (case-insensitive) when unique among options
+  const normOpts = options.map((o) => String(o ?? '').trim().toLowerCase());
+  const trimmedLower = trimmed.toLowerCase();
+  const textMatches: number[] = [];
+  normOpts.forEach((o, idx) => {
+    if (o && o === trimmedLower) textMatches.push(idx);
+  });
+  if (textMatches.length === 1 && textMatches[0] <= 4) {
+    return ['A', 'B', 'C', 'D', 'E'][textMatches[0]];
+  }
+
+  // 2. Pure numeric key (0..5)
+  if (/^[0-5]$/.test(trimmed)) {
+    const num = Number(trimmed);
+    const idx = useZeroBased ? num : num - 1;
+    if (idx >= 0 && idx <= 4) return ['A', 'B', 'C', 'D', 'E'][idx];
+    return trimmed;
+  }
+
+  // 3. Prefixed numeric like "Option 2" or "2. Paris" or "(2)"
+  const numPrefix = trimmed.match(/^(?:(?:option|choice|ans(?:wer)?)\s*)?\(?([1-5])\)?(?:[.):\-\s]+.*)?$/i);
+  if (numPrefix) {
+    const idx = Number(numPrefix[1]) - 1;
+    if (idx >= 0 && idx <= 4) return ['A', 'B', 'C', 'D', 'E'][idx];
+  }
+
+  // 4. Letter key: "A", "(b)", "Option C", "Choice D", "B. Paris", "C) 42"
+  const letterOnly = trimmed.match(/^(?:(?:option|choice|ans(?:wer)?)\s*[:\-]?\s*)?\(?([a-e])\)?$/i);
+  if (letterOnly) return letterOnly[1].toUpperCase();
+
+  const letterPrefixed = trimmed.match(/^(?:(?:option|choice|ans(?:wer)?)\s*[:\-]?\s*)?\(?([a-e])\)?[.):\-]\s+\S+/i);
+  if (letterPrefixed) return letterPrefixed[1].toUpperCase();
+
+  return hasExplicitCol ? trimmed : '';
+}
+
+/**
+ * Detects whether a bare numeric MCQ answer key (e.g. "2") is ambiguous against
+ * numeric option values (e.g. options ["1","2","3","4"] or ["4","3","2","1"]).
+ * Returns a human-readable warning string for import preview UI, or null if unambiguous.
+ */
+export function detectAmbiguousNumericAnswer(
+  rawVal: unknown,
+  options: Array<string | undefined | null>,
+  useZeroBased = false,
+  isIndexHeader = false
+): string | null {
+  if (isIndexHeader) return null;
+  const trimmed = String(rawVal ?? '').replace(/[\uFEFF\u200B-\u200D\u2060]/g, '').trim();
+  if (!/^[0-5]$/.test(trimmed)) return null;
+
+  const letters = ['A', 'B', 'C', 'D', 'E'];
+  const normOpts = options.map((o) => String(o ?? '').trim());
+  const numericOptsCount = normOpts.filter((o) => /^-?\d+(?:\.\d+)?$/.test(o)).length;
+  if (numericOptsCount === 0) return null;
+
+  const textMatches: number[] = [];
+  normOpts.forEach((o, idx) => {
+    if (o && o.toLowerCase() === trimmed.toLowerCase()) textMatches.push(idx);
+  });
+
+  const num = Number(trimmed);
+  const posIdx = useZeroBased ? num : num - 1;
+  const posLetter = posIdx >= 0 && posIdx <= 4 ? letters[posIdx] : null;
+
+  if (textMatches.length === 1 && textMatches[0] <= 4) {
+    const matchedLetter = letters[textMatches[0]];
+    if (posLetter && matchedLetter !== posLetter) {
+      return `Ambiguous numeric answer "${trimmed}" with numeric options: matched exact option text (${matchedLetter} = "${normOpts[textMatches[0]]}") rather than positional index (${posLetter}). Use letter key "${matchedLetter}" or a "Correct Index" column to avoid ambiguity.`;
+    }
+    return `Numeric answer "${trimmed}" on numeric options interpreted as ${matchedLetter} ("${normOpts[textMatches[0]]}"). Use letter keys (A-D) to make intent explicit.`;
+  }
+
+  if (numericOptsCount >= 2 && posLetter) {
+    return `Numeric answer "${trimmed}" with numeric options interpreted as positional option ${posLetter} ("${normOpts[posIdx] || ''}"). Use letter keys (A-D) to avoid ambiguity.`;
+  }
+
+  return null;
+}
+
+/**
  * Normalizes correct_answer for DB storage ('A' | 'B' | 'C' | 'D' for MCQ; safe fallback for coding).
  */
-export function normalizeCorrectAnswer(raw: unknown, dbType: DbQuestionType): string {
+export function normalizeCorrectAnswer(
+  raw: unknown,
+  dbType: DbQuestionType,
+  options?: Array<string | undefined | null>,
+  useZeroBased = true
+): string {
   if (dbType === 'essay') {
     const rawStr = String(raw ?? '').trim();
     return rawStr ? rawStr.slice(0, 4000) : 'ESSAY';
   }
-  const str = String(raw ?? '').trim().toUpperCase();
-  if (str === '0') return 'A';
-  if (str === '1') return 'B';
-  if (str === '2') return 'C';
-  if (str === '3') return 'D';
-  if (['A', 'B', 'C', 'D'].includes(str)) return str;
-  return dbType === 'coding' ? 'A' : (str || 'A');
+  const str = String(raw ?? '').trim();
+  if (!str) return dbType === 'coding' ? 'A' : 'A';
+
+  if (options && options.length > 0) {
+    const resolved = resolveMcqAnswerKey(str, options, useZeroBased, true).toUpperCase();
+    if (['A', 'B', 'C', 'D'].includes(resolved)) return resolved;
+  }
+
+  const upper = str.toUpperCase();
+  if (['A', 'B', 'C', 'D'].includes(upper)) return upper;
+
+  const letterMatch = upper.match(/^(?:(?:OPTION|CHOICE|ANS(?:WER)?)\s*[:\-]?\s*)?\(?([A-D])\)?(?:[.):\-]\s*.*)?$/);
+  if (letterMatch) return letterMatch[1];
+
+  if (upper === '0') return 'A';
+  if (upper === '1') return useZeroBased ? 'B' : 'A';
+  if (upper === '2') return useZeroBased ? 'C' : 'B';
+  if (upper === '3') return useZeroBased ? 'D' : 'C';
+  if (upper === '4') return 'D';
+
+  return dbType === 'coding' ? 'A' : upper;
 }
 
 /**

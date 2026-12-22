@@ -56,6 +56,7 @@ interface PreviewItem {
   duplicate?: boolean;
   duplicate_of_row?: number | null;
   errors: string[];
+  warnings?: string[];
 }
 
 const SELECT_DARK_STYLE: React.CSSProperties = {
@@ -90,6 +91,10 @@ function revalidatePreviewRows(items: PreviewItem[]) {
         ? 'Diagram'
         : tLower === 'aptitude'
         ? 'Aptitude'
+        : tLower === 'pseudocode' || tLower === 'pseudo_code'
+        ? 'Pseudocode'
+        : tLower === 'essay' || tLower === 'writing' || tLower === 'subjective'
+        ? 'Essay'
         : 'MCQ';
 
     let duplicate = false;
@@ -109,12 +114,38 @@ function revalidatePreviewRows(items: PreviewItem[]) {
     }
 
     const correctPreserved = preservePreviewText(item.correct_answer || '');
-    const correct = correctPreserved.trim();
-    if (!correct) {
+    let correct = correctPreserved.trim();
+    if (cType === 'MCQ' || cType === 'Diagram' || cType === 'Pseudocode' || cType === 'Aptitude') {
+      const optList = [item.option_a, item.option_b, item.option_c, item.option_d].map((o) => String(o || '').trim().toLowerCase());
+      const exactIdx = optList.findIndex((o) => o && o === correct.toLowerCase());
+      if (exactIdx >= 0) {
+        correct = ['A', 'B', 'C', 'D'][exactIdx];
+      } else {
+        const mLet = correct.match(/^(?:(?:option|choice|ans(?:wer)?)\s*[:-]?\s*)?\(?([a-d])\)?(?:[.):-]\s*.*)?$/i);
+        if (mLet) correct = mLet[1].toUpperCase();
+        else if (/^[1-4]$/.test(correct)) correct = ['A', 'B', 'C', 'D'][Number(correct) - 1];
+      }
+    }
+    const warnings: string[] = [...(Array.isArray(item.warnings) ? item.warnings : [])];
+    const trimmedRawAns = correctPreserved.trim();
+    const numericOpts = [item.option_a, item.option_b, item.option_c, item.option_d]
+      .map((o) => String(o || '').trim())
+      .filter((o) => /^-?\d+(?:\.\d+)?$/.test(o));
+    if (
+      (cType === 'MCQ' || cType === 'Diagram' || cType === 'Pseudocode' || cType === 'Aptitude') &&
+      /^[0-5]$/.test(trimmedRawAns) &&
+      numericOpts.length > 0 &&
+      warnings.length === 0
+    ) {
+      warnings.push(
+        `Numeric answer "${trimmedRawAns}" with numeric options interpreted as ${correct || trimmedRawAns}. Use letter keys (A-D) to avoid ambiguity.`
+      );
+    }
+    if (cType !== 'Essay' && !correct) {
       errors.push('Correct Answer is required');
     }
 
-    if (cType === 'MCQ' || cType === 'Diagram') {
+    if (cType === 'MCQ' || cType === 'Diagram' || cType === 'Pseudocode' || cType === 'Aptitude') {
       if (!String(item.option_a || '').trim()) errors.push(`Option A is required for ${cType}`);
       if (!String(item.option_b || '').trim()) errors.push(`Option B is required for ${cType}`);
       if (!String(item.option_c || '').trim()) errors.push(`Option C is required for ${cType}`);
@@ -140,7 +171,7 @@ function revalidatePreviewRows(items: PreviewItem[]) {
     if (cType === 'Coding' && !String(item.test_cases || '').trim()) {
       errors.push('Test cases are required for Coding questions');
     }
-    if (!item.marks || Number(item.marks) <= 0) {
+    if (cType !== 'Essay' && (!item.marks || Number(item.marks) <= 0)) {
       errors.push('Marks must be a positive number greater than 0');
     }
 
@@ -153,21 +184,33 @@ function revalidatePreviewRows(items: PreviewItem[]) {
       question: qPreserved,
       starter_code: item.starter_code ? preservePreviewText(item.starter_code) : item.starter_code,
       type: cType,
-      correct_answer: (cType === 'MCQ' || cType === 'Diagram') && correct ? correct.toUpperCase() : correctPreserved,
+      marks: cType === 'Essay' ? 0 : item.marks,
+      correct_answer: cType === 'Essay'
+        ? 'A'
+        : (cType === 'MCQ' || cType === 'Diagram' || cType === 'Pseudocode' || cType === 'Aptitude') && correct
+          ? correct.toUpperCase()
+          : correctPreserved,
       valid: isValid,
       duplicate,
       duplicate_of_row: duplicateOfRow,
       errors,
+      warnings,
     };
   });
+
+  const warningCount = updated.filter((r) => Array.isArray(r.warnings) && r.warnings.length > 0).length;
 
   return {
     total_rows: updated.length,
     valid_count: validCount,
     invalid_count: invalidCount,
+    warning_count: warningCount,
     duplicate_count: duplicateCount,
     preview: updated,
     errors: updated.filter((r) => !r.valid).map((r) => `Row ${r.row_number}: ${r.errors.join('; ')}`),
+    warnings: updated
+      .filter((r) => Array.isArray(r.warnings) && r.warnings.length > 0)
+      .map((r) => `Row ${r.row_number}: ${(r.warnings || []).join('; ')}`),
     can_import: validCount > 0,
   };
 }
@@ -195,8 +238,10 @@ export default function ImportQuestionsPage() {
     total_rows: number;
     valid_count: number;
     invalid_count: number;
+    warning_count?: number;
     preview: PreviewItem[];
     errors: string[];
+    warnings?: string[];
     can_import: boolean;
   } | null>(null);
 
@@ -872,6 +917,17 @@ export default function ImportQuestionsPage() {
                     {previewData.invalid_count}
                   </div>
                 </div>
+
+                {(previewData.warning_count || 0) > 0 && (
+                  <div className="card" style={{ padding: '16px 20px', background: 'rgba(245, 158, 11, 0.12)', border: '1px solid rgba(245, 158, 11, 0.42)' }}>
+                    <div style={{ color: '#fbbf24', fontSize: '0.75rem', fontWeight: 700, textTransform: 'uppercase' }}>
+                      Ambiguous Answer Warnings
+                    </div>
+                    <div style={{ fontSize: '1.8rem', fontWeight: 900, color: '#f59e0b', marginTop: 4 }}>
+                      {previewData.warning_count}
+                    </div>
+                  </div>
+                )}
               </div>
 
               {/* Confirm Import Banner */}
@@ -1020,6 +1076,11 @@ export default function ImportQuestionsPage() {
                                   {q.duplicate ? 'DUPLICATE' : 'INVALID'}
                                 </span>
                               )}
+                              {q.warnings && q.warnings.length > 0 && (
+                                <span style={{ fontSize: '0.68rem', fontWeight: 800, color: '#fbbf24', background: 'rgba(245, 158, 11, 0.2)', padding: '2px 7px', borderRadius: 8, display: 'inline-block', marginTop: 4, border: '1px solid rgba(245, 158, 11, 0.45)' }}>
+                                  WARNING
+                                </span>
+                              )}
                             </td>
 
                             <td style={{ padding: '12px 14px', textAlign: 'center', verticalAlign: 'top' }}>
@@ -1111,6 +1172,18 @@ export default function ImportQuestionsPage() {
                                   {q.errors.map((err, eIdx) => (
                                     <div key={eIdx} style={{ color: '#fee2e2', fontSize: '0.73rem', fontFamily: 'monospace' }}>
                                       &bull; {err}
+                                    </div>
+                                  ))}
+                                </div>
+                              )}
+                              {q.warnings && q.warnings.length > 0 && (
+                                <div style={{ marginTop: 8, padding: '6px 10px', background: 'rgba(245, 158, 11, 0.15)', borderRadius: 6, border: '1px solid rgba(245, 158, 11, 0.45)' }}>
+                                  <div style={{ color: '#fbbf24', fontWeight: 700, fontSize: '0.74rem', marginBottom: 2 }}>
+                                    ROW #{q.row_number} WARNING:
+                                  </div>
+                                  {q.warnings.map((w, wIdx) => (
+                                    <div key={wIdx} style={{ color: '#fef3c7', fontSize: '0.73rem' }}>
+                                      &bull; {w}
                                     </div>
                                   ))}
                                 </div>

@@ -71,31 +71,23 @@ export default function Dashboard() {
   const [studentsCount, setStudentsCount] = useState<number>(0);
   const [resultsCount, setResultsCount] = useState<number>(0);
   const [templateCount, setTemplateCount] = useState<number | null>(null);
+  const [togglingId, setTogglingId] = useState<string | null>(null);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [actionBanner, setActionBanner] = useState<{ text: string; ok: boolean } | null>(null);
 
-  useEffect(() => {
-    try {
-      const userStr = localStorage.getItem('admin_user');
-      if (userStr) {
-        const u = JSON.parse(userStr);
-        if (u.role === 'inspector' || u.role === 'college_admin') {
-          navigate('/admin/inspector', { replace: true });
-          return;
-        }
-        if (u.role === 'faculty') {
-          navigate('/admin/exams', { replace: true });
-          return;
-        }
-      }
-    } catch {}
-
+  const loadDashboardData = () => {
     setLoading(true);
+    setLoadError(null);
     const token = localStorage.getItem('admin_token') || sessionStorage.getItem('admin_token');
     const headers = token ? { Authorization: `Bearer ${token}` } : {};
 
     Promise.all([
       listExams()
         .then((r) => setExams(r.data.exams || []))
-        .catch(() => setExams([])),
+        .catch((err) => {
+          setExams([]);
+          setLoadError(err?.response?.data?.error || err?.message || 'Unable to reach assessment server.');
+        }),
       axios
         .get(`${API_BASE_URL}/api/admin/dashboard-widgets`, { headers })
         .then((r) => {
@@ -116,15 +108,50 @@ export default function Dashboard() {
         })
         .catch(() => {}),
     ]).finally(() => setLoading(false));
+  };
+
+  useEffect(() => {
+    try {
+      const userStr = localStorage.getItem('admin_user');
+      if (userStr) {
+        const u = JSON.parse(userStr);
+        if (u.role === 'inspector' || u.role === 'college_admin') {
+          navigate('/admin/inspector', { replace: true });
+          return;
+        }
+        if (u.role === 'faculty') {
+          navigate('/admin/exams', { replace: true });
+          return;
+        }
+      }
+    } catch {}
+
+    loadDashboardData();
   }, [navigate]);
 
   const activeCount = widgets?.live_exams_count ?? exams.filter((e) => e.is_active).length;
 
   async function handleToggle(exam: Exam) {
-    await activateExam(exam.id, !exam.is_active);
-    setExams((prev) =>
-      prev.map((e) => (e.id === exam.id ? { ...e, is_active: !exam.is_active } : e))
-    );
+    setTogglingId(exam.id);
+    setActionBanner(null);
+    const nextState = !exam.is_active;
+    try {
+      await activateExam(exam.id, nextState);
+      setExams((prev) =>
+        prev.map((e) => (e.id === exam.id ? { ...e, is_active: nextState } : e))
+      );
+      setActionBanner({
+        ok: true,
+        text: `Assessment "${exam.title}" is now ${nextState ? 'LIVE' : 'INACTIVE'}.`,
+      });
+    } catch (err: any) {
+      setActionBanner({
+        ok: false,
+        text: err?.response?.data?.error || `Failed to ${nextState ? 'launch' : 'deactivate'} "${exam.title}".`,
+      });
+    } finally {
+      setTogglingId(null);
+    }
   }
 
   return (
@@ -136,8 +163,8 @@ export default function Dashboard() {
           {/* Header */}
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 28, flexWrap: 'wrap', gap: 16 }}>
             <div>
-              <div style={{ fontSize: '0.78rem', color: '#FFB400', fontWeight: 800, textTransform: 'uppercase', letterSpacing: '0.08em', marginBottom: 4 }}>
-                <span style={{ color: '#FF7A00' }}>Logic</span><span style={{ color: '#FFFFFF' }}>While</span><span style={{ color: '#FFB400' }}>LiRE</span> <span style={{ color: '#CBD5E1' }}>Control Center</span>
+              <div style={{ fontSize: '0.78rem', color: 'var(--lw-gold-text, #FFB400)', fontWeight: 800, textTransform: 'uppercase', letterSpacing: '0.08em', marginBottom: 4 }}>
+                <span style={{ color: 'var(--lw-orange-text, #FF7A00)' }}>Logic</span><span style={{ color: 'var(--color-text)' }}>While</span>{' '}<span style={{ color: 'var(--lw-gold-text, #FFB400)' }}>LiRE</span> <span style={{ color: 'var(--color-text-muted)' }}>Control Center</span>
               </div>
               <h1 style={{ fontSize: '1.9rem', fontWeight: 800, color: 'var(--color-text)', margin: 0, fontFamily: 'var(--font-display)' }}>
                 Administrative Dashboard
@@ -185,116 +212,142 @@ export default function Dashboard() {
               'Review Essay 5-Level AI Ratings, Export Filtered Excel/PDF Results & Run Drive Restore Tests.',
             ]}
           />
+
+          {loadError && (
+            <div className="alert alert-error mb-3" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12, flexWrap: 'wrap', marginBottom: 16 }}>
+              <span>{loadError}</span>
+              <button type="button" className="btn btn-sm btn-secondary" onClick={loadDashboardData}>
+                Retry Sync
+              </button>
+            </div>
+          )}
+
+          {actionBanner && (
+            <div
+              className={`alert ${actionBanner.ok ? 'alert-success' : 'alert-error'}`}
+              style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12, marginBottom: 16 }}
+            >
+              <span>{actionBanner.text}</span>
+              <button
+                type="button"
+                onClick={() => setActionBanner(null)}
+                style={{ background: 'none', border: 'none', color: 'inherit', fontWeight: 700, cursor: 'pointer' }}
+                aria-label="Dismiss message"
+              >
+                ✕
+              </button>
+            </div>
+          )}
           {/* ── 6 CORE METRIC CARDS: Colleges, Students, Active Exams, Live Attendance, Results, Alerts ── */}
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(280px, 1fr))', gap: 16, marginBottom: 24 }}>
             {/* Card 1: Colleges */}
             <div
-              className="card"
+              className="card lw-glass"
               onClick={() => navigate('/admin/colleges')}
-              style={{ padding: '18px 20px', background: 'rgba(11, 18, 38, 0.75)', border: '1px solid rgba(56, 189, 248, 0.3)', borderRadius: 12, cursor: 'pointer', transition: 'transform 0.15s ease' }}
+              style={{ padding: '18px 20px', border: '1px solid rgba(56, 189, 248, 0.36)', borderRadius: 14, cursor: 'pointer', transition: 'transform 0.15s ease' }}
             >
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                <span style={{ fontSize: '0.72rem', textTransform: 'uppercase', color: '#38BDF8', fontWeight: 800, letterSpacing: '0.05em' }}>
+                <span style={{ fontSize: '0.72rem', textTransform: 'uppercase', color: 'var(--lw-blue-text, #38BDF8)', fontWeight: 800, letterSpacing: '0.05em' }}>
                   Colleges &amp; Campuses
                 </span>
-                <IconBuilding size={20} color="#38BDF8" />
+                <IconBuilding size={20} color="var(--lw-blue-text, #38BDF8)" />
               </div>
-              <div style={{ fontSize: '2.1rem', fontWeight: 800, color: '#FFFFFF', marginTop: 6, fontFamily: 'var(--font-display)' }}>
+              <div style={{ fontSize: '2.1rem', fontWeight: 800, color: 'var(--color-text)', marginTop: 6, fontFamily: 'var(--font-display)' }}>
                 <AnimatedCounter value={collegesCount} />
               </div>
-              <div style={{ fontSize: '0.76rem', color: 'var(--color-text-faint)', marginTop: 4 }}>
+              <div style={{ fontSize: '0.76rem', color: 'var(--color-text-muted)', marginTop: 4 }}>
                 Autonomous collegiate nodes
               </div>
             </div>
 
             {/* Card 2: Students */}
             <div
-              className="card"
+              className="card lw-glass"
               onClick={() => navigate('/admin/students')}
-              style={{ padding: '18px 20px', background: 'rgba(11, 18, 38, 0.75)', border: '1px solid rgba(99, 102, 241, 0.3)', borderRadius: 12, cursor: 'pointer', transition: 'transform 0.15s ease' }}
+              style={{ padding: '18px 20px', border: '1px solid rgba(99, 102, 241, 0.36)', borderRadius: 14, cursor: 'pointer', transition: 'transform 0.15s ease' }}
             >
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                <span style={{ fontSize: '0.72rem', textTransform: 'uppercase', color: '#818CF8', fontWeight: 800, letterSpacing: '0.05em' }}>
+                <span style={{ fontSize: '0.72rem', textTransform: 'uppercase', color: 'var(--lw-blue-text, #818CF8)', fontWeight: 800, letterSpacing: '0.05em' }}>
                   Authoritative Students
                 </span>
-                <IconUsers size={20} color="#818CF8" />
+                <IconUsers size={20} color="var(--lw-blue-text, #818CF8)" />
               </div>
-              <div style={{ fontSize: '2.1rem', fontWeight: 800, color: '#FFFFFF', marginTop: 6, fontFamily: 'var(--font-display)' }}>
+              <div style={{ fontSize: '2.1rem', fontWeight: 800, color: 'var(--color-text)', marginTop: 6, fontFamily: 'var(--font-display)' }}>
                 <AnimatedCounter value={studentsCount} />
               </div>
-              <div style={{ fontSize: '0.76rem', color: 'var(--color-text-faint)', marginTop: 4 }}>
+              <div style={{ fontSize: '0.76rem', color: 'var(--color-text-muted)', marginTop: 4 }}>
                 Enrolled candidate records
               </div>
             </div>
 
             {/* Card 3: Active Exams */}
             <div
-              className="card"
+              className="card lw-glass"
               onClick={() => navigate('/admin/exams')}
-              style={{ padding: '18px 20px', background: 'rgba(11, 18, 38, 0.75)', border: '1px solid rgba(43, 127, 255, 0.3)', borderRadius: 12, cursor: 'pointer', transition: 'transform 0.15s ease' }}
+              style={{ padding: '18px 20px', border: '1px solid rgba(43, 127, 255, 0.36)', borderRadius: 14, cursor: 'pointer', transition: 'transform 0.15s ease' }}
             >
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                <span style={{ fontSize: '0.72rem', textTransform: 'uppercase', color: 'var(--color-primary)', fontWeight: 800, letterSpacing: '0.05em' }}>
+                <span style={{ fontSize: '0.72rem', textTransform: 'uppercase', color: 'var(--lw-blue-text, var(--color-primary))', fontWeight: 800, letterSpacing: '0.05em' }}>
                   Active Exams
                 </span>
                 <span style={{ display: 'inline-block', width: 8, height: 8, borderRadius: '50%', background: '#3B82F6', boxShadow: '0 0 8px #3B82F6' }} />
               </div>
-              <div style={{ fontSize: '2.1rem', fontWeight: 800, color: 'var(--color-primary)', marginTop: 6, fontFamily: 'var(--font-display)' }}>
+              <div style={{ fontSize: '2.1rem', fontWeight: 800, color: 'var(--lw-blue-text, var(--color-primary))', marginTop: 6, fontFamily: 'var(--font-display)' }}>
                 <AnimatedCounter value={widgets?.live_exams_count ?? activeCount} />
               </div>
-              <div style={{ fontSize: '0.76rem', color: 'var(--color-text-faint)', marginTop: 4 }}>
+              <div style={{ fontSize: '0.76rem', color: 'var(--color-text-muted)', marginTop: 4 }}>
                 {(widgets?.total_exams_count ?? exams.length)} total managed assessments
               </div>
             </div>
 
             {/* Card 4: Live Attendance */}
             <div
-              className="card"
+              className="card lw-glass"
               onClick={() => navigate('/admin/monitor')}
-              style={{ padding: '18px 20px', background: 'rgba(11, 18, 38, 0.75)', border: '1px solid rgba(16, 185, 129, 0.3)', borderRadius: 12, cursor: 'pointer', transition: 'transform 0.15s ease' }}
+              style={{ padding: '18px 20px', border: '1px solid rgba(16, 185, 129, 0.36)', borderRadius: 14, cursor: 'pointer', transition: 'transform 0.15s ease' }}
             >
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                <span style={{ fontSize: '0.72rem', textTransform: 'uppercase', color: '#10B981', fontWeight: 800, letterSpacing: '0.05em' }}>
+                <span style={{ fontSize: '0.72rem', textTransform: 'uppercase', color: 'var(--lw-emerald-text, #10B981)', fontWeight: 800, letterSpacing: '0.05em' }}>
                   Live Attendance
                 </span>
                 <span style={{ display: 'inline-block', width: 8, height: 8, borderRadius: '50%', background: '#10B981', boxShadow: '0 0 8px #10B981' }} />
               </div>
-              <div style={{ fontSize: '2.1rem', fontWeight: 800, color: '#10B981', marginTop: 6, fontFamily: 'var(--font-display)' }}>
+              <div style={{ fontSize: '2.1rem', fontWeight: 800, color: 'var(--lw-emerald-text, #10B981)', marginTop: 6, fontFamily: 'var(--font-display)' }}>
                 <AnimatedCounter value={widgets?.students_online ?? 0} />
               </div>
-              <div style={{ fontSize: '0.76rem', color: 'var(--color-text-faint)', marginTop: 4 }}>
+              <div style={{ fontSize: '0.76rem', color: 'var(--color-text-muted)', marginTop: 4 }}>
                 Active online terminal sessions
               </div>
             </div>
 
             {/* Card 5: Results */}
             <div
-              className="card"
+              className="card lw-glass"
               onClick={() => navigate('/admin/results')}
-              style={{ padding: '18px 20px', background: 'rgba(11, 18, 38, 0.75)', border: '1px solid rgba(245, 158, 11, 0.3)', borderRadius: 12, cursor: 'pointer', transition: 'transform 0.15s ease' }}
+              style={{ padding: '18px 20px', border: '1px solid rgba(245, 158, 11, 0.36)', borderRadius: 14, cursor: 'pointer', transition: 'transform 0.15s ease' }}
             >
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                <span style={{ fontSize: '0.72rem', textTransform: 'uppercase', color: '#F59E0B', fontWeight: 800, letterSpacing: '0.05em' }}>
+                <span style={{ fontSize: '0.72rem', textTransform: 'uppercase', color: 'var(--lw-gold-text, #F59E0B)', fontWeight: 800, letterSpacing: '0.05em' }}>
                   Evaluated Results
                 </span>
-                <IconChart size={20} color="#F59E0B" />
+                <IconChart size={20} color="var(--lw-gold-text, #F59E0B)" />
               </div>
-              <div style={{ fontSize: '2.1rem', fontWeight: 800, color: '#F59E0B', marginTop: 6, fontFamily: 'var(--font-display)' }}>
+              <div style={{ fontSize: '2.1rem', fontWeight: 800, color: 'var(--lw-gold-text, #F59E0B)', marginTop: 6, fontFamily: 'var(--font-display)' }}>
                 <AnimatedCounter value={resultsCount} />
               </div>
-              <div style={{ fontSize: '0.76rem', color: 'var(--color-text-faint)', marginTop: 4 }}>
+              <div style={{ fontSize: '0.76rem', color: 'var(--color-text-muted)', marginTop: 4 }}>
                 Published student scorecards
               </div>
             </div>
 
             {/* Card 6: Alerts */}
             <div
-              className="card"
+              className="card lw-glass"
               onClick={() => navigate('/admin/activity')}
-              style={{ padding: '18px 20px', background: 'rgba(11, 18, 38, 0.75)', border: '1px solid rgba(239, 68, 68, 0.3)', borderRadius: 12, cursor: 'pointer', transition: 'transform 0.15s ease' }}
+              style={{ padding: '18px 20px', border: '1px solid rgba(239, 68, 68, 0.36)', borderRadius: 14, cursor: 'pointer', transition: 'transform 0.15s ease' }}
             >
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                <span style={{ fontSize: '0.72rem', textTransform: 'uppercase', color: '#EF4444', fontWeight: 800, letterSpacing: '0.05em' }}>
+                <span style={{ fontSize: '0.72rem', textTransform: 'uppercase', color: '#DC2626', fontWeight: 800, letterSpacing: '0.05em' }}>
                   Security Alerts
                 </span>
                 <span style={{ display: 'inline-block', width: 8, height: 8, borderRadius: '50%', background: '#EF4444', boxShadow: '0 0 8px #EF4444' }} />
@@ -302,18 +355,18 @@ export default function Dashboard() {
               <div style={{ fontSize: '2.1rem', fontWeight: 800, color: '#EF4444', marginTop: 6, fontFamily: 'var(--font-display)' }}>
                 <AnimatedCounter value={widgets?.violations_count ?? 0} />
               </div>
-              <div style={{ fontSize: '0.76rem', color: 'var(--color-text-faint)', marginTop: 4 }}>
+              <div style={{ fontSize: '0.76rem', color: 'var(--color-text-muted)', marginTop: 4 }}>
                 Violations, devtools, &amp; quits
               </div>
             </div>
           </div>
 
           {/* ── Widget 5: Recent Faculty Activity Panel ── */}
-          <div className="card" style={{ padding: '20px 24px', background: 'rgba(11, 18, 38, 0.7)', border: '1px solid var(--color-border)', borderRadius: 12, marginBottom: 32 }}>
+          <div className="card lw-glass" style={{ padding: '20px 24px', borderRadius: 14, marginBottom: 32 }}>
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 14, flexWrap: 'wrap', gap: 8 }}>
               <div>
-                <h3 style={{ fontSize: '1.05rem', fontWeight: 700, color: '#FFFFFF', margin: 0, display: 'flex', alignItems: 'center', gap: 8 }}>
-                  <span style={{ display: "inline-flex", alignItems: "center", gap: 6 }}><IconFileText size={18} color="#38BDF8" /><span>Recent Faculty Activity Feed</span></span>
+                <h3 style={{ fontSize: '1.05rem', fontWeight: 700, color: 'var(--color-text)', margin: 0, display: 'flex', alignItems: 'center', gap: 8 }}>
+                  <span style={{ display: "inline-flex", alignItems: "center", gap: 6 }}><IconFileText size={18} color="var(--lw-blue-text, #38BDF8)" /><span>Recent Faculty Activity Feed</span></span>
                 </h3>
                 <p style={{ fontSize: '0.8rem', color: 'var(--color-text-muted)', margin: '4px 0 0 0' }}>
                   Live surveillance of faculty operations, exam modifications, and content authoring
@@ -322,7 +375,7 @@ export default function Dashboard() {
               <button
                 onClick={() => navigate('/admin/activity?role=faculty')}
                 className="btn btn-ghost btn-sm"
-                style={{ color: 'var(--color-primary)', fontWeight: 700 }}
+                style={{ color: 'var(--lw-blue-text, var(--color-primary))', fontWeight: 700 }}
               >
                 Open Audit Console →
               </button>
@@ -336,32 +389,32 @@ export default function Dashboard() {
               <div style={{ overflowX: 'auto' }}>
                 <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '0.84rem' }}>
                   <thead>
-                    <tr style={{ background: 'rgba(255, 255, 255, 0.02)', borderBottom: '1px solid var(--color-border)' }}>
-                      <th style={{ padding: '8px 12px', textAlign: 'left', color: 'var(--color-text-faint)' }}>Action</th>
-                      <th style={{ padding: '8px 12px', textAlign: 'left', color: 'var(--color-text-faint)' }}>Target</th>
-                      <th style={{ padding: '8px 12px', textAlign: 'left', color: 'var(--color-text-faint)' }}>Faculty ID</th>
-                      <th style={{ padding: '8px 12px', textAlign: 'left', color: 'var(--color-text-faint)' }}>IP Address</th>
-                      <th style={{ padding: '8px 12px', textAlign: 'right', color: 'var(--color-text-faint)' }}>Time</th>
+                    <tr style={{ background: 'var(--glass-bg)', borderBottom: '1px solid var(--color-border)' }}>
+                      <th style={{ padding: '8px 12px', textAlign: 'left', color: 'var(--color-text-muted)' }}>Action</th>
+                      <th style={{ padding: '8px 12px', textAlign: 'left', color: 'var(--color-text-muted)' }}>Target</th>
+                      <th style={{ padding: '8px 12px', textAlign: 'left', color: 'var(--color-text-muted)' }}>Faculty ID</th>
+                      <th style={{ padding: '8px 12px', textAlign: 'left', color: 'var(--color-text-muted)' }}>IP Address</th>
+                      <th style={{ padding: '8px 12px', textAlign: 'right', color: 'var(--color-text-muted)' }}>Time</th>
                     </tr>
                   </thead>
                   <tbody>
                     {widgets.recent_faculty_activity.map((l) => (
-                      <tr key={l.id} style={{ borderBottom: '1px solid rgba(255,255,255,0.03)' }}>
+                      <tr key={l.id} style={{ borderBottom: '1px solid var(--color-border)' }}>
                         <td style={{ padding: '10px 12px' }}>
-                          <span style={{ padding: '2px 8px', borderRadius: 4, fontSize: '0.72rem', fontWeight: 700, background: 'rgba(43, 127, 255, 0.15)', color: 'var(--color-primary)' }}>
+                          <span style={{ padding: '2px 8px', borderRadius: 4, fontSize: '0.72rem', fontWeight: 700, background: 'rgba(43, 127, 255, 0.14)', color: 'var(--lw-blue-text, var(--color-primary))' }}>
                             {l.action}
                           </span>
                         </td>
-                        <td style={{ padding: '10px 12px', color: '#E2E8F0', fontFamily: 'var(--font-mono)', fontSize: '0.78rem' }}>
+                        <td style={{ padding: '10px 12px', color: 'var(--color-text)', fontFamily: 'var(--font-mono)', fontSize: '0.78rem' }}>
                           {l.target}
                         </td>
                         <td style={{ padding: '10px 12px', color: 'var(--color-text-muted)' }}>
                           {l.user_id}
                         </td>
-                        <td style={{ padding: '10px 12px', color: 'var(--color-text-faint)', fontFamily: 'var(--font-mono)', fontSize: '0.75rem' }}>
+                        <td style={{ padding: '10px 12px', color: 'var(--color-text-muted)', fontFamily: 'var(--font-mono)', fontSize: '0.75rem' }}>
                           {l.ip}
                         </td>
-                        <td style={{ padding: '10px 12px', textAlign: 'right', color: 'var(--color-text-faint)' }}>
+                        <td style={{ padding: '10px 12px', textAlign: 'right', color: 'var(--color-text-muted)' }}>
                           {new Date(l.timestamp).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' })}
                         </td>
                       </tr>
@@ -378,7 +431,7 @@ export default function Dashboard() {
               <h2 style={{ fontSize: '1.15rem', fontWeight: 700, color: 'var(--color-text)', margin: 0 }}>
                 Exam Creation &amp; Allocation Hub
               </h2>
-              <span style={{ fontSize: '0.76rem', color: '#94A3B8' }}>
+              <span style={{ fontSize: '0.76rem', color: 'var(--color-text-muted)' }}>
                 Direct workflows displayed for rapid test setup, paper reuse, and multi-section delivery
               </span>
             </div>
@@ -390,6 +443,7 @@ export default function Dashboard() {
                   action: 'Create Exam',
                   route: '/admin/create-exam',
                   accent: '#FFB400',
+                  accentText: 'var(--lw-gold-text, #FFB400)',
                 },
                 {
                   title: 'Exam Control & Settings',
@@ -397,6 +451,7 @@ export default function Dashboard() {
                   action: 'Open Exam Control',
                   route: '/admin/exams',
                   accent: '#38BDF8',
+                  accentText: 'var(--lw-blue-text, #38BDF8)',
                 },
                 {
                   title: 'Exam Codes & Allocations',
@@ -404,6 +459,7 @@ export default function Dashboard() {
                   action: 'Manage Exam Codes',
                   route: '/admin/exam-codes',
                   accent: '#10B981',
+                  accentText: 'var(--lw-emerald-text, #10B981)',
                 },
                 {
                   title: 'Exam Papers Library',
@@ -411,18 +467,18 @@ export default function Dashboard() {
                   action: 'Open Paper Library',
                   route: '/admin/exam-papers',
                   accent: '#A855F7',
+                  accentText: '#7C3AED',
                 },
               ].map((wf) => (
                 <div
                   key={wf.route}
-                  className="card"
+                  className="card lw-glass"
                   onClick={() => navigate(wf.route)}
                   style={{
                     padding: '16px 18px',
-                    background: 'rgba(13, 24, 53, 0.85)',
-                    border: `1px solid ${wf.accent}35`,
+                    border: `1px solid ${wf.accent}45`,
                     borderLeft: `4px solid ${wf.accent}`,
-                    borderRadius: 10,
+                    borderRadius: 12,
                     cursor: 'pointer',
                     display: 'flex',
                     flexDirection: 'column',
@@ -431,10 +487,10 @@ export default function Dashboard() {
                   }}
                 >
                   <div>
-                    <div style={{ fontWeight: 700, fontSize: '0.94rem', color: '#F8FAFC', marginBottom: 4 }}>{wf.title}</div>
-                    <div style={{ fontSize: '0.78rem', color: '#94A3B8', lineHeight: 1.45 }}>{wf.desc}</div>
+                    <div style={{ fontWeight: 700, fontSize: '0.94rem', color: 'var(--color-text)', marginBottom: 4 }}>{wf.title}</div>
+                    <div style={{ fontSize: '0.78rem', color: 'var(--color-text-muted)', lineHeight: 1.45 }}>{wf.desc}</div>
                   </div>
-                  <span style={{ fontSize: '0.76rem', fontWeight: 800, color: wf.accent }}>{wf.action} →</span>
+                  <span style={{ fontSize: '0.76rem', fontWeight: 800, color: wf.accentText }}>{wf.action} →</span>
                 </div>
               ))}
             </div>
@@ -505,14 +561,13 @@ export default function Dashboard() {
             ].map((card, i) => (
               <div
                 key={i}
-                className="card"
+                className="card lw-glass"
                 onClick={() => navigate(card.route)}
                 style={{
                   padding: '22px 24px',
-                  background: 'linear-gradient(155deg, rgba(13, 24, 53, 0.85) 0%, rgba(8, 15, 36, 0.92) 100%)',
-                  border: `1px solid ${card.color}30`,
+                  border: `1px solid ${card.color}40`,
                   borderTop: `3px solid ${card.color}`,
-                  borderRadius: 12,
+                  borderRadius: 14,
                   display: 'flex',
                   flexDirection: 'column',
                   justifyContent: 'space-between',
@@ -521,7 +576,7 @@ export default function Dashboard() {
                 }}
               >
                 <div>
-                  <h3 style={{ fontSize: '1.05rem', fontWeight: 700, color: '#FFFFFF', margin: '0 0 8px 0' }}>
+                  <h3 style={{ fontSize: '1.05rem', fontWeight: 700, color: 'var(--color-text)', margin: '0 0 8px 0' }}>
                     {card.title}
                   </h3>
                   <p style={{ fontSize: '0.83rem', color: 'var(--color-text-muted)', lineHeight: 1.5, margin: 0 }}>
@@ -538,8 +593,8 @@ export default function Dashboard() {
                   style={{
                     marginTop: 18,
                     alignSelf: 'flex-start',
-                    color: card.color,
-                    border: `1px solid ${card.color}40`,
+                    color: 'var(--lw-blue-text, var(--color-primary))',
+                    border: `1px solid ${card.color}55`,
                     fontWeight: 700,
                   }}
                 >
@@ -567,7 +622,7 @@ export default function Dashboard() {
           <div className="card" style={{ padding: 0, overflow: 'hidden', borderRadius: 12, border: '1px solid var(--color-border)' }}>
             {loading ? (
               <div style={{ padding: '40px 0', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-                <LogicWhileLiRELoader size="sm" message="Loading active LogicWhileLiRE assessments..." />
+                <LogicWhileLiRELoader size="sm" message="Loading active LogicWhile LiRE assessments..." />
               </div>
             ) : exams.length === 0 ? (
               <div style={{ padding: 40, textAlign: 'center', color: 'var(--color-text-muted)' }}>
@@ -614,6 +669,7 @@ export default function Dashboard() {
                         <div style={{ display: 'inline-flex', gap: 8 }}>
                           <button
                             onClick={() => handleToggle(exam)}
+                            disabled={togglingId === exam.id}
                             className="btn btn-sm"
                             style={{
                               background: exam.is_active ? 'rgba(239, 68, 68, 0.15)' : 'rgba(16, 185, 129, 0.15)',
@@ -621,9 +677,10 @@ export default function Dashboard() {
                               border: `1px solid ${exam.is_active ? 'rgba(239,68,68,0.3)' : 'rgba(16,185,129,0.3)'}`,
                               fontSize: '0.78rem',
                               fontWeight: 700,
+                              opacity: togglingId === exam.id ? 0.65 : 1,
                             }}
                           >
-                            {exam.is_active ? 'Deactivate' : 'Launch'}
+                            {togglingId === exam.id ? 'Updating...' : exam.is_active ? 'Deactivate' : 'Launch'}
                           </button>
                           <button
                             onClick={() => navigate(`/admin/monitor/${exam.exam_code || exam.id}`)}

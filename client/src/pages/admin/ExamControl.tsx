@@ -148,8 +148,10 @@ export default function ExamControl() {
     if (!selectedControlCode) return;
     try {
       await sendServerExamControl('lobby');
-    } catch {}
-    broadcastExamCommand(selectedControlCode, 'lobby', `Exam Lobby for [${selectedControlCode}] is now OPEN across all terminals. Students can enter the waiting room.`);
+      broadcastExamCommand(selectedControlCode, 'lobby', `Exam Lobby for [${selectedControlCode}] is now OPEN across all terminals. Students can enter the waiting room.`);
+    } catch (err: any) {
+      setCommandFeedback(`Lobby Open Failed: ${err?.response?.data?.error || err?.message || 'Server error opening lobby.'}`);
+    }
   };
 
   const handleStartExamCommand = async () => {
@@ -174,16 +176,20 @@ export default function ExamControl() {
     if (!selectedControlCode) return;
     try {
       await sendServerExamControl('pause');
-    } catch {}
-    broadcastExamCommand(selectedControlCode, 'paused', `EXAM PAUSED: Active student testing screens for ${selectedControlCode} are frozen globally.`);
+      broadcastExamCommand(selectedControlCode, 'paused', `EXAM PAUSED: Active student testing screens for ${selectedControlCode} are frozen globally.`);
+    } catch (err: any) {
+      setCommandFeedback(`Pause Failed: ${err?.response?.data?.error || err?.message || 'Server error pausing exam.'}`);
+    }
   };
 
   const handleResumeExamCommand = async () => {
     if (!selectedControlCode) return;
     try {
       await sendServerExamControl('resume');
-    } catch {}
-    broadcastExamCommand(selectedControlCode, 'started', `EXAM RESUMED: Student screens for ${selectedControlCode} are unlocked and countdown has resumed.`);
+      broadcastExamCommand(selectedControlCode, 'started', `EXAM RESUMED: Student screens for ${selectedControlCode} are unlocked and countdown has resumed.`);
+    } catch (err: any) {
+      setCommandFeedback(`Resume Failed: ${err?.response?.data?.error || err?.message || 'Server error resuming exam.'}`);
+    }
   };
 
   const handleStopExamCommand = async () => {
@@ -191,8 +197,10 @@ export default function ExamControl() {
     if (!window.confirm(`Are you sure you want to stop and terminate exam [${selectedControlCode}]? All active student exams will be force-submitted and locked.`)) return;
     try {
       await sendServerExamControl('stop');
-    } catch {}
-    broadcastExamCommand(selectedControlCode, 'stopped', `EXAM TERMINATED: Central command has ended the assessment globally. All answers auto-submitted.`);
+      broadcastExamCommand(selectedControlCode, 'stopped', `EXAM TERMINATED: Central command has ended the assessment globally. All answers auto-submitted.`);
+    } catch (err: any) {
+      setCommandFeedback(`Terminate Failed: ${err?.response?.data?.error || err?.message || 'Server error terminating exam.'}`);
+    }
   };
 
   const fetchRosterFromServer = async () => {

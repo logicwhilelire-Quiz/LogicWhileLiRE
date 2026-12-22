@@ -845,9 +845,11 @@ export default function QuizPage() {
     }
   }, [isInWaitingList, examCode, hallTicket, init])
 
-  /* ── Submit Handler with Network Drop Retry Queue ── */
+  /* ── Submit Handler with Network Drop Retry Queue & Synchronous Double-Submit Guard ── */
+  const isSubmittingRef = useRef(false)
   const handleSubmit = useCallback(async () => {
-    if (submitting && !isRetryingSubmit) return
+    if (isSubmittingRef.current || (submitting && !isRetryingSubmit)) return
+    isSubmittingRef.current = true
     setSubmitting(true)
     if (timerRef.current) clearInterval(timerRef.current)
 
@@ -910,6 +912,7 @@ export default function QuizPage() {
           }
           attempt++
           if (attempt >= maxRetries) {
+            isSubmittingRef.current = false
             setIsRetryingSubmit(false)
             setSubmitting(false)
             setSubmitNetworkErrorNotice(`Connection lost after ${maxRetries} automatic retry attempts. All your answers are safely protected in local offline storage. Please verify your network and click 'Retry Submission Now'.`)
@@ -964,6 +967,7 @@ export default function QuizPage() {
         },
       })
     } catch {
+      isSubmittingRef.current = false
       navigate(`/result-ec/${examCode}`, { state: { hallTicket, error: true } })
     }
   }, [submitting, isRetryingSubmit, examCode, hallTicket, answers, codeAnswers, session, navigate, syncPendingAnswers])
@@ -2154,6 +2158,7 @@ export default function QuizPage() {
       currentQuestion.option_ids?.[optionIdx] ||
       currentQuestion.option_items?.[optionIdx]?.id ||
       currentQuestion.options?.[optionIdx] ||
+      ['A', 'B', 'C', 'D'][optionIdx] ||
       String(optionIdx)
     hasManualNavRef.current = true
     setAnswers(prev => ({ ...prev, [currentQuestion.id]: resolvedOptionId }))
@@ -2234,6 +2239,7 @@ export default function QuizPage() {
         session_token: sessionTokenRef.current,
         fromSection: curSec,
         answers,
+        codeAnswers,
       })
       if (advData?.section_timers?.sections) {
         const syncedMap: Record<string, { remaining: number; total: number; expired: boolean; status?: 'pending' | 'active' | 'locked' | 'completed' }> = {}
@@ -2266,7 +2272,7 @@ export default function QuizPage() {
             return sum + (Number.isFinite(m) && m > 0 ? m : 0)
           }, 0)
           setSectionGuideModal({
-            sectionName: targetActive,
+            sectionName: String(advData.active_section || targetActive),
             instructions: nextSm?.instructions,
             questionsCount: nextSm?.total_questions || nextSecQs.length,
             marks: (nextSm?.total_marks && nextSm.total_marks > 0) ? nextSm.total_marks : nextSecMarksFallback,
@@ -2348,7 +2354,7 @@ export default function QuizPage() {
   /* ── Render states ── */
   if (loading && !isInWaitingList) return (
     <div className="page-center" style={{ minHeight: '100vh', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-      <LogicWhileLiRELoader size="lg" message="Loading secure LogicWhileLiRE exam session & question manifest..." />
+      <LogicWhileLiRELoader size="lg" message="Loading secure LogicWhile LiRE exam session & question manifest..." />
     </div>
   )
 
@@ -3006,7 +3012,7 @@ export default function QuizPage() {
             type="button"
             onClick={() => {
               const ok = window.confirm(
-                'Your LogicWhileLiRE exam is currently in progress. Switching away from this window may trigger a proctoring violation. Open https://logicwhile.com in a new tab anyway?'
+                'Your LogicWhile LiRE exam is currently in progress. Switching away from this window may trigger a proctoring violation. Open https://logicwhile.com in a new tab anyway?'
               );
               if (ok) {
                 window.open('https://logicwhile.com', '_blank', 'noopener,noreferrer');
