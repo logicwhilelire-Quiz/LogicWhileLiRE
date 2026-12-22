@@ -132,7 +132,7 @@ export default function InstructionsPage() {
       const attemptId = canonicalAttemptId;
       const hallTicket = canonicalHt;
       if (!attemptId && (!hallTicket || hallTicket === 'CANDIDATE')) {
-        navigate(`/contest/${encodeURIComponent(examCode)}/waiting-lobby`, { replace: true });
+        navigate(`/waiting-lobby/${encodeURIComponent(examCode)}`, { replace: true });
         return;
       }
       try {
@@ -161,7 +161,7 @@ export default function InstructionsPage() {
           }
           setExamLiveDispatched(false);
           setCanProceed(false);
-          navigate(`/contest/${encodeURIComponent(examCode)}/waiting-lobby`, {
+          navigate(`/waiting-lobby/${encodeURIComponent(examCode)}`, {
             replace: true,
             state: {
               hallTicket,
@@ -178,14 +178,21 @@ export default function InstructionsPage() {
         if (lobbyRes.data?.exam_started?.duration_seconds) {
           setLiveDuration(lobbyRes.data.exam_started.duration_seconds);
         }
-        if (attRes.data?.status === 'waiting_verification' || attRes.data?.status === 'in_lobby') {
-          if (!attRes.data?.is_released) {
-            navigate(`/contest/${encodeURIComponent(examCode)}/waiting-lobby`, {
-              replace: true,
-              state: { hallTicket, attemptId, candidate: stored, examCode, isReleased: false },
-            });
-            return;
-          }
+        if (attRes.data?.status === 'blocked' || attRes.data?.status === 'rejected') {
+          navigate(`/waiting-lobby/${encodeURIComponent(examCode)}`, {
+            replace: true,
+            state: { hallTicket, attemptId, candidate: stored, examCode, isReleased: false },
+          });
+          return;
+        }
+        // Authoritative exam start is already active on server (serverStartedAt exists):
+        // never bounce a candidate back into the waiting lobby if their attempt row briefly still shows 'in_lobby'.
+        if ((attRes.data?.status === 'waiting_verification' || attRes.data?.status === 'in_lobby') && !attRes.data?.is_released && !serverStartedAt) {
+          navigate(`/waiting-lobby/${encodeURIComponent(examCode)}`, {
+            replace: true,
+            state: { hallTicket, attemptId, candidate: stored, examCode, isReleased: false },
+          });
+          return;
         }
         setCanProceed(true);
         setCountdown(0);
@@ -439,19 +446,20 @@ export default function InstructionsPage() {
 
           {/* Warnings */}
           <div
+            className="lw-glass"
             style={{
-              background: 'rgba(239, 68, 68, 0.07)',
+              background: 'rgba(239, 68, 68, 0.08)',
               border: '1px solid rgba(239, 68, 68, 0.35)',
               borderRadius: 14,
               padding: '18px 22px',
               marginBottom: 20,
             }}
           >
-            <div style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: '0.86rem', fontWeight: 800, color: '#F87171', textTransform: 'uppercase', letterSpacing: '0.05em', marginBottom: 10 }}>
-              <IconAlert size={16} color="#F87171" />
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: '0.86rem', fontWeight: 800, color: 'var(--color-danger, #DC2626)', textTransform: 'uppercase', letterSpacing: '0.05em', marginBottom: 10 }}>
+              <IconAlert size={16} color="var(--color-danger, #DC2626)" />
               <span>Important Warnings</span>
             </div>
-            <ul style={{ margin: 0, paddingLeft: 18, color: '#FECACA', fontSize: '0.84rem', lineHeight: 1.7 }}>
+            <ul style={{ margin: 0, paddingLeft: 18, color: 'var(--color-text)', fontSize: '0.84rem', lineHeight: 1.7 }}>
               <li>Switching tabs, opening other windows, or exiting fullscreen logs a strike.</li>
               <li>Reaching <strong>{currentMaxViolations} violations</strong> automatically submits &amp; locks the exam.</li>
               <li>Keep your face centered in the webcam; multiple faces or leaving camera view logs a strike.</li>
@@ -462,16 +470,16 @@ export default function InstructionsPage() {
 
           {/* Instructions */}
           <div
+            className="lw-glass-strong"
             style={{
-              background: 'var(--color-surface, #0c1222)',
-              border: '1px solid var(--color-border, rgba(255,255,255,0.08))',
+              border: '1px solid var(--glass-border)',
               borderRadius: 14,
               padding: '22px 24px',
               marginBottom: 24,
             }}
           >
             <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 14 }}>
-              <IconLock size={18} color="#FFBE00" />
+              <IconLock size={18} color="var(--lw-gold-text, #FFBE00)" />
               <h2
                 style={{
                   color: 'var(--color-text, #F0F4FC)',
@@ -488,25 +496,25 @@ export default function InstructionsPage() {
               {rules.map((rule, i) => (
                 <div
                   key={i}
+                  className="lw-glass"
                   style={{
                     display: 'flex',
                     gap: 14,
                     alignItems: 'flex-start',
                     padding: '12px 14px',
                     borderRadius: 8,
-                    background: rule.severity === 'danger' ? 'rgba(239, 68, 68, 0.04)' : 'rgba(255, 255, 255, 0.02)',
-                    border: `1px solid ${rule.severity === 'danger' ? 'rgba(239, 68, 68, 0.15)' : 'rgba(255, 255, 255, 0.05)'}`,
+                    border: `1px solid ${rule.severity === 'danger' ? 'rgba(239, 68, 68, 0.25)' : 'var(--glass-border)'}`,
                   }}
                 >
                   <div style={{ marginTop: 2, flexShrink: 0 }}>{rule.icon}</div>
                   <div>
-                    <div style={{ fontSize: '0.86rem', fontWeight: 700, color: '#F1F5F9', marginBottom: 2 }}>
+                    <div style={{ fontSize: '0.86rem', fontWeight: 700, color: 'var(--color-text)', marginBottom: 2 }}>
                       {rule.title}
                     </div>
                     <div
                       style={{
                         fontSize: '0.82rem',
-                        color: rule.severity === 'danger' ? '#F87171' : 'var(--color-text-muted, #94a3b8)',
+                        color: rule.severity === 'danger' ? 'var(--color-danger, #DC2626)' : 'var(--color-text-muted, #94a3b8)',
                         lineHeight: 1.5,
                       }}
                     >

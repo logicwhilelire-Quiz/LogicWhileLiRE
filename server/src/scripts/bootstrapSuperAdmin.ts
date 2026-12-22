@@ -12,7 +12,7 @@ import {
 } from '../utils/totp';
 
 /**
- * LogicWhileLiRE — Interactive Super Admin Provisioning Script
+ * LogicWhile LiRE — Interactive Super Admin Provisioning Script
  *
  * Requirements:
  * - Prompts interactively for credentials (zero hardcoded values)
@@ -117,7 +117,7 @@ function validatePassword(password: string): string | null {
 
 export async function bootstrapSuperAdmin(): Promise<void> {
   console.log('\n===============================================================');
-  console.log('🏛️   LogicWhileLiRE — Interactive Super Admin Provisioning');
+  console.log('🏛️   LogicWhile LiRE — Interactive Super Admin Provisioning');
   console.log('    Zero Hardcoded Credentials | Mandatory 2FA | Strict Single-Admin');
   console.log('===============================================================\n');
 
@@ -220,7 +220,7 @@ export async function bootstrapSuperAdmin(): Promise<void> {
     console.log('🛡️  Generating fresh TOTP 2FA secret (AES-256-GCM encrypted at rest)...');
     const totpPlainSecret = generateTotpSecret();
     const totpEncryptedSecret = encryptTotpSecret(totpPlainSecret);
-    const otpauthUri = generateTotpUri(email, 'LogicWhileLiRE', totpPlainSecret);
+    const otpauthUri = generateTotpUri(email, 'LogicWhile LiRE', totpPlainSecret);
     const backupCodes = generateBackupCodes(8);
 
     // 6. Write to database

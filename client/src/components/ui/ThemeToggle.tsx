@@ -122,12 +122,15 @@ export default function ThemeToggle({
               right: 0,
               zIndex: 9999,
               minWidth: 200,
-              background: 'rgba(11, 16, 29, 0.95)',
-              backdropFilter: 'blur(16px)',
-              border: '1px solid rgba(255, 255, 255, 0.12)',
+              background: isLightMode ? 'rgba(255, 255, 255, 0.88)' : 'rgba(8, 16, 44, 0.82)',
+              backdropFilter: 'blur(22px) saturate(165%)',
+              WebkitBackdropFilter: 'blur(22px) saturate(165%)',
+              border: isLightMode ? '1px solid rgba(10, 28, 104, 0.16)' : '1px solid rgba(255, 180, 0, 0.25)',
               borderRadius: 14,
               padding: '6px',
-              boxShadow: '0 16px 36px rgba(0, 0, 0, 0.5)',
+              boxShadow: isLightMode
+                ? '0 16px 38px rgba(10, 28, 104, 0.14), inset 0 1px 0 rgba(255, 255, 255, 0.95)'
+                : '0 18px 40px rgba(0, 0, 0, 0.55), inset 0 1px 0 rgba(255, 255, 255, 0.14)',
             }}
           >
             <div

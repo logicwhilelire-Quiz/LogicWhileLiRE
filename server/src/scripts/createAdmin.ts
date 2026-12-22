@@ -11,7 +11,7 @@ import {
 } from '../utils/totp';
 
 /**
- * LogicWhileLiRE — Create Super Admin Script
+ * LogicWhile LiRE — Create Super Admin Script
  * Usage:
  *   ADMIN_EMAIL=admin@yourdomain.com ADMIN_PASSWORD=YourStrongPassword123 npm run create-admin
  *   npm run create-admin -- --email admin@yourdomain.com --password YourStrongPassword123
@@ -55,7 +55,7 @@ function ask(rl: readline.Interface, query: string, hideInput = false): Promise<
 
 export async function createAdmin(): Promise<void> {
   console.log('\n======================================================');
-  console.log('🏛️  LogicWhileLiRE — Super Admin Account Provisioning');
+  console.log('🏛️  LogicWhile LiRE — Super Admin Account Provisioning');
   console.log('======================================================\n');
 
   const parsed = parseArgs();
@@ -123,7 +123,7 @@ export async function createAdmin(): Promise<void> {
   console.log('🛡️  Generating TOTP 2FA secret (AES-256-CTR encrypted at rest)...');
   const totpPlainSecret = generateTotpSecret();
   const totpEncryptedSecret = encryptTotpSecret(totpPlainSecret);
-  const otpauthUri = generateTotpUri(normalizedEmail, 'LogicWhileLiRE', totpPlainSecret);
+  const otpauthUri = generateTotpUri(normalizedEmail, 'LogicWhile LiRE', totpPlainSecret);
   const backupCodes = generateBackupCodes(8);
 
   // 6. Insert new Super Admin

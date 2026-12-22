@@ -98,7 +98,7 @@ export default function LeaderboardPage() {
 
           {loading && (
             <div style={{ padding: '60px 0', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-              <LogicWhileLiRELoader size="md" message="Synchronizing live LogicWhileLiRE leaderboard standings..." />
+              <LogicWhileLiRELoader size="md" message="Synchronizing live LogicWhile LiRE leaderboard standings..." />
             </div>
           )}
 

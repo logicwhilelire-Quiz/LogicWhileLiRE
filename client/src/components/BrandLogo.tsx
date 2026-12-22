@@ -10,7 +10,7 @@ export interface BrandLogoProps {
 }
 
 /**
- * Official LogicWhileLiRE Master Brand Logo Component (Elevated Edition)
+ * Official LogicWhile LiRE Master Brand Logo Component (Elevated Edition)
  * Crafted with elevated golden circuit glow, holographic bevel, and high-fidelity typography.
  * 
  * Emblem elements:
@@ -33,9 +33,10 @@ export default function BrandLogo({
     if (themeOverride) return themeOverride;
     if (typeof document !== 'undefined') {
       const docTheme = document.documentElement.getAttribute('data-theme');
-      if (docTheme === 'light' || docTheme === 'dark') return docTheme;
+      if (docTheme === 'light' || docTheme === 'emerald') return 'light';
+      if (docTheme === 'dark' || docTheme === 'swarm') return 'dark';
       const saved = localStorage.getItem('logicwhilelire_theme') || localStorage.getItem('LOGICWHILELIRE_theme');
-      if (saved === 'light' || saved === 'dark') return saved as 'light' | 'dark';
+      if (saved === 'light' || saved === 'emerald') return 'light';
     }
     return 'dark';
   });
@@ -48,7 +49,7 @@ export default function BrandLogo({
 
     const checkTheme = () => {
       const docTheme = document.documentElement.getAttribute('data-theme');
-      setCurrentTheme(docTheme === 'light' ? 'light' : 'dark');
+      setCurrentTheme(docTheme === 'light' || docTheme === 'emerald' ? 'light' : 'dark');
     };
 
     checkTheme();
@@ -69,7 +70,7 @@ export default function BrandLogo({
     hero: { h: 360, markW: 360, fontSize: 52, subSize: 20,  tagSize: 17,  gap: 24 },
   }[size];
 
-  // LogicWhileLiRE Official Logo Color Palette (Navy #0A1C68 · Orange #FF7A00 · Gold #FFB400)
+  // LogicWhile LiRE Official Logo Color Palette (Navy #0A1C68 · Orange #FF7A00 · Gold #FFB400)
   const goldGlow    = isDark ? 'rgba(255, 180, 0, 0.55)' : 'rgba(255, 180, 0, 0.35)';
   const navyAccent  = isDark ? '#FFFFFF' : '#0A1C68';
   const orangeColor = '#FF7A00';
@@ -103,7 +104,7 @@ export default function BrandLogo({
         >
           <img
             src="/brand/logicwhilelire-official.png"
-            alt="LogicWhileLiRE Official Logo"
+            alt="LogicWhile LiRE Official Logo"
             style={{
               height: dims.h,
               width: dims.h,
@@ -132,7 +133,7 @@ export default function BrandLogo({
           maxWidth: '100%',
           position: 'relative',
         }}
-        aria-label="LogicWhileLiRE Assessment Sub-Branch · Elevating Coding Knowledge"
+        aria-label="LogicWhile LiRE Assessment Sub-Branch · Elevating Coding Knowledge"
       >
         <div
           style={{
@@ -172,12 +173,12 @@ export default function BrandLogo({
             }}
           >
             <span style={{ display: 'inline-block', width: 6, height: 6, borderRadius: '50%', background: orangeColor, boxShadow: `0 0 6px ${orangeColor}` }} />
-            <span>LOGICWHILE › LIRE DIVISION</span>
+            <span>LogicWhile LiRE</span>
           </div>
 
           <img
             src="/brand/logicwhilelire-official.png"
-            alt="LogicWhileLiRE Assessment Division"
+            alt="LogicWhile LiRE Assessment Division"
             style={{
               maxWidth: size === 'hero' ? 440 : size === 'lg' ? 320 : size === 'xl' ? 380 : 270,
               width: '100%',
@@ -212,7 +213,7 @@ export default function BrandLogo({
                 <svg width="8" height="8" viewBox="0 0 24 24" fill="#FF7A00" aria-hidden="true"><polygon points="12,2 15,9 22,12 15,15 12,22 9,15 2,12 9,9" /></svg>
               </span>
               <span style={{ fontSize: '0.68rem', color: isDark ? '#FDBA74' : '#EA580C', fontFamily: 'monospace', fontWeight: 700 }}>
-                LI: Live • R: Rank • E: Engine
+                Live • Rank • Engine
               </span>
             </div>
           )}
@@ -235,7 +236,7 @@ export default function BrandLogo({
         userSelect: 'none',
         position: 'relative',
       }}
-      aria-label="LogicWhileLiRE Assessment Sub-Branch · Elevating Coding Knowledge"
+      aria-label="LogicWhile LiRE Assessment Sub-Branch · Elevating Coding Knowledge"
     >
       {/* Official Elevated Emblem Mark Image */}
       <div
@@ -268,66 +269,53 @@ export default function BrandLogo({
       </div>
 
       {/* Typography Lockup Column */}
-      <div style={{ display: 'flex', flexDirection: 'column', justifyContent: 'center', lineHeight: 1.15 }}>
-        {/* Wordmark: LogicWhile (Single Word Parent Company) + LiRE (Sub-Branch Badge) */}
+      <div style={{ display: 'flex', flexDirection: 'column', justifyContent: 'center', lineHeight: 1.15, minWidth: 0 }}>
+        {/* Wordmark: single cohesive LogicWhile LiRE (no gap, no split box) */}
         <div
+          title="LogicWhile LiRE — Live Rank Engine"
           style={{
-            fontFamily: "var(--font-display, 'Space Grotesk', system-ui, sans-serif)",
-            fontSize: dims.fontSize,
+            fontFamily: "var(--font-display, 'Rajdhani', 'Plus Jakarta Sans', system-ui, sans-serif)",
+            fontSize: dims.fontSize + 2,
             fontWeight: 800,
-            letterSpacing: '-0.02em',
+            letterSpacing: '-0.01em',
             display: 'inline-flex',
-            alignItems: 'center',
+            alignItems: 'baseline',
             whiteSpace: 'nowrap',
+            lineHeight: 1.05,
           }}
         >
-          {/* LogicWhile strictly formatted as one cohesive single word using Logo Orange + Navy/White */}
-          <span style={{ fontWeight: 900, letterSpacing: '-0.02em', display: 'inline-flex', alignItems: 'baseline' }}>
-            <span style={{ color: orangeColor, textShadow: isDark ? '0 0 12px rgba(255, 122, 0, 0.35)' : 'none' }}>
-              Logic
-            </span>
-            <span style={{ color: isDark ? '#FFFFFF' : '#0A1C68', textShadow: isDark ? '0 0 10px rgba(59, 130, 246, 0.35)' : 'none' }}>
-              While
-            </span>
+          <span style={{ color: orangeColor, textShadow: isDark ? '0 0 12px rgba(255, 122, 0, 0.32)' : 'none' }}>
+            Logic
           </span>
-
-          <span style={{ width: Math.round(dims.fontSize * 0.36) }} />
-
-          {/* Elevated Boxed LIRE Sub-Branch Badge */}
+          <span style={{ color: isDark ? '#FFFFFF' : '#0A1C68', marginRight: '0.24em' }}>
+            While
+          </span>
           <span
-            title="LIRE — Assessment Sub-Branch of LogicWhile"
             style={{
-              display: 'inline-flex',
-              alignItems: 'center',
-              padding: '1px 7px',
-              borderRadius: 6,
-              border: `1.8px solid ${goldColor}`,
-              background: isDark
-                ? 'linear-gradient(135deg, rgba(255, 180, 0, 0.20) 0%, rgba(255, 122, 0, 0.14) 100%)'
-                : 'linear-gradient(135deg, rgba(255, 208, 0, 0.22) 0%, rgba(255, 122, 0, 0.12) 100%)',
-              boxShadow: isDark ? '0 0 12px rgba(255, 180, 0, 0.32)' : 'none',
-              fontSize: Math.round(dims.fontSize * 0.80),
-              fontWeight: 900,
-              letterSpacing: '0.06em',
-              color: navyAccent,
+              backgroundImage: isDark
+                ? 'linear-gradient(135deg, #FFD000 0%, #FFB400 55%, #FF7A00 100%)'
+                : 'linear-gradient(135deg, #D97706 0%, #EA580C 100%)',
+              color: 'transparent',
+              WebkitBackgroundClip: 'text',
+              WebkitTextFillColor: 'transparent',
+              backgroundClip: 'text',
+              letterSpacing: '0.01em',
             }}
           >
-            <span>LI</span>
-            <span style={{ color: orangeColor }}>R</span>
-            <span>E</span>
+            LiRE
           </span>
         </div>
 
-        {/* Sub-Brand & Tagline: Parent -> Sub-Branch Hierarchy */}
+        {/* Clean non-clipping Sub-Brand & Tagline */}
         {effectiveShowTagline && (
           <div style={{ display: 'flex', flexDirection: 'column', marginTop: 2, gap: 1 }}>
             <div
               style={{
                 fontFamily: "var(--font-mono, 'JetBrains Mono', 'Fira Code', monospace)",
-                fontSize: size === 'xs' ? 8 : size === 'sm' ? 9.5 : dims.subSize,
+                fontSize: size === 'xs' ? 7.5 : size === 'sm' ? 9 : Math.max(9, dims.subSize - 0.5),
                 fontWeight: 700,
                 color: isDark ? goldColor : '#EA580C',
-                letterSpacing: '0.04em',
+                letterSpacing: '0.05em',
                 whiteSpace: 'nowrap',
                 display: 'flex',
                 alignItems: 'center',
@@ -342,21 +330,22 @@ export default function BrandLogo({
                   borderRadius: '50%',
                   background: orangeColor,
                   boxShadow: `0 0 8px ${orangeColor}`,
+                  flexShrink: 0,
                 }}
               />
-              <span style={{ color: isDark ? '#FDBA74' : '#EA580C', fontWeight: 800 }}>LI: Live</span>
+              <span style={{ color: isDark ? '#FDBA74' : '#EA580C', fontWeight: 700 }}>Live</span>
               <span style={{ color: isDark ? '#64748B' : '#94A3B8' }}>•</span>
-              <span style={{ color: isDark ? '#FFD000' : '#0A1C68', fontWeight: 800 }}>R: Rank</span>
+              <span style={{ color: isDark ? '#FFD000' : '#0A1C68', fontWeight: 700 }}>Rank</span>
               <span style={{ color: isDark ? '#64748B' : '#94A3B8' }}>•</span>
-              <span style={{ color: isDark ? '#FDBA74' : '#EA580C', fontWeight: 800 }}>E: Engine</span>
+              <span style={{ color: isDark ? '#FDBA74' : '#EA580C', fontWeight: 700 }}>Engine</span>
             </div>
 
             <div
               style={{
                 fontFamily: "var(--font-display, 'Plus Jakarta Sans', system-ui, sans-serif)",
-                fontSize: size === 'xs' ? 7.5 : size === 'sm' ? 9 : dims.tagSize,
-                fontWeight: 800,
-                color: isDark ? '#E2E8F0' : '#0A1C68',
+                fontSize: size === 'xs' ? 7.5 : size === 'sm' ? 8.5 : Math.max(8.5, dims.tagSize - 0.5),
+                fontWeight: 600,
+                color: isDark ? '#CBD5E1' : '#334155',
                 letterSpacing: '0.02em',
                 whiteSpace: 'nowrap',
               }}

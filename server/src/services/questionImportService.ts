@@ -1,7 +1,13 @@
 import * as XLSX from 'xlsx';
 import { z } from 'zod';
 import { supabase } from '../db/supabase';
-import { normalizeDifficulty, normalizeQuestionType } from '../utils/questionNormalize';
+import {
+  normalizeDifficulty,
+  normalizeQuestionType,
+  normalizeSpreadsheetHeader,
+  detectZeroBasedAnswerSheet,
+  resolveMcqAnswerKey,
+} from '../utils/questionNormalize';
 
 export const questionRowSchema = z.object({
   question: z.string().min(1, 'Question text is required'),
@@ -78,12 +84,20 @@ export interface ParseResult {
 export function parseAndValidateXlsx(buffer: Buffer): ParseResult {
   let workbook: XLSX.WorkBook;
   try {
-    workbook = XLSX.read(buffer, { type: 'buffer' });
+    // Support UTF-8 CSV with BOM cleanly as well as .xlsx binary buffers
+    const isLikelyUtf8Csv =
+      buffer.subarray(0, 3).equals(Buffer.from([0xef, 0xbb, 0xbf])) ||
+      (buffer.subarray(0, 4).toString('hex') !== '504b0304' && !buffer.subarray(0, 4).equals(Buffer.from([0xd0, 0xcf, 0x11, 0xe0])));
+    if (isLikelyUtf8Csv) {
+      workbook = XLSX.read(buffer.toString('utf8').replace(/^\uFEFF/, ''), { type: 'string', raw: false });
+    } else {
+      workbook = XLSX.read(buffer, { type: 'buffer' });
+    }
   } catch {
-    return { valid: false, rows: [], errors: [{ row: 0, errors: ['Failed to parse Excel file. Ensure it is a valid .xlsx file.'] }] };
+    return { valid: false, rows: [], errors: [{ row: 0, errors: ['Failed to parse Excel/CSV file. Ensure it is a valid .xlsx or .csv file.'] }] };
   }
 
-  const sheetName = workbook.SheetNames[0];
+  const sheetName = workbook.SheetNames.includes('Questions') ? 'Questions' : workbook.SheetNames[0];
   if (!sheetName) {
     return { valid: false, rows: [], errors: [{ row: 0, errors: ['The Excel file has no sheets.'] }] };
   }
@@ -98,7 +112,7 @@ export function parseAndValidateXlsx(buffer: Buffer): ParseResult {
 
   // Detect whether row 0 is a header row
   const firstRow = matrix[0] || [];
-  const firstRowStr = firstRow.map((c) => String(c).toLowerCase().trim()).join(' ');
+  const firstRowStr = firstRow.map((c) => String(c).replace(/^\uFEFF/, '').toLowerCase().trim()).join(' ');
   const hasHeader =
     firstRowStr.includes('question') ||
     firstRowStr.includes('option') ||
@@ -107,6 +121,10 @@ export function parseAndValidateXlsx(buffer: Buffer): ParseResult {
     firstRowStr.includes('correct') ||
     firstRowStr.includes('diagram');
 
+  // Detect whether numeric answer keys in this sheet are 0-based (0..3) or 1-based (1..5)
+  const explicitKeyCols = ['correctanswers', 'correctanswer', 'correctoption', 'correctoptions', 'correctkey', 'answerkey', 'key', 'correct'];
+  const useZeroBasedKeys = hasHeader ? detectZeroBasedAnswerSheet(rawRows) : false;
+
   const dataRows = hasHeader ? rawRows : matrix;
   const validRows: QuestionRow[] = [];
   const rowErrors: RowError[] = [];
@@ -114,6 +132,13 @@ export function parseAndValidateXlsx(buffer: Buffer): ParseResult {
   for (let i = 0; i < dataRows.length; i++) {
     const rowNum = hasHeader ? i + 2 : i + 1;
     const raw = dataRows[i];
+
+    // Skip completely blank trailing rows
+    if (Array.isArray(raw)) {
+      if (raw.every((cell) => String(cell ?? '').trim() === '')) continue;
+    } else if (Object.values(raw).every((cell) => String(cell ?? '').trim() === '')) {
+      continue;
+    }
 
     let qText = '';
     let optA = '';
@@ -154,10 +179,10 @@ export function parseAndValidateXlsx(buffer: Buffer): ParseResult {
         marksRaw = raw[7] !== undefined && raw[7] !== '' ? raw[7] : 1;
       }
     } else {
-      // Object with headers
+      // Object with headers (strip BOM, spaces, underscores, hyphens, parentheses)
       const normObj: Record<string, unknown> = {};
       for (const [k, v] of Object.entries(raw)) {
-        normObj[k.trim().toLowerCase().replace(/[\s_]/g, '')] = v;
+        normObj[normalizeSpreadsheetHeader(k)] = v;
       }
 
       qText = String(
@@ -197,13 +222,25 @@ export function parseAndValidateXlsx(buffer: Buffer): ParseResult {
         optD = String(normObj['optiond'] ?? normObj['option4'] ?? normObj['optd'] ?? '').trim();
       }
 
+      const hasExplicitKeyCol = explicitKeyCols.some((ck) => ck in normObj) || 'correctindex' in normObj || 'answerindex' in normObj;
       correctRaw = String(
-        normObj['correctindex'] ?? normObj['correctoption'] ?? normObj['correctanswer'] ?? normObj['correct'] ?? normObj['answer'] ?? ''
+        normObj['correctanswers'] ??
+        normObj['correctanswer'] ??
+        normObj['correctoption'] ??
+        normObj['correctoptions'] ??
+        normObj['correctkey'] ??
+        normObj['answerkey'] ??
+        normObj['key'] ??
+        normObj['correct'] ??
+        normObj['correctindex'] ??
+        normObj['answerindex'] ??
+        (!hasExplicitKeyCol ? normObj['answer'] : '') ??
+        ''
       ).trim();
 
       marksRaw = normObj['marks'] ?? normObj['mark'] ?? normObj['points'] ?? 1;
-      sectionRaw = String(normObj['section'] ?? normObj['sectionname'] ?? normObj['part'] ?? '').trim();
-      topicRaw = String(normObj['topic'] ?? normObj['subject'] ?? normObj['domain'] ?? sectionRaw ?? 'General').trim();
+      sectionRaw = String(normObj['section'] ?? normObj['sectionname'] ?? normObj['part'] ?? normObj['subject'] ?? '').trim();
+      topicRaw = String(normObj['topic'] ?? normObj['subtopic'] ?? normObj['subject'] ?? normObj['domain'] ?? sectionRaw ?? 'General').trim();
       if (!sectionRaw) sectionRaw = topicRaw || 'General';
       
       const diffStr = String(normObj['difficulty'] ?? normObj['level'] ?? 'Medium').trim().toLowerCase();
@@ -213,28 +250,38 @@ export function parseAndValidateXlsx(buffer: Buffer): ParseResult {
 
       setRaw = normObj['set'] ?? normObj['setnumber'] ?? normObj['questionset'] ?? undefined;
       starterCode = String(normObj['startercode'] ?? normObj['samplecode'] ?? normObj['code'] ?? normObj['codesnippet'] ?? normObj['snippet'] ?? '').trim();
-      if (!starterCode && qText.includes('\n')) {
+      const fenceMatch = qText.match(/```[a-zA-Z0-9_-]*\s*\n([\s\S]*?)```/);
+      if (fenceMatch && !starterCode) {
+        starterCode = fenceMatch[1].trim();
+        qText = qText.replace(fenceMatch[0], '').replace(/\n{3,}/g, '\n\n').trim();
+      } else if (!starterCode && qText.includes('\n')) {
         const parts = qText.split(/\n\s*\n/);
-        if (parts.length > 1) {
+        if (parts.length > 1 && /^(?:set|integer|declare|function|procedure|for|while|if|begin|def|int|void)\b/i.test(parts[parts.length - 1].trim())) {
           starterCode = parts.slice(1).join('\n\n').trim();
         }
       }
+      qText = qText.replace(/\*\*(.+?)\*\*/gs, '$1');
       diagramUrl = String(
         normObj['imagereference'] ?? normObj['imageref'] ?? normObj['diagramurl'] ?? normObj['diagram'] ?? normObj['imageurl'] ?? normObj['image'] ?? ''
       ).trim();
-      explanationText = String(normObj['explanation'] ?? normObj['solution'] ?? normObj['hint'] ?? '').trim();
+      explanationText = String(
+        normObj['explanation'] ??
+        normObj['answerexplanation'] ??
+        normObj['solution'] ??
+        normObj['rationale'] ??
+        normObj['hint'] ??
+        (hasExplicitKeyCol ? normObj['answer'] : '') ??
+        ''
+      ).trim();
     }
 
-    // Convert correct_index: 0->a, 1->b, 2->c, 3->d (or A, B, C, D) — NEVER silently overwrite invalid answers
-    let correctOption = correctRaw.toLowerCase();
-    if (correctOption === '0') correctOption = 'a';
-    else if (correctOption === '1') correctOption = 'b';
-    else if (correctOption === '2') correctOption = 'c';
-    else if (correctOption === '3') correctOption = 'd';
-    else {
-      const m = correctOption.match(/^(?:option\s*)?\(?([a-d])\)?[.:]?$/i);
-      if (m) correctOption = m[1].toLowerCase();
-    }
+    // Resolve answer key (supports 0-based vs 1-based numbers, Option B / (B) / B. text, and exact option text match)
+    let correctOption = resolveMcqAnswerKey(
+      correctRaw,
+      [optA, optB, optC, optD],
+      useZeroBasedKeys,
+      true
+    ).toLowerCase();
 
     // Handle Programming / DSA / Essay questions where MCQ options are not applicable
     if (qType === 'coding' || qType === 'programming' || qType === 'dsa') {
@@ -359,6 +406,8 @@ export async function bulkInsertQuestions(
       display_order: index + 1,
       tags: [
         row.question_type,
+        `type:${row.question_type}`,
+        `set:${setLetter}`,
         (row.section || row.topic).toLowerCase().replace(/\s+/g, '_'),
         ...(row.diagram_url ? [`diagram:${row.diagram_url}`] : []),
       ],

@@ -42,7 +42,7 @@
   3. **Sector 3 · Core Computer Science & Systems (Set C)**
   4. **Sector 4 · Data Structures & Algorithms (Set D)**
   5. **Sector 5 · Full-Stack Architecture & Distributed Systems (Set E)**
-- **Interactive 3D WebGL Universe (`SectorsUniverse3D`):** Orbiting polyhedral sector nodes around a glowing LogicWhileLiRE core with real-time HUD telemetry, hover animations, and raycaster navigation.
+- **Interactive 3D WebGL Universe (`SectorsUniverse3D`):** Orbiting polyhedral sector nodes around a glowing LogicWhile LiRE core with real-time HUD telemetry, hover animations, and raycaster navigation.
 - **3D Dynamic Radar Competency Visualizer (`SectorRadar3D`):** 5-axis 3D radar polygon comparing candidate sector performance against live cohort benchmarks.
 - **Zero-OTP Exam Entrance:** Frictionless candidate entry via Hall Ticket + Institutional Exam Code (`DEMO123`, `LWL-TECH-2026`, `GR-TECH-2026`).
 - **Server-Authoritative Clock:** Examination clocks compute strictly against the database server (`started_at + duration_minutes`). Local clock manipulation cannot prolong test time.
@@ -93,7 +93,7 @@ Production databases ship **empty of demo data**. After configuring environment 
 
 ### 4. Complete Output Portals Directory
 
-The **LogicWhileLiRE** ecosystem features dedicated portals for Candidates, Invigilators, and Administrators:
+The **LogicWhile LiRE** ecosystem features dedicated portals for Candidates, Invigilators, and Administrators:
 
 #### 🌐 A. Public & Candidate Portals
 - **Public 3D Experience Portal:** [http://localhost:5173/](http://localhost:5173/)
@@ -220,7 +220,7 @@ Quiz/
 │   │   ├── three/              # Consolidated Three.js WebGL visual kit
 │   │   ├── lib/                # API client, offline queue, state management
 │   │   └── index.css           # Design tokens, cybernetic dark palette
-│   └── netlify.toml            # Netlify SPA production deployment blueprint
+│   └── netlify.toml            # Cloudflare Pages SPA production deployment blueprint
 │
 ├── server/                     # Node.js + Express Backend
 │   ├── db/                     # SQL schemas, migration scripts, rollback plans
@@ -267,7 +267,7 @@ The repository includes a ready-to-use `render.yaml` defining:
 - Automated `/health` and `/api/ready` health check validation.
 - Secure environment secret injection.
 
-### Frontend (Netlify)
+### Frontend (Cloudflare Pages)
 The included `netlify.toml` automatically configures:
 - Single-page application route rewrite rules (`/* -> /index.html 200`).
 - Strict HTTP security headers (`X-Frame-Options: DENY`, `X-Content-Type-Options: nosniff`).
@@ -278,5 +278,5 @@ The included `netlify.toml` automatically configures:
 ## 👥 Credits & Contact
 
 - **Architect & Lead Developer:** R. Charan Sai
-- **Platform:** LogicWhileLiRE — *"Logic. While. LiRE."*
+- **Platform:** LogicWhile LiRE — *"Logic. While. LiRE."*
 - **Support & Inquiries:** `support@logicwhilelire.com`

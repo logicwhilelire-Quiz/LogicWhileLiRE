@@ -233,7 +233,7 @@ export async function adminLogin(req: Request, res: Response): Promise<void> {
     } else {
       staffRecord = {
         id: 'st000000-0000-0000-0000-000000000001',
-        name: 'LogicWhileLiRE Super Admin',
+        name: 'LogicWhile LiRE Super Admin',
         email: process.env.INITIAL_ADMIN_EMAIL || process.env.ADMIN_EMAIL || (isProd ? '' : 'admin@localhost'),
         role: 'super_admin',
         is_active: true,
@@ -267,7 +267,7 @@ export async function adminLogin(req: Request, res: Response): Promise<void> {
     } else {
       staffRecord = {
         id: 'st000000-0000-0000-0000-000000000003',
-        name: 'LogicWhileLiRE Faculty',
+        name: 'LogicWhile LiRE Faculty',
         username: 'faculty',
         email: 'faculty@logicwhilelire.com',
         role: 'faculty',
@@ -679,7 +679,7 @@ export async function adminLogin(req: Request, res: Response): Promise<void> {
       sendAdminAlert({
         alertType: 'system_alert',
         title: `Security Alert: New Login for ${staffRecord.name || staffRecord.username || staffRecord.email}`,
-        message: `A new login to your LogicWhileLiRE account (${staffRecord.role}) was detected from IP ${successIp}. If this was you, no action is required. If this was not you, please immediately contact your administrator or reset your password.`,
+        message: `A new login to your LogicWhile LiRE account (${staffRecord.role}) was detected from IP ${successIp}. If this was you, no action is required. If this was not you, please immediately contact your administrator or reset your password.`,
         details: {
           role: staffRecord.role,
           username: staffRecord.username || normalizedUser,
@@ -752,7 +752,7 @@ export async function requestLoginOtp(req: Request, res: Response): Promise<void
     const { data: existingAdmin } = await supabase.from('staff').select('*').eq('role', 'super_admin').maybeSingle();
     staffRecord = existingAdmin || {
       id: 'st000000-0000-0000-0000-000000000001',
-      name: 'LogicWhileLiRE Super Admin',
+      name: 'LogicWhile LiRE Super Admin',
       email: process.env.INITIAL_ADMIN_EMAIL || process.env.ADMIN_EMAIL || 'admin@localhost',
       role: 'super_admin',
       is_active: true,
@@ -822,7 +822,7 @@ export async function verifyLoginOtp(req: Request, res: Response): Promise<void>
     const { data: existingAdmin } = await supabase.from('staff').select('*').eq('role', 'super_admin').maybeSingle();
     staffRecord = existingAdmin || {
       id: 'st000000-0000-0000-0000-000000000001',
-      name: 'LogicWhileLiRE Super Admin',
+      name: 'LogicWhile LiRE Super Admin',
       email: process.env.INITIAL_ADMIN_EMAIL || process.env.ADMIN_EMAIL || 'admin@localhost',
       role: 'super_admin',
       is_active: true,
@@ -1436,7 +1436,7 @@ export async function exportExcelReport(req: Request, res: Response): Promise<vo
       Skipped: r.unanswered_count ?? r.topic_breakdown?.__counts?.unanswered ?? 0,
       'Time (s)': r.time_taken_seconds,
       'Graded At': r.graded_at,
-      Platform: 'LogicWhileLiRE',
+      Platform: 'LogicWhile LiRE',
     };
   });
 
@@ -1546,8 +1546,8 @@ export async function exportPdfReport(req: Request, res: Response): Promise<void
     }
   }
 
-  // Executive Brand Header: LogicWhileLiRE in deep blue
-  doc.fontSize(24).font('Helvetica-Bold').fillColor('#0A3F8F').text('LogicWhileLiRE', { align: 'center' });
+  // Executive Brand Header: LogicWhile LiRE in deep blue
+  doc.fontSize(24).font('Helvetica-Bold').fillColor('#0A3F8F').text('LogicWhile LiRE', { align: 'center' });
 
   // Official Tagline
   doc.fontSize(9).font('Helvetica-Bold').fillColor('#4A7DBE').text('LOGIC. WHILE. LIRE.', { align: 'center', characterSpacing: 2 });
@@ -1591,7 +1591,7 @@ export async function exportPdfReport(req: Request, res: Response): Promise<void
   });
 
   doc.moveDown(1.5);
-  doc.fontSize(8).font('Helvetica').fillColor('#64748b').text('LogicWhileLiRE Assessment Engine • © 2026 LogicWhile. All rights reserved.', { align: 'center' });
+  doc.fontSize(8).font('Helvetica').fillColor('#64748b').text('LogicWhile LiRE Assessment Engine • © 2026 LogicWhile. All rights reserved.', { align: 'center' });
 
   if (req.admin) {
     recordAuditLog(req.admin, 'EXPORT_REPORT_PDF', 'exams', String(examId), { title: exam?.title, count: results?.length || 0 }, req).catch(() => { });
@@ -2763,7 +2763,7 @@ export async function getPlatformSettings(_req: Request, res: Response): Promise
     res.json({
       success: true,
       settings: {
-        platform_name: 'LogicWhileLiRE',
+        platform_name: 'LogicWhile LiRE',
         tagline: 'LI: Live • R: Rank • E: Engine',
         primary_color: '#2B7FFF',
         secondary_color: '#050814',
@@ -2778,7 +2778,7 @@ export async function getPlatformSettings(_req: Request, res: Response): Promise
   res.json({
     success: true,
     settings: data || {
-      platform_name: 'LogicWhileLiRE',
+      platform_name: 'LogicWhile LiRE',
       tagline: 'LI: Live • R: Rank • E: Engine',
       primary_color: '#2B7FFF',
       secondary_color: '#050814',
@@ -3038,7 +3038,7 @@ export async function listQuestions(req: Request, res: Response): Promise<void> 
     const [{ data: examCodesList }, { data: collegesList }, staffRes] = await Promise.all([
       supabase
         .from('exam_codes')
-        .select('exam_code, college_id, section_id, section_ids, assigned_faculty_id, created_by_staff_id'),
+        .select('exam_code, exam_name, college_id, section_id, section_ids, assigned_faculty_id, created_by_staff_id'),
       supabase
         .from('colleges')
         .select('id, college_name, college_code'),
@@ -3058,7 +3058,7 @@ export async function listQuestions(req: Request, res: Response): Promise<void> 
       }
     }
 
-    const examCollegeMap = new Map<string, { college_id: number | null; college_name: string; college_code: string }>();
+    const examCollegeMap = new Map<string, { college_id: number | null; college_name: string; college_code: string; exam_name: string }>();
     if (examCodesList) {
       for (const ec of examCodesList) {
         const colInfo = ec.college_id ? collegeMap.get(ec.college_id) : null;
@@ -3066,6 +3066,7 @@ export async function listQuestions(req: Request, res: Response): Promise<void> 
           college_id: ec.college_id,
           college_name: colInfo?.name || '',
           college_code: colInfo?.code || '',
+          exam_name: String((ec as any).exam_name || ec.exam_code || ''),
         });
       }
     }
@@ -3109,9 +3110,9 @@ export async function listQuestions(req: Request, res: Response): Promise<void> 
         return;
       }
     } else if (college_id && college_id !== 'all') {
-      const cId = parseInt(String(college_id), 10);
+      const cIdStr = String(college_id).trim();
       targetCodes = (examCodesList || [])
-        .filter((ec: any) => ec.college_id === cId)
+        .filter((ec: any) => String(ec.college_id ?? '').trim() === cIdStr)
         .map((ec: any) => ec.exam_code);
       if (targetCodes.length === 0) {
         res.json({ success: true, count: 0, questions: [] });
@@ -3140,22 +3141,43 @@ export async function listQuestions(req: Request, res: Response): Promise<void> 
     let results = (qEcData || []).map((row: any) => {
       const tags = Array.isArray(row.tags) ? row.tags : [];
       const diagramTag = tags.find((t: string) => typeof t === 'string' && t.startsWith('diagram:'));
-      const diagramUrl = diagramTag ? diagramTag.replace('diagram:', '') : '';
+      const diagramUrl = row.diagram_url || (diagramTag ? diagramTag.replace('diagram:', '') : '');
       const colMeta = examCollegeMap.get(String(row.exam_code || '').toUpperCase());
 
-      let canonicalType: 'mcq' | 'coding' | 'aptitude' | 'diagram' = 'mcq';
-      if (row.question_type === 'coding' || tags.includes('type:coding') || tags.includes('type:code')) {
+      let canonicalType: 'mcq' | 'coding' | 'aptitude' | 'diagram' | 'essay' = 'mcq';
+      const rawRowType = String(row.question_type || '').toLowerCase();
+      if (rawRowType === 'coding' || rawRowType === 'code' || tags.includes('type:coding') || tags.includes('type:code')) {
         canonicalType = 'coding';
-      } else if (tags.some((t: string) => t === 'type:diagram' || t.startsWith('diagram:'))) {
+      } else if (rawRowType === 'essay' || tags.includes('type:essay') || tags.includes('essay')) {
+        canonicalType = 'essay';
+      } else if (rawRowType === 'diagram' || tags.some((t: string) => t === 'type:diagram' || t.startsWith('diagram:')) || Boolean(row.diagram_url)) {
         canonicalType = 'diagram';
-      } else if (tags.includes('type:aptitude')) {
+      } else if (rawRowType === 'aptitude' || tags.includes('type:aptitude') || tags.includes('aptitude')) {
         canonicalType = 'aptitude';
       }
+
+      const setTag = tags.find((t: string) => typeof t === 'string' && /^set\s*:\s*[a-z0-9]+$/i.test(t.trim()));
+      const numToLetter = (n: any) => {
+        const idx = Number(n);
+        if (idx >= 1 && idx <= 26) return String.fromCharCode(64 + idx);
+        return '';
+      };
+      const rawSet = String(
+        row.question_set ||
+        (setTag ? setTag.split(':')[1] : '') ||
+        numToLetter(row.set_number) ||
+        ''
+      ).trim().toUpperCase().replace(/^SET\s+/i, '');
+      const questionSet = /^[A-Z]$/.test(rawSet) ? rawSet : '';
+      const resolvedMarks = canonicalType === 'essay'
+        ? 0
+        : (row.marks === 0 ? 0 : Number(row.marks ?? 1));
 
       return {
         id: row.id,
         exam_code: row.exam_code,
         exam_id: row.exam_code,
+        exam_name: colMeta?.exam_name || row.exam_code || '',
         college_id: colMeta?.college_id || null,
         college_name: colMeta?.college_name || '',
         college_code: colMeta?.college_code || '',
@@ -3174,11 +3196,14 @@ export async function listQuestions(req: Request, res: Response): Promise<void> 
         option_d: row.option_d || '',
         correct_option: (row.correct_answer || 'a').toLowerCase(),
         correct_answer: (row.correct_answer || 'A').toUpperCase(),
-        marks: Number(row.marks || 1),
+        marks: resolvedMarks,
         penalty: Number(row.penalty || row.negative_marks || 0),
         difficulty: row.difficulty || 'Medium',
         topic: row.topic || 'General',
         section: row.section || 'General',
+        question_set: questionSet,
+        set_number: questionSet ? questionSet.charCodeAt(0) - 64 : null,
+        display_order: Number(row.display_order || 0),
         tags: tags,
         diagram_url: diagramUrl,
         test_cases: row.test_cases || null,
@@ -3196,6 +3221,7 @@ export async function listQuestions(req: Request, res: Response): Promise<void> 
         if (qType === 'coding' || qType === 'code') return q.question_type === 'coding';
         if (qType === 'diagram') return q.question_type === 'diagram';
         if (qType === 'aptitude') return q.question_type === 'aptitude';
+        if (qType === 'essay') return q.question_type === 'essay';
         if (qType === 'mcq') return q.question_type === 'mcq';
         return true;
       });
@@ -3300,19 +3326,27 @@ export async function createQuestion(req: Request, res: Response): Promise<void>
     }
 
     const rawType = String(question_type || 'mcq').toLowerCase();
-    const dbType = rawType === 'coding' || rawType === 'code' ? 'coding' : 'mcq';
+    const dbType = rawType === 'coding' || rawType === 'code' ? 'coding' : rawType === 'essay' ? 'essay' : 'mcq';
     const targetCode = String(exam_code || exam_id || 'CS2026').toUpperCase();
 
     const tags: string[] = Array.isArray(req.body.tags) ? [...req.body.tags] : [];
     if (topic && !tags.includes(topic)) tags.push(topic);
     if (sector && !tags.includes(String(sector))) tags.push(String(sector));
+    if (req.body.question_set) {
+      const qSet = String(req.body.question_set).trim().toUpperCase().replace(/^SET\s+/i, '');
+      if (/^[A-Z]$/.test(qSet) && !tags.some((t) => /^set:/i.test(t))) {
+        tags.push(`set:${qSet}`);
+      }
+    }
+    if (diagram_url && String(diagram_url).trim() !== '' && !tags.some((t) => t.startsWith('diagram:'))) {
+      tags.push(`diagram:${String(diagram_url).trim()}`);
+    }
     if (rawType === 'diagram') {
       if (!tags.includes('type:diagram')) tags.push('type:diagram');
-      if (diagram_url && String(diagram_url).trim() !== '') {
-        tags.push(`diagram:${String(diagram_url).trim()}`);
-      }
     } else if (rawType === 'aptitude') {
       if (!tags.includes('type:aptitude')) tags.push('type:aptitude');
+    } else if (rawType === 'essay') {
+      if (!tags.includes('type:essay')) tags.push('type:essay');
     } else if (dbType === 'coding') {
       if (!tags.includes('type:coding')) tags.push('type:coding');
     }
@@ -3360,7 +3394,7 @@ export async function createQuestion(req: Request, res: Response): Promise<void>
       option_d: optD,
       options: { a: optA, b: optB, c: optC, d: optD },
       correct_answer: ans,
-      marks: marks !== undefined ? Number(marks) : 1,
+      marks: rawType === 'essay' ? 0 : (marks !== undefined ? Number(marks) : 1),
       penalty: penalty !== undefined ? Number(penalty) : 0,
       negative_marks: penalty !== undefined ? Number(penalty) : 0,
       topic: topic || sector || 'General',
@@ -3509,12 +3543,27 @@ export async function updateQuestion(req: Request, res: Response): Promise<void>
     if (body.department !== undefined) updates.department = body.department;
     if (body.category !== undefined) updates.category = body.category;
 
-    if (body.diagram_url !== undefined || body.tags !== undefined) {
+    if (body.diagram_url !== undefined || body.tags !== undefined || body.question_set !== undefined || body.question_type !== undefined) {
       const tags: string[] = Array.isArray(body.tags) ? [...body.tags] : [];
-      if (body.diagram_url) {
+      if (body.diagram_url && !tags.some((t) => t.startsWith('diagram:'))) {
         tags.push(`diagram:${String(body.diagram_url).trim()}`);
       }
-      updates.tags = tags;
+      if (body.question_type) {
+        const qt = String(body.question_type).toLowerCase();
+        if (['mcq', 'coding', 'aptitude', 'diagram', 'essay'].includes(qt) && !tags.includes(`type:${qt}`)) {
+          tags.push(`type:${qt}`);
+        }
+      }
+      if (body.question_set !== undefined) {
+        const qSet = String(body.question_set || '').trim().toUpperCase().replace(/^SET\s+/i, '');
+        const withoutSet = tags.filter((t) => !/^set\s*:/i.test(String(t)));
+        if (/^[A-Z]$/.test(qSet)) {
+          withoutSet.push(`set:${qSet}`);
+        }
+        updates.tags = withoutSet;
+      } else {
+        updates.tags = tags;
+      }
     }
 
     updates.updated_at = new Date().toISOString();
@@ -3873,7 +3922,7 @@ export async function exportStudentsFilteredController(req: Request, res: Respon
       res.setHeader('Content-Disposition', 'attachment; filename="students_export.pdf"');
       const doc = new PDFDocument({ margin: 30, size: 'A4', layout: 'landscape' });
       doc.pipe(res);
-      doc.fontSize(14).text(`LogicWhileLiRE — Student Roster Export (${allRows.length} records)`, { align: 'left' });
+      doc.fontSize(14).text(`LogicWhile LiRE — Student Roster Export (${allRows.length} records)`, { align: 'left' });
       doc.moveDown(0.5);
       doc.fontSize(8);
       for (const r of allRows.slice(0, 5000)) {

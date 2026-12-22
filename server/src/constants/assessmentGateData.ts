@@ -1,5 +1,5 @@
 /**
- * LogicWhileLiRE Assessment Suite — Gate Module Constants
+ * LogicWhile LiRE Assessment Suite — Gate Module Constants
  * Doc ID: AL-SPEC-2026-REG
  */
 

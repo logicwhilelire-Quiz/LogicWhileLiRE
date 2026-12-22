@@ -4,7 +4,7 @@ import { supabase } from '../db/supabase';
 import { invalidateExamCaches } from '../controllers/examCodeController';
 
 const SAMPLE_COLLEGE_CODE = 'SAMPLE-LIT';
-const SAMPLE_COLLEGE_NAME = 'SAMPLE — LogicWhileLiRE Institute of Technology';
+const SAMPLE_COLLEGE_NAME = 'SAMPLE — LogicWhile LiRE Institute of Technology';
 const SAMPLE_EXAM_CODE = 'SAMPLE-INFOSYS-01';
 const SAMPLE_PAPER_TITLE = '[SAMPLE] Infosys-Style 7-Section Full Placement Paper';
 const SAMPLE_HT_PREFIX = 'SAMPLE2026';
@@ -85,8 +85,8 @@ function buildSampleQuestions(): Array<Record<string, any>> {
           topic: sec.name,
           module_name: sec.name,
           question_type: 'essay',
-          question_text: `[SAMPLE] Essay Prompt: Discuss how automated skill engines such as LogicWhileLiRE improve fairness and speed in campus placement drives. (150–200 words, AI-rated)`,
-          question: `[SAMPLE] Essay Prompt: Discuss how automated skill engines such as LogicWhileLiRE improve fairness and speed in campus placement drives. (150–200 words, AI-rated)`,
+          question_text: `[SAMPLE] Essay Prompt: Discuss how automated skill engines such as LogicWhile LiRE improve fairness and speed in campus placement drives. (150–200 words, AI-rated)`,
+          question: `[SAMPLE] Essay Prompt: Discuss how automated skill engines such as LogicWhile LiRE improve fairness and speed in campus placement drives. (150–200 words, AI-rated)`,
           option_a: '',
           option_b: '',
           option_c: '',

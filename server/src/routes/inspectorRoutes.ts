@@ -1,5 +1,5 @@
 /**
- * inspectorRoutes.ts — LogicWhileLiRE Master Inspector Command & Candidate Communication Engine
+ * inspectorRoutes.ts — LogicWhile LiRE Master Inspector Command & Candidate Communication Engine
  * Provides complete monitoring oversight, live broadcast, candidate reprimands, session freeze/extension,
  * and automated email dispatching (reply emails, OTPs, receipts, inspector alert messages).
  */
@@ -643,7 +643,7 @@ router.patch('/issues/:id/resolve', adminAuth, requireRole('super_admin', 'admin
  */
 router.post('/send-otp', adminAuth, requireRole('super_admin', 'admin', 'inspector', 'college_admin'), otpRateLimit, async (req: Request, res: Response) => {
   try {
-    const { email, name = 'Candidate', examTitle = 'LogicWhileLiRE Assessment', otp } = req.body;
+    const { email, name = 'Candidate', examTitle = 'LogicWhile LiRE Assessment', otp } = req.body;
 
     if (!email) {
       return res.status(400).json({ success: false, error: 'email is required' });
@@ -675,7 +675,7 @@ router.post('/send-invitation', adminAuth, requireRole('super_admin', 'admin', '
       name,
       hallTicket,
       examCode,
-      examTitle = 'LogicWhileLiRE Certification Exam',
+      examTitle = 'LogicWhile LiRE Certification Exam',
       durationMinutes = 60,
       accessUrl,
     } = req.body;
@@ -716,7 +716,7 @@ router.post('/send-receipt', mailDispatchRateLimit, async (req: Request, res: Re
     const examCode = String(req.body.examCode || '').toUpperCase().trim();
     const hallTicket = String(req.body.hallTicket || '').toUpperCase().trim();
     const name = req.body.name || req.body.candidateName;
-    const examTitle = req.body.examTitle || req.body.examName || examCode || 'LogicWhileLiRE Examination';
+    const examTitle = req.body.examTitle || req.body.examName || examCode || 'LogicWhile LiRE Examination';
     const submissionHash = req.body.submissionHash;
     const sessionToken = String(req.body.session_token || req.headers['x-exam-session'] || '').trim();
 
@@ -848,14 +848,14 @@ router.post('/test-email', adminAuth, requireRole('super_admin', 'admin', 'inspe
       name = 'Test Candidate',
       hallTicket = 'HT-TEST-001',
       examCode = 'CS2026',
-      examTitle = 'LogicWhileLiRE Certification Exam',
+      examTitle = 'LogicWhile LiRE Certification Exam',
     } = req.body;
 
     if (!recipient || !type) {
       return res.status(400).json({ success: false, error: 'recipient and type required' });
     }
 
-    let subject = 'LogicWhileLiRE Official Communication';
+    let subject = 'LogicWhile LiRE Official Communication';
     if (type === 'otp') {
       const code = Math.floor(100000 + Math.random() * 900000).toString();
       await sendOtpEmail(recipient, name, code, examTitle);

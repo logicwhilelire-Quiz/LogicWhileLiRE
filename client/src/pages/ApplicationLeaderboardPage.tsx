@@ -1,12 +1,13 @@
-import { useState, useEffect, useMemo, useCallback } from 'react';
+import { useState, useEffect, useMemo, useCallback, useRef } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import * as XLSX from 'xlsx';
 import axios from 'axios';
+import { io as connectSocket, type Socket } from 'socket.io-client';
 import AnimatedPage from '../components/AnimatedPage';
 import AdminSidebar from '../components/layout/AdminSidebar';
 import BrandLogo from '../components/BrandLogo';
 import PaginationBar from '../components/ui/PaginationBar';
-import { API_BASE_URL } from '../lib/config';
+import { API_BASE_URL, SOCKET_URL } from '../lib/config';
 import { getStaffSessionUser, hasStaffToken } from '../lib/staffSession';
 import {
   COURSE_OPTIONS,
@@ -138,6 +139,32 @@ export default function ApplicationLeaderboardPage() {
   useEffect(() => {
     fetchLeaderboard(paramExamCode ? paramExamCode.toUpperCase() : undefined);
   }, [isAuthorized, paramExamCode]);
+
+  const socketRef = useRef<Socket | null>(null);
+  useEffect(() => {
+    if (!isAuthorized || !selectedExam) return;
+    const sock = connectSocket(SOCKET_URL, {
+      transports: ['websocket', 'polling'],
+      reconnection: true,
+    });
+    socketRef.current = sock;
+    const roomCode = selectedExam.toUpperCase();
+    sock.on('connect', () => {
+      sock.emit('leaderboard:join', { examCode: roomCode });
+    });
+    const refreshFromLiveEvent = (evt: any) => {
+      const evtCode = String(evt?.exam_id || evt?.exam_code || '').toUpperCase();
+      if (!evtCode || evtCode === roomCode) {
+        fetchLeaderboard(roomCode);
+      }
+    };
+    sock.on('LEADERBOARD_SNAPSHOT', refreshFromLiveEvent);
+    sock.on('telemetry:update', refreshFromLiveEvent);
+    return () => {
+      sock.disconnect();
+      socketRef.current = null;
+    };
+  }, [isAuthorized, selectedExam, fetchLeaderboard]);
 
   const collegeOptions = useMemo(() => {
     const set = new Set<string>();

@@ -9,6 +9,7 @@ export interface ParsedDocxRow {
   'Option B': string;
   'Option C': string;
   'Option D': string;
+  'Option E'?: string;
   'Correct Answer': string;
   Marks: number;
   Difficulty: string;
@@ -92,7 +93,42 @@ function extractParagraphText(pXml: string): string {
   return texts.join('').replace(/\r\n/g, '\n').trim();
 }
 
-function parseDocxTables(docXml: string): Record<string, string>[] {
+function parseDocxRelationships(relsXml: string): Map<string, string> {
+  const relMap = new Map<string, string>();
+  const matches = relsXml.match(/<Relationship\b[^>]*>/g) || [];
+  for (const tag of matches) {
+    const idM = tag.match(/Id="([^"]+)"/);
+    const targetM = tag.match(/Target="([^"]+)"/);
+    if (idM && targetM && /media\//i.test(targetM[1])) {
+      relMap.set(idM[1], targetM[1].replace(/^\/+/, ''));
+    }
+  }
+  return relMap;
+}
+
+function getImageDataUrlFromDocx(buffer: Buffer, targetRel: string): string | null {
+  try {
+    const normalizedPath = targetRel.startsWith('word/') ? targetRel : `word/${targetRel.replace(/^(\.\.\/)+/, '')}`;
+    const imgBuf = extractFileFromZipBuffer(buffer, normalizedPath);
+    if (!imgBuf || imgBuf.length === 0 || imgBuf.length > 1_500_000) return null;
+    const lower = normalizedPath.toLowerCase();
+    const mime = lower.endsWith('.jpg') || lower.endsWith('.jpeg')
+      ? 'image/jpeg'
+      : lower.endsWith('.webp')
+        ? 'image/webp'
+        : 'image/png';
+    return `data:${mime};base64,${imgBuf.toString('base64')}`;
+  } catch {
+    return null;
+  }
+}
+
+function extractFirstImageRelId(xmlFragment: string): string | null {
+  const m = xmlFragment.match(/r:embed="([^"]+)"/);
+  return m ? m[1] : null;
+}
+
+function parseDocxTables(docXml: string, buffer: Buffer, relMap: Map<string, string>): Record<string, string>[] {
   const tableMatches = docXml.match(/<w:tbl\b[\s\S]*?<\/w:tbl>/g) || [];
   const mappedRows: Record<string, string>[] = [];
 
@@ -100,27 +136,39 @@ function parseDocxTables(docXml: string): Record<string, string>[] {
     const trMatches = tblXml.match(/<w:tr\b[\s\S]*?<\/w:tr>/g) || [];
     if (trMatches.length < 2) continue;
 
-    const extractCells = (trXml: string): string[] => {
-      const cells = trXml.match(/<w:tc\b[\s\S]*?<\/w:tc>/g) || [];
-      return cells.map((tcXml) => {
-        const ps = tcXml.match(/<w:p\b[\s\S]*?<\/w:p>/g) || [];
-        return ps.map(extractParagraphText).filter(Boolean).join('\n');
-      });
+    const extractCellsRaw = (trXml: string): string[] =>
+      trXml.match(/<w:tc\b[\s\S]*?<\/w:tc>/g) || [];
+
+    const extractCellText = (tcXml: string): string => {
+      const ps = tcXml.match(/<w:p\b[\s\S]*?<\/w:p>/g) || [];
+      return ps.map(extractParagraphText).filter(Boolean).join('\n');
     };
 
-    const headers = extractCells(trMatches[0] || '').map((h) => h.trim());
+    const headers = extractCellsRaw(trMatches[0] || '').map((tc) => extractCellText(tc).trim());
     const headerJoined = headers.join(' ').toLowerCase();
     if (!headerJoined.includes('question')) continue;
 
     for (let i = 1; i < trMatches.length; i++) {
       const trXml = trMatches[i];
       if (!trXml) continue;
-      const vals = extractCells(trXml);
+      const rawCells = extractCellsRaw(trXml);
+      const vals = rawCells.map(extractCellText);
       if (vals.every((v) => !v.trim())) continue;
       const obj: Record<string, string> = {};
       headers.forEach((h, idx) => {
         if (h) obj[h] = vals[idx] ?? '';
       });
+      // Extract embedded Word image (<w:drawing> / r:embed) automatically if no text URL is present
+      const existingImg =
+        obj['Image Reference'] || obj['Diagram URL'] || obj['Diagram'] || obj['Image'] || obj['Image URL'] || '';
+      if (!existingImg.trim()) {
+        const relId = extractFirstImageRelId(trXml);
+        const mediaTarget = relId ? relMap.get(relId) : undefined;
+        if (mediaTarget) {
+          const dataUrl = getImageDataUrlFromDocx(buffer, mediaTarget);
+          if (dataUrl) obj['Diagram URL'] = dataUrl;
+        }
+      }
       mappedRows.push(obj);
     }
   }
@@ -137,9 +185,11 @@ export function parseDocxQuestions(buffer: Buffer): Record<string, any>[] {
     throw new Error('Invalid Word (.docx) file: missing word/document.xml');
   }
   const docXml = docBuf.toString('utf8');
+  const relsBuf = extractFileFromZipBuffer(buffer, 'word/_rels/document.xml.rels');
+  const relMap = relsBuf ? parseDocxRelationships(relsBuf.toString('utf8')) : new Map<string, string>();
 
   // 1. Prefer structured Word tables if a table contains a Question header column
-  const tableRows = parseDocxTables(docXml);
+  const tableRows = parseDocxTables(docXml, buffer, relMap);
   if (tableRows.length > 0) {
     return tableRows;
   }
@@ -153,11 +203,13 @@ export function parseDocxQuestions(buffer: Buffer): Record<string, any>[] {
   let currentDuration = 20;
   let activeQ: {
     textLines: string[];
-    options: Record<'A' | 'B' | 'C' | 'D', string>;
+    options: Record<'A' | 'B' | 'C' | 'D' | 'E', string>;
+    lastOptionKey: 'A' | 'B' | 'C' | 'D' | 'E' | null;
     answerLetter: string;
     answerRaw: string;
     explanationLines: string[];
     seenAnswer: boolean;
+    marks: number;
   } | null = null;
 
   const flushQuestion = () => {
@@ -210,6 +262,19 @@ export function parseDocxQuestions(buffer: Buffer): Record<string, any>[] {
       .join('\n')
       .trim();
 
+    // Resolve answer by matching option text or numeric index if letter wasn't explicitly extracted
+    if (!isEssay && !isCoding && !activeQ.answerLetter && activeQ.answerRaw) {
+      const rawAns = activeQ.answerRaw.trim();
+      const optList = [activeQ.options.A, activeQ.options.B, activeQ.options.C, activeQ.options.D, activeQ.options.E];
+      const textIdx = optList.findIndex((o) => o && o.trim().toLowerCase() === rawAns.toLowerCase());
+      if (textIdx >= 0) {
+        activeQ.answerLetter = ['A', 'B', 'C', 'D', 'E'][textIdx];
+      } else if (/^[1-5]$/.test(rawAns)) {
+        activeQ.answerLetter = ['A', 'B', 'C', 'D', 'E'][Number(rawAns) - 1];
+      }
+    }
+
+    const activeMarksVal = activeQ.marks;
     results.push({
       Section: currentSection,
       'Section Duration': currentDuration,
@@ -219,8 +284,9 @@ export function parseDocxQuestions(buffer: Buffer): Record<string, any>[] {
       'Option B': isEssay || isCoding ? '-' : activeQ.options.B,
       'Option C': isEssay || isCoding ? '-' : activeQ.options.C,
       'Option D': isEssay || isCoding ? '-' : activeQ.options.D,
-      'Correct Answer': isEssay ? 'A' : isCoding ? (activeQ.answerRaw || 'solve()') : (activeQ.answerLetter || 'A'),
-      Marks: isEssay || isCoding ? 10 : 1,
+      ...(!isEssay && !isCoding && activeQ.options.E ? { 'Option E': activeQ.options.E } : {}),
+      'Correct Answer': isEssay ? 'A' : isCoding ? (activeQ.answerRaw || 'solve()') : activeQ.answerLetter,
+      Marks: isEssay ? 0 : (activeMarksVal > 0 ? activeMarksVal : (isCoding ? 10 : 1)),
       Difficulty: 'Medium',
       Topic: currentSection.replace(/^\d+\s+/, '') || 'General',
       Explanation: explanationText,
@@ -229,7 +295,26 @@ export function parseDocxQuestions(buffer: Buffer): Record<string, any>[] {
     activeQ = null;
   };
 
+  let inAnswerKey = false;
+  const answerKeyByIdx = new Map<number, { ans: string; explanation: string }>();
+
   for (const line of lines) {
+    if (/^answer\s+key\b/i.test(line)) {
+      flushQuestion();
+      inAnswerKey = true;
+      continue;
+    }
+    if (inAnswerKey) {
+      const km = line.match(/^Q(\d+)\s*(?:\[[^\]]*\])?\s*(?:→|->|:|=)\s*([A-E]|Subjective[^\s—-]*)(?:\s*[—-]\s*(.*))?$/i);
+      if (km) {
+        answerKeyByIdx.set(Number(km[1]) - 1, {
+          ans: /^[A-E]$/i.test(km[2]) ? km[2].toUpperCase() : 'A',
+          explanation: (km[3] || '').trim(),
+        });
+      }
+      continue;
+    }
+
     // Section header like "01  Reasoning Ability" or "07  English Writing"
     const secHeaderMatch = line.match(/^(\d{2})\s{1,4}([A-Za-z][A-Za-z0-9 &\-/]+)$/);
     if (secHeaderMatch) {
@@ -245,50 +330,89 @@ export function parseDocxQuestions(buffer: Buffer): Record<string, any>[] {
       continue;
     }
 
-    // Question start: Q1. ...
+    // Question start: Q1. ... (or Q1. [MCQ] • 1 Mark • Easy)
     const qMatch = line.match(/^Q\d+\.\s*(.+)$/i);
     if (qMatch) {
       flushQuestion();
+      const firstBody = qMatch[1].trim();
+      const isMetaOnly = /^\[[A-Za-z]+\](?:\s*[•|].*)?$/.test(firstBody);
+      const marksFromMeta = isMetaOnly ? firstBody.match(/(\d+(?:\.\d+)?)\s*Marks?/i) : null;
       activeQ = {
-        textLines: [qMatch[1].trim()],
-        options: { A: '', B: '', C: '', D: '' },
+        textLines: isMetaOnly ? [] : [firstBody],
+        options: { A: '', B: '', C: '', D: '', E: '' },
+        lastOptionKey: null,
         answerLetter: '',
         answerRaw: '',
         explanationLines: [],
         seenAnswer: false,
+        marks: marksFromMeta ? Number(marksFromMeta[1]) : 0,
       };
       continue;
     }
 
     if (!activeQ) continue;
 
-    // Option lines: "A. text"
-    const optMatch = line.match(/^([ABCD])\.\s*(.+)$/);
-    if (optMatch && !activeQ.seenAnswer) {
-      activeQ.options[optMatch[1] as 'A' | 'B' | 'C' | 'D'] = optMatch[2].trim();
+    // Option lines: support "A. text", "A) text", "(A) text", "a. text", "Option A: text" through E, or inline "A. foo  B. bar"
+    const inlineOptMatches = [...line.matchAll(/(?:^|\s{2,})(?:Option\s+)?\(?([A-Ea-e])\)?[.):]\s*([^\n]+?)(?=(?:\s{2,}(?:Option\s+)?\(?[A-Ea-e]\)?[.):]\s)|$)/g)];
+    if (inlineOptMatches.length > 1 && !activeQ.seenAnswer) {
+      for (const om of inlineOptMatches) {
+        const key = om[1].toUpperCase() as 'A' | 'B' | 'C' | 'D' | 'E';
+        activeQ.options[key] = om[2].trim();
+        activeQ.lastOptionKey = key;
+      }
       continue;
     }
 
-    // Answer line: "Answer: A. 65 km" or "Answer: Model essay"
-    const ansMatch = line.match(/^Answer:\s*(.+)$/i);
+    const optMatch = line.match(/^(?:Option\s+)?\(?([A-Ea-e])\)?[.):]\s*(.+)$/);
+    if (optMatch && !activeQ.seenAnswer) {
+      const key = optMatch[1].toUpperCase() as 'A' | 'B' | 'C' | 'D' | 'E';
+      activeQ.options[key] = optMatch[2].trim();
+      activeQ.lastOptionKey = key;
+      continue;
+    }
+
+    // Answer line: support "Answer:", "Correct Answer:", "Ans:", "Key:", "Correct Option:"
+    const ansMatch = line.match(/^(?:Correct\s+Answer|Correct\s+Option|Answer|Ans|Key)\s*[:\-–]\s*(.+)$/i);
     if (ansMatch) {
       activeQ.seenAnswer = true;
+      activeQ.lastOptionKey = null;
       const body = ansMatch[1].trim();
       activeQ.answerRaw = body;
-      const letterMatch = body.match(/^([ABCD])(?:\.|\b)/i);
+      const letterMatch = body.match(/^(?:(?:Option|Choice)\s*[:\-]?\s*)?\(?([A-E])\)?(?:[.):\-\s]|$)/i);
       if (letterMatch) {
         activeQ.answerLetter = letterMatch[1].toUpperCase();
+      } else {
+        const numMatch = body.match(/^(?:Option\s*)?([1-5])(?:[.):\-\s]|$)/i);
+        if (numMatch) {
+          activeQ.answerLetter = ['A', 'B', 'C', 'D', 'E'][Number(numMatch[1]) - 1];
+        }
       }
       continue;
     }
 
     if (activeQ.seenAnswer) {
       activeQ.explanationLines.push(line);
+    } else if (activeQ.lastOptionKey) {
+      // Multi-line option continuation before Answer line
+      activeQ.options[activeQ.lastOptionKey] = `${activeQ.options[activeQ.lastOptionKey]}\n${line}`.trim();
     } else {
       activeQ.textLines.push(line);
     }
   }
 
   flushQuestion();
+  // Merge trailing Answer Key & Explanations appendix (if present in DOCX)
+  if (answerKeyByIdx.size > 0) {
+    results.forEach((row, idx) => {
+      const k = answerKeyByIdx.get(idx);
+      if (!k) return;
+      if (String(row['Question Type'] || '').toLowerCase() !== 'essay' && /^[A-E]$/.test(k.ans)) {
+        row['Correct Answer'] = k.ans;
+      }
+      if (k.explanation && !row.Explanation) {
+        row.Explanation = k.explanation;
+      }
+    });
+  }
   return results;
 }

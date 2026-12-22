@@ -45,7 +45,7 @@ export default function AboutPage() {
                 marginBottom: 16,
               }}
             >
-              <span style={{ color: '#FF7A00' }}>Logic</span>While — LIRE Assessment Division
+              <span style={{ color: '#FF7A00' }}>Logic</span>While<span style={{ color: '#FFB400' }}>LiRE</span> Assessment Platform
             </h1>
 
             <p
@@ -57,7 +57,7 @@ export default function AboutPage() {
                 margin: '0 auto',
               }}
             >
-              <strong>LIRE (Live • Rank • Engine)</strong> is the specialized autonomous examination and engineering assessment sub-branch of <strong>LogicWhile</strong>, built for institutional scale, algorithmic fairness, and uncompromising proctoring integrity.
+              <strong>LogicWhile LiRE (Live • Rank • Engine)</strong> is the specialized autonomous examination and engineering assessment platform built for institutional scale, algorithmic fairness, and uncompromising proctoring integrity.
             </p>
           </div>
 
@@ -116,10 +116,10 @@ export default function AboutPage() {
                     margin: '4px 0',
                   }}
                 >
-                  LogicWhileLiRE Engine
+                  LogicWhile LiRE Engine
                 </h2>
                 <p style={{ margin: 0, color: 'var(--color-text-muted)', fontSize: '0.95rem' }}>
-                  <strong>LogicWhile</strong> is the parent organization driving engineering innovation; <strong>LIRE</strong> operates as its dedicated Institutional Online Examination &amp; Rank Engine sub-branch.
+                  <strong>LogicWhile LiRE</strong> operates as our dedicated Institutional Online Examination &amp; Live Rank Engine platform.
                 </p>
               </div>
             </div>
@@ -149,7 +149,7 @@ export default function AboutPage() {
             </div>
           </motion.div>
 
-          {/* Core Philosophy Section: Official LogicWhileLiRE Triad */}
+          {/* Core Philosophy Section: Official LogicWhile LiRE Triad */}
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(240px, 1fr))', gap: 20, marginBottom: 48 }}>
             <div
               style={{

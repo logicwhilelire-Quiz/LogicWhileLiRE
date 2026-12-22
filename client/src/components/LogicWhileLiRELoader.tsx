@@ -12,7 +12,7 @@ const INSTITUTIONAL_PHASES = [
   'Verifying LogicWhile Auth & Single-Session Bounds...',
   'Initializing LIRE Encrypted Proctoring Enclave...',
   'Connecting Live Rank Engine Telemetry Stream...',
-  'LogicWhileLiRE Assessment Engine Ready',
+  'LogicWhile LiRE Assessment Engine Ready',
 ];
 
 const TELEMETRY_NODES = [
@@ -88,9 +88,10 @@ export default function LogicWhileLiRELoaderDefault({
         }}
       >
         <span style={{ width: 6, height: 6, borderRadius: '50%', background: '#FF7A00', boxShadow: '0 0 8px #FF7A00' }} />
-        <span style={{ color: '#FF7A00' }}>LogicWhile</span>
-        <span style={{ color: '#64748B' }}>›</span>
-        <span style={{ color: '#FFD000' }}>LIRE Assessment Portal</span>
+        <span style={{ color: '#FF7A00' }}>Logic</span>
+        <span style={{ color: '#FFFFFF' }}>While</span>
+        <span style={{ color: '#FFD000' }}>LiRE</span>
+        <span style={{ color: '#CBD5E1', marginLeft: 4 }}>Portal</span>
       </div>
 
       {/* ── OFFICIAL LOGO EMBLEM WITH DUAL CIRCUIT ORBITS ── */}
@@ -156,7 +157,7 @@ export default function LogicWhileLiRELoaderDefault({
         >
           <img
             src="/brand/logicwhilelire-official.png"
-            alt="LogicWhileLiRE Official Emblem"
+            alt="LogicWhile LiRE Official Emblem"
             onError={(e) => {
               const target = e.currentTarget as HTMLImageElement;
               if (!target.src.endsWith('logicwhilelire-mark.svg')) {
@@ -320,13 +321,13 @@ export default function LogicWhileLiRELoaderDefault({
             letterSpacing="0.06em"
             fill="#F8FAFC"
           >
-            <tspan fill="#FFB400">LIRE</tspan>
+            <tspan fill="#FFB400">LogicWhile LiRE</tspan>
             <tspan fill="#94A3B8"> • </tspan>
-            <tspan fill="#FDBA74">LI: Live</tspan>
+            <tspan fill="#FDBA74">Live</tspan>
             <tspan fill="#64748B"> · </tspan>
-            <tspan fill="#FFD000">R: Rank</tspan>
+            <tspan fill="#FFD000">Rank</tspan>
             <tspan fill="#64748B"> · </tspan>
-            <tspan fill="#FDBA74">E: Engine</tspan>
+            <tspan fill="#FDBA74">Engine</tspan>
           </text>
         </svg>
       </div>

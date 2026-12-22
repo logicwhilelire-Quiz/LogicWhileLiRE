@@ -1,5 +1,5 @@
 import { useState, useEffect } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useNavigate, Link } from 'react-router-dom';
 import {
   listStaff,
   createStaff,
@@ -136,6 +136,8 @@ export default function StaffManagementPage() {
     } catch (err: any) {
       if (err?.response?.status === 401) {
         setError('Admin session expired. Please re-authenticate.');
+      } else {
+        setError(err?.response?.data?.error || err?.message || 'Failed to load staff accounts from server.');
       }
     } finally {
       setLoading(false);
@@ -227,12 +229,27 @@ export default function StaffManagementPage() {
     e.preventDefault();
     setError('');
     setSuccessMsg('');
+    const cleanName = form.name.trim();
+    const cleanEmail = form.email.trim();
+    const cleanPass = form.password.trim();
+    if (cleanName.length < 2) {
+      setError('Full Name must be at least 2 characters.');
+      return;
+    }
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
+      setError('Please enter a valid institutional email address.');
+      return;
+    }
+    if (cleanPass && cleanPass.length < 6) {
+      setError('Temporary password must be at least 6 characters (or leave blank to auto-generate).');
+      return;
+    }
     setSubmitting(true);
     try {
       const payload: any = {
-        name: form.name.trim(),
-        email: form.email.trim(),
-        password: form.password ? form.password.trim() : undefined,
+        name: cleanName,
+        email: cleanEmail,
+        password: cleanPass || undefined,
         role: form.role,
       };
       if (form.role === 'inspector') {
@@ -245,7 +262,7 @@ export default function StaffManagementPage() {
           `Staff account created for ${res.data.staff.name}! Temporary password: ${res.data.temporaryPassword || 'Generated'} (Welcome email dispatched)`
         );
         setShowCreateModal(false);
-        setForm({ name: '', email: '', password: '', role: 'faculty', college_id: 1 });
+        setForm({ name: '', email: '', password: '', role: 'faculty', college_id: colleges[0]?.id ?? 1 });
       }
     } catch (err: any) {
       setError(err?.response?.data?.error || 'Failed to create staff account');
@@ -322,25 +339,30 @@ export default function StaffManagementPage() {
             </button>
           </div>
 
-          {error && <div className="alert alert-error mb-2" style={{ display: 'flex', alignItems: 'center', gap: 8 }}><IconAlert size={14} /> {error}</div>}
+          {error && (
+            <div className="alert alert-error mb-2" style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10 }}>
+              <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}><IconAlert size={14} /> {error}</span>
+              <button type="button" className="btn btn-sm btn-ghost" onClick={fetchStaff}>Retry</button>
+            </div>
+          )}
           {successMsg && <div className="alert alert-success mb-2" style={{ display: 'flex', alignItems: 'center', gap: 8 }}><IconCheck size={14} color="#10B981" /> {successMsg}</div>}
 
           {/* Super Admin 2FA Governance Policy Banner */}
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 12, padding: '12px 16px', marginBottom: 20, borderRadius: 12, background: 'linear-gradient(135deg, rgba(99,102,241,0.14), rgba(15,23,42,0.85))', border: '1px solid rgba(99,102,241,0.38)' }}>
+          <div className="lw-glass" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 12, padding: '14px 18px', marginBottom: 20, borderRadius: 14, border: '1px solid rgba(99,102,241,0.35)' }}>
             <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
               <IconShield size={18} color="#818cf8" />
               <div>
-                <div style={{ fontSize: '0.86rem', fontWeight: 700, color: '#F8FAFC' }}>
-                  Super Admin 2FA Policy: <span style={{ color: '#34D399' }}>Recommended &amp; Enforced via TOTP</span>
+                <div style={{ fontSize: '0.86rem', fontWeight: 700, color: 'var(--color-text)' }}>
+                  Super Admin 2FA Policy: <span style={{ color: 'var(--lw-emerald-text, #34D399)' }}>Recommended &amp; Enforced via TOTP</span>
                 </div>
-                <div style={{ fontSize: '0.78rem', color: '#CBD5E1' }}>
+                <div style={{ fontSize: '0.78rem', color: 'var(--color-text-muted)' }}>
                   Admin-only page (Inspector &amp; Faculty receive HTTP 403). Manage per-role permissions, active status, password resets, and audit trail below.
                 </div>
               </div>
             </div>
-            <a href="/admin/activity" className="btn btn-sm btn-outline" style={{ textDecoration: 'none', fontSize: '0.76rem', fontWeight: 700 }}>
+            <Link to="/admin/activity" className="btn btn-sm btn-outline" style={{ textDecoration: 'none', fontSize: '0.76rem', fontWeight: 700 }}>
               Open Security Audit Log →
-            </a>
+            </Link>
           </div>
 
           {/* Role Capabilities Summary Cards */}
@@ -437,8 +459,8 @@ export default function StaffManagementPage() {
           />
 
           {/* Staff Table */}
-          <div className="card" style={{ padding: '24px', borderRadius: 12, background: 'rgba(15, 23, 42, 0.7)', border: '1px solid var(--color-border)' }}>
-            <h2 style={{ fontSize: '1.1rem', fontWeight: 700, marginBottom: 16 }}>
+          <div className="card lw-glass-strong" style={{ padding: '24px', borderRadius: 16 }}>
+            <h2 style={{ fontSize: '1.1rem', fontWeight: 700, marginBottom: 16, color: 'var(--color-text)' }}>
               Authorized Personnel Roster &amp; Security
             </h2>
 
@@ -545,7 +567,9 @@ export default function StaffManagementPage() {
                           </span>
                         </td>
                         <td className="text-muted text-xs" style={{ padding: '12px' }}>
-                          {new Date(member.created_at).toLocaleDateString()}
+                          {member.created_at && !Number.isNaN(new Date(member.created_at).getTime())
+                            ? new Date(member.created_at).toLocaleDateString()
+                            : '—'}
                         </td>
                         <td style={{ padding: '12px', textAlign: 'right' }}>
                           <div style={{ display: 'flex', gap: 6, justifyContent: 'flex-end', alignItems: 'center' }}>

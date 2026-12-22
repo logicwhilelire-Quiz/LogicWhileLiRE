@@ -46,6 +46,8 @@ interface StudentProfile {
 interface UpcomingExam {
   id: string;
   title: string;
+  exam_name?: string;
+  name?: string;
   code?: string;
   exam_code?: string;
   duration_minutes: number;
@@ -398,7 +400,7 @@ export default function StudentDashboardPage() {
         </div>
         <div style={{ textAlign: 'center' }}>
           <div style={{ fontSize: '0.72rem', fontWeight: 800, letterSpacing: '0.08em', textTransform: 'uppercase', marginBottom: 4 }}>
-            <span style={{ color: '#FF7A00' }}>LogicWhile</span> <span style={{ color: '#64748B' }}>›</span> <span style={{ color: '#FFB400' }}>LIRE Sub-Branch</span>
+            <span style={{ color: '#FF7A00' }}>Logic</span><span style={{ color: '#FFFFFF' }}>While</span><span style={{ color: '#FFB400' }}>LiRE</span>
           </div>
           <div style={{ fontSize: '0.98rem', fontWeight: 800, color: '#F8FAFC', letterSpacing: '0.04em', marginBottom: 6 }}>
             CANDIDATE ASSESSMENT PORTAL
@@ -531,8 +533,8 @@ export default function StudentDashboardPage() {
           <section
             id="student-upcoming-exams-section"
             style={{
-              background: 'linear-gradient(135deg, rgba(16, 185, 129, 0.08) 0%, rgba(15, 23, 42, 0.94) 100%)',
-              border: '2px solid rgba(56, 189, 248, 0.45)',
+              background: 'linear-gradient(135deg, rgba(255, 180, 0, 0.08) 0%, rgba(10, 28, 104, 0.28) 45%, rgba(5, 11, 34, 0.94) 100%)',
+              border: '1.5px solid rgba(255, 180, 0, 0.48)',
               borderRadius: 14,
               padding: '22px 26px',
               marginBottom: 24,
@@ -595,7 +597,7 @@ export default function StudentDashboardPage() {
                       key={exam.id}
                       style={{
                         background: exam.is_launched ? 'rgba(16, 185, 129, 0.1)' : 'rgba(15, 23, 42, 0.8)',
-                        border: exam.is_launched ? '1.5px solid rgba(52, 211, 153, 0.55)' : '1px solid rgba(56, 189, 248, 0.3)',
+                        border: exam.is_launched ? '1.5px solid rgba(52, 211, 153, 0.55)' : '1px solid rgba(255, 180, 0, 0.28)',
                         borderRadius: 12,
                         padding: '18px 20px',
                         display: 'flex',
@@ -607,7 +609,7 @@ export default function StudentDashboardPage() {
                       <div>
                         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 10, marginBottom: 10 }}>
                           <h3 style={{ fontSize: '1.05rem', fontWeight: 700, margin: 0, color: '#f8fafc' }}>
-                            {exam.title}
+                            {exam.title || exam.exam_name || exam.name || 'Assigned Examination'}
                           </h3>
                           <span
                             style={{

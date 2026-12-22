@@ -14,7 +14,7 @@ import { encryptTotpSecret, decryptTotpSecret } from './totpService';
 //   - GOOGLE_OAUTH_CLIENT_SECRET
 //   - GOOGLE_OAUTH_REFRESH_TOKEN (optional if connected via Admin UI OAuth flow)
 //   - GOOGLE_OAUTH_REDIRECT_URI  (optional override)
-//   - GOOGLE_DRIVE_FOLDER_ID     (optional; auto-creates "LogicWhileLiRE Backups" if omitted)
+//   - GOOGLE_DRIVE_FOLDER_ID     (optional; auto-creates "LogicWhile LiRE Backups" if omitted)
 // - Service Account (Google Workspace Shared Drives):
 //   - GOOGLE_SERVICE_ACCOUNT_EMAIL
 //   - GOOGLE_PRIVATE_KEY
@@ -227,7 +227,7 @@ export function getGoogleDrivePublicStatus(reqBaseUrl?: string | null): {
     root_folder_id: cfg.rootFolderId
       ? `${cfg.rootFolderId.slice(0, 6)}...`
       : oauthActive
-      ? 'LogicWhileLiRE Backups (Auto)'
+      ? 'LogicWhile LiRE Backups (Auto)'
       : null,
     redirect_uri: resolveGoogleOAuthRedirectUri(reqBaseUrl),
   };
@@ -501,7 +501,7 @@ export async function getGoogleDriveAccessToken(): Promise<{
 }
 
 /**
- * Finds or creates "LogicWhileLiRE Backups" root folder when GOOGLE_DRIVE_FOLDER_ID is omitted.
+ * Finds or creates "LogicWhile LiRE Backups" root folder when GOOGLE_DRIVE_FOLDER_ID is omitted.
  */
 export async function ensureRootBackupFolder(
   token: string,
@@ -510,7 +510,7 @@ export async function ensureRootBackupFolder(
   if (configuredFolderId) return configuredFolderId;
 
   const q = encodeURIComponent(
-    "name='LogicWhileLiRE Backups' and mimeType='application/vnd.google-apps.folder' and trashed=false"
+    "name='LogicWhile LiRE Backups' and mimeType='application/vnd.google-apps.folder' and trashed=false"
   );
   const searchRes = await fetch(
     `https://www.googleapis.com/drive/v3/files?q=${q}&fields=files(id,name)&pageSize=1`,
@@ -524,7 +524,7 @@ export async function ensureRootBackupFolder(
     }
   }
 
-  const created = await createDriveFolder(token, 'LogicWhileLiRE Backups', null);
+  const created = await createDriveFolder(token, 'LogicWhile LiRE Backups', null);
   return created.id;
 }
 

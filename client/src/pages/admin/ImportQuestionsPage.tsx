@@ -56,6 +56,7 @@ interface PreviewItem {
   duplicate?: boolean;
   duplicate_of_row?: number | null;
   errors: string[];
+  warnings?: string[];
 }
 
 const SELECT_DARK_STYLE: React.CSSProperties = {
@@ -90,6 +91,10 @@ function revalidatePreviewRows(items: PreviewItem[]) {
         ? 'Diagram'
         : tLower === 'aptitude'
         ? 'Aptitude'
+        : tLower === 'pseudocode' || tLower === 'pseudo_code'
+        ? 'Pseudocode'
+        : tLower === 'essay' || tLower === 'writing' || tLower === 'subjective'
+        ? 'Essay'
         : 'MCQ';
 
     let duplicate = false;
@@ -109,12 +114,38 @@ function revalidatePreviewRows(items: PreviewItem[]) {
     }
 
     const correctPreserved = preservePreviewText(item.correct_answer || '');
-    const correct = correctPreserved.trim();
-    if (!correct) {
+    let correct = correctPreserved.trim();
+    if (cType === 'MCQ' || cType === 'Diagram' || cType === 'Pseudocode' || cType === 'Aptitude') {
+      const optList = [item.option_a, item.option_b, item.option_c, item.option_d].map((o) => String(o || '').trim().toLowerCase());
+      const exactIdx = optList.findIndex((o) => o && o === correct.toLowerCase());
+      if (exactIdx >= 0) {
+        correct = ['A', 'B', 'C', 'D'][exactIdx];
+      } else {
+        const mLet = correct.match(/^(?:(?:option|choice|ans(?:wer)?)\s*[:-]?\s*)?\(?([a-d])\)?(?:[.):-]\s*.*)?$/i);
+        if (mLet) correct = mLet[1].toUpperCase();
+        else if (/^[1-4]$/.test(correct)) correct = ['A', 'B', 'C', 'D'][Number(correct) - 1];
+      }
+    }
+    const warnings: string[] = [...(Array.isArray(item.warnings) ? item.warnings : [])];
+    const trimmedRawAns = correctPreserved.trim();
+    const numericOpts = [item.option_a, item.option_b, item.option_c, item.option_d]
+      .map((o) => String(o || '').trim())
+      .filter((o) => /^-?\d+(?:\.\d+)?$/.test(o));
+    if (
+      (cType === 'MCQ' || cType === 'Diagram' || cType === 'Pseudocode' || cType === 'Aptitude') &&
+      /^[0-5]$/.test(trimmedRawAns) &&
+      numericOpts.length > 0 &&
+      warnings.length === 0
+    ) {
+      warnings.push(
+        `Numeric answer "${trimmedRawAns}" with numeric options interpreted as ${correct || trimmedRawAns}. Use letter keys (A-D) to avoid ambiguity.`
+      );
+    }
+    if (cType !== 'Essay' && !correct) {
       errors.push('Correct Answer is required');
     }
 
-    if (cType === 'MCQ' || cType === 'Diagram') {
+    if (cType === 'MCQ' || cType === 'Diagram' || cType === 'Pseudocode' || cType === 'Aptitude') {
       if (!String(item.option_a || '').trim()) errors.push(`Option A is required for ${cType}`);
       if (!String(item.option_b || '').trim()) errors.push(`Option B is required for ${cType}`);
       if (!String(item.option_c || '').trim()) errors.push(`Option C is required for ${cType}`);
@@ -140,7 +171,7 @@ function revalidatePreviewRows(items: PreviewItem[]) {
     if (cType === 'Coding' && !String(item.test_cases || '').trim()) {
       errors.push('Test cases are required for Coding questions');
     }
-    if (!item.marks || Number(item.marks) <= 0) {
+    if (cType !== 'Essay' && (!item.marks || Number(item.marks) <= 0)) {
       errors.push('Marks must be a positive number greater than 0');
     }
 
@@ -153,21 +184,33 @@ function revalidatePreviewRows(items: PreviewItem[]) {
       question: qPreserved,
       starter_code: item.starter_code ? preservePreviewText(item.starter_code) : item.starter_code,
       type: cType,
-      correct_answer: (cType === 'MCQ' || cType === 'Diagram') && correct ? correct.toUpperCase() : correctPreserved,
+      marks: cType === 'Essay' ? 0 : item.marks,
+      correct_answer: cType === 'Essay'
+        ? 'A'
+        : (cType === 'MCQ' || cType === 'Diagram' || cType === 'Pseudocode' || cType === 'Aptitude') && correct
+          ? correct.toUpperCase()
+          : correctPreserved,
       valid: isValid,
       duplicate,
       duplicate_of_row: duplicateOfRow,
       errors,
+      warnings,
     };
   });
+
+  const warningCount = updated.filter((r) => Array.isArray(r.warnings) && r.warnings.length > 0).length;
 
   return {
     total_rows: updated.length,
     valid_count: validCount,
     invalid_count: invalidCount,
+    warning_count: warningCount,
     duplicate_count: duplicateCount,
     preview: updated,
     errors: updated.filter((r) => !r.valid).map((r) => `Row ${r.row_number}: ${r.errors.join('; ')}`),
+    warnings: updated
+      .filter((r) => Array.isArray(r.warnings) && r.warnings.length > 0)
+      .map((r) => `Row ${r.row_number}: ${(r.warnings || []).join('; ')}`),
     can_import: validCount > 0,
   };
 }
@@ -195,8 +238,10 @@ export default function ImportQuestionsPage() {
     total_rows: number;
     valid_count: number;
     invalid_count: number;
+    warning_count?: number;
     preview: PreviewItem[];
     errors: string[];
+    warnings?: string[];
     can_import: boolean;
   } | null>(null);
 
@@ -268,8 +313,8 @@ export default function ImportQuestionsPage() {
 
   function handleFile(f: File) {
     const lower = f.name.toLowerCase();
-    if (!lower.endsWith('.xlsx') && !lower.endsWith('.xls') && !lower.endsWith('.csv') && !lower.endsWith('.docx')) {
-      setGeneralError('Only Excel (.xlsx/.xls), CSV (.csv), or Word (.docx) files are supported.');
+    if (!lower.endsWith('.xlsx') && !lower.endsWith('.xls') && !lower.endsWith('.csv') && !lower.endsWith('.docx') && !lower.endsWith('.pdf')) {
+      setGeneralError('Only Excel (.xlsx/.xls), CSV (.csv), Word (.docx), or PDF (.pdf) files are supported.');
       return;
     }
     setFile(f);
@@ -312,7 +357,7 @@ export default function ImportQuestionsPage() {
     const url = URL.createObjectURL(blob);
     const link = document.createElement('a');
     link.href = url;
-    link.setAttribute('download', 'LogicWhileLIRE_Questions_Template.csv');
+    link.setAttribute('download', 'LogicWhileLiRE_Questions_Template.csv');
     document.body.appendChild(link);
     link.click();
     document.body.removeChild(link);
@@ -467,7 +512,7 @@ export default function ImportQuestionsPage() {
                 </h1>
               </div>
               <p className="text-muted text-sm" style={{ margin: 0 }}>
-                Upload institutional MCQ, Coding, Aptitude, Diagram, Pseudocode, or Essay papers via Excel (.xlsx/.xls), CSV, or Word (.docx) with full preview and row-by-row reporting.
+                Upload institutional MCQ, Coding, Aptitude, Diagram, Pseudocode, or Essay papers via Excel (.xlsx/.xls), CSV, Word (.docx), or PDF (.pdf) with full preview and row-by-row reporting.
               </p>
             </div>
 
@@ -594,7 +639,7 @@ export default function ImportQuestionsPage() {
                   <br />
                   <strong>Scope &amp; Grouping:</strong> College, Department, Year, Section, Category, Topic
                   <br />
-                  <strong>Word &amp; Advanced:</strong> Supports .docx exam papers/tables, Starter Code, Test Cases, Diagram URL, Penalty, Difficulty, Explanation
+                  <strong>Word, PDF &amp; Advanced:</strong> Supports .docx tables/papers, text-based .pdf question papers, Starter Code, Test Cases, Diagram URL, Penalty, Difficulty, Explanation
                 </div>
               </div>
             </div>
@@ -634,17 +679,17 @@ export default function ImportQuestionsPage() {
               ) : (
                 <>
                   <div style={{ fontSize: '1rem', fontWeight: 700, color: '#f8fafc', marginBottom: 4 }}>
-                    Drop your question paper Excel or Word (.docx) file here
+                    Drop your question paper Excel, Word (.docx), or PDF (.pdf) file here
                   </div>
                   <div className="text-muted text-xs">
-                    Supports .xlsx, .xls, .csv, and .docx files &bull; Max 5 MB &bull; Click to browse
+                    Supports .xlsx, .xls, .csv, .docx, and text-based .pdf files &bull; Max 5 MB &bull; Click to browse
                   </div>
                 </>
               )}
               <input
                 ref={fileInputRef}
                 type="file"
-                accept=".xlsx,.xls,.csv,.docx"
+                accept=".xlsx,.xls,.csv,.docx,.pdf"
                 style={{ display: 'none' }}
                 onChange={(e) => {
                   const f = e.target.files?.[0];
@@ -656,14 +701,41 @@ export default function ImportQuestionsPage() {
             {/* Action Bar */}
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12, marginTop: 18, flexWrap: 'wrap' }}>
               <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>
+                <a
+                  id="btn-download-master-xlsx-bank"
+                  href="/templates/LogicWhileLiRE_Master_Question_Bank.xlsx"
+                  download="LogicWhileLiRE_Master_Question_Bank.xlsx"
+                  className="btn btn-primary text-xs"
+                  style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontWeight: 700, textDecoration: 'none' }}
+                >
+                  Master Question Bank (.xlsx)
+                </a>
+                <a
+                  id="btn-download-master-docx-bank"
+                  href="/templates/LogicWhileLiRE_Master_Question_Bank.docx"
+                  download="LogicWhileLiRE_Master_Question_Bank.docx"
+                  className="btn btn-secondary text-xs"
+                  style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontWeight: 700, textDecoration: 'none' }}
+                >
+                  Master Word Bank (.docx)
+                </a>
+                <a
+                  id="btn-download-pdf-format-guide"
+                  href="/templates/LogicWhileLiRE_PDF_Question_Format_Guide.pdf"
+                  download="LogicWhileLiRE_PDF_Question_Format_Guide.pdf"
+                  className="btn btn-secondary text-xs"
+                  style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontWeight: 700, textDecoration: 'none' }}
+                >
+                  PDF Format Guide (.pdf)
+                </a>
                 <button
                   type="button"
                   id="btn-download-xlsx-template"
                   onClick={handleDownloadXlsxTemplate}
-                  className="btn btn-secondary text-xs"
+                  className="btn btn-outline text-xs"
                   style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontWeight: 700 }}
                 >
-                  Download 2-Sheet Excel Template (.xlsx)
+                  2-Sheet Excel Template (.xlsx)
                 </button>
                 <a
                   id="btn-download-infosys-xlsx-template"
@@ -845,6 +917,17 @@ export default function ImportQuestionsPage() {
                     {previewData.invalid_count}
                   </div>
                 </div>
+
+                {(previewData.warning_count || 0) > 0 && (
+                  <div className="card" style={{ padding: '16px 20px', background: 'rgba(245, 158, 11, 0.12)', border: '1px solid rgba(245, 158, 11, 0.42)' }}>
+                    <div style={{ color: '#fbbf24', fontSize: '0.75rem', fontWeight: 700, textTransform: 'uppercase' }}>
+                      Ambiguous Answer Warnings
+                    </div>
+                    <div style={{ fontSize: '1.8rem', fontWeight: 900, color: '#f59e0b', marginTop: 4 }}>
+                      {previewData.warning_count}
+                    </div>
+                  </div>
+                )}
               </div>
 
               {/* Confirm Import Banner */}
@@ -993,6 +1076,11 @@ export default function ImportQuestionsPage() {
                                   {q.duplicate ? 'DUPLICATE' : 'INVALID'}
                                 </span>
                               )}
+                              {q.warnings && q.warnings.length > 0 && (
+                                <span style={{ fontSize: '0.68rem', fontWeight: 800, color: '#fbbf24', background: 'rgba(245, 158, 11, 0.2)', padding: '2px 7px', borderRadius: 8, display: 'inline-block', marginTop: 4, border: '1px solid rgba(245, 158, 11, 0.45)' }}>
+                                  WARNING
+                                </span>
+                              )}
                             </td>
 
                             <td style={{ padding: '12px 14px', textAlign: 'center', verticalAlign: 'top' }}>
@@ -1088,6 +1176,18 @@ export default function ImportQuestionsPage() {
                                   ))}
                                 </div>
                               )}
+                              {q.warnings && q.warnings.length > 0 && (
+                                <div style={{ marginTop: 8, padding: '6px 10px', background: 'rgba(245, 158, 11, 0.15)', borderRadius: 6, border: '1px solid rgba(245, 158, 11, 0.45)' }}>
+                                  <div style={{ color: '#fbbf24', fontWeight: 700, fontSize: '0.74rem', marginBottom: 2 }}>
+                                    ROW #{q.row_number} WARNING:
+                                  </div>
+                                  {q.warnings.map((w, wIdx) => (
+                                    <div key={wIdx} style={{ color: '#fef3c7', fontSize: '0.73rem' }}>
+                                      &bull; {w}
+                                    </div>
+                                  ))}
+                                </div>
+                              )}
                             </td>
 
                             <td style={{ padding: '12px 14px', verticalAlign: 'top' }}>
@@ -1103,18 +1203,32 @@ export default function ImportQuestionsPage() {
                                       style={{ fontSize: '0.75rem', fontFamily: 'monospace' }}
                                     />
                                   ) : (
-                                    <>
+                                    <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 6 }}>
                                       <input className="form-input form-input-sm" value={editDraft.option_a || ''} onChange={(e) => setEditDraft({ ...editDraft, option_a: e.target.value })} placeholder="Option A" />
                                       <input className="form-input form-input-sm" value={editDraft.option_b || ''} onChange={(e) => setEditDraft({ ...editDraft, option_b: e.target.value })} placeholder="Option B" />
                                       <input className="form-input form-input-sm" value={editDraft.option_c || ''} onChange={(e) => setEditDraft({ ...editDraft, option_c: e.target.value })} placeholder="Option C" />
                                       <input className="form-input form-input-sm" value={editDraft.option_d || ''} onChange={(e) => setEditDraft({ ...editDraft, option_d: e.target.value })} placeholder="Option D" />
-                                    </>
+                                    </div>
                                   )}
                                   <input
                                     className="form-input form-input-sm"
                                     value={editDraft.diagram_url || ''}
                                     onChange={(e) => setEditDraft({ ...editDraft, diagram_url: e.target.value })}
-                                    placeholder="Diagram / Image URL (https://...)"
+                                    onPaste={(e) => {
+                                      const items = Array.from(e.clipboardData?.items || []);
+                                      const imgItem = items.find((it) => it.type.startsWith('image/'));
+                                      if (!imgItem) return;
+                                      const pasted = imgItem.getAsFile();
+                                      if (!pasted || pasted.size > 1_200_000) return;
+                                      const reader = new FileReader();
+                                      reader.onload = () => {
+                                        if (typeof reader.result === 'string') {
+                                          setEditDraft((prev) => (prev ? { ...prev, diagram_url: reader.result as string } : prev));
+                                        }
+                                      };
+                                      reader.readAsDataURL(pasted);
+                                    }}
+                                    placeholder="Diagram / Image URL (or Ctrl+V paste screenshot)"
                                   />
                                 </div>
                               ) : q.type === 'Coding' ? (

@@ -714,53 +714,58 @@ export default function ExamQuestionCard({
                 );
               })()
             ) : question.options && (
-              <div style={{ display: 'flex', flexDirection: 'column', gap: 8, marginTop: 6 }}>
+              <div
+                className="exam-options-2x2"
+                style={{
+                  display: 'grid',
+                  gap: 10,
+                  marginTop: 8,
+                  alignItems: 'stretch',
+                }}
+              >
                 {question.options.map((opt, idx) => {
                   const isSelected = selectedOption === idx
 
                   return (
-                    <motion.div
+                    <div
                       key={idx}
                       className="exam-option-card"
                       onClick={() => onOptionSelect?.(idx)}
-                      whileHover={{ x: 4, borderColor: 'rgba(234, 168, 18, 0.6)' }}
-                      whileTap={{ scale: 0.99 }}
-                      transition={{ type: 'spring', stiffness: 400, damping: 25 }}
                       style={{
                         cursor: 'pointer',
                         display: 'flex',
-                        alignItems: 'center',
+                        alignItems: 'flex-start',
                         gap: 12,
-                        padding: '9px 14px',
+                        padding: '11px 14px',
                         borderRadius: 10,
                         background: isSelected
                           ? 'linear-gradient(135deg, rgba(234, 168, 18, 0.18), rgba(0, 33, 71, 0.6))'
                           : 'rgba(255, 255, 255, 0.03)',
-                        border: `1.5px solid ${isSelected ? '#EAA812' : 'rgba(255, 255, 255, 0.12)'}`,
-                        boxShadow: isSelected ? '0 0 20px rgba(234, 168, 18, 0.25)' : 'none',
+                        border: `1.5px solid ${isSelected ? '#EAA812' : 'rgba(255, 255, 255, 0.14)'}`,
+                        boxShadow: isSelected ? '0 0 18px rgba(234, 168, 18, 0.22)' : 'none',
                         position: 'relative',
-                        transition: 'background 0.2s, border-color 0.2s, transform 0.15s',
+                        transition: 'background 0.15s, border-color 0.15s',
                         width: '100%',
+                        minHeight: 54,
                         boxSizing: 'border-box',
                       }}
                     >
                       <div
                         style={{
-                          width: 32,
-                          height: 32,
+                          width: 30,
+                          height: 30,
                           borderRadius: 8,
                           display: 'flex',
                           alignItems: 'center',
                           justifyContent: 'center',
                           fontWeight: 800,
-                          fontSize: '0.85rem',
+                          fontSize: '0.84rem',
                           flexShrink: 0,
-                          marginTop: 2,
                           background: isSelected
                             ? 'linear-gradient(135deg, #EAA812, #D97706)'
                             : 'rgba(255, 255, 255, 0.08)',
-                          color: isSelected ? '#002147' : '#94A3B8',
-                          boxShadow: isSelected ? '0 2px 10px rgba(234, 168, 18, 0.5)' : 'none',
+                          color: isSelected ? '#002147' : '#CBD5E1',
+                          boxShadow: isSelected ? '0 2px 8px rgba(234, 168, 18, 0.4)' : 'none',
                         }}
                       >
                         {isSelected ? <IconCheck size={13} color="#002147" /> : LABELS[idx]}
@@ -768,10 +773,10 @@ export default function ExamQuestionCard({
 
                       <span
                         style={{
-                          fontSize: fontSizeScale === 'xl' ? '1.18rem' : fontSizeScale === 'large' ? '1.1rem' : '1.02rem',
+                          fontSize: fontSizeScale === 'xl' ? '1.14rem' : fontSizeScale === 'large' ? '1.06rem' : '0.98rem',
                           fontWeight: isSelected ? 700 : 500,
                           color: isSelected ? '#FFFFFF' : '#E2E8F0',
-                          lineHeight: 1.5,
+                          lineHeight: 1.48,
                           WebkitFontSmoothing: 'antialiased',
                           flex: 1,
                           minWidth: 0,
@@ -783,7 +788,7 @@ export default function ExamQuestionCard({
                       >
                         {opt}
                       </span>
-                    </motion.div>
+                    </div>
                   )
                 })}
               </div>

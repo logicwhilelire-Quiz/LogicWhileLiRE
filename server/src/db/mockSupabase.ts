@@ -221,8 +221,8 @@ const store: MockTableData = {
     {
       id: 'ec-0000-0000-0000-000000000001',
       exam_code: 'LW-VRSEC-2026',
-      title: 'LogicWhileLiRE Engineering Qualifier 2026',
-      exam_name: 'LogicWhileLiRE Engineering Qualifier 2026',
+      title: 'LogicWhile LiRE Engineering Qualifier 2026',
+      exam_name: 'LogicWhile LiRE Engineering Qualifier 2026',
       subject: 'DSA, Core CS & Coding Challenge',
       college_id: 1,
       college_code: 'VRSEC',
@@ -252,8 +252,8 @@ const store: MockTableData = {
     {
       id: 'ec-0000-0000-0000-000000000002',
       exam_code: 'CODE-PY-2026',
-      title: 'LogicWhileLiRE Coding Sprint 2026',
-      exam_name: 'LogicWhileLiRE Coding Sprint 2026',
+      title: 'LogicWhile LiRE Coding Sprint 2026',
+      exam_name: 'LogicWhile LiRE Coding Sprint 2026',
       subject: 'Algorithms & Programming Lab',
       college_id: 1,
       college_code: 'VRSEC',
@@ -792,6 +792,24 @@ class MockQueryBuilder {
       const items = Array.isArray(this.payload) ? this.payload : [this.payload];
       const inserted: any[] = [];
       for (const item of items) {
+        if (this.tableName === 'exam_code_attempts' && item.exam_code && (item.hall_ticket_no || item.hall_ticket)) {
+          const ecKey = String(item.exam_code || '').trim().toUpperCase();
+          const htKey = String(item.hall_ticket_no || item.hall_ticket || '').trim().toUpperCase();
+          const exists = table.find(
+            (a: any) =>
+              String(a.exam_code || '').trim().toUpperCase() === ecKey &&
+              String(a.hall_ticket_no || a.hall_ticket || '').trim().toUpperCase() === htKey
+          );
+          if (exists) {
+            return Promise.resolve({
+              data: null,
+              error: {
+                code: '23505',
+                message: 'duplicate key value violates unique constraint "uq_exam_code_attempts_code_ht_ci"',
+              },
+            });
+          }
+        }
         if (this.tableName === 'students' && item.college_id && (item.roll_number || item.hall_ticket)) {
           const roll = (item.roll_number || item.hall_ticket || '').toUpperCase();
           const exists = table.find(

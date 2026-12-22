@@ -87,7 +87,7 @@ async function main() {
 
     const existing = (ec.paper_id ? { id: ec.paper_id, title } : null)
       || paperByCode.get(code)
-      || paperByTitle.get(title.toLowerCase());
+      || (!hasSourceExamCode ? paperByTitle.get(title.toLowerCase()) : null);
 
     if (existing) {
       if (!ec.paper_id && APPLY && CONFIRMED) {
@@ -101,7 +101,10 @@ async function main() {
       continue;
     }
 
-    const totalMarks = questions.reduce((sum, q) => sum + Number(q.marks ?? 1), 0);
+    const totalMarks = questions.reduce((sum, q) => {
+      const isEssay = String(q.question_type || '').toLowerCase() === 'essay';
+      return sum + (isEssay ? 0 : Number(q.marks ?? 1));
+    }, 0);
     if (!APPLY || !CONFIRMED) {
       console.log(`  [PLAN] ${code} ("${title}") -> CREATE paper (${questions.length} Qs, ${totalMarks} marks) & link exam_codes.paper_id`);
       created++;

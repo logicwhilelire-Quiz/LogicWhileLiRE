@@ -118,7 +118,7 @@ function requestJson(serverUrl, method, urlPath, headers = {}, body = null) {
     assert.ok(hrMd.includes('LogicWhileLiRE') && hrMd.includes('1,000'), 'HR report must include LogicWhileLiRE & concurrency info');
 
     const readme = fs.readFileSync(path.join(rootDir, 'README.md'), 'utf8');
-    assert.ok(readme.includes('LogicWhileLiRE') && readme.includes('SAMPLE Data Pack'), 'README must document LogicWhileLiRE & sample data policy');
+    assert.ok(/LogicWhile\s*LiRE/i.test(readme) && readme.includes('SAMPLE Data Pack'), 'README must document LogicWhile LiRE & sample data policy');
 
     for (const portalFile of [
       path.join(rootDir, 'client', 'src', 'pages', 'StudentDashboardPage.tsx'),

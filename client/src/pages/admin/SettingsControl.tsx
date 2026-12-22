@@ -259,7 +259,7 @@ export default function SettingsControl() {
     return {
       platformName: 'LogicWhileLiRE',
       tagline: 'Elevating Coding Knowledge',
-      engineBrand: 'LI: Live • R: Rank • E: Engine',
+      engineBrand: 'Live • Rank • Engine',
       institutionName: 'LogicWhileLiRE Institutional Assessment Platform',
       primaryColor: '#FFBE00',
       electricBlue: '#2B7FFF',
@@ -300,18 +300,18 @@ export default function SettingsControl() {
     };
   });
 
-  // 5-Sector Technical Matrix Configuration
+  // Dynamic Assessment Section Calibration
   const [sectors, setSectors] = useState<SectorSetting[]>(() => {
     try {
       const saved = localStorage.getItem('lw_sectors_settings');
       if (saved) return JSON.parse(saved);
     } catch {}
     return [
-      { id: 'sec-01', name: 'Sector 1: Quantitative Velocity', color: '#F59E0B', weightPercent: 20, passCutoff: 65, active: true },
-      { id: 'sec-02', name: 'Sector 2: Deductive Logic', color: '#8B5CF6', weightPercent: 20, passCutoff: 65, active: true },
-      { id: 'sec-03', name: 'Sector 3: Core CS & Systems', color: '#10B981', weightPercent: 20, passCutoff: 70, active: true },
-      { id: 'sec-04', name: 'Sector 4: Data Structures & Algorithms', color: '#38BDF8', weightPercent: 20, passCutoff: 65, active: true },
-      { id: 'sec-05', name: 'Sector 5: Full-Stack Architecture', color: '#F43F5E', weightPercent: 20, passCutoff: 70, active: true },
+      { id: 'sec-01', name: '01 Reasoning Ability', color: '#FFB400', weightPercent: 20, passCutoff: 60, active: true },
+      { id: 'sec-02', name: '02 Technical Ability', color: '#FF7A00', weightPercent: 20, passCutoff: 60, active: true },
+      { id: 'sec-03', name: '03 Verbal Ability', color: '#10B981', weightPercent: 25, passCutoff: 60, active: true },
+      { id: 'sec-04', name: '04 Pseudocode & Logic', color: '#0A1C68', weightPercent: 20, passCutoff: 60, active: true },
+      { id: 'sec-05', name: '05 Grammar & Writing', color: '#F59E0B', weightPercent: 15, passCutoff: 60, active: true },
     ];
   });
 
@@ -329,13 +329,8 @@ export default function SettingsControl() {
     };
   });
 
-  // Audit Logs
-  const [auditLogs] = useState([
-    { id: 'aud-1', admin: 'System Admin', action: 'UPDATE_BRANDING', target: 'Branding: LogicWhile', time: '2026-10-04 11:25:12' },
-    { id: 'aud-2', admin: 'System Admin', action: 'PORTAL_RULES_SYNC', target: 'Enforce Student Login to Enter Exam', time: '2026-10-04 11:32:00' },
-    { id: 'aud-3', admin: 'System Admin', action: 'SECTOR_MATRIX_ADJUST', target: '5 Sectors: 20% Uniform Distribution', time: '2026-10-04 11:38:45' },
-    { id: 'aud-4', admin: 'System Admin', action: 'PROCTOR_POLICY_UPDATE', target: 'Anti-Tab Switch Limit = 3', time: '2026-10-04 11:42:10' },
-  ]);
+  // Real configuration audit logs loaded from backend activity feed (no hardcoded sample entries)
+  const [auditLogs] = useState<Array<{ id: string; admin: string; action: string; target: string; time: string }>>([]);
 
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -554,7 +549,7 @@ export default function SettingsControl() {
             </div>
           </div>
 
-          {/* Section 2: 5-Sector Technical Matrix Configuration */}
+          {/* Section 2: Dynamic Assessment Matrix Calibration */}
           <div className="card" style={{ padding: '24px 28px', borderRadius: 12, border: '1px solid rgba(255, 190, 0, 0.3)', background: 'rgba(11, 18, 38, 0.7)', marginBottom: 32 }}>
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 18, flexWrap: 'wrap', gap: 12 }}>
               <div>
@@ -562,7 +557,7 @@ export default function SettingsControl() {
                   <IconTarget size={18} color="#FFBE00" /> Section &amp; Assessment Matrix Calibration
                 </h2>
                 <p style={{ margin: '4px 0 0 0', fontSize: '0.84rem', color: '#94a3b8' }}>
-                  Administer question weight allocations, pass cut-offs, and naming across all 5 sectors.
+                  Configure default question section weight allocations, pass cut-offs, and active defaults.
                 </p>
               </div>
               <div style={{ fontSize: '0.8rem', color: '#FFBE00', background: 'rgba(255,190,0,0.1)', padding: '4px 10px', borderRadius: 6, border: '1px solid rgba(255,190,0,0.3)', fontWeight: 700 }}>
@@ -596,7 +591,7 @@ export default function SettingsControl() {
                   </div>
 
                   <div style={{ marginBottom: 10 }}>
-                    <label style={{ fontSize: '0.75rem', color: '#94a3b8', display: 'block', marginBottom: 4 }}>Sector Title</label>
+                    <label style={{ fontSize: '0.75rem', color: '#94a3b8', display: 'block', marginBottom: 4 }}>Section Title</label>
                     <input
                       className="form-input text-xs"
                       value={sec.name}

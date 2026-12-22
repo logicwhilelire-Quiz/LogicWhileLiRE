@@ -335,7 +335,7 @@ router.get('/', async (_req: Request, res: Response) => {
 
   res.json({
     success: true,
-    platform: 'LogicWhileLiRE',
+    platform: 'LogicWhile LiRE',
     total_sectors: resolvedSectors.length,
     sectors: resolvedSectors,
     cohort_benchmarks: {

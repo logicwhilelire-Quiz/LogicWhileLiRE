@@ -111,6 +111,8 @@ function AppRoutes() {
         <Route path="/faculty-login" element={<FacultyLoginPage />} />
         <Route path="/inspector" element={<InspectorLoginPage />} />
         <Route path="/inspector/login" element={<InspectorLoginPage />} />
+        <Route path="/instructor" element={<Navigate to="/inspector" replace />} />
+        <Route path="/instructor/login" element={<Navigate to="/inspector" replace />} />
         <Route path="/inspector/console" element={<RequireStaffRoute allowedRoles={ADMIN_INSPECTOR_ROLES}><InstructorConsolePage /></RequireStaffRoute>} />
         <Route path="/inspector/console/:examCode" element={<RequireStaffRoute allowedRoles={ADMIN_INSPECTOR_ROLES}><InstructorConsolePage /></RequireStaffRoute>} />
         <Route path="/inspector/monitor" element={<RequireStaffRoute allowedRoles={ADMIN_INSPECTOR_ROLES}><MonitorControl /></RequireStaffRoute>} />
@@ -119,6 +121,8 @@ function AppRoutes() {
 
         {/* ── EXAM CODE SYSTEM (No OTP — Hall Ticket + Code) ── */}
         <Route path="/enter-exam" element={<EnterExamPage />} />
+        <Route path="/application-lab" element={<EnterExamPage />} />
+        <Route path="/lab" element={<Navigate to="/enter-exam" replace />} />
         <Route path="/exam/enter" element={<EnterExamPage />} />
         <Route path="/exam-enter" element={<EnterExamPage />} />
         <Route path="/instructions/:examCode" element={<InstructionsPage />} />
@@ -181,6 +185,7 @@ function AppRoutes() {
         <Route path="/admin/email-logs" element={<RequireStaffRoute allowedRoles={ADMIN_INSPECTOR_ROLES}><MailLogsPage /></RequireStaffRoute>} />
         <Route path="/admin/questions" element={<RequireStaffRoute allowedRoles={FACULTY_WORKSPACE_ROLES}><QuestionControl /></RequireStaffRoute>} />
         <Route path="/admin/question-control" element={<RequireStaffRoute allowedRoles={FACULTY_WORKSPACE_ROLES}><QuestionControl /></RequireStaffRoute>} />
+        <Route path="/admin/exam-papers" element={<RequireStaffRoute allowedRoles={FACULTY_WORKSPACE_ROLES}><QuestionControl defaultShowPapers={true} /></RequireStaffRoute>} />
         <Route path="/admin/students" element={<RequireStaffRoute allowedRoles={ADMIN_INSPECTOR_ROLES}><StudentControl /></RequireStaffRoute>} />
         <Route path="/admin/monitor" element={<RequireStaffRoute allowedRoles={ADMIN_INSPECTOR_ROLES}><MonitorControl /></RequireStaffRoute>} />
         <Route path="/admin/monitor/:examId" element={<RequireStaffRoute allowedRoles={ADMIN_INSPECTOR_ROLES}><MonitorControl /></RequireStaffRoute>} />

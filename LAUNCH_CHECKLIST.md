@@ -1,14 +1,14 @@
-# 🚀 LogicWhileLiRE — LAUNCH CHECKLIST
+# 🚀 LogicWhile LiRE — LAUNCH CHECKLIST
 
 > **Platform Version**: 4.0.0
-> **Brand & Philosophy**: LogicWhileLiRE — *"Logic. While. LiRE."*
-> **Target Deployments**: Render (Node.js API + WebSockets), Netlify (Vite SPA), Supabase (PostgreSQL 15+)
+> **Brand & Philosophy**: LogicWhile LiRE — *"Logic. While. LiRE."*
+> **Target Deployments**: Render (Node.js API + WebSockets), Cloudflare Pages (Vite SPA), Supabase (PostgreSQL 15+)
 
 ---
 
 ## 📑 Table of Contents
 1. [Complete Environment Variables — Render (Server)](#1-render-server-environment-variables)
-2. [Complete Environment Variables — Netlify (Client)](#2-netlify-client-environment-variables)
+2. [Complete Environment Variables — Cloudflare Pages (Client)](#2-cloudflare-pages-client-environment-variables)
 3. [Security Hardening Verification](#3-security-hardening-verification)
 4. [Database & RLS Setup](#4-database--rls-setup)
 5. [Super Admin Provisioning](#5-super-admin-provisioning)
@@ -109,7 +109,7 @@ Activates automatically when Resend daily cap is hit or Resend returns HTTP 429/
 | `MAIL_DOMAIN` | **YES** | — | Verified sending domain: `logicwhilelire.com`. |
 | `EMAIL_FROM` | **YES** | — | Sender address: `noreply@logicwhilelire.com`. |
 | `OTP_FROM_EMAIL` | No | — | Dedicated OTP sender: `otp@logicwhilelire.com` (or `noreply@logicwhilelire.com`). |
-| `EMAIL_FROM_NAME` | No | `LogicWhileLiRE` | Display name on outgoing emails: `LogicWhile LiRE`. |
+| `EMAIL_FROM_NAME` | No | `LogicWhile LiRE` | Display name on outgoing emails: `LogicWhile LiRE`. |
 
 ### J. Email — Alert Recipients
 
@@ -143,9 +143,9 @@ Activates automatically when Resend daily cap is hit or Resend returns HTTP 429/
 
 ---
 
-## 2. Netlify (Client) Environment Variables
+## 2. Cloudflare Pages (Client) Environment Variables
 
-Configure in **Netlify Dashboard → Site Settings → Environment Variables**. All `VITE_*` variables are embedded into the browser build.
+Configure in **Cloudflare Pages Dashboard → Site Settings → Environment Variables**. All `VITE_*` variables are embedded into the browser build.
 
 | Variable | Required | Default | Description |
 |----------|:--------:|---------|-------------|

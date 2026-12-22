@@ -1,5 +1,5 @@
 /**
- * LogicWhileLiRE — TOTP 2FA Service
+ * LogicWhile LiRE — TOTP 2FA Service
  * Mandatory for admin and inspector roles.
  * TOTP secrets are AES-256-GCM encrypted at rest (legacy CTR still readable) using TOTP_ENCRYPTION_KEY env var.
  *

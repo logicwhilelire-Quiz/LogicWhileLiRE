@@ -862,7 +862,7 @@ router.get('/certificate/verify/:token', (req: Request, res: Response) => {
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>LogicWhileLiRE — Certificate Verification Retired</title>
+  <title>LogicWhile LiRE — Certificate Verification Retired</title>
   <style>
     body { margin: 0; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; background: #050814; color: #F0F4FC; display: flex; align-items: center; justify-content: center; min-height: 100vh; padding: 20px; box-sizing: border-box; }
     .card { max-width: 520px; width: 100%; padding: 40px; background: #0C1222; border: 1px solid rgba(255,255,255,0.1); border-radius: 16px; text-align: center; box-shadow: 0 20px 40px rgba(0,0,0,0.5); }
@@ -877,7 +877,7 @@ router.get('/certificate/verify/:token', (req: Request, res: Response) => {
   <div class="card">
     <div class="badge">SERVICE RETIRED</div>
     <h1>Certificate verification has been retired.</h1>
-    <p>The digital certificate verification service on LogicWhileLiRE has been permanently discontinued. If your printed credential or QR code directed you here, please contact your institution administrator directly.</p>
+    <p>The digital certificate verification service on LogicWhile LiRE has been permanently discontinued. If your printed credential or QR code directed you here, please contact your institution administrator directly.</p>
     <a href="/">← Return to Home</a>
   </div>
 </body>
@@ -1784,7 +1784,12 @@ router.post(
         validationErrors.push(`Question #${i + 1}: at least Option A and Option B are required for MCQ`);
       }
 
-      const correctAnswer = normalizeCorrectAnswer(q.correct_answer || q.correct_option, dbType);
+      const correctAnswer = normalizeCorrectAnswer(
+        q.correct_answer ?? q.correct_option,
+        dbType,
+        [option_a, option_b, option_c, option_d],
+        typeof q.correct_option === 'number' || String(q.correct_option ?? '').trim() === '0'
+      );
       if (dbType === 'mcq' && !['A', 'B', 'C', 'D'].includes(correctAnswer)) {
         validationErrors.push(`Question #${i + 1}: correct_answer must be A, B, C, or D (got "${q.correct_answer}")`);
       }

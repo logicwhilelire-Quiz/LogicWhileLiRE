@@ -19,13 +19,7 @@ import {
   IconCheck,
 } from '../components/icons/HumanIcons'
 
-const SECTORS = [
-  { key: 'quant', match: ['quant', 'math', 'numerical', 'velocity'], label: 'Sector 1: Quant', fullName: 'Quantitative Velocity', color: '#FFB400' },
-  { key: 'logic', match: ['logic', 'reasoning', 'deductive'], label: 'Sector 2: Logic', fullName: 'Deductive Logic', color: '#8B5CF6' },
-  { key: 'core', match: ['core', 'systems', 'os', 'network'], label: 'Sector 3: Core CS', fullName: 'Systems & OS', color: '#10B981' },
-  { key: 'dsa', match: ['dsa', 'algorithm', 'structure'], label: 'Sector 4: DSA', fullName: 'Algorithms & Structures', color: '#3B82F6' },
-  { key: 'cloud', match: ['cloud', 'fullstack', 'web', 'architecture'], label: 'Sector 5: Cloud', fullName: 'Full-Stack Architecture', color: '#FF7A00' },
-]
+const SECTION_PALETTE = ['#FFB400', '#8B5CF6', '#10B981', '#3B82F6', '#FF7A00', '#EC4899', '#14B8A6', '#F43F5E']
 
 function sanitizeCsvCell(v: unknown): string {
   const s = String(v ?? '')
@@ -106,47 +100,37 @@ export default function InstitutionalStudentReportPage() {
 
   const topicStats = hasAttempts ? (reportData?.topicBreakdown || null) : null
 
-  const sectionAnalysisData = SECTORS.map((sec) => {
-    let correct = 0
-    let incorrect = 0
-    let score = 0
-    let totQue = 0
-    let totMarks = 0
-
-    if (hasAttempts && topicStats) {
-      for (const key of Object.keys(topicStats)) {
-        const lower = key.toLowerCase()
-        if (sec.match.some((tk) => lower.includes(tk))) {
-          const t = topicStats[key]
-          correct += Number(t?.correct) || 0
-          incorrect += Number(t?.wrong) || 0
-          score += Math.max(0, Number(t?.score) || 0)
-          totQue += (Number(t?.correct) || 0) + (Number(t?.wrong) || 0)
-          totMarks += Number(t?.maxScore) || 0
-        }
-      }
-    }
-
-    const scorePct = hasAttempts && totalScoreVal && totalScoreVal > 0 && totQue > 0
-      ? `${Math.round((score / totalScoreVal) * 1000) / 10}%`
-      : '—'
-    const accuracy = hasAttempts && totQue > 0
-      ? `${Math.round((correct / totQue) * 100)}%`
-      : '—'
-
-    return {
-      section: sec.label,
-      fullName: sec.fullName,
-      totQue,
-      totMarks,
-      correct,
-      incorrect,
-      score,
-      scorePct,
-      accuracy,
-      color: sec.color,
-    }
-  })
+  const sectionAnalysisData = (hasAttempts && topicStats
+    ? Object.keys(topicStats)
+        .filter((k) => !k.startsWith('__'))
+        .sort((a, b) => a.localeCompare(b, undefined, { numeric: true, sensitivity: 'base' }))
+        .map((key, idx) => {
+          const t = topicStats[key] || {}
+          const correct = Number(t?.correct) || 0
+          const incorrect = Number(t?.wrong) || 0
+          const score = Math.max(0, Number(t?.score) || 0)
+          const totQue = (Number(t?.correct) || 0) + (Number(t?.wrong) || 0) + (Number(t?.skipped) || 0)
+          const totMarks = Number(t?.maxScore) || 0
+          const scorePct = totalScoreVal && totalScoreVal > 0 && totQue > 0
+            ? `${Math.round((score / totalScoreVal) * 1000) / 10}%`
+            : '—'
+          const accuracy = totQue > 0
+            ? `${Math.round((correct / totQue) * 100)}%`
+            : '—'
+          return {
+            section: key,
+            fullName: key,
+            totQue,
+            totMarks,
+            correct,
+            incorrect,
+            score,
+            scorePct,
+            accuracy,
+            color: SECTION_PALETTE[idx % SECTION_PALETTE.length],
+          }
+        })
+    : [])
 
   const totalTopicQuestions = sectionAnalysisData.reduce((s, r) => s + r.totQue, 0)
   const totalTopicCorrect = sectionAnalysisData.reduce((s, r) => s + r.correct, 0)
@@ -322,7 +306,7 @@ export default function InstitutionalStudentReportPage() {
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', flexWrap: 'wrap', gap: 16, marginBottom: 24 }}>
           <div>
             <div style={{ fontSize: '0.76rem', fontWeight: 600, marginBottom: 5 }}>
-              <span style={{ color: '#FF7A00' }}>LogicWhile</span> <span style={{ color: '#64748B' }}>›</span> <span style={{ color: '#FFB400' }}>LIRE Assessment Sub-Branch · Performance Dossier</span>
+              <span style={{ color: '#FF7A00' }}>Logic</span><span style={{ color: '#FFFFFF' }}>While</span><span style={{ color: '#FFB400' }}>LiRE</span> <span style={{ color: '#94A3B8' }}>· Performance Dossier</span>
             </div>
             <h1 style={{ fontSize: '1.85rem', fontWeight: 600, margin: 0, color: '#FFFFFF', fontFamily: "'Rajdhani', sans-serif" }}>
               Student Analysis Report: {studentMeta.studentName}
@@ -503,10 +487,10 @@ export default function InstitutionalStudentReportPage() {
               {/* Chart A: Score Distribution */}
               <div style={{ background: 'rgba(8, 18, 50, 0.85)', border: '1px solid rgba(255, 180, 0, 0.18)', borderRadius: 12, padding: 20 }}>
                 <h4 style={{ margin: '0 0 4px', fontSize: '0.88rem', fontWeight: 700, color: '#FFF' }}>
-                  Score Distribution by Sector
+                  Score Distribution by Section
                 </h4>
                 <p style={{ margin: '0 0 16px', fontSize: '0.74rem', color: '#94A3B8' }}>
-                  Proportion of verified points earned across the 5 technical sectors.
+                  Proportion of verified points earned across each exam section.
                 </p>
 
                 {hasAttempts && totalScoreVal && totalScoreVal > 0 && sectionAnalysisData.some((d) => d.score > 0) ? (
@@ -565,10 +549,10 @@ export default function InstitutionalStudentReportPage() {
               {/* Chart B: Accuracy Comparison */}
               <div style={{ background: 'rgba(8, 18, 50, 0.85)', border: '1px solid rgba(255, 180, 0, 0.18)', borderRadius: 12, padding: 20 }}>
                 <h4 style={{ margin: '0 0 4px', fontSize: '0.88rem', fontWeight: 700, color: '#FFF' }}>
-                  Accuracy Across Sectors
+                  Accuracy Across Sections
                 </h4>
                 <p style={{ margin: '0 0 16px', fontSize: '0.74rem', color: '#94A3B8' }}>
-                  Verified accuracy percentage per technical sector.
+                  Verified accuracy percentage per exam section.
                 </p>
 
                 <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
@@ -780,7 +764,7 @@ export default function InstitutionalStudentReportPage() {
           <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: 8 }}>
             <IconCpu size={20} color="#FFD000" />
             <h4 style={{ margin: 0, fontSize: '0.94rem', fontWeight: 800, color: '#FFD000' }}>
-              LogicWhileLiRE Assessment Intelligence &bull; {hasAttempts ? 'Official Diagnostic Evaluation' : 'Pre-Exam Enrollment Status'}
+              LogicWhile LiRE Assessment Intelligence &bull; {hasAttempts ? 'Official Diagnostic Evaluation' : 'Pre-Exam Enrollment Status'}
             </h4>
           </div>
           {hasAttempts ? (

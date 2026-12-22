@@ -551,13 +551,13 @@ export default function LeaderboardECPage() {
 
         {publishNotice && (
           <div style={{
-            background: 'rgba(56, 189, 248, 0.12)',
-            border: '1px solid rgba(56, 189, 248, 0.35)',
+            background: 'rgba(255, 180, 0, 0.12)',
+            border: '1px solid rgba(255, 180, 0, 0.38)',
             borderRadius: 10,
             padding: '10px 16px',
             marginBottom: 18,
             textAlign: 'center',
-            color: '#7DD3FC',
+            color: '#FDE68A',
             fontSize: '0.84rem',
             fontWeight: 700,
           }}>
@@ -568,7 +568,7 @@ export default function LeaderboardECPage() {
         {/* Full Table or Unpublished Notice */}
         {loading ? (
           <div style={{ padding: '60px 0', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-            <LogicWhileLiRELoader size="md" message="Synchronizing live LogicWhileLiRE leaderboard standings..." />
+            <LogicWhileLiRELoader size="md" message="Synchronizing live LogicWhile LiRE leaderboard standings..." />
           </div>
         ) : unpublishedBlocked ? (
           <div style={{ textAlign: 'center', padding: '56px 24px', background: 'rgba(15, 23, 42, 0.72)', border: '1px solid rgba(245, 158, 11, 0.35)', borderRadius: 16 }}>

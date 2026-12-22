@@ -1,8 +1,8 @@
-# LogicWhileLiRE — Complete Production Deployment Guide
+# LogicWhile LiRE — Complete Production Deployment Guide
 
-> **Platform**: LogicWhileLiRE — "Logic. While. LiRE."  
+> **Platform**: LogicWhile LiRE — "Logic. While. LiRE."  
 > **Architecture**: Decoupled Client (/client) & Server (/server)  
-> **Hosting**: Frontend on **Netlify**, Backend on **Render**, Database on **Supabase**, Email via **Resend**
+> **Hosting**: Frontend on **Cloudflare Pages**, Backend on **Render**, Database on **Supabase**, Email via **Resend**
 
 ---
 
@@ -15,7 +15,7 @@
                       └────────────────────▲────────────────────┘
                                            │ Outbound Transactional Emails
 ┌───────────────────────┐            ┌─────┴────────────────────┐
-│   Netlify (Frontend)  │   HTTPS    │     Render (Backend)     │
+│   Cloudflare Pages (Frontend)  │   HTTPS    │     Render (Backend)     │
 │   Root: /client       ├───────────►│     Root: /server        │
 │   Vite + React SPA    │  WebSocket │     Node / Express / WSS │
 │   SPA Rewrite: 200    │◄───────────┤     Auth / Proctoring    │
@@ -55,9 +55,9 @@ Set each of the following variables in the **Render Dashboard → Environment** 
 | `NODE_ENV` | **Yes** | `production` |
 | `PORT` | Auto | Assigned automatically by Render (default `3001` or `10000`) |
 | `DEMO_MODE` | **Yes** | `false` (Production boot guard enforces `false`) |
-| `CLIENT_ORIGIN` | **Yes** | Exact Netlify URL without trailing slash: `https://your-app.netlify.app` |
-| `CLIENT_URL` | **Yes** | Canonical client URL: `https://your-app.netlify.app` |
-| `FRONTEND_URL` | **Yes** | Frontend origin for email links: `https://your-app.netlify.app` |
+| `CLIENT_ORIGIN` | **Yes** | Exact Cloudflare Pages URL without trailing slash: `https://your-app.pages.dev` |
+| `CLIENT_URL` | **Yes** | Canonical client URL: `https://your-app.pages.dev` |
+| `FRONTEND_URL` | **Yes** | Frontend origin for email links: `https://your-app.pages.dev` |
 | `SUPABASE_URL` | **Yes** | Project URL from Supabase Settings: `https://xxxxxxxxxxxx.supabase.co` |
 | `SUPABASE_SERVICE_ROLE_KEY` | **Yes** | Secret `service_role` key (never expose to frontend) |
 | `SUPABASE_ANON_KEY` | Optional | Public `anon` key from Supabase Settings |
@@ -84,7 +84,7 @@ Set each of the following variables in the **Render Dashboard → Environment** 
 
 ---
 
-## 3. Frontend Deployment (Netlify)
+## 3. Frontend Deployment (Cloudflare Pages)
 
 ### A. Repository & Site Settings
 
@@ -95,9 +95,9 @@ Set each of the following variables in the **Render Dashboard → Environment** 
 | **Publish Directory** | `client/dist` (or `dist` relative to base) |
 | **Redirects** | Handled automatically by `netlify.toml` (`/* -> /index.html 200`) |
 
-### B. Netlify Environment Variables
+### B. Cloudflare Pages Environment Variables
 
-Set each of the following in **Netlify Dashboard → Site configuration → Environment variables**:
+Set each of the following in **Cloudflare Pages Dashboard → Site configuration → Environment variables**:
 
 | Variable | Required | Description / Example Format |
 |---|---|---|

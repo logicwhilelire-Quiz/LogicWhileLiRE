@@ -187,8 +187,8 @@ export default function ExamCodesPage() {
       } catch {
         // Optional hierarchy preload
       }
-    } catch {
-      // Silently maintain existing state
+    } catch (err: any) {
+      setError(err?.response?.data?.error || err?.message || 'Failed to load exam codes from server.');
     } finally {
       setLoading(false);
     }
@@ -198,8 +198,25 @@ export default function ExamCodesPage() {
 
   async function handleCreate(e: React.FormEvent) {
     e.preventDefault();
-    setSaving(true);
     setError('');
+    setSuccess('');
+    if (!form.college_id) {
+      setError('Please select a target College.');
+      return;
+    }
+    if (!form.exam_name.trim() || !form.subject.trim()) {
+      setError('Exam Name and Subject are required.');
+      return;
+    }
+    if (!(Number(form.duration_minutes) > 0) || !(Number(form.total_questions) > 0)) {
+      setError('Duration and Total Questions must be greater than 0.');
+      return;
+    }
+    if (form.start_time && form.end_time && new Date(form.end_time) <= new Date(form.start_time)) {
+      setError('End time must be after Start time.');
+      return;
+    }
+    setSaving(true);
     try {
       const payload = {
         college_id: form.college_id,
@@ -238,6 +255,7 @@ export default function ExamCodesPage() {
         data: { is_active: !ec.is_active, ...(confirmLiveExam ? { confirm_live_exam: true } : {}) },
       });
       setExamCodes(prev => prev.map(c => c.id === ec.id ? { ...c, is_active: !c.is_active } : c));
+      setSuccess(`Exam code ${ec.exam_code} is now ${!ec.is_active ? 'ACTIVE' : 'INACTIVE'}.`);
     } catch (err: any) {
       const data = err?.response?.data;
       if (err?.response?.status === 409 && data?.code === 'LIVE_EXAM_CONFIRMATION_REQUIRED') {
@@ -637,22 +655,27 @@ export default function ExamCodesPage() {
                             }
                           };
 
-                          const downloadPaperXlsx = async () => {
+                          const downloadPaperFormat = async (format: 'xlsx' | 'pdf' | 'docx') => {
                             setError('');
                             try {
                               const token = localStorage.getItem('admin_token') || sessionStorage.getItem('admin_token') || '';
-                              const res = await axios.get(`${BASE_URL}/api/admin/exam-codes/${encodeURIComponent(ec.exam_code)}/export-paper`, {
+                              const res = await axios.get(`${BASE_URL}/api/admin/exam-codes/${encodeURIComponent(ec.exam_code)}/export-paper?format=${format}`, {
                                 headers: token ? { Authorization: `Bearer ${token}` } : {},
                                 responseType: 'blob',
                               });
-                              const blob = new Blob([res.data], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
+                              const mime = format === 'pdf'
+                                ? 'application/pdf'
+                                : format === 'docx'
+                                  ? 'application/vnd.openxmlformats-officedocument.wordprocessingml.document'
+                                  : 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
+                              const blob = new Blob([res.data], { type: mime });
                               const url = URL.createObjectURL(blob);
                               const a = document.createElement('a');
                               a.href = url;
-                              a.download = `${ec.exam_code}_Question_Paper.xlsx`;
+                              a.download = `${ec.exam_code}_Question_Paper.${format}`;
                               a.click();
                               URL.revokeObjectURL(url);
-                              setSuccess(`Downloaded question paper for "${ec.exam_code}".`);
+                              setSuccess(`Downloaded ${format.toUpperCase()} question paper for "${ec.exam_code}".`);
                             } catch (err: any) {
                               setError(err?.response?.data?.error || `No questions available to download for "${ec.exam_code}".`);
                             }
@@ -690,22 +713,38 @@ export default function ExamCodesPage() {
                                 </span>
                               )}
                               {ec.total_questions > 0 && (
-                                <div style={{ display: 'flex', gap: 5, marginTop: 4, flexWrap: 'wrap' }}>
+                                <div style={{ display: 'flex', gap: 4, marginTop: 4, flexWrap: 'wrap' }}>
                                   <button
                                     type="button"
-                                    onClick={() => void downloadPaperXlsx()}
+                                    onClick={() => void downloadPaperFormat('xlsx')}
                                     title="Download this exam's question paper as Excel (.xlsx)"
-                                    style={{ fontSize: '0.68rem', fontWeight: 700, padding: '2px 7px', borderRadius: 4, border: '1px solid rgba(56,189,248,0.4)', background: 'rgba(56,189,248,0.1)', color: '#38BDF8', cursor: 'pointer', display: 'inline-flex', alignItems: 'center', gap: 3 }}
+                                    style={{ fontSize: '0.66rem', fontWeight: 700, padding: '2px 6px', borderRadius: 4, border: '1px solid rgba(16,185,129,0.45)', background: 'rgba(16,185,129,0.12)', color: '#34D399', cursor: 'pointer', display: 'inline-flex', alignItems: 'center', gap: 3 }}
                                   >
-                                    <IconDownload size={10} /> Paper (.xlsx)
+                                    <IconDownload size={10} /> XLSX
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => void downloadPaperFormat('pdf')}
+                                    title="Download this exam's question paper as PDF (.pdf)"
+                                    style={{ fontSize: '0.66rem', fontWeight: 700, padding: '2px 6px', borderRadius: 4, border: '1px solid rgba(248,113,113,0.45)', background: 'rgba(248,113,113,0.12)', color: '#FCA5A5', cursor: 'pointer', display: 'inline-flex', alignItems: 'center', gap: 3 }}
+                                  >
+                                    <IconDownload size={10} /> PDF
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => void downloadPaperFormat('docx')}
+                                    title="Download this exam's question paper as Word Document (.docx)"
+                                    style={{ fontSize: '0.66rem', fontWeight: 700, padding: '2px 6px', borderRadius: 4, border: '1px solid rgba(56,189,248,0.45)', background: 'rgba(56,189,248,0.12)', color: '#7DD3FC', cursor: 'pointer', display: 'inline-flex', alignItems: 'center', gap: 3 }}
+                                  >
+                                    <IconDownload size={10} /> DOCX
                                   </button>
                                   <button
                                     type="button"
                                     onClick={() => void reusePaperInNewExam()}
                                     title="Save to Paper Library & reuse in a new exam for any college or section"
-                                    style={{ fontSize: '0.68rem', fontWeight: 700, padding: '2px 7px', borderRadius: 4, border: '1px solid rgba(16,185,129,0.4)', background: 'rgba(16,185,129,0.1)', color: '#34D399', cursor: 'pointer' }}
+                                    style={{ fontSize: '0.66rem', fontWeight: 700, padding: '2px 6px', borderRadius: 4, border: '1px solid rgba(255,194,0,0.45)', background: 'rgba(255,194,0,0.12)', color: '#FDE047', cursor: 'pointer' }}
                                   >
-                                    Reuse Paper ↗
+                                    Reuse ↗
                                   </button>
                                 </div>
                               )}

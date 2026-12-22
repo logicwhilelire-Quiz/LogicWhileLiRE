@@ -4,7 +4,7 @@ import { supabase, verifyDatabaseConnectivity } from '../db/supabase';
 import { validateProductionEnvironment } from '../middleware/productionBootGuard';
 
 /**
- * LogicWhileLiRE — Production Pre-Flight Verification Script (npm run verify-prod)
+ * LogicWhile LiRE — Production Pre-Flight Verification Script (npm run verify-prod)
  *
  * Checks:
  * 1. Required environment variables for security & compliance.
@@ -55,7 +55,7 @@ interface CheckResult {
 
 export async function runVerifyProd(): Promise<boolean> {
   console.log('\n================================================================');
-  console.log('🔍 LogicWhileLiRE — PRODUCTION PRE-FLIGHT VERIFICATION MATRIX');
+  console.log('🔍 LogicWhile LiRE — PRODUCTION PRE-FLIGHT VERIFICATION MATRIX');
   console.log('================================================================\n');
 
   const results: CheckResult[] = [];

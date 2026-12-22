@@ -3,7 +3,7 @@ import { executeSystemBackup, BACKUP_DIR } from '../services/backupService';
 
 async function main() {
   console.log('\n========================================================================');
-  console.log('💾 LogicWhileLiRE — AUTOMATED SYSTEM BACKUP & EXPORT ENGINE');
+  console.log('💾 LogicWhile LiRE — AUTOMATED SYSTEM BACKUP & EXPORT ENGINE');
   console.log('========================================================================\n');
   console.log(`📁 Backup Output Directory (BACKUP_DIR): ${BACKUP_DIR}`);
   console.log('⏳ Exporting all key database tables from Supabase...\n');

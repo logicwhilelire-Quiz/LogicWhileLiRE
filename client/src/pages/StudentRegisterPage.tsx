@@ -103,7 +103,7 @@ export default function StudentRegisterPage() {
           </div>
 
           <div style={{ marginTop: 24, fontSize: '0.76rem', color: '#475569' }}>
-            LogicWhileLiRE · Institutional Roster Governance Policy
+            LogicWhile LiRE · Institutional Roster Governance Policy
           </div>
         </div>
       </div>

@@ -594,11 +594,18 @@ export default function QuizPage() {
           const firstSecName = (randomizedQuestions[firstActiveIdx].section || randomizedQuestions[firstActiveIdx].module_name || randomizedQuestions[firstActiveIdx].topic || 'General').trim() || 'General'
           const firstSm = (exam?.section_summary || []).find((m: any) => String(m?.name || m?.title || '').trim().toLowerCase() === firstSecName.toLowerCase())
           if (secEntriesInit.length > 1) {
+            const firstSecQs = randomizedQuestions.filter((q: any) => ((q.section || q.module_name || q.topic || 'General').trim() || 'General').toLowerCase() === firstSecName.toLowerCase())
+            const firstSecMarksFallback = firstSecQs.reduce((sum: number, q: any) => {
+              const qt = String(q?.question_type || q?.type || '').toLowerCase()
+              if (qt === 'essay' || qt === 'subjective') return sum
+              const m = Number(q?.marks ?? q?.max_marks ?? 0)
+              return sum + (Number.isFinite(m) && m > 0 ? m : 0)
+            }, 0)
             setSectionGuideModal({
               sectionName: firstSecName,
               instructions: firstSm?.instructions,
-              questionsCount: secGroupsInit.get(firstSecName) || firstSm?.total_questions,
-              marks: firstSm?.total_marks ?? 0,
+              questionsCount: secGroupsInit.get(firstSecName) || firstSm?.total_questions || firstSecQs.length,
+              marks: (firstSm?.total_marks && firstSm.total_marks > 0) ? firstSm.total_marks : firstSecMarksFallback,
               durationMinutes: firstSm?.duration_minutes,
             })
           }
@@ -710,13 +717,16 @@ export default function QuizPage() {
         (e as any)?.response?.data?.error?.toLowerCase().includes('waiting lobby')
 
       if (isNotStarted) {
-        setIsInWaitingList(true)
-        setWaitingExamData({
-          exam_name: (e as any)?.response?.data?.exam_name || examCode,
-          duration_minutes: (e as any)?.response?.data?.duration_minutes || 60,
-          total_questions: (e as any)?.response?.data?.total_questions || 15,
-        })
+        // Single unified waiting lobby: never render a second waiting screen inside ExamCodeQuizPage.
         setError('')
+        navigate(`/waiting-lobby/${encodeURIComponent(examCode)}`, {
+          replace: true,
+          state: {
+            hallTicket,
+            examCode,
+            examName: (e as any)?.response?.data?.exam_name || examCode,
+          },
+        })
         return
       }
 
@@ -835,9 +845,11 @@ export default function QuizPage() {
     }
   }, [isInWaitingList, examCode, hallTicket, init])
 
-  /* ── Submit Handler with Network Drop Retry Queue ── */
+  /* ── Submit Handler with Network Drop Retry Queue & Synchronous Double-Submit Guard ── */
+  const isSubmittingRef = useRef(false)
   const handleSubmit = useCallback(async () => {
-    if (submitting && !isRetryingSubmit) return
+    if (isSubmittingRef.current || (submitting && !isRetryingSubmit)) return
+    isSubmittingRef.current = true
     setSubmitting(true)
     if (timerRef.current) clearInterval(timerRef.current)
 
@@ -900,6 +912,7 @@ export default function QuizPage() {
           }
           attempt++
           if (attempt >= maxRetries) {
+            isSubmittingRef.current = false
             setIsRetryingSubmit(false)
             setSubmitting(false)
             setSubmitNetworkErrorNotice(`Connection lost after ${maxRetries} automatic retry attempts. All your answers are safely protected in local offline storage. Please verify your network and click 'Retry Submission Now'.`)
@@ -954,6 +967,7 @@ export default function QuizPage() {
         },
       })
     } catch {
+      isSubmittingRef.current = false
       navigate(`/result-ec/${examCode}`, { state: { hallTicket, error: true } })
     }
   }, [submitting, isRetryingSubmit, examCode, hallTicket, answers, codeAnswers, session, navigate, syncPendingAnswers])
@@ -1853,11 +1867,18 @@ export default function QuizPage() {
                         currentQRef.current = nextIdx
                         setCurrentQ(nextIdx)
                         const nextSm = (session.sectionSummary || []).find((m) => String(m?.name || m?.title || '').trim().toLowerCase() === targetActive)
+                        const nextSecQs = session.questions.filter((q) => ((q.section || q.module_name || q.topic || 'General').trim() || 'General').toLowerCase() === targetActive)
+                        const nextSecMarksFallback = nextSecQs.reduce((sum, q: any) => {
+                          const qt = String(q?.question_type || q?.type || '').toLowerCase()
+                          if (qt === 'essay' || qt === 'subjective') return sum
+                          const m = Number(q?.marks ?? q?.max_marks ?? 0)
+                          return sum + (Number.isFinite(m) && m > 0 ? m : 0)
+                        }, 0)
                         setSectionGuideModal({
                           sectionName: String(advData.active_section),
                           instructions: nextSm?.instructions,
-                          questionsCount: nextSm?.total_questions,
-                          marks: nextSm?.total_marks ?? 0,
+                          questionsCount: nextSm?.total_questions || nextSecQs.length,
+                          marks: (nextSm?.total_marks && nextSm.total_marks > 0) ? nextSm.total_marks : nextSecMarksFallback,
                           durationMinutes: nextSm?.duration_minutes,
                         })
                         return
@@ -1876,11 +1897,18 @@ export default function QuizPage() {
                   const nextSm = (session.sectionSummary || []).find((m) => String(m?.name || m?.title || '').trim().toLowerCase() === nextSecName.toLowerCase())
                   currentQRef.current = nextIdx
                   setCurrentQ(nextIdx)
+                  const nextSecQs = session.questions.filter((q) => ((q.section || q.module_name || q.topic || 'General').trim() || 'General').toLowerCase() === nextSecName.toLowerCase())
+                  const nextSecMarksFallback = nextSecQs.reduce((sum, q: any) => {
+                    const qt = String(q?.question_type || q?.type || '').toLowerCase()
+                    if (qt === 'essay' || qt === 'subjective') return sum
+                    const m = Number(q?.marks ?? q?.max_marks ?? 0)
+                    return sum + (Number.isFinite(m) && m > 0 ? m : 0)
+                  }, 0)
                   setSectionGuideModal({
                     sectionName: nextSecName,
                     instructions: nextSm?.instructions,
-                    questionsCount: nextSm?.total_questions,
-                    marks: nextSm?.total_marks ?? 0,
+                    questionsCount: nextSm?.total_questions || nextSecQs.length,
+                    marks: (nextSm?.total_marks && nextSm.total_marks > 0) ? nextSm.total_marks : nextSecMarksFallback,
                     durationMinutes: nextSm?.duration_minutes,
                   })
                 } else {
@@ -2130,6 +2158,7 @@ export default function QuizPage() {
       currentQuestion.option_ids?.[optionIdx] ||
       currentQuestion.option_items?.[optionIdx]?.id ||
       currentQuestion.options?.[optionIdx] ||
+      ['A', 'B', 'C', 'D'][optionIdx] ||
       String(optionIdx)
     hasManualNavRef.current = true
     setAnswers(prev => ({ ...prev, [currentQuestion.id]: resolvedOptionId }))
@@ -2210,6 +2239,7 @@ export default function QuizPage() {
         session_token: sessionTokenRef.current,
         fromSection: curSec,
         answers,
+        codeAnswers,
       })
       if (advData?.section_timers?.sections) {
         const syncedMap: Record<string, { remaining: number; total: number; expired: boolean; status?: 'pending' | 'active' | 'locked' | 'completed' }> = {}
@@ -2234,11 +2264,18 @@ export default function QuizPage() {
           currentQRef.current = nextIdx
           setCurrentQ(nextIdx)
           const nextSm = (session.sectionSummary || []).find((m) => String(m?.name || m?.title || '').trim().toLowerCase() === String(targetActive).toLowerCase())
+          const nextSecQs = session.questions.filter((q) => ((q.section || q.module_name || q.topic || 'General').trim() || 'General').toLowerCase() === String(targetActive).toLowerCase())
+          const nextSecMarksFallback = nextSecQs.reduce((sum, q: any) => {
+            const qt = String(q?.question_type || q?.type || '').toLowerCase()
+            if (qt === 'essay' || qt === 'subjective') return sum
+            const m = Number(q?.marks ?? q?.max_marks ?? 0)
+            return sum + (Number.isFinite(m) && m > 0 ? m : 0)
+          }, 0)
           setSectionGuideModal({
-            sectionName: targetActive,
+            sectionName: String(advData.active_section || targetActive),
             instructions: nextSm?.instructions,
-            questionsCount: nextSm?.total_questions,
-            marks: nextSm?.total_marks ?? 0,
+            questionsCount: nextSm?.total_questions || nextSecQs.length,
+            marks: (nextSm?.total_marks && nextSm.total_marks > 0) ? nextSm.total_marks : nextSecMarksFallback,
             durationMinutes: nextSm?.duration_minutes,
           })
         }
@@ -2309,30 +2346,15 @@ export default function QuizPage() {
     }
   }
 
-  const getSectorForQuestion = (q: ExamQuestion | undefined, idx: number) => {
-    if (!q) return { name: 'Sector 1 · Quant Velocity', color: '#F59E0B' }
-    if (q.topic) {
-      const t = q.topic.toLowerCase()
-      if (t.includes('quant') || t.includes('math') || t.includes('number') || t.includes('arithmetic')) return { name: 'Sector 1 · Quant Velocity', color: '#F59E0B' }
-      if (t.includes('logic') || t.includes('reason') || t.includes('deduct') || t.includes('syllogism')) return { name: 'Sector 2 · Deductive Logic', color: '#8B5CF6' }
-      if (t.includes('os') || t.includes('system') || t.includes('dbms') || t.includes('network') || t.includes('core')) return { name: 'Sector 3 · Core CS & Systems', color: '#10B981' }
-      if (t.includes('dsa') || t.includes('tree') || t.includes('graph') || t.includes('algo') || t.includes('array')) return { name: 'Sector 4 · Algorithms & DSA', color: '#38BDF8' }
-      if (t.includes('web') || t.includes('react') || t.includes('node') || t.includes('distribut') || t.includes('stack')) return { name: 'Sector 5 · Full-Stack Arch', color: '#F43F5E' }
-    }
-    const defaultSectors = [
-      { name: 'Sector 1 · Quantitative Aptitude & Velocity', color: '#F59E0B' },
-      { name: 'Sector 2 · Deductive Logic & Invariants', color: '#8B5CF6' },
-      { name: 'Sector 3 · Core CS & Systems', color: '#10B981' },
-      { name: 'Sector 4 · Data Structures & DSA', color: '#38BDF8' },
-      { name: 'Sector 5 · Full-Stack & Distributed Arch', color: '#F43F5E' },
-    ]
-    return defaultSectors[idx % 5]
+  const getSectorForQuestion = (q: ExamQuestion | undefined, _idx: number) => {
+    const label = String(q?.section || q?.module_name || q?.topic || 'General').trim() || 'General'
+    return { name: label, color: '#38BDF8' }
   }
 
   /* ── Render states ── */
   if (loading && !isInWaitingList) return (
     <div className="page-center" style={{ minHeight: '100vh', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-      <LogicWhileLiRELoader size="lg" message="Loading secure LogicWhileLiRE exam session & question manifest..." />
+      <LogicWhileLiRELoader size="lg" message="Loading secure LogicWhile LiRE exam session & question manifest..." />
     </div>
   )
 
@@ -2990,7 +3012,7 @@ export default function QuizPage() {
             type="button"
             onClick={() => {
               const ok = window.confirm(
-                'Your LogicWhileLiRE exam is currently in progress. Switching away from this window may trigger a proctoring violation. Open https://logicwhile.com in a new tab anyway?'
+                'Your LogicWhile LiRE exam is currently in progress. Switching away from this window may trigger a proctoring violation. Open https://logicwhile.com in a new tab anyway?'
               );
               if (ok) {
                 window.open('https://logicwhile.com', '_blank', 'noopener,noreferrer');
@@ -3485,7 +3507,7 @@ export default function QuizPage() {
             animate={{ opacity: 1, x: 0 }}
             exit={{ opacity: 0, x: 24 }}
             style={{
-              position: 'fixed', top: 120, right: 24, zIndex: 200,
+              position: 'fixed', bottom: 20, right: 24, zIndex: 200,
               background: faceStatus === 'multiple' ? 'rgba(239,68,68,0.92)' : 'rgba(245,158,11,0.94)',
               borderRadius: 'var(--radius-md)', padding: '10px 16px',
               fontSize: '0.84rem', fontWeight: 700, color: '#fff',

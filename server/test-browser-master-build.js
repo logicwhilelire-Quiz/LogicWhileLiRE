@@ -310,11 +310,11 @@ async function countRows(table) {
     const s1Layout = await s1.page.evaluate(() => ({
       scrollH: document.documentElement.scrollHeight,
       innerH: window.innerHeight,
-      watermarkText: document.body.innerText.includes('LogicWhileLiRE') && document.body.innerText.includes('ZZBR01'),
+      watermarkText: /LogicWhile\s*LiRE/i.test(document.body.innerText) && document.body.innerText.includes('ZZBR01'),
     }));
     console.log('📐 Laptop 1366x768 metrics:', { ...s1Layout, s1Stem: s1Stem.slice(0, 45), s2Stem: s2Stem.slice(0, 45) });
     assert(s1Layout.scrollH <= s1Layout.innerH + 40, `Expected single-screen layout on 1366x768, got scrollH=${s1Layout.scrollH} vs innerH=${s1Layout.innerH}`);
-    assert(s1Layout.watermarkText, 'Expected LogicWhileLiRE + Hall Ticket watermark on exam screen');
+    assert(s1Layout.watermarkText, 'Expected LogicWhile LiRE + Hall Ticket watermark on exam screen');
 
     // Student 1 answers Q1 -> Save & Next -> Q2 -> Save & Next -> Q3 -> Complete Section & Next -> Lock Section & Continue
     for (let step = 0; step < 4; step++) {

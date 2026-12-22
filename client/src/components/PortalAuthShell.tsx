@@ -188,11 +188,11 @@ export default function PortalAuthShell({
 
   return (
     <div
+      className="lw-auth-shell"
       style={{
         minHeight: '100vh',
         display: 'flex',
         flexDirection: 'column',
-        background: 'radial-gradient(ellipse at 50% 0%, #0A1C68 0%, #050B22 52%, #030718 100%)',
         fontFamily: "'Plus Jakarta Sans', -apple-system, sans-serif",
         position: 'relative',
         overflowX: 'hidden',
@@ -225,11 +225,10 @@ export default function PortalAuthShell({
 
       {/* Top Corporate Lineage Bar */}
       <div
+        className="lw-auth-topbar"
         style={{
           position: 'relative',
           zIndex: 10,
-          borderBottom: '1px solid rgba(255, 180, 0, 0.22)',
-          background: 'rgba(5, 11, 34, 0.72)',
           backdropFilter: 'blur(12px)',
           padding: '10px 20px',
         }}
@@ -247,18 +246,18 @@ export default function PortalAuthShell({
         >
           <Link
             to="/"
+            className="lw-glass-pill"
             style={{
               display: 'inline-flex',
               alignItems: 'center',
               gap: 8,
-              color: '#FFD000',
+              color: 'var(--lw-gold-text, #FFD000)',
               fontSize: '0.78rem',
               fontWeight: 800,
               textDecoration: 'none',
               padding: '5px 12px',
               borderRadius: 8,
-              background: 'rgba(255, 180, 0, 0.10)',
-              border: '1px solid rgba(255, 180, 0, 0.30)',
+              border: '1px solid rgba(255, 180, 0, 0.35)',
             }}
           >
             <span>←</span>
@@ -269,7 +268,7 @@ export default function PortalAuthShell({
             style={{
               display: 'inline-flex',
               alignItems: 'center',
-              gap: 8,
+              gap: 6,
               fontSize: '0.72rem',
               fontWeight: 800,
               letterSpacing: '0.06em',
@@ -277,9 +276,9 @@ export default function PortalAuthShell({
             }}
           >
             <span style={{ width: 6, height: 6, borderRadius: '50%', background: '#FF7A00', boxShadow: '0 0 8px #FF7A00' }} />
-            <span style={{ color: '#FF7A00' }}>LogicWhile</span>
-            <span style={{ color: '#64748B' }}>›</span>
-            <span style={{ color: '#CBD5E1' }}>LIRE Sub-Branch Portal</span>
+            <span style={{ color: 'var(--lw-orange-text, #FF7A00)' }}>LogicWhile</span>
+            <span style={{ color: 'var(--lw-gold-text, #FFB400)' }}>LiRE</span>
+            <span style={{ color: 'var(--color-text-muted)' }}>Portal</span>
           </div>
 
           <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
@@ -370,18 +369,17 @@ export default function PortalAuthShell({
               style={{ textDecoration: 'none', display: 'inline-block', marginBottom: 14 }}
             >
               <div
+                className="lw-glass"
                 style={{
                   display: 'inline-flex',
                   alignItems: 'center',
                   justifyContent: 'center',
-                  background: 'rgba(10, 28, 104, 0.55)',
                   border: '1.5px solid rgba(255, 180, 0, 0.38)',
                   borderRadius: 16,
                   padding: '10px 20px',
-                  boxShadow: '0 8px 26px rgba(0, 0, 0, 0.45), 0 0 22px rgba(255, 180, 0, 0.14)',
                 }}
               >
-                <BrandLogo size="sm" variant="standard" showTagline={true} themeOverride="dark" />
+                <BrandLogo size="sm" variant="standard" showTagline={true} />
               </div>
             </a>
 
@@ -421,25 +419,24 @@ export default function PortalAuthShell({
                 fontSize: '1.65rem',
                 fontWeight: 900,
                 margin: '0 0 4px',
-                color: '#FFFFFF',
+                color: 'var(--color-text)',
                 letterSpacing: '-0.02em',
                 fontFamily: "'Rajdhani', sans-serif",
               }}
             >
               {title}
             </h1>
-            <p style={{ color: '#94A3B8', fontSize: '0.83rem', margin: 0 }}>{subtitle}</p>
+            <p style={{ color: 'var(--color-text-muted)', fontSize: '0.83rem', margin: 0 }}>{subtitle}</p>
           </div>
 
           {/* Unified Portal Switcher (Candidate & Staff) */}
           <div
+            className="lw-auth-switcher"
             style={{
               display: 'grid',
               gridTemplateColumns: 'repeat(4, minmax(0, 1fr))',
-              background: 'rgba(7, 19, 75, 0.72)',
               padding: 4,
               borderRadius: 12,
-              border: '1px solid rgba(255, 180, 0, 0.22)',
               marginBottom: 16,
               gap: 3,
               backdropFilter: 'blur(12px)',
@@ -461,8 +458,8 @@ export default function PortalAuthShell({
                     borderRadius: 8,
                     fontSize: '0.71rem',
                     fontWeight: 800,
-                    color: isActive || isHover ? portal.accent : '#94A3B8',
-                    background: isActive ? portal.bg : isHover ? 'rgba(255,255,255,0.06)' : 'transparent',
+                    color: isActive || isHover ? portal.accent : 'var(--color-text-muted)',
+                    background: isActive ? portal.bg : isHover ? 'var(--glass-bg)' : 'transparent',
                     border: `1px solid ${isActive ? portal.border : 'transparent'}`,
                     boxShadow: isActive ? `0 0 12px ${portal.glow}` : 'none',
                     textDecoration: 'none',
@@ -474,7 +471,7 @@ export default function PortalAuthShell({
                     whiteSpace: 'nowrap',
                   }}
                 >
-                  <PortalIcon portal={portal.key} color={isActive || isHover ? portal.accent : '#94A3B8'} />
+                  <PortalIcon portal={portal.key} color={isActive || isHover ? portal.accent : 'var(--color-text-muted)'} />
                   <span>{portal.label}</span>
                 </Link>
               );
@@ -486,14 +483,11 @@ export default function PortalAuthShell({
             initial={{ opacity: 0, y: 12 }}
             animate={{ opacity: 1, y: 0 }}
             transition={{ delay: 0.12, duration: 0.4 }}
+            className="lw-auth-card"
             style={{
-              background: 'linear-gradient(155deg, rgba(10, 28, 104, 0.56) 0%, rgba(5, 11, 34, 0.94) 100%)',
-              backdropFilter: 'blur(24px)',
-              WebkitBackdropFilter: 'blur(24px)',
               border: `1.5px solid ${accentColor}55`,
               borderRadius: 20,
               padding: '26px 26px 24px',
-              boxShadow: `0 24px 64px rgba(0, 0, 0, 0.65), 0 0 42px ${accentGlow}, inset 0 1px 0 rgba(255, 255, 255, 0.08)`,
               position: 'relative',
               overflow: 'hidden',
             }}
@@ -584,12 +578,12 @@ export default function PortalAuthShell({
                 {capabilities.map((cap) => (
                   <span
                     key={cap}
+                    className="lw-glass-pill"
                     style={{
                       fontSize: '0.67rem',
                       fontWeight: 700,
-                      color: '#E2E8F0',
-                      background: 'rgba(255, 255, 255, 0.06)',
-                      border: '1px solid rgba(255, 180, 0, 0.22)',
+                      color: 'var(--color-text)',
+                      border: '1px solid rgba(255, 180, 0, 0.30)',
                       borderRadius: 999,
                       padding: '3px 9px',
                     }}
@@ -604,9 +598,9 @@ export default function PortalAuthShell({
           </motion.div>
 
           {/* Corporate Hierarchy Footer */}
-          <div style={{ marginTop: 18, textAlign: 'center', fontSize: '0.75rem', color: '#94A3B8', lineHeight: 1.5 }}>
-            <strong style={{ color: '#FF7A00' }}>Logic</strong>
-            <strong style={{ color: '#FFFFFF' }}>While</strong> <span style={{ color: '#FFD000', fontWeight: 700 }}>LiRE</span> &bull;{' '}
+          <div style={{ marginTop: 18, textAlign: 'center', fontSize: '0.75rem', color: 'var(--color-text-muted)', lineHeight: 1.5 }}>
+            <strong style={{ color: 'var(--lw-orange-text, #FF7A00)' }}>LogicWhile</strong>{' '}
+            <strong style={{ color: 'var(--lw-gold-text, #FFD000)' }}>LiRE</strong> &bull;{' '}
             <span>Live Rank Engine</span>
           </div>
         </motion.div>

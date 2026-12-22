@@ -1,5 +1,5 @@
 /**
- * LogicWhileLiRE — System Alerting Agent (Phase 2 Requirement 5)
+ * LogicWhile LiRE — System Alerting Agent (Phase 2 Requirement 5)
  * Background monitor that catches failed auth, security breaches, and system crashes,
  * immediately alerting the admin via email and realtime notification feed.
  */
