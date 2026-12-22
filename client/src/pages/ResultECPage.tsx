@@ -3,7 +3,7 @@ import { useParams, useLocation, useNavigate, Link } from 'react-router-dom'
 import { motion } from 'framer-motion'
 import axios from 'axios'
 import { API_BASE_URL } from '../lib/config'
-import { getStaffSessionUser, hasStaffToken } from '../lib/staffSession'
+import { getStaffSessionUser, hasStaffToken, getActivePortalToken } from '../lib/staffSession'
 import SiteHeader from '../components/SiteHeader'
 import SiteFooter from '../components/SiteFooter'
 import GlowCard from '../components/3d/GlowCard'
@@ -224,8 +224,11 @@ export default function ResultECPage() {
         setLoading(false)
       } else {
         const tabSessionToken = sessionStorage.getItem(`lw_tab_token_${examCode.toUpperCase()}`) || undefined
+        const authTok = getActivePortalToken(isStaffViewer)
         axios.get(`${BASE}/api/exam-code/${examCode}/result`, {
           params: { hallTicket, ...(tabSessionToken ? { session_token: tabSessionToken } : {}) },
+          withCredentials: true,
+          headers: authTok ? { Authorization: `Bearer ${authTok}` } : undefined,
         })
           .then(r => {
             const apiData = r.data?.data || r.data?.result || (r.data?.score !== undefined ? r.data : null)

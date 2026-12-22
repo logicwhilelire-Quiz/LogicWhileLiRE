@@ -22,6 +22,26 @@ export function hasStaffToken(): boolean {
 }
 
 /**
+ * Resolves the bearer token for authenticated student or staff API calls.
+ */
+export function getActivePortalToken(preferStaff = false): string {
+  if (typeof window === 'undefined') return '';
+  const staffTok =
+    localStorage.getItem('admin_token') ||
+    sessionStorage.getItem('admin_token') ||
+    localStorage.getItem('inspector_token') ||
+    sessionStorage.getItem('inspector_token') ||
+    localStorage.getItem('faculty_token') ||
+    sessionStorage.getItem('faculty_token') ||
+    '';
+  const studentTok =
+    localStorage.getItem('student_token') ||
+    sessionStorage.getItem('student_token') ||
+    '';
+  return preferStaff ? (staffTok || studentTok) : (studentTok || staffTok);
+}
+
+/**
  * Resolves the authenticated staff user from web storage without falling back
  * to a privileged 'super_admin' role when no active session token exists.
  */

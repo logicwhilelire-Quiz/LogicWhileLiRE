@@ -4,6 +4,7 @@ import axios from 'axios'
 import SiteHeader from '../components/SiteHeader'
 import SiteFooter from '../components/SiteFooter'
 import { API_BASE_URL } from '../lib/config'
+import { getActivePortalToken, hasStaffToken } from '../lib/staffSession'
 import {
   IconDownload,
   IconPrinter,
@@ -44,7 +45,11 @@ export default function InstitutionalStudentReportPage() {
       if (!targetRoll) return
       try {
         setAuthNotice(null)
-        const res = await axios.get(`${API_BASE_URL}/api/student/report/${encodeURIComponent(targetRoll)}`)
+        const authTok = getActivePortalToken(hasStaffToken())
+        const res = await axios.get(`${API_BASE_URL}/api/student/report/${encodeURIComponent(targetRoll)}`, {
+          withCredentials: true,
+          headers: authTok ? { Authorization: `Bearer ${authTok}` } : undefined,
+        })
         if (isMounted && res.data?.success) {
           setReportData(res.data)
         }

@@ -6922,7 +6922,7 @@ export async function getExamCodeReport(req: Request, res: Response): Promise<vo
   if (error) { res.status(500).json({ success: false, error: error.message }); return; }
 
   const total = data?.length || 0;
-  const completed = data?.filter(d => d.status === 'completed' || d.status === 'submitted').length || 0;
+  const completed = data?.filter(d => d.status === 'completed' || d.status === 'submitted' || d.status === 'auto_submitted_expired' || d.status === 'auto_submitted').length || 0;
   const terminatedCount = data?.filter(d => d.status === 'terminated_cheating' || d.status === 'terminated' || d.status === 'Terminated - violation').length || 0;
   const avgScore = total > 0 ? (data!.reduce((s, d) => s + Number(d.score), 0) / total).toFixed(2) : '0';
   const avgPercent = total > 0

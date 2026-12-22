@@ -1635,65 +1635,60 @@ export async function getStudentInstitutionalReport(req: Request, res: Response)
     let allCompletedResults: any[] = [];
     const ecAttemptIds = completedEcAttempts.map((a: any) => a.id);
     const reportCountsMap = await resolveRealAttemptCounts(completedEcAttempts);
+    const rByAttemptId = new Map<string, any>();
     if (ecAttemptIds.length > 0) {
       const { data: rData } = await supabase
         .from('results')
         .select('id, attempt_id, total_score, max_score, percentage, correct_count, wrong_count, time_taken_seconds, topic_breakdown, graded_at')
         .in('attempt_id', ecAttemptIds);
-      if (rData && rData.length > 0) {
-        for (const row of rData) {
-          if (Number(row.correct_count || 0) === 0 && Number(row.wrong_count || 0) === 0) {
-            const matchedEc = completedEcAttempts.find((a: any) => a.id === row.attempt_id);
-            if (matchedEc && hasResolvableOptionOrdersForReadRecompute(matchedEc)) {
-              const rec = await recomputeAttemptCountsFromSavedAnswers({
-                ...matchedEc,
-                hall_ticket_no: matchedEc.hall_ticket_no || hallTicket,
-              });
-              if (rec.correctCount > 0 || rec.wrongCount > 0) {
-                row.correct_count = rec.correctCount;
-                row.wrong_count = rec.wrongCount;
-                if (!row.topic_breakdown && Object.keys(rec.topicBreakdown).length > 0) {
-                  row.topic_breakdown = rec.topicBreakdown;
-                }
-              }
-            }
-          }
-          allCompletedResults.push(row);
-        }
-      } else {
-        for (const ec of completedEcAttempts) {
-          let s = Number(ec.score) || 0;
-          let m = Number(ec.max_score) || 100;
-          let cc = Number(ec.correct_count ?? 0);
-          let wc = Number(ec.wrong_count ?? 0);
-          let tb = ec.topic_breakdown || null;
-          if (cc === 0 && wc === 0 && hasResolvableOptionOrdersForReadRecompute(ec)) {
-            const rec = await recomputeAttemptCountsFromSavedAnswers({
-              ...ec,
-              hall_ticket_no: ec.hall_ticket_no || hallTicket,
-            });
-            if (rec.correctCount > 0 || rec.wrongCount > 0) {
-              cc = rec.correctCount;
-              wc = rec.wrongCount;
-              if (s === 0 && rec.score > 0) s = rec.score;
-              if (rec.maxScore > 0) m = rec.maxScore;
-              if (!tb && Object.keys(rec.topicBreakdown).length > 0) tb = rec.topicBreakdown;
-            }
-          }
-          allCompletedResults.push({
-            id: ec.id,
-            attempt_id: ec.id,
-            total_score: s,
-            max_score: m,
-            percentage: m > 0 ? Math.round((s / m) * 100) : 0,
-            correct_count: cc,
-            wrong_count: wc,
-            time_taken_seconds: Number(ec.time_taken_seconds) || 0,
-            topic_breakdown: tb,
-            graded_at: ec.submitted_at || ec.end_time || ec.start_time || ec.created_at,
-          });
+      for (const rRow of rData || []) {
+        if (rRow?.attempt_id) rByAttemptId.set(String(rRow.attempt_id), rRow);
+      }
+    }
+
+    for (const ec of completedEcAttempts) {
+      const existingR = rByAttemptId.get(String(ec.id));
+      const countsEntry = reportCountsMap.get(String(ec.id));
+      let s = existingR ? Number(existingR.total_score) || 0 : Number(ec.score) || 0;
+      let m = existingR ? Number(existingR.max_score) || 0 : Number(ec.max_score) || 100;
+      let cc = existingR ? Number(existingR.correct_count ?? 0) : Number(countsEntry?.correct_count ?? ec.correct_count ?? 0);
+      let wc = existingR ? Number(existingR.wrong_count ?? 0) : Number(countsEntry?.wrong_count ?? ec.wrong_count ?? 0);
+      let tb = (existingR?.topic_breakdown && typeof existingR.topic_breakdown === 'object')
+        ? existingR.topic_breakdown
+        : (ec.topic_breakdown || null);
+
+      if (cc === 0 && wc === 0 && hasResolvableOptionOrdersForReadRecompute(ec)) {
+        const rec = await recomputeAttemptCountsFromSavedAnswers({
+          ...ec,
+          hall_ticket_no: ec.hall_ticket_no || hallTicket,
+        });
+        if (rec.correctCount > 0 || rec.wrongCount > 0) {
+          cc = rec.correctCount;
+          wc = rec.wrongCount;
+          if (s === 0 && rec.score > 0) s = rec.score;
+          if (rec.maxScore > 0) m = rec.maxScore;
+          if (!tb && Object.keys(rec.topicBreakdown).length > 0) tb = rec.topicBreakdown;
         }
       }
+
+      const ecName = (ec.exam_codes as any)?.exam_name || ec.exam_code;
+      allCompletedResults.push({
+        id: existingR?.id || ec.id,
+        attempt_id: ec.id,
+        exam_code: ec.exam_code,
+        exam_title: ecName,
+        status: ec.status,
+        total_score: s,
+        max_score: m,
+        percentage: existingR?.percentage !== undefined && existingR?.percentage !== null
+          ? Number(existingR.percentage)
+          : (m > 0 ? Math.round((s / m) * 100) : 0),
+        correct_count: cc,
+        wrong_count: wc,
+        time_taken_seconds: Number(existingR?.time_taken_seconds ?? ec.time_taken_seconds) || 0,
+        topic_breakdown: tb,
+        graded_at: existingR?.graded_at || ec.submitted_at || ec.end_time || ec.start_time || ec.created_at,
+      });
     }
     if (participantResults.length > 0) {
       allCompletedResults.push(...participantResults);
