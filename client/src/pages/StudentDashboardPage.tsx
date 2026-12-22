@@ -102,11 +102,12 @@ interface StudentIssueItem {
 }
 
 interface StudentRank {
-  college_rank: number;
-  overall_rank: number;
+  college_rank: number | null;
+  college_total_students?: number;
+  overall_rank: number | null;
   total_students: number;
-  average_score: number;
-  percentile: number;
+  average_score: number | null;
+  percentile: number | null;
   exams_completed: number;
 }
 
@@ -651,7 +652,7 @@ export default function StudentDashboardPage() {
                               whiteSpace: 'nowrap',
                             }}
                           >
-                            {exam.is_launched ? '● Live Now' : '● Scheduled'}
+                            {exam.is_launched ? '● Live Now (Admin Started)' : '● Admin-Controlled Start'}
                           </span>
                         </div>
 
@@ -665,10 +666,10 @@ export default function StudentDashboardPage() {
                             <IconClock size={14} color="#94a3b8" /> Duration: <strong>{exam.duration_minutes || 60} Minutes</strong>
                           </div>
                           {exam.start_time && !Number.isNaN(new Date(exam.start_time).getTime()) && (
-                            <div>Starts: {new Date(exam.start_time).toLocaleString()}</div>
+                            <div>Schedule (Formality): {new Date(exam.start_time).toLocaleDateString()} &bull; Opens on Admin Start</div>
                           )}
                           {exam.end_time && !Number.isNaN(new Date(exam.end_time).getTime()) && (
-                            <div>Valid until: {new Date(exam.end_time).toLocaleDateString()}</div>
+                            <div>Window Until: {new Date(exam.end_time).toLocaleDateString()}</div>
                           )}
                         </div>
                       </div>
@@ -951,10 +952,12 @@ export default function StudentDashboardPage() {
                   <IconTrophy size={20} color="#facc15" />
                 </div>
                 <div style={{ fontSize: '2rem', fontWeight: 900, color: '#facc15' }}>
-                  {pastResults.length > 0 && rank?.college_rank ? `#${rank.college_rank}` : '—'}
+                  {pastResults.length > 0 && rank?.college_rank
+                    ? `#${rank.college_rank}${rank.college_total_students ? ` / ${rank.college_total_students}` : ''}`
+                    : '—'}
                 </div>
                 <div style={{ fontSize: '0.78rem', color: '#94a3b8', marginTop: 4 }}>
-                  {pastResults.length > 0 ? 'In your collegiate department' : 'No completed assessments'}
+                  {pastResults.length > 0 ? `Rank in ${student.college_name || 'your institution'}` : 'No completed assessments'}
                 </div>
               </div>
 
@@ -1227,7 +1230,7 @@ export default function StudentDashboardPage() {
                           className="btn btn-outline text-xs"
                           style={{ padding: '6px 12px', borderColor: 'rgba(56,189,248,0.4)', color: '#38BDF8' }}
                         >
-                          View Result
+                          Answer Sheet &amp; Result
                         </Link>
                       )}
                       <Link

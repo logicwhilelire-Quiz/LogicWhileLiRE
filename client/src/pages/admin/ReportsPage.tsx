@@ -49,6 +49,25 @@ export default function ReportsPage() {
   const [courseFilter, setCourseFilter] = useState('ALL');
   const [branchFilter, setBranchFilter] = useState('ALL');
   const [sectionFilter, setSectionFilter] = useState('ALL');
+  const [downloadingFormat, setDownloadingFormat] = useState<'excel' | 'pdf' | null>(null);
+  const [liveSummary, setLiveSummary] = useState<{
+    exam_name: string;
+    total_attempts: number;
+    completed: number;
+    terminated: number;
+    avg_score: string;
+    avg_percent: string;
+  } | null>(null);
+  const [livePreviewRows, setLivePreviewRows] = useState<Array<{
+    rank: number | null;
+    hall_ticket: string;
+    name: string;
+    score: number;
+    max_score: number;
+    percentage: number;
+    violations: number;
+    status: string;
+  }>>([]);
 
   useEffect(() => {
     const token = localStorage.getItem('admin_token') || localStorage.getItem('inspector_token') || '';
@@ -112,6 +131,68 @@ export default function ReportsPage() {
   };
 
   const selectedExam = exams.find((e) => e.id === selectedExamId);
+
+  useEffect(() => {
+    if (!selectedExamId) {
+      setLiveSummary(null);
+      setLivePreviewRows([]);
+      return;
+    }
+    const targetIdOrCode = selectedExam?.exam_code || selectedExamId;
+    const token = localStorage.getItem('admin_token') || localStorage.getItem('inspector_token') || '';
+    let active = true;
+    axios.get(`${API_BASE_URL}/api/admin/exam-codes/${encodeURIComponent(targetIdOrCode)}/report`, {
+      headers: token ? { Authorization: `Bearer ${token}` } : {},
+      timeout: 12000,
+    }).then((res) => {
+      if (!active || !res.data?.success) return;
+      setLiveSummary(res.data.summary || null);
+      setLivePreviewRows(Array.isArray(res.data.attempts) ? res.data.attempts.slice(0, 12) : []);
+    }).catch(() => {
+      if (active) {
+        setLiveSummary(null);
+        setLivePreviewRows([]);
+      }
+    });
+    return () => { active = false; };
+  }, [selectedExamId, selectedExam?.exam_code]);
+
+  const handleDownloadReport = async (format: 'excel' | 'pdf') => {
+    if (!selectedExamId || downloadingFormat) return;
+    const targetKey = selectedExam?.exam_code || selectedExamId;
+    const url = format === 'excel' ? getExcelReportUrl(targetKey) : getPdfReportUrl(targetKey);
+    const token = localStorage.getItem('admin_token') || localStorage.getItem('inspector_token') || '';
+    setDownloadingFormat(format);
+    showToast(format === 'excel' ? 'Generating Excel Ledger (.xlsx)...' : 'Compiling Certified PDF Dossier...');
+    try {
+      const res = await axios.get(url, {
+        responseType: 'blob',
+        withCredentials: true,
+        headers: token ? { Authorization: `Bearer ${token}` } : {},
+        timeout: 30000,
+      });
+      const blob = new Blob([res.data], {
+        type: format === 'excel'
+          ? 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
+          : 'application/pdf',
+      });
+      const dlUrl = window.URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = dlUrl;
+      const safeName = String(selectedExam?.exam_code || selectedExam?.title || 'exam').replace(/[^a-zA-Z0-9_-]/g, '_');
+      a.download = `LogicWhileLiRE_${safeName}_report.${format === 'excel' ? 'xlsx' : 'pdf'}`;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      window.URL.revokeObjectURL(dlUrl);
+      showToast(format === 'excel' ? 'Excel report downloaded successfully.' : 'PDF report downloaded successfully.');
+    } catch (err: any) {
+      const msg = err?.response?.data?.error || err?.message || 'Report download failed. Please check your login and retry.';
+      showToast(msg);
+    } finally {
+      setDownloadingFormat(null);
+    }
+  };
 
   const filteredExams = exams.filter((e) => {
     if (courseFilter !== 'ALL' && inferCourseFromBranch(e.branch) !== courseFilter) return false;
@@ -472,12 +553,13 @@ export default function ReportsPage() {
                   </div>
 
                   <div>
-                    <a
+                    <button
                       id="download-excel-btn"
-                      href={getExcelReportUrl(selectedExamId)}
-                      download
-                      onClick={() => showToast('⬇️ Dispatching Official Excel Ledger (.xlsx)...')}
+                      type="button"
+                      disabled={downloadingFormat !== null}
+                      onClick={() => handleDownloadReport('excel')}
                       style={{
+                        width: '100%',
                         display: 'flex',
                         alignItems: 'center',
                         justifyContent: 'center',
@@ -488,16 +570,16 @@ export default function ReportsPage() {
                         fontSize: '0.88rem',
                         padding: '12px 20px',
                         borderRadius: 10,
-                        textDecoration: 'none',
                         border: 'none',
-                        cursor: 'pointer',
+                        cursor: downloadingFormat ? 'wait' : 'pointer',
+                        opacity: downloadingFormat === 'excel' ? 0.8 : 1,
                         boxShadow: '0 4px 20px rgba(16, 185, 129, 0.4)',
                         transition: 'all 0.2s ease',
                       }}
                     >
                       <span>⬇️</span>
-                      <span>Download Excel Workbook (.xlsx)</span>
-                    </a>
+                      <span>{downloadingFormat === 'excel' ? 'Generating Excel (.xlsx)...' : 'Download Excel Workbook (.xlsx)'}</span>
+                    </button>
                   </div>
                 </div>
 
@@ -558,12 +640,13 @@ export default function ReportsPage() {
                   </div>
 
                   <div>
-                    <a
+                    <button
                       id="download-pdf-btn"
-                      href={getPdfReportUrl(selectedExamId)}
-                      download
-                      onClick={() => showToast('⬇️ Compiling Certified PDF Grade Dossier...')}
+                      type="button"
+                      disabled={downloadingFormat !== null}
+                      onClick={() => handleDownloadReport('pdf')}
                       style={{
+                        width: '100%',
                         display: 'flex',
                         alignItems: 'center',
                         justifyContent: 'center',
@@ -574,16 +657,16 @@ export default function ReportsPage() {
                         fontSize: '0.88rem',
                         padding: '12px 20px',
                         borderRadius: 10,
-                        textDecoration: 'none',
                         border: 'none',
-                        cursor: 'pointer',
+                        cursor: downloadingFormat ? 'wait' : 'pointer',
+                        opacity: downloadingFormat === 'pdf' ? 0.8 : 1,
                         boxShadow: '0 4px 20px rgba(2, 132, 199, 0.4)',
                         transition: 'all 0.2s ease',
                       }}
                     >
                       <span>⬇️</span>
-                      <span>Download Certified PDF Dossier</span>
-                    </a>
+                      <span>{downloadingFormat === 'pdf' ? 'Compiling PDF Dossier...' : 'Download Certified PDF Dossier'}</span>
+                    </button>
                   </div>
                 </div>
 
@@ -687,6 +770,51 @@ export default function ReportsPage() {
                   </div>
                 </div>
               </div>
+
+              {/* Instant Admin Exam Summary Preview */}
+              {liveSummary && (
+                <div style={{ marginBottom: 24, background: 'rgba(15, 23, 42, 0.72)', border: '1px solid rgba(56,189,248,0.28)', borderRadius: 14, padding: '18px 20px' }}>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 10, marginBottom: 12 }}>
+                    <h4 style={{ margin: 0, fontSize: '0.95rem', fontWeight: 800, color: '#F8FAFC' }}>
+                      Instant Live Summary — {liveSummary.exam_name}
+                    </h4>
+                    <div style={{ display: 'flex', gap: 12, fontSize: '0.78rem', color: '#CBD5E1', flexWrap: 'wrap' }}>
+                      <span>Total: <strong>{liveSummary.total_attempts}</strong></span>
+                      <span>Completed: <strong style={{ color: '#34D399' }}>{liveSummary.completed}</strong></span>
+                      <span>Terminated: <strong style={{ color: '#F87171' }}>{liveSummary.terminated}</strong></span>
+                      <span>Avg Score: <strong style={{ color: '#FBBF24' }}>{liveSummary.avg_score} ({liveSummary.avg_percent}%)</strong></span>
+                    </div>
+                  </div>
+                  {livePreviewRows.length > 0 && (
+                    <div style={{ overflowX: 'auto' }}>
+                      <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '0.78rem' }}>
+                        <thead>
+                          <tr style={{ color: '#94A3B8', textAlign: 'left', borderBottom: '1px solid rgba(255,255,255,0.1)' }}>
+                            <th style={{ padding: '6px 8px' }}>Rank</th>
+                            <th style={{ padding: '6px 8px' }}>Hall Ticket</th>
+                            <th style={{ padding: '6px 8px' }}>Name</th>
+                            <th style={{ padding: '6px 8px' }}>Score</th>
+                            <th style={{ padding: '6px 8px' }}>Violations</th>
+                            <th style={{ padding: '6px 8px' }}>Status</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {livePreviewRows.map((row, idx) => (
+                            <tr key={`${row.hall_ticket}-${idx}`} style={{ borderBottom: '1px solid rgba(255,255,255,0.05)', color: '#E2E8F0' }}>
+                              <td style={{ padding: '6px 8px', fontWeight: 800, color: '#FFB400' }}>{row.rank ? `#${row.rank}` : 'DQ'}</td>
+                              <td style={{ padding: '6px 8px', fontFamily: 'monospace' }}>{row.hall_ticket}</td>
+                              <td style={{ padding: '6px 8px' }}>{row.name}</td>
+                              <td style={{ padding: '6px 8px' }}>{row.score}/{row.max_score} ({row.percentage}%)</td>
+                              <td style={{ padding: '6px 8px', color: row.violations > 0 ? '#F87171' : '#34D399' }}>{row.violations}</td>
+                              <td style={{ padding: '6px 8px', textTransform: 'uppercase', fontSize: '0.7rem' }}>{row.status}</td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  )}
+                </div>
+              )}
 
               {/* Active Assistance & Protocol Bar */}
               <div

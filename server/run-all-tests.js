@@ -41,6 +41,7 @@ const testFiles = [
   'test-focus2-error-and-edit.js',
   'test-focus4-to-7-parity.js',
   'test-single-device-and-camera.js',
+  'test-student-highlights-and-reports.js',
   'test-route-guards-rbac.js',
 ];
 

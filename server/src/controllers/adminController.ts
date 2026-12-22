@@ -1373,10 +1373,19 @@ export async function exportExcelReport(req: Request, res: Response): Promise<vo
     }
   }
 
-  // Fallback for exam_code exams (live production exam model)
+  // Fallback for exam_code exams (live production exam model — supports exam_code string AND numeric/UUID exam_codes.id)
   if (results.length === 0) {
     const lookupCode = String(exam?.exam_code || examId || '').toUpperCase().trim();
-    const ecRes = await supabase.from('exam_codes').select('exam_code, exam_name, total_questions').eq('exam_code', lookupCode).maybeSingle();
+    const isNumEcId = /^\d+$/.test(String(examId || '').trim());
+    let ecQuery = supabase.from('exam_codes').select('id, exam_code, exam_name, total_questions');
+    if (isNumEcId) {
+      ecQuery = ecQuery.eq('id', Number(examId));
+    } else if (isUuidId) {
+      ecQuery = ecQuery.or(`exam_code.eq.${lookupCode},id.eq.${examId}`);
+    } else {
+      ecQuery = ecQuery.eq('exam_code', lookupCode);
+    }
+    const ecRes = await ecQuery.maybeSingle();
     if (ecRes.data) {
       const ecRow = ecRes.data;
       exam = exam || { title: ecRow.exam_name || ecRow.exam_code };
@@ -1495,10 +1504,19 @@ export async function exportPdfReport(req: Request, res: Response): Promise<void
     results = resRows.data || [];
   }
 
-  // Fallback for exam_code exams
+  // Fallback for exam_code exams (supports exam_code string AND numeric/UUID exam_codes.id)
   if (results.length === 0) {
     const lookupCode = String(exam?.exam_code || examId || '').toUpperCase().trim();
-    const ecRes = await supabase.from('exam_codes').select('exam_code, exam_name, duration_minutes, total_questions').eq('exam_code', lookupCode).maybeSingle();
+    const isNumEcId = /^\d+$/.test(String(examId || '').trim());
+    let ecQuery = supabase.from('exam_codes').select('id, exam_code, exam_name, duration_minutes, total_questions');
+    if (isNumEcId) {
+      ecQuery = ecQuery.eq('id', Number(examId));
+    } else if (isUuidId) {
+      ecQuery = ecQuery.or(`exam_code.eq.${lookupCode},id.eq.${examId}`);
+    } else {
+      ecQuery = ecQuery.eq('exam_code', lookupCode);
+    }
+    const ecRes = await ecQuery.maybeSingle();
     if (ecRes.data) {
       const ecRow = ecRes.data;
       exam = exam || { title: ecRow.exam_name || ecRow.exam_code, duration_minutes: ecRow.duration_minutes || 60 };

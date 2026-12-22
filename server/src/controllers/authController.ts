@@ -1087,9 +1087,13 @@ export async function getStudentDashboard(req: Request, res: Response): Promise<
     'submitted',
     'completed',
     'auto_submitted_expired',
+    'auto_submitted',
+    'terminated',
+    'terminated - violation',
     'terminated_cheating',
     'terminated_violation',
     'auto_submitted_violation',
+    'blocked',
   ]);
   const IN_PROGRESS_EC_STATUSES = new Set([
     'in_progress',
@@ -1308,25 +1312,75 @@ export async function getStudentDashboard(req: Request, res: Response): Promise<
     });
   }
 
-  // 3. Calculate rank & percentile
-  const { data: allResults } = await supabase
-    .from('results')
-    .select('id, participant_id, total_score, normalized_score');
+  // 3. Calculate real Institutional (College) & Global Standing across results + exam_code_attempts
+  const [{ data: allResults }, { data: allEcAtts }, { data: collegeStudents }] = await Promise.all([
+    supabase.from('results').select('id, participant_id, total_score, max_score, normalized_score'),
+    supabase
+      .from('exam_code_attempts')
+      .select('hall_ticket_no, hall_ticket, student_id, score, max_score, status')
+      .in('status', ['completed', 'submitted', 'auto_submitted_expired', 'auto_submitted', 'terminated', 'terminated_cheating', 'terminated_violation', 'auto_submitted_violation']),
+    student.college_id
+      ? supabase.from('students').select('id, hall_ticket, roll_number').eq('college_id', student.college_id)
+      : Promise.resolve({ data: [] as any[] }),
+  ]);
 
+  const studentAvgPct = pastResults.length > 0
+    ? Math.round(pastResults.reduce((acc, r) => acc + (Number(r.percentage) || 0), 0) / pastResults.length)
+    : 0;
   const studentTotalScore = pastResults.reduce((acc, r) => acc + (r.normalized_score || r.total_score || 0), 0);
   const avgScore = pastResults.length > 0 ? Math.round(studentTotalScore / pastResults.length) : 0;
 
-  let globalRank = 1;
-  const totalStudents = Math.max(1, (allResults || []).length);
-
+  // Aggregate per-student normalized percentage across all live exam_code_attempts + results
+  const peerScoresByKey = new Map<string, { sumPct: number; count: number }>();
   for (const r of allResults || []) {
-    if ((r.normalized_score || r.total_score || 0) > avgScore) {
+    const key = `res:${r.participant_id || r.id}`;
+    const pct = Number(r.max_score) > 0 ? (Number(r.total_score || 0) / Number(r.max_score)) * 100 : Number(r.normalized_score || r.total_score || 0);
+    const cur = peerScoresByKey.get(key) || { sumPct: 0, count: 0 };
+    cur.sumPct += Math.max(0, Math.min(100, pct));
+    cur.count += 1;
+    peerScoresByKey.set(key, cur);
+  }
+  for (const a of allEcAtts || []) {
+    const htKey = String(a.hall_ticket_no || a.hall_ticket || a.student_id || '').toUpperCase().trim();
+    if (!htKey) continue;
+    const isTerm = /terminated|blocked/i.test(String(a.status || ''));
+    const pct = isTerm ? 0 : (Number(a.max_score) > 0 ? (Number(a.score || 0) / Number(a.max_score)) * 100 : 0);
+    const cur = peerScoresByKey.get(htKey) || { sumPct: 0, count: 0 };
+    cur.sumPct += Math.max(0, Math.min(100, pct));
+    cur.count += 1;
+    peerScoresByKey.set(htKey, cur);
+  }
+
+  const myPeerKey = String(rollNumber || student.id || '').toUpperCase().trim();
+  const collegeRollSet = new Set<string>(
+    (collegeStudents || []).flatMap((cs: any) =>
+      [cs.roll_number, cs.hall_ticket, cs.id]
+        .filter(Boolean)
+        .map((x: any) => String(x).toUpperCase().trim())
+    )
+  );
+  if (myPeerKey) collegeRollSet.add(myPeerKey);
+
+  let globalRank = 1;
+  let collegeRank = 1;
+  let collegeRankedCount = 0;
+  for (const [peerKey, agg] of peerScoresByKey.entries()) {
+    const peerPct = agg.count > 0 ? Math.round(agg.sumPct / agg.count) : 0;
+    if (peerKey !== myPeerKey && peerPct > studentAvgPct) {
       globalRank++;
+    }
+    if (collegeRollSet.has(peerKey)) {
+      collegeRankedCount++;
+      if (peerKey !== myPeerKey && peerPct > studentAvgPct) {
+        collegeRank++;
+      }
     }
   }
 
+  const totalStudents = Math.max(1, peerScoresByKey.size);
+  const collegeTotalStudents = Math.max(1, collegeRankedCount, (collegeStudents || []).length);
   const percentile = totalStudents > 1
-    ? Math.max(10, Math.min(99, Math.round(((totalStudents - globalRank + 1) / totalStudents) * 100)))
+    ? Math.max(1, Math.min(99, Math.round(((totalStudents - globalRank + 1) / totalStudents) * 100)))
     : 100;
 
   let resolvedCollegeName = student.college_name || '';
@@ -1366,10 +1420,12 @@ export async function getStudentDashboard(req: Request, res: Response): Promise<
     in_progress_attempts: inProgressAttempts,
     past_results: pastResults,
     rank: {
-      college_rank: pastResults.length > 0 ? Math.min(globalRank, 15) : null,
+      college_rank: pastResults.length > 0 ? collegeRank : null,
+      college_total_students: collegeTotalStudents,
       overall_rank: pastResults.length > 0 ? globalRank : null,
       total_students: totalStudents,
-      average_score: pastResults.length > 0 ? avgScore : null,
+      average_score: pastResults.length > 0 ? studentAvgPct : null,
+      raw_average_score: pastResults.length > 0 ? avgScore : null,
       percentile: pastResults.length > 0 ? percentile : null,
       exams_completed: pastResults.length,
     },
@@ -1527,7 +1583,19 @@ export async function getStudentInstitutionalReport(req: Request, res: Response)
       .select('id, exam_id, enrolled_at, exams(id, title, duration_minutes), results(id, total_score, max_score, correct_count, wrong_count, time_taken_seconds, topic_breakdown, graded_at)')
       .or(`hall_ticket.ilike.${hallTicket},email.ilike.${safeReportEmail}`);
 
-    const completedEcAttempts = (ecAttempts || []).filter((a: any) => ['submitted', 'completed', 'auto_submitted_expired'].includes(String(a.status || '')) || Number(a.score) > 0);
+    const completedEcAttempts = (ecAttempts || []).filter((a: any) =>
+      [
+        'submitted',
+        'completed',
+        'auto_submitted_expired',
+        'auto_submitted',
+        'terminated',
+        'terminated - violation',
+        'terminated_cheating',
+        'terminated_violation',
+        'auto_submitted_violation',
+      ].includes(String(a.status || '').toLowerCase()) || Number(a.score) > 0
+    );
     const participantResults = (participants || []).flatMap((p: any) => p.results || []);
 
     let allCompletedResults: any[] = [];

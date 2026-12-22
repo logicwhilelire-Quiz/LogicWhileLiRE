@@ -8,7 +8,7 @@ import { supabase } from '../db/supabase';
 import { adminAuth, requireRole } from '../middleware/adminAuth';
 import { auditLog } from '../middleware/auditLog';
 import { answerRateLimit } from '../middleware/rateLimiter';
-import { verifyExamEntry, deterministicShuffle, validateStudentEligibility, invalidateExamCaches, getQuestionsForExamCached, recomputeAttemptCountsFromSavedAnswers, hasResolvableOptionOrdersForReadRecompute } from '../controllers/examCodeController';
+import { verifyExamEntry, deterministicShuffle, validateStudentEligibility, invalidateExamCaches, getQuestionsForExamCached, recomputeAttemptCountsFromSavedAnswers, hasResolvableOptionOrdersForReadRecompute, resolveMasterLetterForStudentAnswer } from '../controllers/examCodeController';
 import {
   normalizeDifficulty,
   normalizeQuestionType,
@@ -1635,7 +1635,8 @@ router.get('/exam-code/:code/result', async (req: Request, res: Response) => {
         .then(() => {});
     }
 
-    const isTerminated = attempt.status === 'terminated_cheating' || attempt.status === 'terminated' || attempt.status === 'Terminated - violation';
+    const isTerminated = attempt.status === 'terminated_cheating' || attempt.status === 'terminated' || attempt.status === 'Terminated - violation' || attempt.status === 'terminated_violation';
+    const isFinishedAttempt = isTerminated || ['completed', 'submitted', 'auto_submitted_expired', 'auto_submitted_violation'].includes(String(attempt.status || '').toLowerCase());
     const realViolations = Number(attempt.violation_count || 0);
     const tbUnanswered = (attempt.topic_breakdown as any)?.__counts?.unanswered;
     const unansweredCnt = needsRecompute
@@ -1657,8 +1658,179 @@ router.get('/exam-code/:code/result', async (req: Request, res: Response) => {
         sectionTimes[section] = { elapsed_seconds: Number(timer?.elapsed_seconds ?? Math.max(0, allocated - remaining)), allocated_seconds: allocated, status: String(timer?.status || 'completed') };
       }
     }
-    const canRevealAnswers = Boolean(adminUser);
+    let examResultsPublished = true;
+    try {
+      const { data: exMetaRow } = await supabase
+        .from('exam_codes')
+        .select('results_published')
+        .eq('exam_code', code)
+        .maybeSingle();
+      if (exMetaRow && exMetaRow.results_published !== undefined && exMetaRow.results_published !== null) {
+        examResultsPublished = Boolean(exMetaRow.results_published);
+      }
+    } catch { }
+
+    const canRevealAnswers = Boolean(adminUser || (isFinishedAttempt && examResultsPublished));
+    const finalAnsMap: Record<string, any> = (attempt.answers && typeof attempt.answers === 'object' && Object.keys(attempt.answers).length > 0)
+      ? attempt.answers
+      : ((attempt.partial_answers && typeof attempt.partial_answers === 'object') ? attempt.partial_answers : {});
+    const optOrdersMap = (attempt.option_orders && typeof attempt.option_orders === 'object' && Object.keys(attempt.option_orders).length > 0)
+      ? attempt.option_orders
+      : (attempt.section_timers?.__meta?.option_orders || {});
+
+    const secAggMap = new Map<string, { section: string; total: number; correct: number; wrong: number; unanswered: number; score: number; max_score: number }>();
     const questionReview: any[] = [];
+
+    if (Array.isArray(qList) && qList.length > 0) {
+      qList.forEach((q: any, idx: number) => {
+        const qt = String(q.question_type || q.type || 'mcq').toLowerCase();
+        const isEssayQ = qt === 'essay' || qt === 'writing' || qt === 'subjective' || qt === 'descriptive';
+        const isCodingQ = !isEssayQ && (qt === 'code' || qt === 'coding' || (!q.option_a && !q.option_b && (String(q.topic || '').toLowerCase().includes('algorithm') || String(q.topic || '').toLowerCase().includes('code'))));
+        const secName = String(q.section || q.module_name || q.topic || 'General').trim() || 'General';
+        const qMarks = isEssayQ ? 0 : Number(q.marks || 1);
+
+        if (!secAggMap.has(secName)) {
+          secAggMap.set(secName, { section: secName, total: 0, correct: 0, wrong: 0, unanswered: 0, score: 0, max_score: 0 });
+        }
+        const secAgg = secAggMap.get(secName)!;
+        secAgg.total += 1;
+        secAgg.max_score += qMarks;
+
+        if (isCodingQ || isEssayQ) {
+          const textAns = String(codeAns[q.id] ?? finalAnsMap[q.id] ?? '').trim();
+          const stStatus = textAns ? 'evaluated' : 'unanswered';
+          if (!textAns) secAgg.unanswered += 1;
+          if (canRevealAnswers) {
+            questionReview.push({
+              id: q.id,
+              index: idx + 1,
+              section: secName,
+              question_type: isEssayQ ? 'essay' : 'code',
+              question_text: q.question_text || q.question || '',
+              options: null,
+              student_answer: textAns || null,
+              student_answer_text: textAns || null,
+              correct_answer: isEssayQ ? 'AI Rubric Evaluation (5-level band)' : null,
+              correct_answer_text: isEssayQ ? 'Evaluated by rubric (Marks: NA)' : null,
+              is_correct: null,
+              status: stStatus,
+              marks: qMarks,
+              earned_marks: 0,
+              explanation: q.explanation || null,
+            });
+          }
+          return;
+        }
+
+        const optsObj: Record<string, string> = {};
+        if (Array.isArray(q.options) && q.options.length > 0) {
+          ['A', 'B', 'C', 'D'].forEach((L, i) => { if (q.options[i] !== undefined && q.options[i] !== null) optsObj[L] = String(q.options[i]); });
+        } else {
+          if (q.option_a) optsObj.A = String(q.option_a);
+          if (q.option_b) optsObj.B = String(q.option_b);
+          if (q.option_c) optsObj.C = String(q.option_c);
+          if (q.option_d) optsObj.D = String(q.option_d);
+        }
+
+        let resolvedGiven = finalAnsMap[q.id] !== undefined && finalAnsMap[q.id] !== null ? String(finalAnsMap[q.id]).trim() : '';
+        if (resolvedGiven && resolvedGiven.toLowerCase().startsWith('opt_')) {
+          const rkLower = resolvedGiven.toLowerCase();
+          const optOrder = optOrdersMap?.[q.id];
+          if (Array.isArray(optOrder)) {
+            const matched = optOrder.find((o: any) => String(o.option_id || '').toLowerCase() === rkLower);
+            if (matched?.origKey) resolvedGiven = String(matched.origKey).toUpperCase();
+          } else if (optOrder && typeof optOrder === 'object') {
+            const directMatch = Object.entries(optOrder).find(([k, v]) => k.toLowerCase() === rkLower || String(v).toLowerCase() === rkLower);
+            if (directMatch) {
+              resolvedGiven = (directMatch[0].toLowerCase() === rkLower ? String(directMatch[1]) : String(directMatch[0])).toUpperCase();
+            }
+          }
+          if (resolvedGiven.toLowerCase().startsWith('opt_')) {
+            const recomputedKey = resolveMasterLetterForStudentAnswer(q, resolvedGiven, code, htRaw);
+            if (recomputedKey) resolvedGiven = recomputedKey.toUpperCase();
+          }
+        } else if (/^[1-4]$/.test(resolvedGiven)) {
+          resolvedGiven = ['A', 'B', 'C', 'D'][Number(resolvedGiven) - 1] || resolvedGiven;
+        } else if (/^[a-d]$/i.test(resolvedGiven)) {
+          resolvedGiven = resolvedGiven.toUpperCase();
+        } else if (resolvedGiven) {
+          const byText = Object.entries(optsObj).find(([, txt]) => txt.trim().toLowerCase() === resolvedGiven.toLowerCase());
+          if (byText) resolvedGiven = byText[0];
+        }
+
+        const rawCorrect = String(q.correct_answer ?? q.correct_option ?? '').trim();
+        let expectedKey = rawCorrect;
+        if (/^[1-4]$/.test(expectedKey)) {
+          expectedKey = ['A', 'B', 'C', 'D'][Number(expectedKey) - 1] || expectedKey;
+        } else if (/^[a-d]$/i.test(expectedKey)) {
+          expectedKey = expectedKey.toUpperCase();
+        } else if (expectedKey) {
+          const m = expectedKey.match(/(?:option\s*)?([A-D])\b/i);
+          if (m) expectedKey = m[1].toUpperCase();
+          else {
+            const byTxt = Object.entries(optsObj).find(([, txt]) => txt.trim().toLowerCase() === expectedKey.toLowerCase());
+            if (byTxt) expectedKey = byTxt[0];
+          }
+        }
+
+        const hasGiven = Boolean(resolvedGiven && optsObj[resolvedGiven] !== undefined);
+        const isCorrect = hasGiven && Boolean(expectedKey) && resolvedGiven === expectedKey;
+        const qStatus = !hasGiven ? 'unanswered' : isCorrect ? 'correct' : 'wrong';
+        const penalty = Number(q.penalty ?? q.negative_marks ?? 0);
+        const earned = isCorrect ? qMarks : (qStatus === 'wrong' && penalty > 0 ? -penalty : 0);
+
+        if (qStatus === 'correct') {
+          secAgg.correct += 1;
+          secAgg.score += earned;
+        } else if (qStatus === 'wrong') {
+          secAgg.wrong += 1;
+          secAgg.score = Math.max(0, secAgg.score + earned);
+        } else {
+          secAgg.unanswered += 1;
+        }
+
+        if (canRevealAnswers) {
+          questionReview.push({
+            id: q.id,
+            index: idx + 1,
+            section: secName,
+            question_type: qt || 'mcq',
+            question_text: q.question_text || q.question || '',
+            options: optsObj,
+            student_answer: hasGiven ? resolvedGiven : null,
+            student_answer_text: hasGiven ? optsObj[resolvedGiven] : null,
+            correct_answer: expectedKey || null,
+            correct_answer_text: expectedKey ? (optsObj[expectedKey] || null) : null,
+            is_correct: isCorrect,
+            status: qStatus,
+            marks: qMarks,
+            earned_marks: earned,
+            explanation: q.explanation || null,
+          });
+        }
+      });
+    }
+
+    const sectionHighlights = Array.from(secAggMap.values()).map((s) => {
+      const attempted = s.correct + s.wrong;
+      const acc = attempted > 0 ? Math.round((s.correct / attempted) * 100) : 0;
+      return { ...s, accuracy_pct: acc };
+    });
+    const rankedSecs = sectionHighlights.filter((s) => s.max_score > 0 && (s.correct + s.wrong + s.unanswered) > 0);
+    const strongestSec = rankedSecs.length > 0 ? [...rankedSecs].sort((a, b) => b.accuracy_pct - a.accuracy_pct)[0] : null;
+    const weakestSec = rankedSecs.length > 1 ? [...rankedSecs].sort((a, b) => a.accuracy_pct - b.accuracy_pct)[0] : null;
+    const totalAttemptedQs = correctCnt + wrongCnt;
+    const overallAccuracyPct = totalAttemptedQs > 0 ? Math.round((correctCnt / totalAttemptedQs) * 100) : 0;
+    const caliberBand = isTerminated
+      ? 'Disqualified (Integrity Violation)'
+      : overallPct >= 85
+        ? 'Distinction Caliber'
+        : overallPct >= 70
+          ? 'Strong Performer'
+          : overallPct >= 50
+            ? 'Developing Caliber'
+            : 'Needs Practice';
+
     let examHistory: any[] = [];
     try {
       const { data: previous } = await supabase.from('exam_code_attempts').select('id, score, max_score, status, started_at, submitted_at, time_taken_seconds').eq('exam_code', code).eq('hall_ticket_no', htRaw).neq('id', attempt.id).order('created_at', { ascending: false }).limit(20);
@@ -1681,18 +1853,6 @@ router.get('/exam-code/:code/result', async (req: Request, res: Response) => {
         totalCands = sorted.length;
         const idx = sorted.findIndex((a: any) => a.id === attempt.id);
         rankNum = idx >= 0 ? idx + 1 : 0;
-      }
-    } catch { }
-
-    let examResultsPublished = true;
-    try {
-      const { data: exMetaRow } = await supabase
-        .from('exam_codes')
-        .select('results_published')
-        .eq('exam_code', code)
-        .maybeSingle();
-      if (exMetaRow && exMetaRow.results_published !== undefined && exMetaRow.results_published !== null) {
-        examResultsPublished = Boolean(exMetaRow.results_published);
       }
     } catch { }
 
@@ -1720,6 +1880,14 @@ router.get('/exam-code/:code/result', async (req: Request, res: Response) => {
         section_times: sectionTimes,
         answer_reveal_enabled: canRevealAnswers,
         question_review: questionReview,
+        highlights: {
+          caliber_band: caliberBand,
+          accuracy_pct: overallAccuracyPct,
+          attempted_count: totalAttemptedQs,
+          strongest_section: strongestSec ? strongestSec.section : null,
+          weakest_section: weakestSec ? weakestSec.section : null,
+          sections: sectionHighlights,
+        },
         history: examHistory,
         rank: rankNum,
         totalCandidates: totalCands,

@@ -2355,21 +2355,14 @@ export async function verifyExamEntry(req: Request, res: Response): Promise<void
     examStatusLower === 'in_progress'
   );
 
-  // 2. Time window check
+  // 2. Time window check (schedule start_time is a formality when Admin/Inspector starts exam manually)
   const now = new Date();
   const startTime = new Date(exam.start_time);
   const endTime = new Date(exam.end_time);
 
-  if (now < startTime) {
-    const diffMs = startTime.getTime() - now.getTime();
-    const diffMins = Math.ceil(diffMs / 60000);
-    const startIst = startTime.toLocaleString('en-IN', { timeZone: 'Asia/Kolkata', dateStyle: 'medium', timeStyle: 'short' });
-    res.status(403).json({
-      success: false,
-      error: `This exam has not started yet. It opens on ${startIst} IST (in ${diffMins} minute(s)).`,
-      code: 'EXAM_NOT_STARTED',
-    });
-    return;
+  if (now < startTime && !isExamStarted && !memoryReleased && !isDemoExam) {
+    // Allow candidate into Waiting Lobby before nominal schedule date; only Admin Start opens the test.
+    // (Waiting lobby & release check below handles holding cleanly until Admin clicks Start.)
   }
 
   if (now > endTime) {
@@ -6876,7 +6869,14 @@ export async function getExamCodeAnalytics(req: Request, res: Response): Promise
  */
 export async function getExamCodeReport(req: Request, res: Response): Promise<void> {
   const { id } = req.params;
-  const { data: ec } = await supabase.from('exam_codes').select('exam_code, exam_name').eq('id', id).single();
+  const raw = String(id || '').trim();
+  const isNumeric = /^\d+$/.test(raw);
+  const { data: ec } = await supabase
+    .from('exam_codes')
+    .select('exam_code, exam_name')
+    .or(isNumeric ? `id.eq.${Number(raw)},exam_code.eq.${raw.toUpperCase()}` : `exam_code.eq.${raw.toUpperCase()}`)
+    .limit(1)
+    .maybeSingle();
   if (!ec) { res.status(404).json({ success: false, error: 'Exam code not found' }); return; }
 
   const { data, error } = await supabase
