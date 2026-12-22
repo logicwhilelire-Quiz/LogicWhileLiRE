@@ -1068,16 +1068,31 @@ export default function ResultECPage() {
                   if (oa !== ob) return oa - ob;
                   return String(nameA).localeCompare(String(nameB), undefined, { numeric: true, sensitivity: 'base' });
                 })
-                .map(([secName, info]) => {
+                .map(([secName, info], secIdx) => {
                 const elapsed = Number(info?.elapsed_seconds || 0);
                 const alloc = Number(info?.allocated_seconds || 0);
+                const usedPct = alloc > 0 ? Math.min(100, Math.round((elapsed / alloc) * 100)) : 0;
+                const stLabel = String(info?.status || 'completed').toUpperCase();
                 return (
-                  <div key={secName} style={{ background: 'var(--color-bg)', border: '1px solid var(--color-border)', borderRadius: 10, padding: '12px 14px' }}>
-                    <div style={{ fontSize: '0.82rem', fontWeight: 700, color: 'var(--color-text)', marginBottom: 4 }}>{secName}</div>
-                    <div style={{ fontSize: '1.15rem', fontWeight: 800, color: '#FFB400', fontFamily: 'monospace' }}>
+                  <div key={secName} style={{ background: 'var(--color-bg)', border: '1px solid var(--color-border)', borderRadius: 12, padding: '12px 14px', display: 'flex', flexDirection: 'column', gap: 6 }}>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 6 }}>
+                      <span style={{ fontSize: '0.68rem', fontWeight: 800, color: '#38BDF8', letterSpacing: '0.04em' }}>
+                        SECTION {secIdx + 1}
+                      </span>
+                      <span style={{ fontSize: '0.64rem', fontWeight: 800, color: stLabel === 'COMPLETED' ? '#10B981' : '#FBBF24', padding: '1px 6px', borderRadius: 999, background: stLabel === 'COMPLETED' ? 'rgba(16,185,129,0.12)' : 'rgba(245,158,11,0.12)' }}>
+                        {stLabel}
+                      </span>
+                    </div>
+                    <div style={{ fontSize: '0.84rem', fontWeight: 700, color: 'var(--color-text)' }}>{secName}</div>
+                    <div style={{ fontSize: '1.12rem', fontWeight: 800, color: '#FFB400', fontFamily: 'monospace' }}>
                       {Math.floor(elapsed / 60)}m {elapsed % 60}s
                       {alloc > 0 && <span style={{ fontSize: '0.74rem', color: 'var(--color-text-muted)', fontWeight: 600 }}> / {Math.round(alloc / 60)}m</span>}
                     </div>
+                    {alloc > 0 && (
+                      <div style={{ height: 4, borderRadius: 999, background: 'rgba(148,163,184,0.2)', overflow: 'hidden' }}>
+                        <div style={{ width: `${usedPct}%`, height: '100%', background: 'linear-gradient(90deg, #FF7A00, #FFB400)' }} />
+                      </div>
+                    )}
                   </div>
                 );
               })}

@@ -474,7 +474,7 @@ export default function StudentDashboardPage() {
 
   return (
     <AnimatedPage>
-      <div style={{ minHeight: '100vh', background: 'var(--color-bg, #050814)', paddingBottom: 60, color: '#f8fafc' }}>
+      <div className="lw-student-hub" style={{ minHeight: '100vh', background: 'var(--color-bg, #050814)', paddingBottom: 60, color: 'var(--color-text, #f8fafc)' }}>
         {/* Navigation Bar */}
         <header
           style={{

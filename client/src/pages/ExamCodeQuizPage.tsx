@@ -2943,18 +2943,22 @@ export default function QuizPage() {
           zIndex: 2,
           maxWidth: 1480,
           width: '100%',
-          margin: '0 auto',
-          padding: '6px 14px 2px',
+          margin: '4px auto 0',
+          padding: '6px 14px',
           boxSizing: 'border-box',
           display: 'flex',
           alignItems: 'center',
           gap: 6,
           overflowX: 'auto',
           flexShrink: 0,
+          background: 'rgba(10, 20, 48, 0.45)',
+          backdropFilter: 'blur(16px)',
+          WebkitBackdropFilter: 'blur(16px)',
+          borderBottom: '1px solid rgba(255, 255, 255, 0.08)',
         }}
       >
-        <span style={{ fontSize: '0.66rem', fontWeight: 800, color: '#94A3B8', textTransform: 'uppercase', letterSpacing: '0.07em', whiteSpace: 'nowrap', flexShrink: 0 }}>
-          Sections:
+        <span style={{ fontSize: '0.66rem', fontWeight: 800, color: '#FFB400', textTransform: 'uppercase', letterSpacing: '0.08em', whiteSpace: 'nowrap', flexShrink: 0 }}>
+          Sections ({entries.length}):
         </span>
         {entries.map(([label, bucket]) => {
           const doneInSec = bucket.indices.filter((i) => isQuestionAnswered(session.questions[i])).length

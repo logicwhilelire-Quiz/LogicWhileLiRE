@@ -636,6 +636,18 @@ export default function ExamQuestionCard({
                         {words}/{maxW > 0 ? maxW : '∞'} words · {essayValue.length} chars
                       </span>
                     </div>
+                    {maxW > 0 && (
+                      <div style={{ height: 5, borderRadius: 999, background: 'rgba(148,163,184,0.2)', overflow: 'hidden' }}>
+                        <div
+                          style={{
+                            width: `${Math.min(100, Math.round((words / maxW) * 100))}%`,
+                            height: '100%',
+                            background: belowMin ? '#F59E0B' : atMax ? '#EF4444' : '#10B981',
+                            transition: 'width 0.15s ease',
+                          }}
+                        />
+                      </div>
+                    )}
                     {belowMin && (
                       <div style={{ fontSize: '0.73rem', color: '#FBBF24', fontWeight: 600 }}>
                         Minimum requirement: write at least {minW - words} more word{minW - words === 1 ? '' : 's'} ({words}/{minW}).
