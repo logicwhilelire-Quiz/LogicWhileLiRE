@@ -1,4 +1,4 @@
-import { useEffect, useState, useMemo } from 'react'
+import React, { useEffect, useState, useMemo } from 'react'
 import { motion } from 'framer-motion'
 import { IconCode, IconLock, IconTarget, IconCross, IconCheck } from '../icons/HumanIcons'
 
@@ -349,7 +349,7 @@ function QuestionCodeSnippet({ code, language }: { code: string; language: strin
  * ExamQuestionCard — Focused, high-contrast, distraction-free question card for exams.
  * Smooth 2D directional transition with zero Three.js overhead.
  */
-export default function ExamQuestionCard({
+const ExamQuestionCardInner = function ExamQuestionCard({
   question,
   onOptionSelect,
   onClearSelection,
@@ -389,12 +389,11 @@ export default function ExamQuestionCard({
           <div
             className="question-card"
             style={{
-              background: 'linear-gradient(145deg, rgba(15, 23, 42, 0.72), rgba(7, 25, 58, 0.78))',
-              backdropFilter: 'blur(20px) saturate(140%)',
+              background: 'linear-gradient(145deg, rgba(13, 21, 42, 0.94), rgba(7, 25, 58, 0.96))',
               border: '1.5px solid rgba(234, 168, 18, 0.4)',
               borderRadius: 16,
               padding: '18px 24px 20px',
-              boxShadow: '0 20px 48px rgba(0, 0, 0, 0.48), inset 0 1px 0 rgba(255, 255, 255, 0.14)',
+              boxShadow: '0 14px 36px rgba(0, 0, 0, 0.42), inset 0 1px 0 rgba(255, 255, 255, 0.12)',
               position: 'relative',
               width: '100%',
               boxSizing: 'border-box',
@@ -547,9 +546,11 @@ export default function ExamQuestionCard({
                 <img
                   src={question.diagram_url || question.image_url || ''}
                   alt={`Diagram for Question ${questionIndex + 1}`}
+                  loading="eager"
+                  decoding="async"
                   style={{
                     maxWidth: '100%',
-                    maxHeight: 185,
+                    maxHeight: 210,
                     borderRadius: 8,
                     objectFit: 'contain',
                     display: 'block',
@@ -810,3 +811,16 @@ export default function ExamQuestionCard({
     </div>
   )
 }
+
+const ExamQuestionCard = React.memo(ExamQuestionCardInner, (prev, next) => (
+  prev.question.id === next.question.id &&
+  prev.questionIndex === next.questionIndex &&
+  prev.selectedOption === next.selectedOption &&
+  prev.essayValue === next.essayValue &&
+  prev.fontSizeScale === next.fontSizeScale &&
+  prev.sector?.name === next.sector?.name &&
+  prev.sector?.color === next.sector?.color
+))
+
+export { ExamQuestionCard }
+export default ExamQuestionCard

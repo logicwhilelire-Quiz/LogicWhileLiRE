@@ -13,7 +13,7 @@ interface AntiLeakWatermarkProps {
  * Primary line shows Candidate Name + Hall Ticket; secondary smaller line shows Exam Code + LogicWhileLiRE.
  * Strictly pointer-events: none so clicks and readability are never hindered.
  */
-export const AntiLeakWatermark: React.FC<AntiLeakWatermarkProps> = ({
+export const AntiLeakWatermark: React.FC<AntiLeakWatermarkProps> = React.memo(({
   hallTicket,
   candidateName,
   examCode,
@@ -100,6 +100,6 @@ export const AntiLeakWatermark: React.FC<AntiLeakWatermarkProps> = ({
       ))}
     </div>
   );
-};
+});
 
 export default AntiLeakWatermark;

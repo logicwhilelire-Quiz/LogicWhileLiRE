@@ -1926,7 +1926,19 @@ export default function QuizPage() {
 
   useEffect(() => {
     setQuestionElapsedSec(0)
-  }, [currentQ])
+    // Pre-decode upcoming question diagram images so Next/Previous switching has zero image load lag
+    const qs = session?.questions
+    if (!Array.isArray(qs) || qs.length === 0) return
+    for (const offset of [0, 1, 2, -1]) {
+      const target = qs[currentQ + offset]
+      const url = target?.diagram_url || target?.image_url
+      if (url && typeof url === 'string') {
+        const pre = new Image()
+        pre.decoding = 'async'
+        pre.src = url
+      }
+    }
+  }, [currentQ, session?.questions])
 
   /* ── Timer (Server-authoritative global + active per-section countdown & auto-lock) ── */
   useEffect(() => {

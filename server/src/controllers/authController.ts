@@ -1611,19 +1611,25 @@ export async function getStudentInstitutionalReport(req: Request, res: Response)
       .select('id, exam_id, enrolled_at, exams(id, title, duration_minutes), results(id, total_score, max_score, correct_count, wrong_count, time_taken_seconds, topic_breakdown, graded_at)')
       .or(`hall_ticket.ilike.${hallTicket},email.ilike.${safeReportEmail}`);
 
-    const completedEcAttempts = (ecAttempts || []).filter((a: any) =>
-      [
-        'submitted',
-        'completed',
-        'auto_submitted_expired',
-        'auto_submitted',
-        'terminated',
-        'terminated - violation',
-        'terminated_cheating',
-        'terminated_violation',
-        'auto_submitted_violation',
-      ].includes(String(a.status || '').toLowerCase()) || Number(a.score) > 0
-    );
+    const completedEcAttempts = (ecAttempts || [])
+      .filter((a: any) =>
+        [
+          'submitted',
+          'completed',
+          'auto_submitted_expired',
+          'auto_submitted',
+          'terminated',
+          'terminated - violation',
+          'terminated_cheating',
+          'terminated_violation',
+          'auto_submitted_violation',
+        ].includes(String(a.status || '').toLowerCase()) || Number(a.score) > 0
+      )
+      .sort((a: any, b: any) => {
+        const ta = new Date(a.submitted_at || a.end_time || a.start_time || a.created_at || 0).getTime();
+        const tb = new Date(b.submitted_at || b.end_time || b.start_time || b.created_at || 0).getTime();
+        return ta - tb;
+      });
     const participantResults = (participants || []).flatMap((p: any) => p.results || []);
 
     let allCompletedResults: any[] = [];
@@ -1695,18 +1701,20 @@ export async function getStudentInstitutionalReport(req: Request, res: Response)
 
     const hasAttempts = allCompletedResults.length > 0;
 
-    // Aggregate topic breakdown across completed results
-    const aggregatedTopics: Record<string, { correct: number; wrong: number; score: number; maxScore: number }> = {};
+    // Aggregate real section/topic breakdown across completed results (excluding internal __* metadata keys)
+    const aggregatedTopics: Record<string, { correct: number; wrong: number; skipped: number; score: number; maxScore: number }> = {};
     for (const r of allCompletedResults) {
       if (r.topic_breakdown && typeof r.topic_breakdown === 'object') {
         for (const [topic, stats] of Object.entries(r.topic_breakdown as Record<string, any>)) {
+          if (!topic || topic.startsWith('__') || !stats || typeof stats !== 'object') continue;
           if (!aggregatedTopics[topic]) {
-            aggregatedTopics[topic] = { correct: 0, wrong: 0, score: 0, maxScore: 0 };
+            aggregatedTopics[topic] = { correct: 0, wrong: 0, skipped: 0, score: 0, maxScore: 0 };
           }
           aggregatedTopics[topic].correct += Number(stats?.correct) || 0;
           aggregatedTopics[topic].wrong += Number(stats?.wrong) || 0;
+          aggregatedTopics[topic].skipped += Number(stats?.skipped ?? stats?.unanswered ?? 0) || 0;
           aggregatedTopics[topic].score += Number(stats?.score) || 0;
-          aggregatedTopics[topic].maxScore += Number(stats?.maxScore) || 0;
+          aggregatedTopics[topic].maxScore += Number(stats?.maxScore ?? stats?.max_score ?? 0) || 0;
         }
       }
     }
@@ -1739,7 +1747,7 @@ export async function getStudentInstitutionalReport(req: Request, res: Response)
           .from('exam_code_attempts')
           .select('hall_ticket_no, student_id, score, status')
           .eq('exam_code', latestAttempt.exam_code)
-          .in('status', ['submitted', 'completed']);
+          .in('status', ['submitted', 'completed', 'auto_submitted_expired', 'auto_submitted', 'terminated', 'terminated_cheating', 'terminated_violation']);
 
         if (cohortAttempts && cohortAttempts.length > 0) {
           const scores = cohortAttempts
