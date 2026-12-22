@@ -689,24 +689,60 @@ export const submitContactForm = (data: {
 }) => api.post('/api/contact', data);
 
 /**
+ * Sanitizes technical fragments (raw status codes, SQL error prefixes, stack lines, undefined)
+ * into plain, actionable guidance for end users.
+ */
+function sanitizeUserFacingError(rawMsg: string, defaultMessage: string): string {
+  const clean = String(rawMsg || '')
+    .replace(/^\[ERROR\]\s*/i, '')
+    .replace(/\[code=[^\]]+\]\s*\|?\s*/gi, '')
+    .replace(/\s*\|\s*(details|hint):.*$/i, '')
+    .split(/\r?\n/)[0]
+    .trim();
+  if (!clean || /^undefined$/i.test(clean) || /^null$/i.test(clean)) {
+    return defaultMessage;
+  }
+  if (/^Request failed with status code 401/i.test(clean)) {
+    return 'Your session has expired. Sign in again and retry.';
+  }
+  if (/^Request failed with status code 403/i.test(clean)) {
+    return 'You do not have permission for this action. Contact an administrator if access is needed.';
+  }
+  if (/^Request failed with status code 404/i.test(clean)) {
+    return 'The requested record was not found. Refresh the page and try again.';
+  }
+  if (/^Request failed with status code 5\d\d/i.test(clean)) {
+    return 'The server encountered a temporary error. Wait a moment and try again.';
+  }
+  if (/^Network Error$/i.test(clean) || /ERR_NETWORK/i.test(clean)) {
+    return 'Could not reach the server. Check your internet connection and try again.';
+  }
+  if (/invalid input syntax|duplicate key value|violates foreign key|PGRST\d{3}/i.test(clean)) {
+    return defaultMessage;
+  }
+  return clean;
+}
+
+/**
  * Robust helper to extract user-friendly error strings from Axios errors or standard Error objects.
  */
-export function extractErrorMessage(err: unknown, defaultMessage = 'An unexpected error occurred'): string {
+export function extractErrorMessage(err: unknown, defaultMessage = 'Something went wrong. Please refresh and try again.'): string {
   if (!err) return defaultMessage;
-  if (typeof err === 'string') return err;
+  if (typeof err === 'string') return sanitizeUserFacingError(err, defaultMessage);
   if (axios.isAxiosError(err)) {
     const data = err.response?.data;
     if (data) {
-      if (typeof data === 'string') return data;
-      if (typeof data.error === 'string') return data.error;
-      if (typeof data.message === 'string') return data.message;
+      if (typeof data === 'string') return sanitizeUserFacingError(data, defaultMessage);
+      if (typeof data.error === 'string') return sanitizeUserFacingError(data.error, defaultMessage);
+      if (typeof data.message === 'string') return sanitizeUserFacingError(data.message, defaultMessage);
       if (Array.isArray(data.errors) && data.errors.length > 0) {
-        return data.errors.map((e: any) => e.message || String(e)).join(', ');
+        const joined = data.errors.map((e: any) => e?.message || String(e || '')).filter(Boolean).join(', ');
+        if (joined) return sanitizeUserFacingError(joined, defaultMessage);
       }
     }
-    if (err.message) return err.message;
+    if (err.message) return sanitizeUserFacingError(err.message, defaultMessage);
   }
-  if (err instanceof Error) return err.message;
+  if (err instanceof Error) return sanitizeUserFacingError(err.message, defaultMessage);
   return defaultMessage;
 }
 

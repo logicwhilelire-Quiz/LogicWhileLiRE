@@ -17,7 +17,7 @@ import {
 } from '../services/bulkEnrollmentService';
 import { getCache, setCache, invalidateCache } from '../services/cacheService';
 import { invalidateExamCaches } from './examCodeController';
-import { normalizeDifficulty, normalizeQuestionType, isUuid, parseOptionalNumber, parseOptionalDateString } from '../utils/questionNormalize';
+import { normalizeDifficulty, normalizeQuestionType, isUuid, parseOptionalNumber, parseOptionalDateString, formatUserDbError, isDbColumnMissingError, extractMissingDbColumn } from '../utils/questionNormalize';
 import { getPrimaryClientOrigin } from '../utils/url';
 import { verifyOptionalAdmin } from '../utils/requestAuth';
 import { extractLoginTelemetry } from '../utils/loginTelemetry';
@@ -1012,64 +1012,69 @@ export async function createExam(req: Request, res: Response): Promise<void> {
  * PATCH /api/admin/exams/:id/activate
  */
 export async function activateExam(req: Request, res: Response): Promise<void> {
-  const { id } = req.params;
+  const id = String(req.params.id || '').trim();
   const { is_active } = req.body;
-  const { invalidateExamCaches } = await import('./examCodeController');
+  const { existingExam, existingEc } = await findExamAndCodeRecord(id);
 
+  if (!existingExam && !existingEc) {
+    res.status(404).json({ success: false, error: 'Exam not found. Refresh the exam list and try again.' });
+    return;
+  }
+
+  const resolvedCode = String(existingEc?.exam_code || existingExam?.exam_code || '').toUpperCase().trim() || undefined;
   const allowed = await enforceLiveExamConfirmation(
     req,
     res,
-    { examId: String(id) },
+    { examId: existingExam?.id ? String(existingExam.id) : id, examCode: resolvedCode },
     is_active ? 'activate live exam' : 'deactivate live exam'
   );
   if (!allowed) return;
 
   let examData: any = null;
   let examErr: any = null;
-  const isUuidId = isUuid(id);
-  if (isUuidId) {
+  if (existingExam) {
     const resEx = await supabase
       .from('exams')
       .update({ is_active })
-      .eq('id', id)
+      .eq('id', existingExam.id)
       .select()
       .maybeSingle();
     examData = resEx.data;
     examErr = resEx.error;
   }
 
-  if (examData) {
-    const code = String(examData.exam_code || `LW-${String(examData.id).slice(0, 6)}`).toUpperCase();
-    await supabase
+  let ecData: any = null;
+  let ecErr: any = null;
+  if (existingEc) {
+    const resEc = await supabase
       .from('exam_codes')
-      .update({ is_active })
-      .eq('exam_code', code);
-    invalidateExamCaches(code);
-    res.json({ success: true, exam: examData });
-    return;
+      .update({ is_active, updated_at: new Date().toISOString() })
+      .eq('id', existingEc.id)
+      .select()
+      .maybeSingle();
+    ecData = resEc.data;
+    ecErr = resEc.error;
+  } else if (resolvedCode) {
+    await supabase.from('exam_codes').update({ is_active, updated_at: new Date().toISOString() }).eq('exam_code', resolvedCode);
   }
 
-  // Fallback: exam entry originated directly from exam_codes table
-  let ecUpdateQuery = supabase.from('exam_codes').update({ is_active });
-  if (isUuidId) {
-    ecUpdateQuery = ecUpdateQuery.or(`id.eq.${sanitizePostgrestValue(id)},exam_code.eq.${sanitizePostgrestValue(String(id).toUpperCase())}`);
-  } else {
-    ecUpdateQuery = ecUpdateQuery.eq('exam_code', sanitizePostgrestValue(String(id).toUpperCase()));
-  }
-  const { data: ecData, error: ecErr } = await ecUpdateQuery
-    .select()
-    .maybeSingle();
-
-  if (ecData) {
-    if (ecData.exam_code) invalidateExamCaches(String(ecData.exam_code));
-    res.json({ success: true, exam: { ...ecData, title: ecData.exam_name || ecData.exam_code } });
-    return;
+  if (resolvedCode) {
+    invalidateExamCaches(resolvedCode);
+    invalidateCache(`leaderboard:${resolvedCode}`);
   }
 
   const finalErr = examErr || ecErr;
-  res.status(finalErr ? 500 : 404).json({
-    success: false,
-    error: finalErr?.message || 'Exam not found',
+  if (finalErr && !examData && !ecData) {
+    res.status(500).json({
+      success: false,
+      error: formatUserDbError(finalErr, 'Could not update exam status. Refresh and try again.'),
+    });
+    return;
+  }
+
+  res.json({
+    success: true,
+    exam: examData || (ecData ? { ...ecData, title: ecData.exam_name || ecData.exam_code } : existingExam || existingEc),
   });
 }
 
@@ -1368,10 +1373,19 @@ export async function exportExcelReport(req: Request, res: Response): Promise<vo
     }
   }
 
-  // Fallback for exam_code exams (live production exam model)
+  // Fallback for exam_code exams (live production exam model — supports exam_code string AND numeric/UUID exam_codes.id)
   if (results.length === 0) {
     const lookupCode = String(exam?.exam_code || examId || '').toUpperCase().trim();
-    const ecRes = await supabase.from('exam_codes').select('exam_code, exam_name, total_questions').eq('exam_code', lookupCode).maybeSingle();
+    const isNumEcId = /^\d+$/.test(String(examId || '').trim());
+    let ecQuery = supabase.from('exam_codes').select('id, exam_code, exam_name, total_questions');
+    if (isNumEcId) {
+      ecQuery = ecQuery.eq('id', Number(examId));
+    } else if (isUuidId) {
+      ecQuery = ecQuery.or(`exam_code.eq.${lookupCode},id.eq.${examId}`);
+    } else {
+      ecQuery = ecQuery.eq('exam_code', lookupCode);
+    }
+    const ecRes = await ecQuery.maybeSingle();
     if (ecRes.data) {
       const ecRow = ecRes.data;
       exam = exam || { title: ecRow.exam_name || ecRow.exam_code };
@@ -1490,10 +1504,19 @@ export async function exportPdfReport(req: Request, res: Response): Promise<void
     results = resRows.data || [];
   }
 
-  // Fallback for exam_code exams
+  // Fallback for exam_code exams (supports exam_code string AND numeric/UUID exam_codes.id)
   if (results.length === 0) {
     const lookupCode = String(exam?.exam_code || examId || '').toUpperCase().trim();
-    const ecRes = await supabase.from('exam_codes').select('exam_code, exam_name, duration_minutes, total_questions').eq('exam_code', lookupCode).maybeSingle();
+    const isNumEcId = /^\d+$/.test(String(examId || '').trim());
+    let ecQuery = supabase.from('exam_codes').select('id, exam_code, exam_name, duration_minutes, total_questions');
+    if (isNumEcId) {
+      ecQuery = ecQuery.eq('id', Number(examId));
+    } else if (isUuidId) {
+      ecQuery = ecQuery.or(`exam_code.eq.${lookupCode},id.eq.${examId}`);
+    } else {
+      ecQuery = ecQuery.eq('exam_code', lookupCode);
+    }
+    const ecRes = await ecQuery.maybeSingle();
     if (ecRes.data) {
       const ecRow = ecRes.data;
       exam = exam || { title: ecRow.exam_name || ecRow.exam_code, duration_minutes: ecRow.duration_minutes || 60 };
@@ -2200,8 +2223,8 @@ export async function createStaff(req: Request, res: Response): Promise<void> {
   // Lookup college name if college_id is set
   let collegeName: string | undefined = undefined;
   if (effectiveCollegeId) {
-    const { data: col } = await supabase.from('colleges').select('name').eq('id', effectiveCollegeId).maybeSingle();
-    if (col?.name) collegeName = col.name;
+    const { data: col } = await supabase.from('colleges').select('college_name').eq('id', effectiveCollegeId).maybeSingle();
+    if (col?.college_name) collegeName = col.college_name;
   }
 
   // Trigger role-based email template (Resend)
@@ -2588,24 +2611,27 @@ export async function overrideScore(req: Request, res: Response): Promise<void> 
  * Update exam security, passing %, and feature toggles
  */
 export async function updateExamSettings(req: Request, res: Response): Promise<void> {
-  const { id } = req.params;
+  const id = String(req.params.id || '').trim();
   const settings = { ...(req.body || {}) };
   delete settings.confirm_live_exam;
-  const { invalidateExamCaches } = await import('./examCodeController');
 
+  const { existingExam, existingEc } = await findExamAndCodeRecord(id);
+  if (!existingExam && !existingEc) {
+    res.status(404).json({ success: false, error: 'Exam not found. Refresh the exam list and try again.' });
+    return;
+  }
+
+  const resolvedCode = String(settings.exam_code || existingEc?.exam_code || existingExam?.exam_code || '').trim().toUpperCase() || undefined;
   const allowed = await enforceLiveExamConfirmation(
     req,
     res,
-    { examId: String(id), examCode: settings.exam_code },
+    { examId: existingExam?.id ? String(existingExam.id) : id, examCode: resolvedCode },
     'update settings for this live exam'
   );
   if (!allowed) return;
 
   const {
-    isDbColumnMissingError,
-    extractMissingDbColumn,
     isDbValueTooLongError,
-    formatDbError,
   } = await import('../utils/questionNormalize');
 
   // Sanitize numeric & date inputs so Postgres never receives "" or NaN (22P02 invalid input syntax)
@@ -2615,7 +2641,7 @@ export async function updateExamSettings(req: Request, res: Response): Promise<v
       if (parsedNum === null) {
         delete settings[numKey];
       } else if (Number.isNaN(parsedNum)) {
-        res.status(400).json({ success: false, error: `Invalid numeric value for ${numKey}. Please enter a valid number.` });
+        res.status(400).json({ success: false, error: 'Please enter a valid number for exam timing, passing percentage, or violation limit.' });
         return;
       } else {
         settings[numKey] = parsedNum;
@@ -2626,7 +2652,7 @@ export async function updateExamSettings(req: Request, res: Response): Promise<v
     if (settings[dateKey] !== undefined) {
       const parsedDate = parseOptionalDateString(settings[dateKey]);
       if (parsedDate === 'INVALID') {
-        res.status(400).json({ success: false, error: `Invalid date/time value for ${dateKey}.` });
+        res.status(400).json({ success: false, error: 'Please enter a valid start/end date and time.' });
         return;
       }
       if (parsedDate === null) delete settings[dateKey];
@@ -2634,116 +2660,103 @@ export async function updateExamSettings(req: Request, res: Response): Promise<v
     }
   }
 
-  let updates: Record<string, any> = {
-    ...settings,
-    updated_at: new Date().toISOString(),
+  const runAdaptiveUpdate = async (
+    table: 'exams' | 'exam_codes',
+    rowId: string | number,
+    initialPayload: Record<string, any>
+  ) => {
+    let payload = { ...initialPayload };
+    let resUpd = await supabase.from(table).update(payload).eq('id', rowId).select('*').maybeSingle();
+    for (let pass = 0; pass < 8 && resUpd.error && isDbColumnMissingError(resUpd.error); pass++) {
+      const offendingCol = extractMissingDbColumn(resUpd.error);
+      if (offendingCol && payload[offendingCol] !== undefined) {
+        delete payload[offendingCol];
+      } else {
+        for (const col of ['shuffle_options', 'allow_reentry', 'shuffle_questions', 'fullscreen_lock', 'tab_switch_detection', 'is_leaderboard_public', 'leaderboard_enabled']) {
+          delete payload[col];
+        }
+      }
+      resUpd = await supabase.from(table).update(payload).eq('id', rowId).select('*').maybeSingle();
+    }
+    return resUpd;
   };
 
   let updated: any = null;
   let error: any = null;
-  const isUuidId = isUuid(id);
-  if (isUuidId) {
-    const resEx = await supabase
-      .from('exams')
-      .update(updates)
-      .eq('id', id)
-      .select('*')
-      .maybeSingle();
+  if (existingExam) {
+    const examUpdates: Record<string, any> = {
+      ...settings,
+      ...(settings.is_leaderboard_public !== undefined && settings.leaderboard_enabled === undefined
+        ? { leaderboard_enabled: Boolean(settings.is_leaderboard_public), is_leaderboard_public: Boolean(settings.is_leaderboard_public) }
+        : {}),
+      ...(settings.leaderboard_enabled !== undefined && settings.is_leaderboard_public === undefined
+        ? { is_leaderboard_public: Boolean(settings.leaderboard_enabled) }
+        : {}),
+      updated_at: new Date().toISOString(),
+    };
+    const resEx = await runAdaptiveUpdate('exams', existingExam.id, examUpdates);
     updated = resEx.data;
     error = resEx.error;
   }
 
-  for (let retryPass = 0; retryPass < 6 && error && isDbColumnMissingError(error); retryPass++) {
-    const offendingCol = extractMissingDbColumn(error);
-    const trimmed = { ...updates };
-    if (offendingCol && trimmed[offendingCol] !== undefined) {
-      delete trimmed[offendingCol];
-    } else {
-      delete trimmed.shuffle_options;
-      delete trimmed.allow_reentry;
-      delete trimmed.shuffle_questions;
-      delete trimmed.fullscreen_lock;
-      delete trimmed.tab_switch_detection;
-    }
-    updates = trimmed;
-    const retry = await supabase
-      .from('exams')
-      .update(updates)
-      .eq('id', id)
-      .select('*')
-      .maybeSingle();
-    updated = retry.data;
-    error = retry.error;
-  }
-
   if (error) {
-    res.status(isDbValueTooLongError(error) ? 400 : 500).json({ success: false, error: formatDbError(error) });
+    res.status(isDbValueTooLongError(error) ? 400 : 500).json({
+      success: false,
+      error: formatUserDbError(error, 'Could not save exam settings. Check your inputs and try again.'),
+    });
     return;
   }
 
-  if (updated?.exam_code) {
-    const code = String(updated.exam_code).toUpperCase();
-    const ecMirror: Record<string, any> = { updated_at: new Date().toISOString() };
-    for (const k of ['duration_minutes', 'passing_percentage', 'proctoring_enabled', 'negative_marking', 'results_published', 'is_active', 'is_launched', 'max_violations', 'shuffle_questions', 'shuffle_options', 'allow_reentry', 'fullscreen_lock', 'tab_switch_detection']) {
-      if (settings[k] !== undefined) ecMirror[k] = settings[k];
-    }
-    if (settings.title !== undefined) ecMirror.exam_name = settings.title;
-    let ecPayload = { ...ecMirror };
-    let { error: ecErr } = await supabase.from('exam_codes').update(ecPayload).eq('exam_code', code);
-    for (let retryPass = 0; retryPass < 6 && ecErr && isDbColumnMissingError(ecErr); retryPass++) {
-      const missingCol = extractMissingDbColumn(ecErr);
-      if (missingCol && ecPayload[missingCol] !== undefined) {
-        delete ecPayload[missingCol];
-      } else {
-        delete ecPayload.shuffle_questions;
-        delete ecPayload.shuffle_options;
-        delete ecPayload.allow_reentry;
-        delete ecPayload.fullscreen_lock;
-        delete ecPayload.tab_switch_detection;
-      }
-      const retryEc = await supabase.from('exam_codes').update(ecPayload).eq('exam_code', code);
-      ecErr = retryEc.error;
-    }
-    invalidateExamCaches(code);
-  } else {
-    // Fallback: exam originated directly in exam_codes table
-    const ecPayload: Record<string, any> = { updated_at: new Date().toISOString() };
-    for (const k of ['duration_minutes', 'passing_percentage', 'proctoring_enabled', 'negative_marking', 'results_published', 'is_leaderboard_public', 'is_active', 'is_launched', 'max_violations', 'shuffle_questions', 'shuffle_options', 'allow_reentry']) {
-      if (settings[k] !== undefined) ecPayload[k] = settings[k];
-    }
-    if (settings.title !== undefined) ecPayload.exam_name = settings.title;
-    if (settings.exam_code !== undefined) ecPayload.exam_code = String(settings.exam_code).toUpperCase();
-    let ecUpdQ = supabase.from('exam_codes').update(ecPayload);
-    if (isUuidId) {
-      ecUpdQ = ecUpdQ.or(`id.eq.${sanitizePostgrestValue(id)},exam_code.eq.${sanitizePostgrestValue(String(id).toUpperCase())}`);
-    } else {
-      ecUpdQ = ecUpdQ.eq('exam_code', sanitizePostgrestValue(String(id).toUpperCase()));
-    }
-    const { data: ecUpdated, error: ecErr } = await ecUpdQ
-      .select('*')
-      .maybeSingle();
+  const ecPayload: Record<string, any> = { updated_at: new Date().toISOString() };
+  for (const k of ['duration_minutes', 'passing_percentage', 'proctoring_enabled', 'negative_marking', 'results_published', 'is_leaderboard_public', 'is_active', 'is_launched', 'max_violations', 'shuffle_questions', 'shuffle_options', 'allow_reentry', 'fullscreen_lock', 'tab_switch_detection']) {
+    if (settings[k] !== undefined) ecPayload[k] = settings[k];
+  }
+  if (settings.leaderboard_enabled !== undefined && ecPayload.is_leaderboard_public === undefined) {
+    ecPayload.is_leaderboard_public = Boolean(settings.leaderboard_enabled);
+  }
+  if (settings.title !== undefined) ecPayload.exam_name = settings.title;
+  if (settings.exam_name !== undefined) ecPayload.exam_name = settings.exam_name;
+  if (settings.exam_code !== undefined) ecPayload.exam_code = String(settings.exam_code).trim().toUpperCase();
 
-    if (ecErr) {
-      res.status(500).json({ success: false, error: ecErr.message });
-      return;
+  let ecUpdated: any = null;
+  let ecErr: any = null;
+  if (existingEc) {
+    const resEc = await runAdaptiveUpdate('exam_codes', existingEc.id, ecPayload);
+    ecUpdated = resEc.data;
+    ecErr = resEc.error;
+  } else if (resolvedCode) {
+    const { data: ecByCode } = await supabase.from('exam_codes').select('id').eq('exam_code', resolvedCode).maybeSingle();
+    if (ecByCode?.id) {
+      const resEc = await runAdaptiveUpdate('exam_codes', ecByCode.id, ecPayload);
+      ecUpdated = resEc.data;
+      ecErr = resEc.error;
     }
-    if (!ecUpdated) {
-      res.status(404).json({ success: false, error: 'Exam not found' });
-      return;
-    }
-    if (ecUpdated.exam_code) invalidateExamCaches(String(ecUpdated.exam_code));
-    res.json({
-      success: true,
-      message: 'Exam settings updated successfully.',
-      exam: { ...ecUpdated, title: ecUpdated.exam_name || ecUpdated.exam_code },
+  }
+
+  if (ecErr && !updated) {
+    res.status(isDbValueTooLongError(ecErr) ? 400 : 500).json({
+      success: false,
+      error: formatUserDbError(ecErr, 'Could not save exam settings. Check your inputs and try again.'),
     });
+    return;
+  }
+
+  const finalCode = String(ecUpdated?.exam_code || updated?.exam_code || resolvedCode || '').toUpperCase();
+  if (finalCode) {
+    invalidateExamCaches(finalCode);
+    invalidateCache(`leaderboard:${finalCode}`);
+  }
+
+  const mergedExam = updated || (ecUpdated ? { ...ecUpdated, title: ecUpdated.exam_name || ecUpdated.exam_code } : null);
+  if (!mergedExam) {
+    res.status(404).json({ success: false, error: 'Exam not found. Refresh the exam list and try again.' });
     return;
   }
 
   res.json({
     success: true,
-    message: 'Exam settings updated successfully.',
-    exam: updated,
+    message: 'Exam settings saved successfully.',
+    exam: mergedExam,
   });
 }
 
@@ -3589,23 +3602,34 @@ export async function updateQuestion(req: Request, res: Response): Promise<void>
       }
     }
 
-    if (!pastExamPreserved && existingEc) {
-      let { data, error } = await supabase
-        .from('questions_ec')
-        .update(updates)
-        .eq('id', id)
-        .select()
-        .maybeSingle();
-
-      if (error && (String(error.code || '') === '42703' || String(error.code || '') === 'PGRST204')) {
-        const { pinned_options: _po, department: _dep, category: _cat, ...compatUpdates } = updates;
-        const retry = await supabase.from('questions_ec').update(compatUpdates).eq('id', id).select().maybeSingle();
-        data = retry.data;
-        error = retry.error;
+    const adaptiveQuestionUpdate = async (
+      table: 'questions_ec' | 'questions',
+      rowId: string,
+      payloadInput: Record<string, any>
+    ) => {
+      let payload = { ...payloadInput };
+      let resQ = await supabase.from(table).update(payload).eq('id', rowId).select().maybeSingle();
+      for (let pass = 0; pass < 8 && resQ.error && isDbColumnMissingError(resQ.error); pass++) {
+        const missingCol = extractMissingDbColumn(resQ.error);
+        if (missingCol && payload[missingCol] !== undefined) {
+          delete payload[missingCol];
+        } else {
+          for (const optCol of ['pinned_options', 'department', 'category', 'question_text', 'negative_marks', 'starter_code', 'section']) {
+            delete payload[optCol];
+          }
+        }
+        resQ = await supabase.from(table).update(payload).eq('id', rowId).select().maybeSingle();
       }
+      return resQ;
+    };
 
+    if (!pastExamPreserved && existingEc) {
+      const { data, error } = await adaptiveQuestionUpdate('questions_ec', String(id), updates);
       if (error) {
-        res.status(500).json({ success: false, error: error.message });
+        res.status(500).json({
+          success: false,
+          error: formatUserDbError(error, 'Could not save question changes. Check your options and try again.'),
+        });
         return;
       }
       ecData = data;
@@ -3613,43 +3637,62 @@ export async function updateQuestion(req: Request, res: Response): Promise<void>
 
     // Sync/Update master question bank (`questions` table — never overwrites saved paper or past exam snapshots)
     let bankData: any = null;
-    try {
-      const syncPayload: Record<string, any> = {};
-      if (updates.question) {
-        syncPayload.question = updates.question;
-        syncPayload.question_text = updates.question;
-      }
-      const refData = ecData || body;
-      if (refData && (updates.option_a !== undefined || updates.option_b !== undefined || updates.option_c !== undefined || updates.option_d !== undefined)) {
-        syncPayload.options = [refData.option_a, refData.option_b, refData.option_c, refData.option_d].filter(Boolean);
-        syncPayload.option_a = refData.option_a;
-        syncPayload.option_b = refData.option_b;
-        syncPayload.option_c = refData.option_c;
-        syncPayload.option_d = refData.option_d;
-      } else if (updates.options) {
-        syncPayload.options = updates.options;
-      }
-      if (updates.correct_answer) {
-        syncPayload.correct_option = updates.correct_answer.toLowerCase();
-        syncPayload.correct_answer = updates.correct_answer;
-      }
-      if (updates.marks !== undefined) syncPayload.marks = updates.marks;
-      if (updates.penalty !== undefined) {
-        syncPayload.penalty = updates.penalty;
-        syncPayload.negative_marks = updates.penalty;
-      }
-      if (updates.topic !== undefined) syncPayload.topic = updates.topic;
-      if (updates.section !== undefined) syncPayload.section = updates.section;
-      if (updates.difficulty !== undefined) syncPayload.difficulty = updates.difficulty;
-      if (updates.question_type !== undefined) syncPayload.type = updates.question_type;
-      if (updates.pinned_options !== undefined) syncPayload.pinned_options = updates.pinned_options;
-      if (updates.department !== undefined) syncPayload.department = updates.department;
-      if (updates.category !== undefined) syncPayload.category = updates.category;
-      if (Object.keys(syncPayload).length > 0) {
-        const { data: qUpd } = await supabase.from('questions').update(syncPayload).eq('id', id).select().maybeSingle();
+    let bankErr: any = null;
+    const syncPayload: Record<string, any> = {};
+    if (updates.question) {
+      syncPayload.question = updates.question;
+      syncPayload.question_text = updates.question;
+    }
+    const refData = ecData || body;
+    if (refData && (updates.option_a !== undefined || updates.option_b !== undefined || updates.option_c !== undefined || updates.option_d !== undefined)) {
+      syncPayload.options = [refData.option_a, refData.option_b, refData.option_c, refData.option_d].filter(Boolean);
+      syncPayload.option_a = refData.option_a;
+      syncPayload.option_b = refData.option_b;
+      syncPayload.option_c = refData.option_c;
+      syncPayload.option_d = refData.option_d;
+    } else if (updates.options) {
+      syncPayload.options = updates.options;
+    }
+    if (updates.correct_answer) {
+      syncPayload.correct_option = updates.correct_answer.toLowerCase();
+      syncPayload.correct_answer = updates.correct_answer;
+    }
+    if (updates.marks !== undefined) syncPayload.marks = updates.marks;
+    if (updates.penalty !== undefined) {
+      syncPayload.penalty = updates.penalty;
+      syncPayload.negative_marks = updates.penalty;
+    }
+    if (updates.topic !== undefined) syncPayload.topic = updates.topic;
+    if (updates.section !== undefined) syncPayload.section = updates.section;
+    if (updates.difficulty !== undefined) syncPayload.difficulty = updates.difficulty;
+    if (updates.question_type !== undefined) syncPayload.type = updates.question_type;
+    if (updates.pinned_options !== undefined) syncPayload.pinned_options = updates.pinned_options;
+    if (updates.department !== undefined) syncPayload.department = updates.department;
+    if (updates.category !== undefined) syncPayload.category = updates.category;
+    if (Object.keys(syncPayload).length > 0) {
+      try {
+        const { data: qUpd, error: qErr } = await adaptiveQuestionUpdate('questions', String(id), syncPayload);
         bankData = qUpd;
+        bankErr = qErr;
+      } catch (e) {
+        bankErr = e;
       }
-    } catch { }
+    }
+
+    if (!pastExamPreserved && !ecData && !bankData) {
+      if (bankErr) {
+        res.status(500).json({
+          success: false,
+          error: formatUserDbError(bankErr, 'Could not save question changes. Refresh and try again.'),
+        });
+        return;
+      }
+      res.status(404).json({
+        success: false,
+        error: 'Question could not be found in the question bank. Refresh the list and try again.',
+      });
+      return;
+    }
 
     if (ecData?.exam_code && !pastExamPreserved) invalidateExamCaches(String(ecData.exam_code));
 
@@ -3657,9 +3700,15 @@ export async function updateQuestion(req: Request, res: Response): Promise<void>
       success: true,
       question: ecData || bankData || { id, ...updates },
       past_exam_preserved: pastExamPreserved,
+      message: pastExamPreserved
+        ? 'Past exam snapshot preserved so submitted student results remain unchanged.'
+        : 'Question and options saved successfully.',
     });
   } catch (err: any) {
-    res.status(500).json({ success: false, error: err.message || 'Failed to update question' });
+    res.status(500).json({
+      success: false,
+      error: formatUserDbError(err, 'Could not save question changes. Please try again.'),
+    });
   }
 }
 

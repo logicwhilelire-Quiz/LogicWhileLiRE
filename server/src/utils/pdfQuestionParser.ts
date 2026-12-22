@@ -317,7 +317,13 @@ export function parsePdfQuestions(buffer: Buffer): ParsedPdfQuestionRow[] {
     if (/^LogicWhile\s*LiRE\s+•/i.test(line) || /^Page\s+\d+\s+of\s+\d+/i.test(line)) continue;
 
     // Section heading detection (e.g. "01 Reasoning Ability (15 Qs • 15 Marks)" or "Section 1: Aptitude")
+    const labeledSec = line.match(/^Section\s+(\d{1,2})\s*[:.-]\s*([A-Za-z][A-Za-z0-9\s&/+-]{2,45})$/i);
     const secMatch = line.match(/^((?:\d{1,2}\s+|Section\s+\d+[:.\s-]*)[A-Za-z][A-Za-z0-9\s&/+-]{2,45}?)(?:\s*\(\d+\s*Q|\s*$)/i);
+    if (labeledSec && !/^Q\d+/i.test(line) && !/Marks:/i.test(line)) {
+      commitCurrent();
+      currentSection = `${String(Number(labeledSec[1])).padStart(2, '0')} ${labeledSec[2].trim()}`;
+      continue;
+    }
     if (secMatch && !/^Q\d+/i.test(line) && !/^[A-E][.)]\s/.test(line) && !/Marks:/i.test(line)) {
       if (/\(\d+\s*Qs?\b|^Section\s+\d+/i.test(line) || /^\d{2}\s+[A-Z]/.test(line)) {
         commitCurrent();
@@ -326,18 +332,21 @@ export function parsePdfQuestions(buffer: Buffer): ParsedPdfQuestionRow[] {
       }
     }
 
-    // Question start: "Q1. [MCQ] • 1 Mark • Easy" or "Q1. Question text..."
+    // Question start: "Q1. [MCQ] • 1 Mark • Easy" or "Q1. Question text..." or "Question 1"
     const qHeader = line.match(/^Q(\d+)[.:]?\s*(?:\[([A-Za-z]+)\])?(?:\s*[•|]\s*(?:Marks:\s*NA[^•|]*|(\d+(?:\.\d+)?)\s*Marks?))?(?:\s*[•|]\s*Set\s+[A-Z])?(?:\s*[•|]\s*(Easy|Medium|Hard))?\s*(.*)$/i);
-    if (qHeader) {
+    const wordQHeader = !qHeader ? line.match(/^Question\s+(\d+)(?:\s*[:.]\s*(.*))?$/i) : null;
+    if (qHeader || wordQHeader) {
       commitCurrent();
-      const qTypeRaw = (qHeader[2] || 'MCQ').toUpperCase();
-      const marksVal = qHeader[3] ? Number(qHeader[3]) : (qTypeRaw === 'ESSAY' ? 0 : 1);
-      const rest = (qHeader[5] || '').trim();
+      const isWordStyle = Boolean(wordQHeader);
+      const qNum = isWordStyle ? Number(wordQHeader![1]) : Number(qHeader![1]);
+      const qTypeRaw = isWordStyle ? (currentSection.toLowerCase().includes('writing') || currentSection.toLowerCase().includes('essay') ? 'ESSAY' : 'MCQ') : (qHeader![2] || 'MCQ').toUpperCase();
+      const marksVal = !isWordStyle && qHeader![3] ? Number(qHeader![3]) : (qTypeRaw === 'ESSAY' ? 0 : 1);
+      const rest = (isWordStyle ? (wordQHeader![2] || '') : (qHeader![5] || '')).trim();
       current = {
-        num: Number(qHeader[1]),
+        num: qNum,
         type: qTypeRaw === 'CODE' ? 'Coding' : qTypeRaw === 'ESSAY' ? 'Essay' : qTypeRaw === 'PSEUDOCODE' ? 'Pseudocode' : qTypeRaw === 'APTITUDE' ? 'Aptitude' : qTypeRaw === 'DIAGRAM' ? 'Diagram' : 'MCQ',
         marks: marksVal,
-        difficulty: qHeader[4] ? qHeader[4].replace(/^./, (c) => c.toUpperCase()) : 'Medium',
+        difficulty: !isWordStyle && qHeader![4] ? qHeader![4].replace(/^./, (c) => c.toUpperCase()) : 'Medium',
         section: currentSection,
         question: rest ? [rest] : [],
         options: { A: '', B: '', C: '', D: '', E: '' },
@@ -371,7 +380,7 @@ export function parsePdfQuestions(buffer: Buffer): ParsedPdfQuestionRow[] {
     if (!current) continue;
 
     // Inline Answer: "Answer: B" or "Correct Answer: B" or "Ans: E" or "Answer: 5"
-    const ansMatch = line.match(/^(?:correct\s+answer(?:\(s\))?|correct\s+option|answer|ans|key)\s*[:=-]\s*(?:option\s*)?\(?([A-E1-5])\)?(?:\s*[—.-]\s*(.*))?$/i);
+    const ansMatch = line.match(/^(?:correct\s+answer(?:\(s\))?|correct\s+option|answer|ans|key)\s*[:=-]\s*(?:(?:option|choice|part)\s*)?\(?([A-E1-5])\)?(?:\s*[—.-]\s*(.*))?$/i);
     if (ansMatch) {
       const rawK = ansMatch[1].toUpperCase();
       current.ans = /^[1-5]$/.test(rawK) ? ['A', 'B', 'C', 'D', 'E'][Number(rawK) - 1] : rawK;

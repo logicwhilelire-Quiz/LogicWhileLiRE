@@ -272,7 +272,7 @@ router.get('/', async (_req: Request, res: Response) => {
     const [{ data: ecAttempts }, { data: legacyResults }] = await Promise.all([
       supabase
         .from('exam_code_attempts')
-        .select('score, max_score, total_marks, percentage, topic_breakdown, status')
+        .select('score, max_score, topic_breakdown, status')
         .in('status', ['completed', 'submitted', 'auto_submitted_expired'])
         .limit(500),
       supabase
@@ -284,10 +284,8 @@ router.get('/', async (_req: Request, res: Response) => {
     const pctList: number[] = [];
 
     for (const a of ecAttempts || []) {
-      const maxM = Number(a.max_score || a.total_marks || 0);
-      const pct = a.percentage !== undefined && a.percentage !== null
-        ? Number(a.percentage)
-        : maxM > 0 ? Math.round((Number(a.score || 0) / maxM) * 100) : 0;
+      const maxM = Number(a.max_score || 0);
+      const pct = maxM > 0 ? Math.round((Number(a.score || 0) / maxM) * 100) : 0;
       pctList.push(pct);
       totalEvaluated += 1;
       const tb = a.topic_breakdown as Record<string, any> | null;

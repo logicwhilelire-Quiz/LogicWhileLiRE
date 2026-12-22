@@ -57,7 +57,22 @@ import {
   broadcastStudentBlocked,
   broadcastAttemptReset,
   getExamStartedState,
+  checkConcurrentDeviceConflict,
+  evictPriorAttemptSockets,
+  touchActiveExamClient,
+  releaseActiveExamClient,
 } from '../services/socketService';
+
+function getRequestDeviceMeta(req: Request): { deviceId?: string; tabId?: string; providedToken?: string } {
+  const rawDev = req.body?.device_id || req.body?.deviceId || req.body?.deviceFingerprint || req.query?.device_id || req.query?.deviceId || req.headers['x-device-id'];
+  const rawTab = req.body?.tab_id || req.body?.tabId || req.query?.tab_id || req.query?.tabId || req.headers['x-tab-id'];
+  const rawTok = req.body?.session_token || req.body?.sessionToken || req.query?.session_token || req.query?.sessionToken;
+  return {
+    deviceId: rawDev ? String(rawDev).trim().slice(0, 128) : undefined,
+    tabId: rawTab ? String(rawTab).trim().slice(0, 128) : undefined,
+    providedToken: rawTok ? String(rawTok).trim().slice(0, 256) : undefined,
+  };
+}
 
 // ─────────────────────────────────────────────
 // SESSION TOKEN UTILITIES  (1a: concurrent-session block)
@@ -2340,21 +2355,14 @@ export async function verifyExamEntry(req: Request, res: Response): Promise<void
     examStatusLower === 'in_progress'
   );
 
-  // 2. Time window check
+  // 2. Time window check (schedule start_time is a formality when Admin/Inspector starts exam manually)
   const now = new Date();
   const startTime = new Date(exam.start_time);
   const endTime = new Date(exam.end_time);
 
-  if (now < startTime) {
-    const diffMs = startTime.getTime() - now.getTime();
-    const diffMins = Math.ceil(diffMs / 60000);
-    const startIst = startTime.toLocaleString('en-IN', { timeZone: 'Asia/Kolkata', dateStyle: 'medium', timeStyle: 'short' });
-    res.status(403).json({
-      success: false,
-      error: `This exam has not started yet. It opens on ${startIst} IST (in ${diffMins} minute(s)).`,
-      code: 'EXAM_NOT_STARTED',
-    });
-    return;
+  if (now < startTime && !isExamStarted && !memoryReleased && !isDemoExam) {
+    // Allow candidate into Waiting Lobby before nominal schedule date; only Admin Start opens the test.
+    // (Waiting lobby & release check below handles holding cleanly until Admin clicks Start.)
   }
 
   if (now > endTime) {
@@ -2388,8 +2396,26 @@ export async function verifyExamEntry(req: Request, res: Response): Promise<void
     .limit(1);
   const existing = Array.isArray(existingRows) && existingRows.length > 0 ? existingRows[0] : null;
 
+  const { deviceId, tabId, providedToken } = getRequestDeviceMeta(req);
+
   if (existing) {
     if (existing.status === 'in_progress' || existing.status === 'active') {
+      const deviceConflict = checkConcurrentDeviceConflict({
+        examCode: ec,
+        hallTicket: canonicalRoll,
+        deviceId,
+        tabId,
+        sessionToken: providedToken,
+      });
+      if (deviceConflict.conflict) {
+        res.status(409).json({
+          success: false,
+          code: deviceConflict.code || 'CONCURRENT_DEVICE_ACTIVE',
+          error: deviceConflict.message,
+        });
+        return;
+      }
+
       // ── 1a: Concurrent-session block ──────────────────────────────────────
       // Issue a FRESH session_token so any previously-open browser is evicted.
       // The new token is returned to THIS caller; the old tab's token no longer
@@ -2399,6 +2425,15 @@ export async function verifyExamEntry(req: Request, res: Response): Promise<void
         .from('exam_code_attempts')
         .update({ session_token: freshToken, last_resumed_at: new Date().toISOString() })
         .eq('id', existing.id);
+
+      evictPriorAttemptSockets({
+        examCode: ec,
+        hallTicket: canonicalRoll,
+        attemptId: String(existing.id),
+        sessionToken: freshToken,
+        deviceId,
+        tabId,
+      });
 
       res.json({
         success: true,
@@ -2428,11 +2463,36 @@ export async function verifyExamEntry(req: Request, res: Response): Promise<void
     }
 
     if (existing.status === 'waiting_verification' || existing.status === 'in_lobby' || existing.status === 'released') {
+      const deviceConflict = checkConcurrentDeviceConflict({
+        examCode: ec,
+        hallTicket: canonicalRoll,
+        deviceId,
+        tabId,
+        sessionToken: providedToken,
+      });
+      if (deviceConflict.conflict) {
+        res.status(409).json({
+          success: false,
+          code: deviceConflict.code || 'CONCURRENT_DEVICE_ACTIVE',
+          error: deviceConflict.message,
+        });
+        return;
+      }
+
       const freshToken = generateSessionToken();
       await supabase
         .from('exam_code_attempts')
         .update({ session_token: freshToken, last_resumed_at: new Date().toISOString() })
         .eq('id', existing.id);
+
+      evictPriorAttemptSockets({
+        examCode: ec,
+        hallTicket: canonicalRoll,
+        attemptId: String(existing.id),
+        sessionToken: freshToken,
+        deviceId,
+        tabId,
+      });
 
       const isRel = Boolean(isExamStarted || memoryReleased || existing.status === 'released' || existing.override_reason === 'status:released');
       if (!isDemoExam && !isRel) {
@@ -2597,6 +2657,15 @@ export async function verifyExamEntry(req: Request, res: Response): Promise<void
     return;
   }
 
+  touchActiveExamClient({
+    examCode: ec,
+    hallTicket: canonicalRoll,
+    attemptId: String(attempt.id),
+    deviceId,
+    tabId,
+    sessionToken: newToken,
+  });
+
   const isReleasedNow = Boolean(isExamStarted || memoryReleased);
   if (!isDemoExam && !isReleasedNow) {
     res.status(403).json({
@@ -2749,6 +2818,18 @@ export async function getExamCodeQuestions(req: Request, res: Response): Promise
       .limit(1)
       .maybeSingle();
     activeAttemptRecord = attRec || null;
+  }
+
+  if (activeAttemptRecord && (studentHt || activeAttemptRecord.hall_ticket_no)) {
+    const reqMeta = getRequestDeviceMeta(req);
+    touchActiveExamClient({
+      examCode: exam.exam_code || ec,
+      hallTicket: String(activeAttemptRecord.hall_ticket_no || studentHt),
+      attemptId: String(activeAttemptRecord.id),
+      deviceId: reqMeta.deviceId,
+      tabId: reqMeta.tabId,
+      sessionToken: session_token ? String(session_token) : undefined,
+    });
   }
 
   const effectiveCode = exam.exam_code || ec;
@@ -3026,6 +3107,16 @@ export async function submitExamCodeAttempt(req: Request, res: Response): Promis
     res.status(404).json({ success: false, error: 'Exam not found or unavailable for your section', code: 'EXAM_NOT_FOUND' });
     return;
   }
+
+  const reqMetaResume = getRequestDeviceMeta(req);
+  touchActiveExamClient({
+    examCode: code,
+    hallTicket: String(studentHt || attempt.hall_ticket_no || ''),
+    attemptId: String(attempt.id),
+    deviceId: reqMetaResume.deviceId,
+    tabId: reqMetaResume.tabId,
+    sessionToken: session_token ? String(session_token) : undefined,
+  });
   if (['completed', 'submitted', 'auto_submitted_expired'].includes(String(attempt.status || ''))) {
     let scoreVal = Number(attempt.score ?? 0);
     let maxVal = Number(attempt.max_score ?? 100);
@@ -3473,12 +3564,18 @@ export async function submitExamCodeAttempt(req: Request, res: Response): Promis
 
   const pctValue = maxScore > 0 ? Math.round((totalScore / maxScore) * 100) : 0;
 
-  // Build per-section time summary & answer-reveal-gated question review
-  const sectionTimesSummary: Record<string, { elapsed_seconds: number; allocated_seconds: number; status: string }> = {};
+  // Build per-section time summary (strictly in section sequence) & answer-reveal-gated question review
+  const sectionTimesSummary: Record<string, { elapsed_seconds: number; allocated_seconds: number; status: string; order: number }> = {};
   const rawSecTimers = (attempt.section_timers && (attempt.section_timers as any).sections)
     || (topicBreakdown as any)?.__section_timers?.sections;
   if (rawSecTimers && typeof rawSecTimers === 'object') {
-    for (const [secName, info] of Object.entries(rawSecTimers) as Array<[string, any]>) {
+    const orderedSecEntries = Object.entries(rawSecTimers).sort(([nameA, a]: [string, any], [nameB, b]: [string, any]) => {
+      const oa = Number.isFinite(Number(a?.order)) ? Number(a.order) : Number.MAX_SAFE_INTEGER;
+      const ob = Number.isFinite(Number(b?.order)) ? Number(b.order) : Number.MAX_SAFE_INTEGER;
+      if (oa !== ob) return oa - ob;
+      return String(nameA).localeCompare(String(nameB), undefined, { numeric: true, sensitivity: 'base' });
+    });
+    orderedSecEntries.forEach(([secName, info]: [string, any], idx: number) => {
       const totalS = Number(info?.duration_seconds ?? info?.total_seconds ?? info?.total ?? 0);
       const remS = Number(info?.remaining_seconds ?? info?.remaining ?? 0);
       let elapsedS = Number(info?.elapsed_seconds ?? NaN);
@@ -3497,8 +3594,9 @@ export async function submitExamCodeAttempt(req: Request, res: Response): Promis
         elapsed_seconds: Math.max(0, Math.round(elapsedS)),
         allocated_seconds: Math.max(0, Math.round(totalS)),
         status: String(info?.status || 'completed'),
+        order: Number.isFinite(Number(info?.order)) ? Number(info.order) : idx,
       };
-    }
+    });
   }
 
   let answerRevealEnabled = Boolean((exam as any).show_answers_in_review);
@@ -3617,6 +3715,7 @@ export async function submitExamCodeAttempt(req: Request, res: Response): Promis
       if (q.explanation) reviewItem.explanation = q.explanation;
     }
     return reviewItem;
+  releaseActiveExamClient(effectiveCode, canonicalCandidate, false);
   });
 
   // Queue non-blocking result scorecard + leaderboard + attempted/unattempted question summary email
@@ -4183,10 +4282,29 @@ export async function saveExamCodeAnswer(req: Request, res: Response): Promise<v
     return;
   }
 
+  const reqMetaResume = getRequestDeviceMeta(req);
+  touchActiveExamClient({
+    examCode: code,
+    hallTicket: String(studentHt || attempt.hall_ticket_no || ''),
+    attemptId: String(attempt.id),
+    deviceId: reqMetaResume.deviceId,
+    tabId: reqMetaResume.tabId,
+    sessionToken: session_token ? String(session_token) : undefined,
+  });
+
   const existing = { ...((attempt.partial_answers as Record<string, string>) || {}) };
   const existingCode = { ...((attempt.code_answers as Record<string, string>) || {}) };
   let codeDirty = false;
   const reqType = String(req.body?.type || '').toLowerCase();
+  const reqMeta = getRequestDeviceMeta(req);
+  touchActiveExamClient({
+    examCode: code,
+    hallTicket: String(studentHt || attempt.hall_ticket_no || ''),
+    attemptId: String(attempt.id),
+    deviceId: reqMeta.deviceId,
+    tabId: reqMeta.tabId,
+    sessionToken: session_token ? String(session_token) : undefined,
+  });
 
   // Enforce closed-exam lock on answer saving (#2): bypass stale metadata cache with a live DB status/end_time read
   let liveExamRow: any = exam;
@@ -4422,6 +4540,16 @@ export async function getExamCodeResumeState(req: Request, res: Response): Promi
     return;
   }
 
+  const reqMetaResume = getRequestDeviceMeta(req);
+  touchActiveExamClient({
+    examCode: code,
+    hallTicket: String(studentHt || attempt.hall_ticket_no || ''),
+    attemptId: String(attempt.id),
+    deviceId: reqMetaResume.deviceId,
+    tabId: reqMetaResume.tabId,
+    sessionToken: session_token ? String(session_token) : undefined,
+  });
+
   let syncedTimersForResume = attempt.section_timers || null;
   const { getAuthoritativeExamClock } = await import('../services/socketService');
   const totalDurSecsResume = Number(exam?.duration_minutes || exam?.duration || 60) * 60;
@@ -4563,6 +4691,33 @@ export async function advanceExamSection(req: Request, res: Response): Promise<v
     (preCheckTimers.sections[reqFromSec].status === 'locked' ||
       preCheckTimers.sections[reqFromSec].status === 'completed')
   ) {
+    const existingPartialRace = { ...((attempt.partial_answers as Record<string, string>) || {}) };
+    if (req.body.answers && typeof req.body.answers === 'object') {
+      for (const [qId, val] of Object.entries(req.body.answers)) {
+        if (val !== null && val !== undefined) existingPartialRace[String(qId)] = String(val);
+      }
+    }
+    const existingCodeRace = { ...((attempt.code_answers as Record<string, string>) || {}) };
+    let codeRaceDirty = false;
+    if (req.body.codeAnswers && typeof req.body.codeAnswers === 'object') {
+      for (const [qId, val] of Object.entries(req.body.codeAnswers)) {
+        if (val !== null && val !== undefined) {
+          existingCodeRace[String(qId)] = String(val);
+          existingPartialRace[String(qId)] = String(val);
+          codeRaceDirty = true;
+        }
+      }
+    }
+    try {
+      await supabase
+        .from('exam_code_attempts')
+        .update({
+          section_timers: preCheckTimers,
+          partial_answers: existingPartialRace,
+          ...(codeRaceDirty ? { code_answers: existingCodeRace } : {}),
+        })
+        .eq('id', attempt.id);
+    } catch { /* non-blocking race sync */ }
     res.json({
       success: true,
       already_advanced: true,
@@ -6309,7 +6464,7 @@ export async function confirmImportQuestions(req: Request, res: Response): Promi
         options: r.options,
         correct_option: r.correct_answer.toLowerCase(),
         correct_answer: r.correct_answer,
-        marks: Number(r.marks) > 0 ? Number(r.marks) : 1,
+        marks: r.question_type === 'essay' ? 0 : (Number(r.marks) > 0 ? Number(r.marks) : 1),
         penalty: r.penalty,
         negative_marks: r.negative_marks,
         topic: r.topic,
@@ -6350,16 +6505,17 @@ export async function confirmImportQuestions(req: Request, res: Response): Promi
         const secKey = secName.toLowerCase();
         const prev = secByLower.get(secKey);
         const rawDur = Number(r._section_duration || 0);
+        const rowMarks = r.question_type === 'essay' ? 0 : (Number(r.marks) > 0 ? Number(r.marks) : 1);
         if (!prev) {
           secByLower.set(secKey, {
             name: secName,
             type: r.question_type === 'coding' ? 'coding' : r.question_type === 'essay' ? 'essay' : 'mcq',
-            marks: Number(r.marks || 1),
+            marks: rowMarks,
             ...(rawDur > 0 ? { duration_minutes: rawDur } : {}),
             instructions: `${secName} section`,
           });
         } else {
-          prev.marks = Number(prev.marks || 0) + Number(r.marks || 1);
+          prev.marks = Number(prev.marks || 0) + rowMarks;
           if (rawDur > 0 && !prev.duration_minutes) prev.duration_minutes = rawDur;
         }
       }
@@ -6747,7 +6903,14 @@ export async function getExamCodeAnalytics(req: Request, res: Response): Promise
  */
 export async function getExamCodeReport(req: Request, res: Response): Promise<void> {
   const { id } = req.params;
-  const { data: ec } = await supabase.from('exam_codes').select('exam_code, exam_name').eq('id', id).single();
+  const raw = String(id || '').trim();
+  const isNumeric = /^\d+$/.test(raw);
+  const { data: ec } = await supabase
+    .from('exam_codes')
+    .select('exam_code, exam_name')
+    .or(isNumeric ? `id.eq.${Number(raw)},exam_code.eq.${raw.toUpperCase()}` : `exam_code.eq.${raw.toUpperCase()}`)
+    .limit(1)
+    .maybeSingle();
   if (!ec) { res.status(404).json({ success: false, error: 'Exam code not found' }); return; }
 
   const { data, error } = await supabase
@@ -7352,6 +7515,7 @@ export async function resetStudentAttempt(req: Request, res: Response): Promise<
     );
 
     broadcastAttemptReset({ examCode: code, hallTicket: restarted.hall_ticket_no });
+    releaseActiveExamClient(code, restarted.hall_ticket_no, true);
     res.json({
       success: true,
       mode: 'restored_restart',
@@ -7386,6 +7550,7 @@ export async function resetStudentAttempt(req: Request, res: Response): Promise<
   }
 
   broadcastAttemptReset({ examCode: code, hallTicket: updated.hall_ticket_no });
+  releaseActiveExamClient(code, updated.hall_ticket_no, true);
   res.json({ success: true, message: `Attempt for student ${updated.hall_ticket_no} has been reset to Waiting Hall`, attempt: updated });
 }
 
@@ -8012,7 +8177,12 @@ export async function updateExamCodeSettings(req: Request, res: Response): Promi
   }
 
   if (updErr) {
-    res.status(isDbValueTooLongError(updErr) ? 400 : 500).json({ success: false, error: formatDbError(updErr) });
+    console.error('[updateExamCodeSettings] DB update error:', formatDbError(updErr));
+    const { formatUserDbError } = await import('../utils/questionNormalize');
+    res.status(isDbValueTooLongError(updErr) ? 400 : 500).json({
+      success: false,
+      error: formatUserDbError(updErr, 'Could not save exam settings. Check the entered values and try again.'),
+    });
     return;
   }
 

@@ -444,6 +444,35 @@ export function formatDbError(err: any): string {
 }
 
 /**
+ * Formats a database error into a safe, actionable message for UI display
+ * without exposing raw Postgres error codes, SQL statements, or internal IDs.
+ */
+export function formatUserDbError(err: any, fallbackMessage = 'Could not save changes. Please review your inputs and try again.'): string {
+  if (!err) return fallbackMessage;
+  if (isDbValueTooLongError(err)) {
+    return 'One or more text fields exceed the allowed character limit. Shorten the text and try again.';
+  }
+  const code = String(err?.code || '');
+  const msg = String(err?.message || '').toLowerCase();
+  if (code === '23505' || msg.includes('duplicate key') || msg.includes('already exists')) {
+    return 'A record with this code or identifier already exists. Choose a different value or edit the existing item.';
+  }
+  if (code === '23503' || msg.includes('foreign key')) {
+    return 'A linked college, section, or exam reference is missing or has been removed. Refresh and try again.';
+  }
+  if (code === '22P02' || msg.includes('invalid input syntax')) {
+    return 'One or more numeric, date, or identifier fields have an invalid format. Check your entries and try again.';
+  }
+  if (code === '23502' || msg.includes('not-null constraint')) {
+    return 'A required field is missing. Fill in all required details and try again.';
+  }
+  if (code === '42703' || code === 'PGRST204') {
+    return fallbackMessage;
+  }
+  return fallbackMessage;
+}
+
+/**
  * Resolves a target exam identifier (exam_code or UUID from `exams` table) into a valid
  * non-UUID exam_code string (<= 30 chars for backward compatibility before migration).
  */

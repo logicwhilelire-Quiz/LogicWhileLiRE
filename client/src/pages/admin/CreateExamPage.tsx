@@ -1212,6 +1212,10 @@ function Step5QuestionPaper({
               />
             </div>
           </div>
+
+          <div style={{ gridColumn: '1 / -1', padding: '10px 12px', borderRadius: 10, background: 'rgba(56,189,248,0.1)', border: '1px solid rgba(56,189,248,0.28)', fontSize: '0.78rem', color: '#BAE6FD' }}>
+            <strong>Scheduling &amp; Live Control:</strong> Any scheduling date/window is a formality for records — the live exam starts and stops only when an Administrator or Inspector clicks Start / Stop.
+          </div>
         </div>
       </div>
 

@@ -1,7 +1,7 @@
 import { useState, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
 import axios from 'axios';
-import { listExams, activateExam, createExam, startExam, updateExamSettings, archiveExamById } from '../../lib/api';
+import { listExams, activateExam, createExam, startExam, updateExamSettings, archiveExamById, extractErrorMessage } from '../../lib/api';
 import { API_BASE_URL } from '../../lib/config';
 import AnimatedPage from '../../components/AnimatedPage';
 import AdminSidebar from '../../components/layout/AdminSidebar';
@@ -99,6 +99,15 @@ export default function ExamControl() {
   const [selectedControlCode, setSelectedControlCode] = useState<string>('');
   const [examLifeState, setExamLifeState] = useState<'idle' | 'lobby' | 'started' | 'paused' | 'stopped'>('idle');
   const [commandFeedback, setCommandFeedback] = useState<string | null>(null);
+  const [commandFeedbackTone, setCommandFeedbackTone] = useState<'success' | 'error'>('success');
+
+  const showFeedback = (msg: string, tone: 'success' | 'error' = 'success', autoClearMs = tone === 'success' ? 5000 : 7000) => {
+    setCommandFeedbackTone(tone);
+    setCommandFeedback(msg);
+    if (autoClearMs > 0) {
+      setTimeout(() => setCommandFeedback(null), autoClearMs);
+    }
+  };
 
   const currentUser = getStaffSessionUser();
   const isSuperAdmin =
@@ -343,18 +352,18 @@ export default function ExamControl() {
               branch: ec.branch || null,
               sections: ec.section_ids || (ec.section_id ? [ec.section_id] : []),
               duration_minutes: ec.duration_minutes || 60,
-              passing_percentage: 40,
+              passing_percentage: ec.passing_percentage ?? 40,
               is_active: Boolean(ec.is_active),
               is_launched: Boolean(ec.is_launched ?? ec.is_active),
               results_published: Boolean(ec.results_published),
-              proctoring_enabled: true,
-              leaderboard_enabled: true,
-              negative_marking: 0,
-              shuffle_questions: true,
-              shuffle_options: true,
-              allow_reentry: true,
-              fullscreen_lock: true,
-              tab_switch_detection: true,
+              proctoring_enabled: ec.proctoring_enabled ?? true,
+              leaderboard_enabled: ec.is_leaderboard_public ?? true,
+              negative_marking: ec.negative_marking ?? 0,
+              shuffle_questions: ec.shuffle_questions ?? true,
+              shuffle_options: ec.shuffle_options ?? true,
+              allow_reentry: ec.allow_reentry ?? true,
+              fullscreen_lock: ec.fullscreen_lock ?? true,
+              tab_switch_detection: ec.tab_switch_detection ?? true,
               created_at: ec.created_at || new Date().toISOString(),
             });
           }
@@ -385,6 +394,7 @@ export default function ExamControl() {
 
   const handleToggleLaunch = async (exam: ExamItem, confirmLiveExam = false) => {
     const nextState = !exam.is_active;
+    setCommandFeedback(null);
     try {
       await activateExam(exam.id, nextState, confirmLiveExam ? { confirm_live_exam: true } : undefined);
       setExams((prev) =>
@@ -392,8 +402,7 @@ export default function ExamControl() {
           e.id === exam.id ? { ...e, is_active: nextState, is_launched: nextState } : e
         )
       );
-      setCommandFeedback(`Exam ${exam.exam_code || exam.title} ${nextState ? 'activated' : 'deactivated'} cleanly.`);
-      setTimeout(() => setCommandFeedback(null), 4000);
+      showFeedback(`Exam ${exam.exam_code || exam.title} ${nextState ? 'activated' : 'deactivated'} successfully.`, 'success', 4000);
     } catch (err: any) {
       const data = err?.response?.data;
       if (err?.response?.status === 409 && data?.code === 'LIVE_EXAM_CONFIRMATION_REQUIRED') {
@@ -404,15 +413,28 @@ export default function ExamControl() {
           onProceed: async () => handleToggleLaunch(exam, true),
         });
       } else {
-        setCommandFeedback(`[ERROR] Failed to update exam activation: ${data?.error || err.message}`);
+        showFeedback(extractErrorMessage(err, 'Could not update exam activation. Refresh the list and try again.'), 'error');
       }
     }
+  };
+
+  const SETTING_LABELS: Record<string, string> = {
+    proctoring_enabled: 'AI Pro Camera Wall',
+    fullscreen_lock: 'Fullscreen Lockdown',
+    tab_switch_detection: 'Tab & Multi-Face Guard',
+    shuffle_questions: 'Question Swapping',
+    shuffle_options: 'Options Swapping',
+    allow_reentry: 'Terminated Re-Entry Resume',
+    leaderboard_enabled: 'Public Leaderboard',
+    results_published: 'Results Visibility',
   };
 
   const handleToggleOption = async (examId: string, field: keyof ExamItem, confirmLiveExam = false) => {
     const target = exams.find((e) => e.id === examId);
     if (!target) return;
     const nextVal = !target[field];
+    const label = SETTING_LABELS[String(field)] || 'Exam setting';
+    setCommandFeedback(null);
     try {
       await updateExamSettings(examId, {
         [field]: nextVal,
@@ -421,17 +443,18 @@ export default function ExamControl() {
       setExams((prev) =>
         prev.map((e) => (e.id === examId ? { ...e, [field]: nextVal } : e))
       );
+      showFeedback(`${label} ${nextVal ? 'enabled' : 'disabled'} for ${target.exam_code || target.title}.`, 'success', 3500);
     } catch (err: any) {
       const data = err?.response?.data;
       if (err?.response?.status === 409 && data?.code === 'LIVE_EXAM_CONFIRMATION_REQUIRED') {
         setLiveConfirm({
           actionTitle: `Confirm Change to Live Exam (${target.exam_code || target.title})`,
-          actionDescription: `Toggling "${String(field)}" affects a currently live exam.`,
+          actionDescription: `Toggling "${label}" affects a currently live exam.`,
           affectedExams: data.affected_live_exams || [],
           onProceed: async () => handleToggleOption(examId, field, true),
         });
       } else {
-        setCommandFeedback(`[ERROR] Failed to save setting ${String(field)}: ${data?.error || err.message}`);
+        showFeedback(extractErrorMessage(err, `Could not save ${label.toLowerCase()}. Refresh and try again.`), 'error');
       }
     }
   };
@@ -488,14 +511,15 @@ export default function ExamControl() {
       const created = res.data?.exam;
       if (created) {
         await loadExams();
-        setCommandFeedback(`Duplicated exam "${exam.title}" to ${copyCode}.`);
+        showFeedback(`Duplicated exam "${exam.title}" to ${copyCode}.`, 'success');
       }
     } catch (err: any) {
-      setCommandFeedback(`[ERROR] Failed to duplicate exam: ${err?.response?.data?.error || err.message}`);
+      showFeedback(extractErrorMessage(err, 'Could not duplicate exam. Check the exam details and try again.'), 'error');
     }
   };
 
   const handleArchiveExam = async (exam: ExamItem, archived = true, confirmLiveExam = false) => {
+    setCommandFeedback(null);
     try {
       const res = await archiveExamById(exam.id, archived, confirmLiveExam ? { confirm_live_exam: true } : undefined);
       setExams((prev) =>
@@ -505,7 +529,7 @@ export default function ExamControl() {
             : e
         )
       );
-      setCommandFeedback(res.data?.message || (archived ? 'Exam archived safely.' : 'Exam restored.'));
+      showFeedback(res.data?.message || (archived ? 'Exam archived safely.' : 'Exam restored.'), 'success');
     } catch (err: any) {
       const data = err?.response?.data;
       if (err?.response?.status === 409 && data?.code === 'LIVE_EXAM_CONFIRMATION_REQUIRED') {
@@ -518,13 +542,14 @@ export default function ExamControl() {
           onProceed: async () => handleArchiveExam(exam, archived, true),
         });
       } else {
-        setCommandFeedback(`[ERROR] Failed to archive exam: ${data?.error || err.message}`);
+        showFeedback(extractErrorMessage(err, 'Could not update archive status. Refresh the exam list and try again.'), 'error');
       }
     }
   };
 
   const submitSaveExam = async (confirmLiveExam = false) => {
     if (!form.title.trim()) return;
+    setCommandFeedback(null);
 
     if (editingExam) {
       try {
@@ -568,7 +593,7 @@ export default function ExamControl() {
         );
         setIsModalOpen(false);
         setEditingExam(null);
-        setCommandFeedback(`Exam "${form.title}" updated and saved to database.`);
+        showFeedback(`Exam "${form.title}" updated and saved to database.`, 'success');
       } catch (err: any) {
         const data = err?.response?.data;
         if (err?.response?.status === 409 && data?.code === 'LIVE_EXAM_CONFIRMATION_REQUIRED') {
@@ -579,7 +604,7 @@ export default function ExamControl() {
             onProceed: async () => submitSaveExam(true),
           });
         } else {
-          setCommandFeedback(`[ERROR] Failed to save exam changes: ${data?.error || err.message}`);
+          showFeedback(extractErrorMessage(err, 'Could not save exam changes. Check all fields and try again.'), 'error');
         }
       }
       return;
@@ -612,9 +637,9 @@ export default function ExamControl() {
 
       setExams((prev) => [newExam, ...prev]);
       setIsModalOpen(false);
-      setCommandFeedback(`Exam "${form.title}" (${form.exam_code}) created in database.`);
+      showFeedback(`Exam "${form.title}" (${form.exam_code}) created in database.`, 'success');
     } catch (err: any) {
-      setCommandFeedback(`[ERROR] Could not create exam in database: ${err?.response?.data?.error || err.message}`);
+      showFeedback(extractErrorMessage(err, 'Could not create exam. Check your inputs and try again.'), 'error');
     }
   };
 
@@ -665,21 +690,30 @@ export default function ExamControl() {
           {/* Feedback Banner */}
           {commandFeedback && (
             <div
+              role="status"
               style={{
                 marginBottom: 20,
                 padding: '14px 18px',
                 borderRadius: 12,
-                background: 'linear-gradient(135deg, rgba(16, 185, 129, 0.2) 0%, rgba(56, 189, 248, 0.15) 100%)',
-                border: '1.5px solid rgba(16, 185, 129, 0.5)',
-                color: '#34d399',
+                background: commandFeedbackTone === 'error'
+                  ? 'linear-gradient(135deg, rgba(239, 68, 68, 0.2) 0%, rgba(220, 38, 38, 0.14) 100%)'
+                  : 'linear-gradient(135deg, rgba(16, 185, 129, 0.2) 0%, rgba(56, 189, 248, 0.15) 100%)',
+                border: commandFeedbackTone === 'error'
+                  ? '1.5px solid rgba(239, 68, 68, 0.55)'
+                  : '1.5px solid rgba(16, 185, 129, 0.5)',
+                color: commandFeedbackTone === 'error' ? '#FCA5A5' : '#34d399',
                 fontWeight: 700,
                 display: 'flex',
                 alignItems: 'center',
                 gap: 12,
-                boxShadow: '0 8px 24px rgba(16, 185, 129, 0.25)',
+                boxShadow: commandFeedbackTone === 'error'
+                  ? '0 8px 24px rgba(239, 68, 68, 0.2)'
+                  : '0 8px 24px rgba(16, 185, 129, 0.25)',
               }}
             >
-              <IconFlash size={18} color="#FFC200" />
+              {commandFeedbackTone === 'error'
+                ? <IconAlert size={18} color="#F87171" />
+                : <IconFlash size={18} color="#FFC200" />}
               <div style={{ flex: 1, fontSize: '0.92rem' }}>{commandFeedback}</div>
               <button
                 type="button"

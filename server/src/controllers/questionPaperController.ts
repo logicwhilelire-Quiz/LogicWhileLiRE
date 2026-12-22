@@ -197,12 +197,14 @@ export async function listQuestionPapers(req: Request, res: Response): Promise<v
   // Enrich each saved paper with real "used_in_exams_count"
   let usageCounts = new Map<string, number>();
   try {
-    const { data: examRows } = await supabase
+    const { data: examRows, error: exUseErr } = await supabase
       .from('exam_codes')
-      .select('exam_code, source_paper_id, question_paper_id');
-    for (const ex of examRows || []) {
-      const pid = String((ex as any)?.source_paper_id || (ex as any)?.question_paper_id || '').trim();
-      if (pid) usageCounts.set(pid, (usageCounts.get(pid) || 0) + 1);
+      .select('exam_code, paper_id');
+    if (!exUseErr && Array.isArray(examRows)) {
+      for (const ex of examRows) {
+        const pid = String((ex as any)?.paper_id || (ex as any)?.source_paper_id || (ex as any)?.question_paper_id || '').trim();
+        if (pid) usageCounts.set(pid, (usageCounts.get(pid) || 0) + 1);
+      }
     }
   } catch { /* non-blocking usage count */ }
 

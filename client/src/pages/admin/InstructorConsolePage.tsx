@@ -17,6 +17,7 @@ import axios from "axios";
 import AdminSidebar from "../../components/layout/AdminSidebar";
 import AnimatedPage from "../../components/AnimatedPage";
 import PortalGuideBanner from "../../components/ui/PortalGuideBanner";
+import LiveCameraGrid, { type CamSnapshotItem } from "../../components/admin/LiveCameraGrid";
 import {
   startExam,
   getExamLobbyStats,
@@ -139,7 +140,8 @@ export default function InstructorConsolePage() {
   const [violationsList, setViolationsList] = useState<ViolationEvent[]>([]);
   const [studentIssuesList, setStudentIssuesList] = useState<Array<{ id: string; hallTicket: string; studentName: string; issueType: string; severity: string; status?: 'open' | 'resolved'; details: string; timestamp: string }>>([]);
   const [attemptsByRoll, setAttemptsByRoll] = useState<Record<string, { id: string; status: string; active_section?: string | null; completed_sections?: number; total_sections?: number; answered_count?: number }>>({});
-  const [activeTab, setActiveTab] = useState<"queue" | "leaderboard" | "monitor" | "violations">("queue");
+  const [camSnapshots, setCamSnapshots] = useState<Record<string, CamSnapshotItem>>({});
+  const [activeTab, setActiveTab] = useState<"queue" | "leaderboard" | "monitor" | "cameras" | "violations">("queue");
 
   // Exam execution & Clock state
   const [examStarted, setExamStarted] = useState(false);
@@ -377,6 +379,26 @@ export default function InstructorConsolePage() {
 
     socket.on("proctor:violation", handleIncomingViolation);
     socket.on("violation:new", handleIncomingViolation);
+    socket.on("cam:snapshot", (snap: any) => {
+      const ht = String(snap?.hallTicket || "").toUpperCase().trim();
+      const url = typeof snap?.dataUrl === "string" ? snap.dataUrl : "";
+      const isStatusHeartbeat = url === "" && snap?.hasCamera === false;
+      if (!ht || (!url.startsWith("data:image/jpeg;base64,") && !isStatusHeartbeat)) return;
+      setCamSnapshots((prev) => ({
+        ...prev,
+        [ht]: {
+          hallTicket: ht,
+          studentName: String(snap.studentName || ht),
+          attemptId: snap.attemptId ? String(snap.attemptId) : undefined,
+          currentSection: snap.currentSection ? String(snap.currentSection) : undefined,
+          faceStatus: String(snap.faceStatus || (isStatusHeartbeat ? "camera_disabled" : "ok")),
+          hasCamera: snap.hasCamera !== false && url.length > 0,
+          violationCount: Number(snap.violationCount || 0),
+          dataUrl: url,
+          updatedAt: Number(snap.updatedAt || Date.now()),
+        },
+      }));
+    });
     socket.on("student:issue", (iss: any) => {
       const issExam = String(iss?.examCode || "").toUpperCase();
       if (issExam && issExam !== currentCode) return;
@@ -473,7 +495,44 @@ export default function InstructorConsolePage() {
       })
       .catch(() => {});
 
+    const pullEphemeralCams = async () => {
+      try {
+        const staffTok =
+          localStorage.getItem('inspector_token') ||
+          sessionStorage.getItem('inspector_token') ||
+          localStorage.getItem('admin_token') ||
+          sessionStorage.getItem('admin_token') ||
+          adminToken ||
+          "";
+        const res = await axios.get(`${BASE}/api/admin/exam-codes/${encodeURIComponent(currentCode)}/cam-snapshots`, {
+          headers: staffTok ? { Authorization: `Bearer ${staffTok}` } : {},
+          timeout: 6000,
+        });
+        const list = res.data?.snapshots;
+        if (Array.isArray(list) && list.length > 0) {
+          setCamSnapshots((prev) => {
+            const next = { ...prev };
+            for (const snap of list) {
+              const ht = String(snap?.hallTicket || "").toUpperCase().trim();
+              if (!ht) continue;
+              const prevItem = next[ht];
+              if (!prevItem || Number(snap.updatedAt || 0) >= Number(prevItem.updatedAt || 0)) {
+                next[ht] = snap;
+              }
+            }
+            return next;
+          });
+        }
+      } catch { }
+    };
+    pullEphemeralCams();
+    const camPollInterval = setInterval(() => {
+      if (typeof document !== "undefined" && document.hidden) return;
+      pullEphemeralCams();
+    }, 10000);
+
     return () => {
+      clearInterval(camPollInterval);
       socket.disconnect();
     };
   }, [currentCode, adminToken]);
@@ -1303,6 +1362,25 @@ export default function InstructorConsolePage() {
             </button>
 
             <button
+              onClick={() => setActiveTab("cameras")}
+              style={{
+                padding: "8px 18px",
+                borderRadius: 8,
+                background: activeTab === "cameras" ? "rgba(167,139,250,0.2)" : "transparent",
+                color: activeTab === "cameras" ? "#C4B5FD" : "#94A3B8",
+                border: `1px solid ${activeTab === "cameras" ? "rgba(167,139,250,0.45)" : "transparent"}`,
+                fontWeight: 700,
+                fontSize: "0.85rem",
+                cursor: "pointer",
+                display: "inline-flex",
+                alignItems: "center",
+                gap: 7,
+              }}
+            >
+              <span>Live Cameras ({Object.keys(camSnapshots).length})</span>
+            </button>
+
+            <button
               onClick={() => setActiveTab("violations")}
               style={{
                 padding: "8px 18px",
@@ -2044,6 +2122,49 @@ export default function InstructorConsolePage() {
                       </table>
                     </div>
                   )}
+                </div>
+              )}
+
+              {activeTab === "cameras" && (
+                <div style={{ background: "rgba(15,23,42,0.75)", borderRadius: 12, padding: 18, border: "1px solid rgba(255,255,255,0.08)" }}>
+                  <LiveCameraGrid
+                    examCode={currentCode}
+                    candidates={enrolledStudents.map((stu: any) => {
+                      const ht = String(stu.hall_ticket || stu.roll_number || "").toUpperCase();
+                      const att = attemptsByRoll[ht];
+                      const violCount = violationsList.filter((v) => String(v.hallTicket || "").toUpperCase() === ht).length;
+                      return {
+                        id: ht || String(stu.id),
+                        attemptId: att?.id,
+                        hallTicket: ht,
+                        name: stu.name || ht,
+                        section: stu.section || "A",
+                        currentSection: att?.active_section || undefined,
+                        status: att?.status === "completed" || att?.status === "submitted"
+                          ? "completed"
+                          : att?.status === "terminated_cheating" || att?.status === "terminated_violation"
+                            ? "terminated"
+                            : att
+                              ? "active"
+                              : "waiting",
+                        flagCount: violCount,
+                      };
+                    })}
+                    camSnapshots={camSnapshots}
+                    adminToken={adminToken}
+                    onWarn={async (c) => {
+                      try {
+                        await axios.post(`${BASE}/api/v1/inspector/candidate-action`, {
+                          candidateId: c.hallTicket,
+                          examCode: currentCode,
+                          action: "warn",
+                          note: "Proctor warning from inspector live camera grid",
+                        }, { headers: adminToken ? { Authorization: `Bearer ${adminToken}` } : {} });
+                        addLog(`[WARN] Warning sent to ${c.hallTicket}`);
+                      } catch { }
+                    }}
+                    onTerminate={(c) => handleBlockStudent(c.hallTicket)}
+                  />
                 </div>
               )}
             </div>

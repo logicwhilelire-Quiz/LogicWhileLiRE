@@ -3,6 +3,7 @@ import { useNavigate, useSearchParams, Link } from 'react-router-dom'
 import { motion, AnimatePresence } from 'framer-motion'
 import axios from 'axios'
 import { API_BASE_URL } from '../lib/config'
+import { getClientDeviceId, getClientTabId, setStoredTabToken } from '../lib/deviceIdentity'
 import { studentLogin } from '../lib/api'
 import { collectClientLoginTelemetry } from '../lib/deviceTelemetry'
 import SiteHeader from '../components/SiteHeader'
@@ -134,23 +135,34 @@ export default function EnterExamPage() {
       const { data } = await axios.get(
         `${BASE}/api/exam-code/${encodeURIComponent(form.examCode.trim())}/verify`,
         {
-          params: { hallTicket: form.hallTicket.trim() },
+          params: {
+            hallTicket: form.hallTicket.trim(),
+            device_id: getClientDeviceId(),
+            tab_id: getClientTabId(),
+          },
           withCredentials: true,
-          headers: entryToken ? { Authorization: `Bearer ${entryToken}` } : {},
+          headers: {
+            ...(entryToken ? { Authorization: `Bearer ${entryToken}` } : {}),
+            'x-device-id': getClientDeviceId(),
+            'x-tab-id': getClientTabId(),
+          },
         }
       )
       if (data.success || data.valid) {
         const canonicalHt = data.hallTicket || form.hallTicket.trim()
         const candidateName = data.studentName || canonicalHt
+        const cleanCode = form.examCode.trim().toUpperCase()
+        if (data.session_token) setStoredTabToken(cleanCode, data.session_token)
         const attemptData = JSON.stringify({
           attemptId: data.attempt_id || data.attemptId || `att_${Date.now()}`,
-          examCode: form.examCode.trim().toUpperCase(),
+          examCode: cleanCode,
           hallTicket: canonicalHt,
           studentName: candidateName,
+          session_token: data.session_token,
           student_gate_pass: data.student_gate_pass,
           candidate_gate_pass: data.candidate_gate_pass,
           examDetails: data.examDetails || data.exam || {
-            exam_name: form.examCode.trim().toUpperCase(),
+            exam_name: cleanCode,
             duration_minutes: 45,
             total_questions: 15,
           },

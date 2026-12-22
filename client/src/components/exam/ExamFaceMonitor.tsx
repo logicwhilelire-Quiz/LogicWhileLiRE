@@ -331,7 +331,7 @@ export default function ExamFaceMonitor({
             transition: 'border-color 0.25s ease, box-shadow 0.25s ease',
           }}
         >
-          <video ref={videoRef} style={{ display: 'none' }} muted playsInline />
+          <video ref={videoRef} data-proctor-video="true" style={{ display: 'none' }} muted playsInline />
           <canvas
             ref={canvasRef}
             width={renderW}
@@ -367,7 +367,7 @@ export default function ExamFaceMonitor({
           transition: 'border-color 0.3s ease, box-shadow 0.3s ease',
         }}
       >
-        <video ref={videoRef} style={{ display: 'none' }} muted playsInline />
+        <video ref={videoRef} data-proctor-video="true" style={{ display: 'none' }} muted playsInline />
         <canvas
           ref={canvasRef}
           width={size}

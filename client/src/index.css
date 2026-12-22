@@ -4520,4 +4520,54 @@ div[role="radio"]:hover,
   color: #64748B !important;
 }
 
+/* ─── Student Hub & Assessment Scorecard Light/Emerald iOS Glass Adaptivity ─── */
+[data-theme="light"] .lw-student-hub,
+[data-theme="emerald"] .lw-student-hub {
+  color: #0F172A !important;
+}
+[data-theme="light"] .lw-student-hub header,
+[data-theme="emerald"] .lw-student-hub header {
+  background: rgba(255, 255, 255, 0.88) !important;
+  border-bottom: 1px solid rgba(10, 28, 104, 0.14) !important;
+}
+[data-theme="light"] .lw-student-hub section,
+[data-theme="emerald"] .lw-student-hub section,
+[data-theme="light"] .lw-student-hub .lw-hub-card,
+[data-theme="emerald"] .lw-student-hub .lw-hub-card {
+  color: #0F172A;
+}
+[data-theme="light"] .lw-student-hub h1,
+[data-theme="light"] .lw-student-hub h2,
+[data-theme="light"] .lw-student-hub h3,
+[data-theme="light"] .lw-student-hub h4,
+[data-theme="emerald"] .lw-student-hub h1,
+[data-theme="emerald"] .lw-student-hub h2,
+[data-theme="emerald"] .lw-student-hub h3,
+[data-theme="emerald"] .lw-student-hub h4 {
+  color: #0A1C68 !important;
+}
+[data-theme="light"] .lw-student-hub section[style*="081232"],
+[data-theme="light"] .lw-student-hub section[style*="rgba(5, 11, 34"],
+[data-theme="light"] .lw-student-hub div[style*="rgba(30, 41, 59"],
+[data-theme="light"] .lw-student-hub div[style*="rgba(15, 23, 42"],
+[data-theme="emerald"] .lw-student-hub section[style*="081232"],
+[data-theme="emerald"] .lw-student-hub section[style*="rgba(5, 11, 34"],
+[data-theme="emerald"] .lw-student-hub div[style*="rgba(30, 41, 59"],
+[data-theme="emerald"] .lw-student-hub div[style*="rgba(15, 23, 42"] {
+  background: rgba(255, 255, 255, 0.88) !important;
+  backdrop-filter: blur(18px);
+  -webkit-backdrop-filter: blur(18px);
+  border-color: rgba(10, 28, 104, 0.16) !important;
+  box-shadow: 0 10px 28px rgba(10, 28, 104, 0.08) !important;
+  color: #0F172A !important;
+}
+[data-theme="light"] .lw-student-hub input,
+[data-theme="emerald"] .lw-student-hub input,
+[data-theme="light"] .lw-student-hub textarea,
+[data-theme="emerald"] .lw-student-hub textarea {
+  background: #F8FAFC !important;
+  color: #0A1C68 !important;
+  border-color: rgba(10, 28, 104, 0.25) !important;
+}
+
 

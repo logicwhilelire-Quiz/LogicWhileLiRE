@@ -15,6 +15,7 @@ export interface ParsedDocxRow {
   Difficulty: string;
   Topic: string;
   Explanation: string;
+  'Diagram URL'?: string;
   word_limit_min?: number;
   word_limit_max?: number;
   'Starter Code'?: string;
@@ -80,10 +81,10 @@ function decodeXmlEntities(str: string): string {
 }
 
 function extractParagraphText(pXml: string): string {
-  // Preserve line breaks inside paragraphs (<w:br/>) and tabs (<w:tab/>)
+  // Wrap line breaks (<w:br/>) and tabs (<w:tab/>) as <w:t> nodes so they are captured alongside text runs
   const withBreaks = pXml
-    .replace(/<w:br\b[^>]*\/>/g, '\n')
-    .replace(/<w:tab\b[^>]*\/>/g, '\t');
+    .replace(/<w:br\b[^>]*\/>/g, '<w:t>\n</w:t>')
+    .replace(/<w:tab\b[^>]*\/>/g, '<w:t>  </w:t>');
   const texts: string[] = [];
   const regex = /<w:t\b[^>]*>([\s\S]*?)<\/w:t>/g;
   let m: RegExpExecArray | null;
@@ -91,6 +92,16 @@ function extractParagraphText(pXml: string): string {
     texts.push(decodeXmlEntities(m[1]));
   }
   return texts.join('').replace(/\r\n/g, '\n').trim();
+}
+
+function extractAllImageRelIds(xmlFragment: string): string[] {
+  const ids: string[] = [];
+  const regex = /r:embed="([^"]+)"/g;
+  let m: RegExpExecArray | null;
+  while ((m = regex.exec(xmlFragment)) !== null) {
+    if (m[1]) ids.push(m[1]);
+  }
+  return ids;
 }
 
 function parseDocxRelationships(relsXml: string): Map<string, string> {
@@ -145,8 +156,20 @@ function parseDocxTables(docXml: string, buffer: Buffer, relMap: Map<string, str
     };
 
     const headers = extractCellsRaw(trMatches[0] || '').map((tc) => extractCellText(tc).trim());
-    const headerJoined = headers.join(' ').toLowerCase();
-    if (!headerJoined.includes('question')) continue;
+    const headerLowerSet = new Set(headers.map((h) => h.toLowerCase()));
+    const hasQuestionCol =
+      headerLowerSet.has('question') ||
+      headerLowerSet.has('question text') ||
+      headerLowerSet.has('question stem');
+    const hasOptionOrAnswerCol =
+      headerLowerSet.has('option a') ||
+      headerLowerSet.has('correct answer') ||
+      headerLowerSet.has('correct answer(s)') ||
+      headerLowerSet.has('answer') ||
+      headerLowerSet.has('options') ||
+      headerLowerSet.has('starter code');
+    // Skip summary/rubric tables such as "Section | Questions | Marks | Time (min)"
+    if (!hasQuestionCol || !hasOptionOrAnswerCol) continue;
 
     for (let i = 1; i < trMatches.length; i++) {
       const trXml = trMatches[i];
@@ -194,13 +217,20 @@ export function parseDocxQuestions(buffer: Buffer): Record<string, any>[] {
     return tableRows;
   }
 
-  // 2. Fallback to paragraph/section-based question paper parsing (e.g. Infosys_Completed_Test_Paper_1.docx)
+  // 2. Fallback to paragraph/section-based question paper parsing (e.g. Infosys_Completed_Test_Paper_1/7.docx)
   const pMatches = docXml.match(/<w:p\b[\s\S]*?<\/w:p>/g) || [];
-  const lines = pMatches.map(extractParagraphText).filter((l) => l.length > 0);
+  const paragraphs = pMatches
+    .map((pXml) => ({
+      text: extractParagraphText(pXml),
+      imageRelIds: extractAllImageRelIds(pXml),
+    }))
+    .filter((p) => p.text.length > 0 || p.imageRelIds.length > 0);
 
   const results: ParsedDocxRow[] = [];
   let currentSection = 'General';
   let currentDuration = 20;
+  let sectionTotalQuestions = 0;
+  let sectionTotalMarks = 0;
   let activeQ: {
     textLines: string[];
     options: Record<'A' | 'B' | 'C' | 'D' | 'E', string>;
@@ -208,6 +238,7 @@ export function parseDocxQuestions(buffer: Buffer): Record<string, any>[] {
     answerLetter: string;
     answerRaw: string;
     explanationLines: string[];
+    diagramUrls: string[];
     seenAnswer: boolean;
     marks: number;
   } | null = null;
@@ -274,7 +305,11 @@ export function parseDocxQuestions(buffer: Buffer): Record<string, any>[] {
       }
     }
 
-    const activeMarksVal = activeQ.marks;
+    const inferredSecMarks =
+      sectionTotalQuestions > 0 && sectionTotalMarks > 0
+        ? Math.round((sectionTotalMarks / sectionTotalQuestions) * 100) / 100
+        : 0;
+    const activeMarksVal = activeQ.marks > 0 ? activeQ.marks : inferredSecMarks;
     results.push({
       Section: currentSection,
       'Section Duration': currentDuration,
@@ -290,6 +325,7 @@ export function parseDocxQuestions(buffer: Buffer): Record<string, any>[] {
       Difficulty: 'Medium',
       Topic: currentSection.replace(/^\d+\s+/, '') || 'General',
       Explanation: explanationText,
+      ...(activeQ.diagramUrls.length > 0 ? { 'Diagram URL': activeQ.diagramUrls[0] } : {}),
       ...(isEssay ? { word_limit_min: minWords, word_limit_max: maxWords } : {}),
     });
     activeQ = null;
@@ -298,7 +334,22 @@ export function parseDocxQuestions(buffer: Buffer): Record<string, any>[] {
   let inAnswerKey = false;
   const answerKeyByIdx = new Map<number, { ans: string; explanation: string }>();
 
-  for (const line of lines) {
+  for (const para of paragraphs) {
+    const line = para.text;
+    if (para.imageRelIds.length > 0 && activeQ) {
+      for (const relId of para.imageRelIds) {
+        const mediaTarget = relMap.get(relId);
+        if (mediaTarget) {
+          const dataUrl = getImageDataUrlFromDocx(buffer, mediaTarget);
+          if (dataUrl && !activeQ.diagramUrls.includes(dataUrl)) {
+            activeQ.diagramUrls.push(dataUrl);
+          }
+        }
+      }
+      if (!line) continue;
+    }
+    if (!line) continue;
+
     if (/^answer\s+key\b/i.test(line)) {
       flushQuestion();
       inAnswerKey = true;
@@ -315,35 +366,44 @@ export function parseDocxQuestions(buffer: Buffer): Record<string, any>[] {
       continue;
     }
 
-    // Section header like "01  Reasoning Ability" or "07  English Writing"
+    // Section header like "01  Reasoning Ability" or "Section 1: Reasoning Ability"
     const secHeaderMatch = line.match(/^(\d{2})\s{1,4}([A-Za-z][A-Za-z0-9 &\-/]+)$/);
-    if (secHeaderMatch) {
+    const labeledSecMatch = line.match(/^Section\s+(\d{1,2})\s*[:.-]\s*([A-Za-z][A-Za-z0-9 &\-/]+)$/i);
+    if (secHeaderMatch || labeledSecMatch) {
       flushQuestion();
-      currentSection = `${secHeaderMatch[1]} ${secHeaderMatch[2].trim()}`;
+      const numRaw = secHeaderMatch ? secHeaderMatch[1] : String(Number(labeledSecMatch![1])).padStart(2, '0');
+      const secTitle = (secHeaderMatch ? secHeaderMatch[2] : labeledSecMatch![2]).trim();
+      currentSection = `${numRaw} ${secTitle}`;
+      sectionTotalQuestions = 0;
+      sectionTotalMarks = 0;
       continue;
     }
 
-    // Section metadata line like "15 questions | 25 minutes"
-    const durMatch = line.match(/(\d+)\s+questions?\s*\|\s*(\d+)\s+min/i);
+    // Section metadata line like "15 questions • 15 marks • 25 minutes" or "15 questions | 25 minutes"
+    const durMatch = line.match(/(\d+)\s+questions?(?:\s*[•|]\s*(\d+(?:\.\d+)?)\s*marks?)?.*?(\d+)\s+min/i);
     if (durMatch && !activeQ) {
-      currentDuration = Number(durMatch[2]) || currentDuration;
+      sectionTotalQuestions = Number(durMatch[1]) || 0;
+      sectionTotalMarks = durMatch[2] ? Number(durMatch[2]) : 0;
+      currentDuration = Number(durMatch[3]) || currentDuration;
       continue;
     }
 
-    // Question start: Q1. ... (or Q1. [MCQ] • 1 Mark • Easy)
+    // Question start: "Q1. ..." or "Question 1"
     const qMatch = line.match(/^Q\d+\.\s*(.+)$/i);
-    if (qMatch) {
+    const wordQMatch = !qMatch ? line.match(/^Question\s+\d+(?:\s*[:.]\s*(.*))?$/i) : null;
+    if (qMatch || wordQMatch) {
       flushQuestion();
-      const firstBody = qMatch[1].trim();
-      const isMetaOnly = /^\[[A-Za-z]+\](?:\s*[•|].*)?$/.test(firstBody);
+      const firstBody = (qMatch ? qMatch[1] : (wordQMatch?.[1] || '')).trim();
+      const isMetaOnly = firstBody.length > 0 && /^\[[A-Za-z]+\](?:\s*[•|].*)?$/.test(firstBody);
       const marksFromMeta = isMetaOnly ? firstBody.match(/(\d+(?:\.\d+)?)\s*Marks?/i) : null;
       activeQ = {
-        textLines: isMetaOnly ? [] : [firstBody],
+        textLines: firstBody && !isMetaOnly ? [firstBody] : [],
         options: { A: '', B: '', C: '', D: '', E: '' },
         lastOptionKey: null,
         answerLetter: '',
         answerRaw: '',
         explanationLines: [],
+        diagramUrls: [],
         seenAnswer: false,
         marks: marksFromMeta ? Number(marksFromMeta[1]) : 0,
       };
@@ -352,8 +412,15 @@ export function parseDocxQuestions(buffer: Buffer): Record<string, any>[] {
 
     if (!activeQ) continue;
 
-    // Option lines: support "A. text", "A) text", "(A) text", "a. text", "Option A: text" through E, or inline "A. foo  B. bar"
-    const inlineOptMatches = [...line.matchAll(/(?:^|\s{2,})(?:Option\s+)?\(?([A-Ea-e])\)?[.):]\s*([^\n]+?)(?=(?:\s{2,}(?:Option\s+)?\(?[A-Ea-e]\)?[.):]\s)|$)/g)];
+    if (/^model\s+essay\b/i.test(line)) {
+      activeQ.seenAnswer = true;
+      activeQ.lastOptionKey = null;
+      activeQ.explanationLines.push(line);
+      continue;
+    }
+
+    // Option lines: support "A. text", "A) text", "(A) text", "Option A: text" through E, or inline "A. foo  B. bar"
+    const inlineOptMatches = [...line.matchAll(/(?:^|\s{2,}|\t)(?:Option\s+)?\(?([A-Ea-e])\)?[.):]\s*([^\n]+?)(?=(?:(?:\s{2,}|\t)(?:Option\s+)?\(?[A-Ea-e]\)?[.):]\s)|$)/g)];
     if (inlineOptMatches.length > 1 && !activeQ.seenAnswer) {
       for (const om of inlineOptMatches) {
         const key = om[1].toUpperCase() as 'A' | 'B' | 'C' | 'D' | 'E';
@@ -378,7 +445,7 @@ export function parseDocxQuestions(buffer: Buffer): Record<string, any>[] {
       activeQ.lastOptionKey = null;
       const body = ansMatch[1].trim();
       activeQ.answerRaw = body;
-      const letterMatch = body.match(/^(?:(?:Option|Choice)\s*[:\-]?\s*)?\(?([A-E])\)?(?:[.):\-\s]|$)/i);
+      const letterMatch = body.match(/^(?:(?:Option|Choice|Part)\s*[:\-]?\s*)?\(?([A-E])\)?(?:[.):\-\s]|$)/i);
       if (letterMatch) {
         activeQ.answerLetter = letterMatch[1].toUpperCase();
       } else {

@@ -6,6 +6,7 @@ import AdminSidebar from '../../components/layout/AdminSidebar';
 import PortalTableToolbar from '../../components/ui/PortalTableToolbar';
 import PaginationBar from '../../components/ui/PaginationBar';
 import { API_BASE_URL } from '../../lib/config';
+import { extractErrorMessage } from '../../lib/api';
 import {
   COURSE_OPTIONS,
   getBranchesForCourse,
@@ -101,6 +102,12 @@ export default function ResultControl() {
   const [recalculating, setRecalculating] = useState(false);
   const [togglingPublish, setTogglingPublish] = useState(false);
   const [actionMsg, setActionMsg] = useState('');
+  const [actionTone, setActionTone] = useState<'success' | 'error'>('success');
+
+  const showResultFeedback = (msg: string, tone: 'success' | 'error' = 'success') => {
+    setActionTone(tone);
+    setActionMsg(msg);
+  };
 
   // Manual Essay & Coding Evaluation Drawer State
   const [evalModalOpen, setEvalModalOpen] = useState(false);
@@ -192,9 +199,9 @@ export default function ResultControl() {
       a.download = `LogicWhileLiRE_Results_${selectedExam || 'ALL'}${modeTag}.${format}`;
       a.click();
       URL.revokeObjectURL(url);
-      setActionMsg(`Exported ${format.toUpperCase()} (${mode.replace('_', ' ')}) results report cleanly.`);
+      showResultFeedback(`Exported ${format.toUpperCase()} (${mode.replace('_', ' ')}) results report cleanly.`, 'success');
     } catch (err: any) {
-      setActionMsg(err?.response?.data?.error || 'Export failed.');
+      showResultFeedback(extractErrorMessage(err, 'Could not export results report. Check filters and try again.'), 'error');
     } finally {
       setExportingResults(false);
     }
@@ -215,7 +222,7 @@ export default function ResultControl() {
         setAnswerSheetData({ attempt: res.data.attempt, items: res.data.items || [] });
       }
     } catch (err: any) {
-      setActionMsg(err?.response?.data?.error || 'Could not load candidate answer sheet.');
+      showResultFeedback(extractErrorMessage(err, 'Could not load candidate answer sheet. Refresh and try again.'), 'error');
       setAnswerSheetOpen(false);
     } finally {
       setAnswerSheetLoading(false);
@@ -283,10 +290,11 @@ export default function ResultControl() {
 
   const handleToggleAnswerReveal = async () => {
     if (!selectedExam || selectedExam === 'ALL') {
-      setActionMsg('Please select a specific exam code to toggle student answer reveal.');
+      showResultFeedback('Please select a specific exam code to toggle student answer reveal.', 'error');
       return;
     }
     setTogglingAnswerReveal(true);
+    setActionMsg('');
     try {
       const nextState = !answerRevealEnabled;
       const res = await axios.patch(
@@ -296,10 +304,10 @@ export default function ResultControl() {
       );
       if (res.data?.success) {
         setAnswerRevealEnabled(nextState);
-        setActionMsg(nextState ? `Answer reveal enabled in student review for ${selectedExam}.` : `Answer reveal hidden in student review for ${selectedExam}.`);
+        showResultFeedback(nextState ? `Answer reveal enabled in student review for ${selectedExam}.` : `Answer reveal hidden in student review for ${selectedExam}.`, 'success');
       }
     } catch (err: any) {
-      setActionMsg(`Failed to toggle answer reveal: ${err?.response?.data?.error || err.message}`);
+      showResultFeedback(extractErrorMessage(err, 'Could not toggle answer reveal. Refresh and try again.'), 'error');
     } finally {
       setTogglingAnswerReveal(false);
     }
@@ -307,10 +315,11 @@ export default function ResultControl() {
 
   const handleToggleLeaderboardPublish = async () => {
     if (!selectedExam || selectedExam === 'ALL') {
-      setActionMsg('Please select a specific exam code to publish or unpublish the leaderboard.');
+      showResultFeedback('Please select a specific exam code to publish or unpublish the leaderboard.', 'error');
       return;
     }
     setTogglingLeaderboardPub(true);
+    setActionMsg('');
     try {
       const nextState = !leaderboardPublished;
       const res = await axios.patch(
@@ -320,10 +329,10 @@ export default function ResultControl() {
       );
       if (res.data?.success) {
         setLeaderboardPublished(Boolean(res.data.is_leaderboard_public));
-        setActionMsg(res.data.message);
+        showResultFeedback(res.data.message, 'success');
       }
     } catch (err: any) {
-      setActionMsg(`Failed to update leaderboard visibility: ${err?.response?.data?.error || err.message}`);
+      showResultFeedback(extractErrorMessage(err, 'Could not update leaderboard visibility. Refresh and try again.'), 'error');
     } finally {
       setTogglingLeaderboardPub(false);
     }
@@ -331,10 +340,11 @@ export default function ResultControl() {
 
   const handleTogglePublish = async () => {
     if (!selectedExam || selectedExam === 'ALL') {
-      setActionMsg('Please select a specific exam code to toggle result publication.');
+      showResultFeedback('Please select a specific exam code to toggle result publication.', 'error');
       return;
     }
     setTogglingPublish(true);
+    setActionMsg('');
     try {
       const nextState = !resultsPublished;
       const res = await axios.post(
@@ -344,10 +354,10 @@ export default function ResultControl() {
       );
       if (res.data?.success) {
         setResultsPublished(res.data.results_published);
-        setActionMsg(res.data.message);
+        showResultFeedback(res.data.message, 'success');
       }
     } catch (err: any) {
-      setActionMsg(`Failed to update publish status: ${err?.response?.data?.error || err.message}`);
+      showResultFeedback(extractErrorMessage(err, 'Could not update result publication status. Refresh and try again.'), 'error');
     } finally {
       setTogglingPublish(false);
     }
@@ -355,10 +365,11 @@ export default function ResultControl() {
 
   const handleRecalculate = async () => {
     if (!selectedExam || selectedExam === 'ALL') {
-      setActionMsg('Please select a specific exam code to recalculate.');
+      showResultFeedback('Please select a specific exam code to recalculate.', 'error');
       return;
     }
     setRecalculating(true);
+    setActionMsg('');
     try {
       const res = await axios.post(
         `${API_BASE_URL}/api/admin/results/recalculate`,
@@ -366,17 +377,18 @@ export default function ResultControl() {
         { headers: getAuthHeaders() }
       );
       if (res.data?.success) {
-        setActionMsg(res.data.message);
+        showResultFeedback(res.data.message, 'success');
         await fetchResults(selectedExam);
       }
     } catch (err: any) {
-      setActionMsg(`Recalculation failed: ${err?.response?.data?.error || err.message}`);
+      showResultFeedback(extractErrorMessage(err, 'Could not recalculate results. Refresh and try again.'), 'error');
     } finally {
       setRecalculating(false);
     }
   };
 
   const handleAddGrace = async (item: ResultItem, amount: number) => {
+    setActionMsg('');
     try {
       const nextGrace = item.grace_marks + amount;
       const res = await axios.post(
@@ -385,7 +397,7 @@ export default function ResultControl() {
         { headers: getAuthHeaders() }
       );
       if (res.data?.success) {
-        setActionMsg(`Granted +${amount} grace marks to ${item.name} (${item.hall_ticket}).`);
+        showResultFeedback(`Granted +${amount} grace marks to ${item.name} (${item.hall_ticket}).`, 'success');
         setResults(prev => prev.map(r => r.id === item.id ? {
           ...r,
           grace_marks: nextGrace,
@@ -496,7 +508,7 @@ export default function ResultControl() {
       setEvalModalOpen(false);
       await fetchResults(selectedExam);
     } catch (err: any) {
-      setActionMsg(`Failed to save manual evaluation: ${err?.response?.data?.error || err.message}`);
+      showResultFeedback(extractErrorMessage(err, 'Could not save evaluation override. Refresh and try again.'), 'error');
     } finally {
       setEvalSaving(false);
     }
@@ -864,12 +876,13 @@ export default function ResultControl() {
           {/* Action Feedback Banner */}
           {actionMsg && (
             <div
+              role="status"
               style={{
                 padding: '12px 16px',
                 borderRadius: 8,
-                background: 'rgba(43, 127, 255, 0.12)',
-                border: '1px solid rgba(43, 127, 255, 0.3)',
-                color: 'var(--color-primary, #38BDF8)',
+                background: actionTone === 'error' ? 'rgba(239, 68, 68, 0.14)' : 'rgba(16, 185, 129, 0.14)',
+                border: actionTone === 'error' ? '1px solid rgba(239, 68, 68, 0.45)' : '1px solid rgba(16, 185, 129, 0.4)',
+                color: actionTone === 'error' ? '#FCA5A5' : '#34D399',
                 fontWeight: 600,
                 fontSize: '0.85rem',
                 marginBottom: 20,

@@ -30,8 +30,18 @@ export interface StudentTile {
   attemptId?: string
 }
 
+export interface CamPreviewItem {
+  hallTicket: string
+  studentName?: string
+  faceStatus?: string
+  hasCamera?: boolean
+  dataUrl?: string
+  updatedAt?: number
+}
+
 interface LiveGridWallProps {
   students: StudentTile[]
+  camSnapshots?: Record<string, CamPreviewItem>
   onSelectStudent?: (s: StudentTile) => void
   selectedId?: string | null
   className?: string
@@ -54,6 +64,7 @@ export const STATUS_CONFIG: Record<StudentTile['status'], { color: string; label
 
 export default function LiveGridWall({
   students = [],
+  camSnapshots = {},
   onSelectStudent,
   selectedId,
   className = '',
@@ -286,42 +297,62 @@ export default function LiveGridWall({
                       opacity: 0.6,
                     }} />
 
-                    {/* Simulated Face Bounding Box & Target Reticle */}
-                    <div style={{
-                      position: 'relative',
-                      width: 68,
-                      height: 68,
-                      borderRadius: isCheating ? 4 : '50%',
-                      border: `2px ${isCheating ? 'dashed #EF4444' : isIdle ? 'dashed #F59E0B' : 'solid #00F2FE'}`,
-                      display: 'flex',
-                      flexDirection: 'column',
-                      alignItems: 'center',
-                      justifyContent: 'center',
-                      boxShadow: isCheating ? '0 0 16px rgba(239, 68, 68, 0.5)' : '0 0 12px rgba(0, 242, 254, 0.3)',
-                    }}>
-                      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-                        {isCheating ? (
-                          <IconAlert size={28} color="#EF4444" />
-                        ) : isIdle ? (
-                          <IconClock size={28} color="#F59E0B" />
-                        ) : (
-                          <IconUsers size={28} color="#00F2FE" />
-                        )}
-                      </div>
-                      <span style={{
-                        position: 'absolute',
-                        bottom: -15,
-                        fontSize: '0.52rem',
-                        fontWeight: 800,
-                        background: 'rgba(0, 0, 0, 0.85)',
-                        padding: '1px 5px',
-                        borderRadius: 3,
-                        color: isCheating ? '#EF4444' : isIdle ? '#F59E0B' : '#00F2FE',
-                        whiteSpace: 'nowrap',
-                      }}>
-                        {isCheating ? 'MULTIPLE FACES' : isIdle ? 'GAZE DEVIATED' : isWaiting ? 'WAITING IN LOBBY' : `CONF: ${confidence}`}
-                      </span>
-                    </div>
+                    {/* Live Ephemeral Candidate Camera Feed (when available) or Status Reticle */}
+                    {(() => {
+                      const htKey = String(student.hallTicket || student.id || '').toUpperCase().trim()
+                      const liveSnap = camSnapshots[htKey]
+                      const isFreshCam = Boolean(
+                        liveSnap?.hasCamera &&
+                        liveSnap?.dataUrl &&
+                        Date.now() - Number(liveSnap.updatedAt || 0) < 90_000
+                      )
+                      if (isFreshCam && liveSnap?.dataUrl) {
+                        return (
+                          <img
+                            src={liveSnap.dataUrl}
+                            alt={`Live camera — ${student.name || htKey}`}
+                            style={{ width: '100%', height: '100%', objectFit: 'cover', display: 'block' }}
+                          />
+                        )
+                      }
+                      return (
+                        <div style={{
+                          position: 'relative',
+                          width: 68,
+                          height: 68,
+                          borderRadius: isCheating ? 4 : '50%',
+                          border: `2px ${isCheating ? 'dashed #EF4444' : isIdle ? 'dashed #F59E0B' : 'solid #00F2FE'}`,
+                          display: 'flex',
+                          flexDirection: 'column',
+                          alignItems: 'center',
+                          justifyContent: 'center',
+                          boxShadow: isCheating ? '0 0 16px rgba(239, 68, 68, 0.5)' : '0 0 12px rgba(0, 242, 254, 0.3)',
+                        }}>
+                          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+                            {isCheating ? (
+                              <IconAlert size={28} color="#EF4444" />
+                            ) : isIdle ? (
+                              <IconClock size={28} color="#F59E0B" />
+                            ) : (
+                              <IconUsers size={28} color="#00F2FE" />
+                            )}
+                          </div>
+                          <span style={{
+                            position: 'absolute',
+                            bottom: -15,
+                            fontSize: '0.52rem',
+                            fontWeight: 800,
+                            background: 'rgba(0, 0, 0, 0.85)',
+                            padding: '1px 5px',
+                            borderRadius: 3,
+                            color: isCheating ? '#EF4444' : isIdle ? '#F59E0B' : '#00F2FE',
+                            whiteSpace: 'nowrap',
+                          }}>
+                            {isCheating ? 'MULTIPLE FACES' : isIdle ? 'GAZE DEVIATED' : isWaiting ? 'WAITING IN LOBBY' : `CONF: ${confidence}`}
+                          </span>
+                        </div>
+                      )
+                    })()}
 
                     {/* Top Cam Bar: Candidate Tag + LIVE indicator */}
                     <div style={{
@@ -349,7 +380,7 @@ export default function LiveGridWall({
                         fontSize: '0.56rem', fontWeight: 800, color: '#FFF',
                       }}>
                         <span style={{ width: 5, height: 5, borderRadius: '50%', background: '#FFF' }} />
-                        <span>{student.status === 'offline' ? 'SUBMITTED' : isWaiting ? 'IN LOBBY' : 'REC • LIVE'}</span>
+                        <span>{student.status === 'offline' ? 'SUBMITTED' : isWaiting ? 'IN LOBBY' : 'CAM • LIVE'}</span>
                       </div>
                     </div>
 

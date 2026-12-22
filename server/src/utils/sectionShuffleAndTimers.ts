@@ -87,15 +87,19 @@ export function shuffleQuestionsWithinSections<T extends Record<string, any>>(
   const list = Array.isArray(questions) ? [...questions] : [];
   if (list.length <= 1) return list;
 
-  // 1. Determine ordered section keys (configured section_meta first, then any extra sections)
+  // 1. Determine ordered section keys:
+  //    - configured section_meta order comes first
+  //    - any additional/unconfigured sections are sorted by natural section order + earliest display_order
   const orderedSecKeys: string[] = [];
+  const metaSecKeys: string[] = [];
   const seenLower = new Map<string, string>();
-  const registerSec = (raw: string) => {
+  const registerSec = (raw: string, fromMeta = false) => {
     const clean = String(raw || 'General').trim() || 'General';
     const low = clean.toLowerCase();
     if (!seenLower.has(low)) {
       seenLower.set(low, clean);
-      orderedSecKeys.push(clean);
+      if (fromMeta) metaSecKeys.push(clean);
+      else orderedSecKeys.push(clean);
     }
     return seenLower.get(low)!;
   };
@@ -103,23 +107,42 @@ export function shuffleQuestionsWithinSections<T extends Record<string, any>>(
   if (Array.isArray(sectionMeta)) {
     for (const m of sectionMeta) {
       const lbl = String(m?.name || m?.title || '').trim();
-      if (lbl) registerSec(lbl);
+      if (lbl) registerSec(lbl, true);
     }
   }
 
   const buckets = new Map<string, T[]>();
-  for (const q of list) {
-    const canonicalSec = registerSec(resolveQuestionSectionName(q));
+  const minDisplayOrderBySec = new Map<string, number>();
+  list.forEach((q, rawIdx) => {
+    const canonicalSec = registerSec(resolveQuestionSectionName(q), false);
     if (!buckets.has(canonicalSec)) buckets.set(canonicalSec, []);
     buckets.get(canonicalSec)!.push(q);
-  }
+    const disp = Number.isFinite(Number(q?.display_order)) ? Number(q.display_order) : rawIdx + 100000;
+    const prevMin = minDisplayOrderBySec.get(canonicalSec);
+    if (prevMin === undefined || disp < prevMin) minDisplayOrderBySec.set(canonicalSec, disp);
+  });
+
+  orderedSecKeys.sort((a, b) => {
+    const numA = a.match(/^(\d{1,3})[\s.:_-]/);
+    const numB = b.match(/^(\d{1,3})[\s.:_-]/);
+    if (numA && numB) {
+      const diff = Number(numA[1]) - Number(numB[1]);
+      if (diff !== 0) return diff;
+    } else if (numA || numB) {
+      return numA ? -1 : 1;
+    }
+    const dispDiff = (minDisplayOrderBySec.get(a) ?? 0) - (minDisplayOrderBySec.get(b) ?? 0);
+    if (dispDiff !== 0) return dispDiff;
+    return a.localeCompare(b, undefined, { numeric: true, sensitivity: 'base' });
+  });
+  const finalOrderedSecKeys = [...metaSecKeys, ...orderedSecKeys];
 
   // If a persisted per-student question order already exists for this attempt, preserve it cleanly within sections
   if (Array.isArray(persistedOrder) && persistedOrder.length > 0) {
     const posMap = new Map<string, number>();
     persistedOrder.forEach((id, idx) => posMap.set(String(id), idx));
     const reordered: T[] = [];
-    for (const sec of orderedSecKeys) {
+    for (const sec of finalOrderedSecKeys) {
       const items = buckets.get(sec) || [];
       if (items.length === 0) continue;
       const sorted = [...items].sort((a, b) => {
@@ -139,7 +162,7 @@ export function shuffleQuestionsWithinSections<T extends Record<string, any>>(
   }
 
   const result: T[] = [];
-  for (const sec of orderedSecKeys) {
+  for (const sec of finalOrderedSecKeys) {
     const items = buckets.get(sec) || [];
     if (items.length === 0) continue;
     if (!shouldShuffle) {

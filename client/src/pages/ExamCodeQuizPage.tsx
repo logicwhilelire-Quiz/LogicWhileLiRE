@@ -4,6 +4,7 @@ import { motion, AnimatePresence } from 'framer-motion'
 import axios from 'axios'
 import { io as connectSocket, Socket } from 'socket.io-client'
 import { API_BASE_URL, SOCKET_URL } from '../lib/config'
+import { getClientDeviceId, getClientTabId, setStoredTabToken } from '../lib/deviceIdentity'
 import { supabase } from '../lib/supabaseClient'
 import ExamQuestionCard from '../components/exam/ExamQuestionCard'
 import ExamCodeEditor from '../components/exam/ExamCodeEditor'
@@ -194,6 +195,9 @@ export default function QuizPage() {
   const sessionIdRef = useRef<string | undefined>(undefined)
   const attemptIdRef = useRef<string | undefined>(undefined)
   const sessionTokenRef = useRef<string | undefined>(undefined)
+  const sessionRef = useRef<ExamSession | null>(null)
+  sessionRef.current = session
+  const activeExamSocketRef = useRef<Socket | null>(null)
   const realtimeChannelRef = useRef<ReturnType<typeof supabase.channel> | null>(null)
   const serverClockOffsetRef = useRef<number>(0)
   const sessionStartedAtRef = useRef<number>(0)
@@ -201,6 +205,9 @@ export default function QuizPage() {
   const currentQRef = useRef<number>(0)
   const [hasExitedExam, setHasExitedExam] = useState(false)
   const lastEscapeAtRef = useRef<number>(0)
+  const lastFocusViolationAtRef = useRef<number>(0)
+  const wasFocusedOrVisibleRef = useRef<boolean>(true)
+  const cameraWasVerifiedRef = useRef<boolean>(false)
 
   const stopAllMediaStreams = useCallback(() => {
     setHasExitedExam(true)
@@ -323,9 +330,10 @@ export default function QuizPage() {
         setLastAutoSavedAt(new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' }))
       }
     } catch (err: any) {
-      if (err?.response?.data?.code === 'SESSION_EVICTED' || (err?.response?.status === 409 && err?.response?.data?.error?.includes('device'))) {
+      if (err?.response?.data?.code === 'SESSION_EVICTED' || err?.response?.data?.code === 'CONCURRENT_DEVICE_ACTIVE' || (err?.response?.status === 409 && err?.response?.data?.error?.includes('device'))) {
         hasTerminatedRef.current = true
-        setTerminationReason('Your exam session was opened on another device or browser tab. Only one active session is permitted.')
+        stopAllMediaStreams()
+        setTerminationReason('Your exam session was opened on another device or browser tab. Only one active device/session is permitted.')
         setIsTerminated(true)
         return
       }
@@ -356,16 +364,30 @@ export default function QuizPage() {
       if (!existingToken) {
         try {
           existingToken = sessionStorage.getItem(`lw_tab_token_${examCode.toUpperCase()}`) || undefined
+          if (!existingToken) {
+            const prevAtt = JSON.parse(localStorage.getItem('logicwhilelire_attempt') || '{}')
+            if (prevAtt?.examCode === examCode.toUpperCase() && prevAtt?.session_token) {
+              existingToken = String(prevAtt.session_token)
+            }
+          }
         } catch { }
       }
+      const devId = getClientDeviceId()
+      const tabId = getClientTabId()
       const { data } = await axios.get(`${BASE}/api/exam-code/${examCode}/start`, {
-        params: { hallTicket, ...(existingToken ? { session_token: existingToken } : {}) },
+        params: {
+          hallTicket,
+          device_id: devId,
+          tab_id: tabId,
+          ...(existingToken ? { session_token: existingToken } : {}),
+        },
+        headers: { 'x-device-id': devId, 'x-tab-id': tabId },
         timeout: 20000,
       })
       if (!data.success) throw new Error(data.message)
       if (data.session_token) {
+        setStoredTabToken(examCode, String(data.session_token))
         try {
-          sessionStorage.setItem(`lw_tab_token_${examCode.toUpperCase()}`, String(data.session_token))
           const prev = JSON.parse(localStorage.getItem('logicwhilelire_attempt') || '{}')
           localStorage.setItem('logicwhilelire_attempt', JSON.stringify({
             ...prev,
@@ -727,6 +749,18 @@ export default function QuizPage() {
             examName: (e as any)?.response?.data?.exam_name || examCode,
           },
         })
+        return
+      }
+
+      const errCode = (e as any)?.response?.data?.code
+      if (errCode === 'CONCURRENT_DEVICE_ACTIVE' || errCode === 'SESSION_EVICTED') {
+        hasTerminatedRef.current = true
+        stopAllMediaStreams()
+        setTerminationReason(
+          (e as any)?.response?.data?.error ||
+            'This exam is already open on another device. Only one device can write the exam at a time.'
+        )
+        setIsTerminated(true)
         return
       }
 
@@ -1173,33 +1207,64 @@ export default function QuizPage() {
   useEffect(() => {
     if (!session || isTerminated || submitting) return
 
-    // 1. Detect tab switch / sliding to another tab (Strike-based enforcement)
+    const triggerFocusMinimizeViolation = (violType: string, violMsg: string) => {
+      if (hasTerminatedRef.current || isTerminated || submitting || isUnloadingRef.current) return
+      const nowMs = Date.now()
+      if (nowMs - lastFocusViolationAtRef.current < 2500) return
+      lastFocusViolationAtRef.current = nowMs
+      if (!document.fullscreenElement) {
+        setIsFullscreen(false)
+        setShowFullscreenOverlay(true)
+      }
+      logViolation(violType, violMsg, { isSevere: false })
+    }
+
+    // 1. Detect tab switch / Win+D minimize / hiding exam window (Strike-based enforcement)
     const handleVisibilityChange = () => {
       if (isUnloadingRef.current) return
       if (document.hidden) {
-        logViolation(
-          'tab_switch',
-          'Tab switch or window sliding detected during examination',
-          { isSevere: false }
+        wasFocusedOrVisibleRef.current = false
+        setShowFullscreenOverlay(true)
+        triggerFocusMinimizeViolation(
+          'window_minimize',
+          'Exam minimized or switched away (Win+D / desktop or tab switch detected)'
         )
+      } else if (!document.fullscreenElement) {
+        setIsFullscreen(false)
+        setShowFullscreenOverlay(true)
       }
     }
 
-    // 2. Detect window blur / sliding away to another app
+    // 2. Detect window blur / sliding away to another app or Windows Desktop (Win+D)
     const handleWindowBlur = () => {
-      // If document is already hidden or page is unloading/refreshing, avoid false strike
-      if (document.hidden || isUnloadingRef.current) return
-      logViolation(
+      if (isUnloadingRef.current) return
+      wasFocusedOrVisibleRef.current = false
+      if (!document.fullscreenElement) {
+        setIsFullscreen(false)
+        setShowFullscreenOverlay(true)
+      }
+      triggerFocusMinimizeViolation(
         'window_blur',
-        'Exam window lost focus (switched applications or desktop window)',
-        { isSevere: false }
+        'Exam window lost focus or was minimized (Win+D / Alt+Tab detected)'
       )
     }
 
-    // 3. Detect window resize / minimize
+    // 3. Detect window resize / OS minimize (Win+D / Restore Down)
     const handleResize = () => {
-      if (window.outerWidth < 650 || window.outerHeight < 450) {
-        logViolation('window_minimize', 'Exam window was minimized or resized below minimum bounds')
+      if (isUnloadingRef.current) return
+      const isMinimizedBounds =
+        window.outerWidth < 650 ||
+        window.outerHeight < 450 ||
+        window.innerHeight < 320 ||
+        window.screenTop < -100 ||
+        window.screenX < -100
+      if (isMinimizedBounds) {
+        setIsFullscreen(false)
+        setShowFullscreenOverlay(true)
+        triggerFocusMinimizeViolation(
+          'window_minimize',
+          'Exam window was minimized or exited full-screen bounds (Win+D / Resize)'
+        )
       }
     }
 
@@ -1368,7 +1433,27 @@ export default function QuizPage() {
     document.addEventListener('mozfullscreenchange', handleFullscreenChange)
     document.addEventListener('msfullscreenchange', handleFullscreenChange)
 
+    // Watchdog every 1s to catch Win+D minimize or OS focus loss even if browser suppresses blur/fullscreen events
+    const focusMinimizeWatchdog = setInterval(() => {
+      if (hasTerminatedRef.current || isTerminated || submitting || isUnloadingRef.current || isInWaitingList || isExamPaused) return
+      const isFocusedNow = !document.hidden && (typeof document.hasFocus !== 'function' || document.hasFocus())
+      if (!isFocusedNow && wasFocusedOrVisibleRef.current) {
+        wasFocusedOrVisibleRef.current = false
+        if (!document.fullscreenElement) {
+          setIsFullscreen(false)
+          setShowFullscreenOverlay(true)
+        }
+        triggerFocusMinimizeViolation(
+          'window_minimize',
+          'Exam minimized or switched to desktop/background (Win+D / Focus lost)'
+        )
+      } else if (isFocusedNow) {
+        wasFocusedOrVisibleRef.current = true
+      }
+    }, 1000)
+
     return () => {
+      clearInterval(focusMinimizeWatchdog)
       window.removeEventListener('beforeunload', handleBeforeUnload)
       window.removeEventListener('pagehide', handleBeforeUnload)
       window.removeEventListener('pageshow', handlePageShow)
@@ -1554,14 +1639,32 @@ export default function QuizPage() {
 
     const syncFromServerClock = async () => {
       try {
+        const devId = getClientDeviceId()
+        const tabId = getClientTabId()
         const { data: ts } = await axios.get(`${BASE}/api/exam-code/${encodeURIComponent(examCode)}/timer-state`, {
           params: {
             attemptId: attemptIdRef.current || undefined,
             hallTicket: hallTicket || undefined,
+            session_token: sessionTokenRef.current || undefined,
+            device_id: devId,
+            tab_id: tabId,
           },
+          headers: { 'x-device-id': devId, 'x-tab-id': tabId },
           timeout: 6000,
         })
         if (!ts?.success) return
+
+        if (ts.evicted || ts.code === 'SESSION_EVICTED' || ts.code === 'CONCURRENT_DEVICE_ACTIVE') {
+          if (!hasTerminatedRef.current && !submitting) {
+            hasTerminatedRef.current = true
+            stopAllMediaStreams()
+            setTerminationReason(
+              ts.message || 'Your exam session was opened on another device or browser tab. Only one active device is allowed.'
+            )
+            setIsTerminated(true)
+          }
+          return
+        }
 
         if (ts.stopped || ts.control_state === 'stopped') {
           if (!hasTerminatedRef.current && !submitting) {
@@ -1623,20 +1726,76 @@ export default function QuizPage() {
     window.addEventListener('online', handleNetworkOrFocus)
     window.addEventListener('focus', handleNetworkOrFocus)
 
-    // Live Socket.IO listener during active exam for instant Pause / Resume / Stop & 1s server ticks
+    // Live Socket.IO listener during active exam for instant Pause / Resume / Stop, Single-Device Lock & Live Cam Push
     let activeSocket: Socket | null = null
+    let snapshotSeq = 0
+    const emitCameraSnapshot = (forceHttp = false) => {
+      if (hasTerminatedRef.current || submitting) return
+      try {
+        snapshotSeq += 1
+        const latestSess = sessionRef.current || session
+        const curQ = latestSess?.questions?.[currentQRef.current]
+        const currentSec = String(curQ?.section || curQ?.module_name || curQ?.topic || 'General')
+        const faceEl = document.querySelector('[data-face-status]')
+        const fStatus = faceEl?.getAttribute('data-face-status') || 'ok'
+        const videoEl =
+          (document.querySelector('video[data-proctor-video="true"]') as HTMLVideoElement | null) ||
+          (document.querySelector('video') as HTMLVideoElement | null)
+        let dataUrl = ''
+        let hasCam = false
+        if (videoEl && videoEl.readyState >= 2 && videoEl.videoWidth > 0) {
+          const c = document.createElement('canvas')
+          c.width = 160
+          c.height = 120
+          const ctx = c.getContext('2d')
+          if (ctx) {
+            ctx.drawImage(videoEl, 0, 0, 160, 120)
+            dataUrl = c.toDataURL('image/jpeg', 0.45)
+            hasCam = dataUrl.startsWith('data:image/jpeg;base64,')
+          }
+        }
+        const snapPayload = {
+          examCode: examCode.toUpperCase(),
+          hallTicket: String(hallTicket || '').toUpperCase(),
+          studentName: latestSess?.candidateName || hallTicket,
+          attemptId: attemptIdRef.current || (latestSess as any)?.attemptId,
+          session_token: sessionTokenRef.current,
+          device_id: getClientDeviceId(),
+          tab_id: getClientTabId(),
+          currentSection: currentSec,
+          faceStatus: hasCam ? fStatus : (fStatus === 'ok' ? 'camera_disabled' : fStatus),
+          hasCamera: hasCam,
+          violationCount: violationRef.current || 0,
+          dataUrl,
+        }
+        if (activeSocket?.connected) {
+          activeSocket.emit('cam:snapshot', snapPayload)
+        }
+        // Dual-transport HTTP RAM fallback (initial frame, socket offline, or every ~16s) so Render/firewall never hides live cams
+        if (forceHttp || !activeSocket?.connected || snapshotSeq === 1 || snapshotSeq % 2 === 0) {
+          axios.post(`${BASE}/api/exam-code/${encodeURIComponent(examCode)}/cam-snapshot`, snapPayload, { timeout: 6000 }).catch(() => { })
+        }
+      } catch { }
+    }
+
     try {
       activeSocket = connectSocket(SOCKET_URL, {
         transports: ['websocket', 'polling'],
         reconnection: true,
         timeout: 10000,
       })
+      activeExamSocketRef.current = activeSocket
       activeSocket.on('connect', () => {
         activeSocket?.emit('exam:join', {
           attemptId: attemptIdRef.current || `att_${examCode}_${hallTicket}`,
           examCode: examCode.toUpperCase(),
+          hallTicket: String(hallTicket || '').toUpperCase(),
+          sessionToken: sessionTokenRef.current,
+          deviceId: getClientDeviceId(),
+          tabId: getClientTabId(),
         })
         syncFromServerClock()
+        setTimeout(() => emitCameraSnapshot(false), 600)
         // Flush any offline-queued violations ONCE on reconnect (deduplicated via idempotency_key on server)
         try {
           const qKey = `lw_pending_violations_${String(examCode || '').toUpperCase()}_${String(hallTicket || '').toUpperCase()}`
@@ -1691,6 +1850,19 @@ export default function QuizPage() {
         }
         syncFromServerClock()
       })
+      activeSocket.on('SESSION_EVICTED', (evt: any) => {
+        if (!hasTerminatedRef.current && !submitting) {
+          hasTerminatedRef.current = true
+          stopAllMediaStreams()
+          setTerminationReason(
+            evt?.message || 'Your exam session was opened on another device or browser tab. Only one active device is permitted.'
+          )
+          setIsTerminated(true)
+        }
+      })
+      activeSocket.on('monitor:request_snapshots', () => {
+        emitCameraSnapshot(true)
+      })
       activeSocket.on('EXAM_STOPPED', () => {
         if (!hasTerminatedRef.current && !submitting) {
           hasTerminatedRef.current = true
@@ -1718,38 +1890,22 @@ export default function QuizPage() {
       })
     } catch { }
 
-      // Periodic ephemeral camera snapshot (120x90 JPEG every 8s — zero recording stored anywhere)
-      const camSnapTimer = setInterval(() => {
-        if (!activeSocket?.connected || hasTerminatedRef.current || submitting) return
-        try {
-          const videoEl = document.querySelector('video')
-          if (!videoEl || videoEl.videoWidth <= 0) return
-          const c = document.createElement('canvas')
-          c.width = 120
-          c.height = 90
-          const ctx = c.getContext('2d')
-          if (!ctx) return
-          ctx.drawImage(videoEl, 0, 0, 120, 90)
-          const dataUrl = c.toDataURL('image/jpeg', 0.4)
-          const faceEl = document.querySelector('[data-face-status]')
-          const fStatus = faceEl?.getAttribute('data-face-status') || 'ok'
-          activeSocket.emit('cam:snapshot', {
-            examCode: examCode.toUpperCase(),
-            hallTicket: String(hallTicket || '').toUpperCase(),
-            studentName: session?.candidateName || hallTicket,
-            faceStatus: fStatus,
-            violationCount: violationRef.current || 0,
-            dataUrl,
-          })
-        } catch { }
-      }, 8000)
+      // Periodic ephemeral camera snapshot (160x120 JPEG at 1.5s + every 8s — zero recording stored anywhere)
+      const initialSnapTimer = setTimeout(() => emitCameraSnapshot(true), 1500)
+      const camSnapTimer = setInterval(() => emitCameraSnapshot(false), 8000)
 
     return () => {
       clearInterval(interval)
+      clearTimeout(initialSnapTimer)
       clearInterval(camSnapTimer)
       window.removeEventListener('online', handleNetworkOrFocus)
       window.removeEventListener('focus', handleNetworkOrFocus)
-      activeSocket?.disconnect()
+      if (activeSocket) {
+        try {
+          activeSocket.emit('exam:leave', { examCode: examCode.toUpperCase(), hallTicket: String(hallTicket || '').toUpperCase() })
+        } catch { }
+        activeSocket.disconnect()
+      }
     }
   }, [examCode, hallTicket, session?.examCode, isInWaitingList, isTerminated, submitting])
 
@@ -1770,7 +1926,19 @@ export default function QuizPage() {
 
   useEffect(() => {
     setQuestionElapsedSec(0)
-  }, [currentQ])
+    // Pre-decode upcoming question diagram images so Next/Previous switching has zero image load lag
+    const qs = session?.questions
+    if (!Array.isArray(qs) || qs.length === 0) return
+    for (const offset of [0, 1, 2, -1]) {
+      const target = qs[currentQ + offset]
+      const url = target?.diagram_url || target?.image_url
+      if (url && typeof url === 'string') {
+        const pre = new Image()
+        pre.decoding = 'async'
+        pre.src = url
+      }
+    }
+  }, [currentQ, session?.questions])
 
   /* ── Timer (Server-authoritative global + active per-section countdown & auto-lock) ── */
   useEffect(() => {
@@ -1945,71 +2113,74 @@ export default function QuizPage() {
 
 
 
-  /* ── Face proctoring (sustained persistence prevents false-positive flicker alarms) ── */
+  /* ── Face proctoring (Camera-off immediate Violation #1 + clear warning when person not visible) ── */
   const handleFaceStatus = useCallback((status: FaceStatus) => {
     setTimeout(() => {
       setFaceStatus(status)
-      if (status === 'ok' || status === 'loading' || status === 'detector_error') {
+      if (status === 'ok') {
+        cameraWasVerifiedRef.current = true
+        faceAnomalyStartRef.current = null
+        setShowProctoringAlert(false)
+        return
+      }
+      if (status === 'loading' || status === 'detector_error') {
         faceAnomalyStartRef.current = null
         return
       }
 
       const now = Date.now()
-      // Per-state sustained persistence rules:
-      //   multiple:        5s -> strike (cooldown 15s)
-      //   camera_covered:  6s -> strike (watchdog 12s)
-      //   camera_disabled: 6s -> strike (watchdog 12s)
-      //   no_face:        10s -> strike (cooldown 15s)
-      //   looking_away:   15s -> advisory warning ONLY (NO strike, never terminates; cooldown 30s)
+      // Immediate camera-off violation #1 if camera turns off/disabled after initial hardware boot, or within 1.5s if blocked on entry:
+      //   camera_disabled: 0ms if previously active (else 1500ms) -> Strike #1 logged immediately
+      //   camera_covered:  3000ms -> Strike
+      //   multiple:        4000ms -> Strike
+      //   no_face:         immediate clear Warning banner, 8000ms -> Strike
+      //   looking_away:    advisory Focus Notice ONLY (NO strike)
       const persistMs =
-        status === 'multiple'
-          ? 5000
-          : status === 'camera_covered' || status === 'camera_disabled'
-          ? 6000
+        status === 'camera_disabled'
+          ? (cameraWasVerifiedRef.current ? 0 : 1500)
+          : status === 'camera_covered'
+          ? 3000
+          : status === 'multiple'
+          ? 4000
           : status === 'no_face'
-          ? 10000
+          ? 8000
           : status === 'looking_away'
-          ? 15000
-          : 10000
+          ? 12000
+          : 8000
       const cooldownMs = status === 'looking_away' ? 30000 : status === 'camera_covered' || status === 'camera_disabled' ? 12000 : 15000
       const prev = faceAnomalyStartRef.current
       if (!prev || prev.status !== status) {
         faceAnomalyStartRef.current = { status, startedAt: now, lastLoggedAt: 0 }
-        // Show non-punitive visual cue immediately while awaiting persistence confirmation
+        // Immediate non-punitive warning banner when person is not visible / multiple faces / looking away
         if (status === 'multiple' || status === 'no_face' || status === 'looking_away') {
           setShowProctoringAlert(true)
-          setTimeout(() => setShowProctoringAlert(false), 2500)
         }
-        return
+        if (persistMs > 0) return
       }
 
       // Only escalate once sustained for >= persistMs (and respect cooldown)
-      if (now - prev.startedAt < persistMs || (prev.lastLoggedAt > 0 && now - prev.lastLoggedAt < cooldownMs)) {
+      const anchor = faceAnomalyStartRef.current || { status, startedAt: now, lastLoggedAt: 0 }
+      if (now - anchor.startedAt < persistMs || (anchor.lastLoggedAt > 0 && now - anchor.lastLoggedAt < cooldownMs)) {
         return
       }
-      faceAnomalyStartRef.current = { ...prev, lastLoggedAt: now }
+      faceAnomalyStartRef.current = { ...anchor, lastLoggedAt: now }
 
       if (status === 'camera_covered') {
-        logViolation('camera_covered', `Webcam lens obstructed for >=${Math.round(persistMs / 1000)}s — exam paused until uncovered`)
+        logViolation('camera_covered', 'Webcam lens covered/obstructed — exam paused until camera view is clear')
         setShowProctoringAlert(true)
-        setTimeout(() => setShowProctoringAlert(false), 4000)
       } else if (status === 'camera_disabled') {
-        logViolation('camera_disabled', `Webcam disabled/revoked for >=${Math.round(persistMs / 1000)}s — camera required`)
+        logViolation('camera_disabled', 'Camera turned off or disconnected (Violation #1) — enable camera to continue')
         setShowProctoringAlert(true)
-        setTimeout(() => setShowProctoringAlert(false), 4000)
       } else if (status === 'multiple') {
-        logViolation('multiple_faces', `Multiple faces detected continuously for >=${Math.round(persistMs / 1000)}s`)
+        logViolation('multiple_faces', 'Multiple people detected in camera frame')
         setShowProctoringAlert(true)
-        setTimeout(() => setShowProctoringAlert(false), 4000)
       } else if (status === 'no_face') {
-        logViolation('no_face', `No face visible continuously for >=${Math.round(persistMs / 1000)}s`)
+        logViolation('no_face', 'Person not visible in camera frame continuously for >=8s')
         setShowProctoringAlert(true)
-        setTimeout(() => setShowProctoringAlert(false), 3000)
       } else if (status === 'looking_away') {
-        // Advisory warning only — brief glances or looking down never terminate the exam
-        logViolation('looking_away', `Looking away continuously for >=${Math.round(persistMs / 1000)}s (warning only)`, { countAsStrike: false })
+        logViolation('looking_away', 'Looking away from exam screen continuously (advisory warning only)', { countAsStrike: false })
         setShowProctoringAlert(true)
-        setTimeout(() => setShowProctoringAlert(false), 3000)
+        setTimeout(() => setShowProctoringAlert(false), 3500)
       }
     }, 0)
   }, [logViolation])
@@ -2784,18 +2955,22 @@ export default function QuizPage() {
           zIndex: 2,
           maxWidth: 1480,
           width: '100%',
-          margin: '0 auto',
-          padding: '8px 18px 2px',
+          margin: '4px auto 0',
+          padding: '6px 14px',
           boxSizing: 'border-box',
           display: 'flex',
           alignItems: 'center',
-          gap: 8,
+          gap: 6,
           overflowX: 'auto',
           flexShrink: 0,
+          background: 'rgba(10, 20, 48, 0.45)',
+          backdropFilter: 'blur(16px)',
+          WebkitBackdropFilter: 'blur(16px)',
+          borderBottom: '1px solid rgba(255, 255, 255, 0.08)',
         }}
       >
-        <span style={{ fontSize: '0.68rem', fontWeight: 800, color: '#94A3B8', textTransform: 'uppercase', letterSpacing: '0.07em', whiteSpace: 'nowrap', flexShrink: 0 }}>
-          Sections:
+        <span style={{ fontSize: '0.66rem', fontWeight: 800, color: '#FFB400', textTransform: 'uppercase', letterSpacing: '0.08em', whiteSpace: 'nowrap', flexShrink: 0 }}>
+          Sections ({entries.length}):
         </span>
         {entries.map(([label, bucket]) => {
           const doneInSec = bucket.indices.filter((i) => isQuestionAnswered(session.questions[i])).length
@@ -3099,8 +3274,37 @@ export default function QuizPage() {
             </div>
           </motion.div>
 
-          {/* Clean full-frame camera preview (green border when 1 face, red/amber + strike when 0/2+ faces) */}
-          <ExamFaceMonitor onStatusChange={handleFaceStatus} shape="card" width={142} height={70} active={!isTerminated && !submitting && !hasExitedExam} />
+          {/* Clean full-frame camera preview + live status indicator */}
+          <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 3 }}>
+            <ExamFaceMonitor onStatusChange={handleFaceStatus} shape="card" width={142} height={64} active={!isTerminated && !submitting && !hasExitedExam} />
+            <span
+              style={{
+                fontSize: '0.6rem',
+                fontWeight: 800,
+                letterSpacing: '0.03em',
+                color:
+                  faceStatus === 'ok'
+                    ? '#34D399'
+                    : faceStatus === 'camera_disabled' || faceStatus === 'camera_covered' || faceStatus === 'multiple'
+                    ? '#FCA5A5'
+                    : '#FDE047',
+              }}
+            >
+              {faceStatus === 'ok'
+                ? 'CAMERA OK · 1 FACE'
+                : faceStatus === 'no_face'
+                ? 'WARNING: NOT VISIBLE'
+                : faceStatus === 'looking_away'
+                ? 'LOOK AT SCREEN'
+                : faceStatus === 'multiple'
+                ? 'MULTIPLE FACES!'
+                : faceStatus === 'camera_covered'
+                ? 'LENS COVERED!'
+                : faceStatus === 'camera_disabled'
+                ? 'CAMERA OFF!'
+                : 'CAMERA STARTING'}
+            </span>
+          </div>
 
           {/* Unified Compact Status Box: Strikes + Auto-Save + Active Section Timer */}
           <div
@@ -3485,46 +3689,72 @@ export default function QuizPage() {
               <IconAlert size={36} color="#EF4444" />
             </div>
             <h2 style={{ margin: '0 0 10px', fontSize: '1.25rem', fontWeight: 800, color: '#FCA5A5' }}>
-              {faceStatus === 'camera_covered' ? 'Camera Lens Obstructed / Covered' : 'Camera Disabled or Disconnected'}
-            </h2>
-            <p style={{ margin: '0 0 18px', fontSize: '0.88rem', lineHeight: 1.55, color: '#CBD5E1' }}>
               {faceStatus === 'camera_covered'
-                ? 'Your webcam feed appears blocked or completely dark. Uncover the camera and ensure clear lighting to resume your examination.'
-                : 'Your webcam is turned off, revoked, or disconnected. Re-enable camera access in your browser to continue answering.'}
+                ? 'Camera Lens Covered — Violation Logged'
+                : 'Camera Off or Disconnected — Violation Logged'}
+            </h2>
+            <p style={{ margin: '0 0 16px', fontSize: '0.88rem', lineHeight: 1.55, color: '#CBD5E1' }}>
+              {faceStatus === 'camera_covered'
+                ? 'Your webcam feed appears blocked or too dark. Remove any cover and ensure clear lighting so your face is visible to resume.'
+                : 'Your camera is turned off or permission was revoked. Turning off the camera logs an integrity strike. Enable camera access in browser site permissions to continue.'}
             </p>
-            <div style={{ fontSize: '0.76rem', color: '#FDE68A', fontWeight: 700, padding: '8px 12px', borderRadius: 8, background: 'rgba(245, 158, 11, 0.12)', border: '1px solid rgba(245, 158, 11, 0.35)' }}>
-              Answering is locked until live proctor video resumes. Repeated camera obstruction will terminate your session.
+            <div style={{ fontSize: '0.76rem', color: '#FDE68A', fontWeight: 700, padding: '8px 12px', borderRadius: 8, background: 'rgba(245, 158, 11, 0.12)', border: '1px solid rgba(245, 158, 11, 0.35)', marginBottom: 14 }}>
+              Live Proctoring Active (Strikes: {violationCount}/{session?.violationThreshold || 5}) • Keep webcam ON to unlock answering.
             </div>
+            <button
+              type="button"
+              onClick={async () => {
+                try {
+                  if (navigator?.mediaDevices?.getUserMedia) {
+                    const testS = await navigator.mediaDevices.getUserMedia({ video: true, audio: false })
+                    testS.getTracks().forEach((t) => t.stop())
+                    setFaceStatus('loading')
+                  }
+                } catch { /* remains blocked until camera enabled */ }
+              }}
+              style={{
+                padding: '9px 18px',
+                borderRadius: 10,
+                border: 'none',
+                background: 'linear-gradient(135deg, #FF7A00 0%, #EA580C 100%)',
+                color: '#fff',
+                fontWeight: 800,
+                fontSize: '0.82rem',
+                cursor: 'pointer',
+              }}
+            >
+              Re-Check Camera &amp; Resume Exam
+            </button>
           </div>
         </div>
       )}
 
       {/* ─── PROCTORING ALERT (WITH FACE MESSAGE + WARNING COUNTER) ─── */}
       <AnimatePresence>
-        {(showProctoringAlert || faceStatus === 'no_face' || faceStatus === 'multiple') && !isTerminated && !submitting && !hasExitedExam && (
+        {(showProctoringAlert || faceStatus === 'no_face' || faceStatus === 'multiple' || faceStatus === 'looking_away') && !isTerminated && !submitting && !hasExitedExam && (
           <motion.div
             initial={{ opacity: 0, x: 24 }}
             animate={{ opacity: 1, x: 0 }}
             exit={{ opacity: 0, x: 24 }}
             style={{
               position: 'fixed', bottom: 20, right: 24, zIndex: 200,
-              background: faceStatus === 'multiple' ? 'rgba(239,68,68,0.92)' : 'rgba(245,158,11,0.94)',
-              borderRadius: 'var(--radius-md)', padding: '10px 16px',
-              fontSize: '0.84rem', fontWeight: 700, color: '#fff',
-              boxShadow: '0 4px 20px rgba(239,68,68,0.32)',
+              background: faceStatus === 'multiple' ? 'rgba(239,68,68,0.94)' : 'rgba(245,158,11,0.95)',
+              borderRadius: 'var(--radius-md)', padding: '12px 18px',
+              fontSize: '0.86rem', fontWeight: 700, color: '#fff',
+              boxShadow: '0 6px 24px rgba(239,68,68,0.34)',
               display: 'flex',
               alignItems: 'center',
               gap: 10,
-              maxWidth: 420,
+              maxWidth: 440,
             }}
           >
-            <IconAlert size={16} color="#fff" />
+            <IconAlert size={18} color="#fff" />
             <span>
               {faceStatus === 'multiple'
-                ? `Multiple faces detected (Warning ${violationCount}/${session?.violationThreshold || 5})`
+                ? `Multiple faces detected in frame (Strike ${violationCount}/${session?.violationThreshold || 5})`
                 : faceStatus === 'no_face'
-                  ? `Face not visible. Please open/adjust your camera (Warning ${violationCount}/${session?.violationThreshold || 5})`
-                  : `Look at screen (Warning ${violationCount}/${session?.violationThreshold || 5})`}
+                  ? `Warning: Person not visible in camera! Keep your face centered inside the webcam box (Strikes: ${violationCount}/${session?.violationThreshold || 5})`
+                  : `Focus Reminder: Please look at the exam screen (Advisory warning — no strike)`}
             </span>
           </motion.div>
         )}

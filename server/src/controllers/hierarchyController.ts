@@ -1993,6 +1993,14 @@ export async function allowExamReentry(req: Request, res: Response): Promise<voi
     }
   }
 
+  // Release single-device lock so re-admitted student can continue from current or new device
+  try {
+    const { releaseActiveExamClient } = await import('../services/socketService');
+    const relHt = String(attempt?.hall_ticket_no || attempt?.hall_ticket || '').toUpperCase().trim();
+    const relCode = String(attempt?.exam_code || '').toUpperCase().trim();
+    if (relCode && relHt) releaseActiveExamClient(relCode, relHt, true);
+  } catch { /* non-blocking */ }
+
   // Audit log
   if (req.admin) {
     recordAuditLog(
