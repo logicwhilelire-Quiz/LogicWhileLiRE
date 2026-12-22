@@ -74,6 +74,15 @@ interface ResultData {
   hasCodingQuestions?: boolean
   has_coding_questions?: boolean
   section_times?: Record<string, { elapsed_seconds: number; allocated_seconds: number; status: string; order?: number }>
+  violation_timeline?: Array<{
+    id: string
+    strike: number
+    type: string
+    label: string
+    details?: string
+    timestamp?: string | null
+    is_false_positive?: boolean
+  }>
   answer_reveal_enabled?: boolean
   highlights?: {
     caliber_band?: string
@@ -209,6 +218,7 @@ export default function ResultECPage() {
   const [lbPublished, setLbPublished] = useState<boolean>(false)
   const [loading, setLoading] = useState(!result)
   const [reviewFilter, setReviewFilter] = useState<'all' | 'correct' | 'wrong' | 'unanswered'>('all')
+  const [sectionFilter, setSectionFilter] = useState<string>('ALL')
   const [mousePos, setMousePos] = useState({ x: 0, y: 0 })
   const staffUser = getStaffSessionUser()
   const isLeaderboardStaff = hasStaffToken() && String(staffUser.role || '').toLowerCase() === 'inspector'
@@ -261,7 +271,14 @@ export default function ResultECPage() {
             });
         });
     }
-  }, [examCode, hallTicket, result, isLeaderboardStaff])
+    // Auto-scroll smoothly when navigated specifically to Answer Sheet from Student Dashboard
+    const params = new URLSearchParams(location.search)
+    if (location.hash === '#answer-sheet' || params.get('tab') === 'answers' || rawState?.openAnswerSheet) {
+      setTimeout(() => {
+        document.getElementById('answer-sheet')?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+      }, 280)
+    }
+  }, [examCode, hallTicket, result, isLeaderboardStaff, isStaffViewer, location.hash, location.search, rawState?.openAnswerSheet])
 
   const handleCertMouseMove = (e: React.MouseEvent<HTMLDivElement>) => {
     const rect = e.currentTarget.getBoundingClientRect()
@@ -1040,6 +1057,59 @@ export default function ResultECPage() {
                 <IconShield size={24} color={badgeColor} />
               </div>
             </div>
+
+            {Array.isArray(activeResult.violation_timeline) && activeResult.violation_timeline.length > 0 && (
+              <div style={{
+                marginTop: 14,
+                background: 'var(--color-bg)',
+                border: '1px solid var(--color-border)',
+                borderRadius: 'var(--radius-sm)',
+                padding: '14px 16px',
+              }}>
+                <div style={{ fontSize: '0.75rem', fontWeight: 800, color: badgeColor, textTransform: 'uppercase', letterSpacing: '0.05em', marginBottom: 10 }}>
+                  Proctoring Violation &amp; Incident Record ({activeResult.violation_timeline.length})
+                </div>
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                  {activeResult.violation_timeline.map((vt, vIdx) => (
+                    <div
+                      key={vt.id || vIdx}
+                      style={{
+                        display: 'flex',
+                        justifyContent: 'space-between',
+                        alignItems: 'flex-start',
+                        gap: 10,
+                        padding: '8px 10px',
+                        borderRadius: 8,
+                        background: vt.is_false_positive ? 'rgba(16,185,129,0.08)' : 'rgba(239,68,68,0.08)',
+                        border: `1px solid ${vt.is_false_positive ? 'rgba(16,185,129,0.28)' : 'rgba(239,68,68,0.28)'}`,
+                        fontSize: '0.78rem',
+                      }}
+                    >
+                      <div>
+                        <div style={{ fontWeight: 700, color: 'var(--color-text)' }}>
+                          #{vt.strike || vIdx + 1} · {vt.label}
+                          {vt.is_false_positive && (
+                            <span style={{ marginLeft: 8, fontSize: '0.68rem', color: '#34D399', fontWeight: 800 }}>
+                              (DISMISSED BY ADMIN)
+                            </span>
+                          )}
+                        </div>
+                        {vt.details && (
+                          <div style={{ fontSize: '0.73rem', color: 'var(--color-text-muted)', marginTop: 2 }}>
+                            {vt.details}
+                          </div>
+                        )}
+                      </div>
+                      {vt.timestamp && (
+                        <div style={{ fontSize: '0.7rem', color: 'var(--color-text-faint)', whiteSpace: 'nowrap', fontFamily: 'var(--font-mono)' }}>
+                          {new Date(vt.timestamp).toLocaleTimeString()}
+                        </div>
+                      )}
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
           </div>
           )
           })()}
@@ -1164,9 +1234,15 @@ export default function ResultECPage() {
         {/* ─── ANSWER SHEET & OFFICIAL EXAM KEY (Student Review After Publication) ─── */}
         {!isResultsPendingPublish && Array.isArray(activeResult.question_review) && activeResult.question_review.length > 0 && (() => {
           const allQs = activeResult.question_review || []
-          const filteredQs = allQs.filter((q) => reviewFilter === 'all' || q.status === reviewFilter)
+          const availableSections = Array.from(new Set(allQs.map((q) => String(q.section || 'General'))))
+            .sort((a, b) => a.localeCompare(b, undefined, { numeric: true, sensitivity: 'base' }))
+          const filteredQs = allQs.filter((q) => {
+            if (reviewFilter !== 'all' && q.status !== reviewFilter) return false
+            if (sectionFilter !== 'ALL' && String(q.section || 'General') !== sectionFilter) return false
+            return true
+          })
           return (
-            <div style={{
+            <div id="answer-sheet" style={{
               background: 'var(--color-surface)',
               border: '1px solid var(--color-border)',
               borderRadius: 'var(--radius-lg)',
@@ -1183,7 +1259,28 @@ export default function ResultECPage() {
                     Question-by-question breakdown comparing your selected response against the verified answer key
                   </div>
                 </div>
-                <div className="print-hide" style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                <div className="print-hide" style={{ display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'center' }}>
+                  {availableSections.length > 1 && (
+                    <select
+                      aria-label="Filter by Section"
+                      value={sectionFilter}
+                      onChange={(e) => setSectionFilter(e.target.value)}
+                      style={{
+                        padding: '5px 10px',
+                        borderRadius: 999,
+                        fontSize: '0.75rem',
+                        fontWeight: 700,
+                        border: '1px solid var(--color-border)',
+                        background: 'var(--color-bg)',
+                        color: 'var(--color-text)',
+                      }}
+                    >
+                      <option value="ALL">All Sections ({availableSections.length})</option>
+                      {availableSections.map((sec) => (
+                        <option key={sec} value={sec}>{sec}</option>
+                      ))}
+                    </select>
+                  )}
                   {(['all', 'correct', 'wrong', 'unanswered'] as const).map((tab) => (
                     <button
                       key={tab}

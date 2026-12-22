@@ -20,7 +20,7 @@ import { verifyOptionalAdmin, verifyOptionalStudent } from '../utils/requestAuth
 import { getPrimaryClientOrigin } from '../utils/url';
 import { extractLoginTelemetry } from '../utils/loginTelemetry';
 import { getCollegeAccessOptions } from '../services/collegeAccessService';
-import { recomputeAttemptCountsFromSavedAnswers, hasResolvableOptionOrdersForReadRecompute } from './examCodeController';
+import { recomputeAttemptCountsFromSavedAnswers, hasResolvableOptionOrdersForReadRecompute, getQuestionsForExamCached, resolveMasterLetterForStudentAnswer } from './examCodeController';
 import { normalizeCorrectAnswer } from '../utils/questionNormalize';
 
 function inferCourseLabel(branchRaw?: string | null): string {
@@ -1551,6 +1551,7 @@ export async function changeStudentPassword(req: Request, res: Response): Promis
  */
 export async function getStudentInstitutionalReport(req: Request, res: Response): Promise<void> {
   const hallTicket = sanitizePostgrestValue(req.params.hallTicket);
+  const requestedExamCode = String(req.query?.examCode || '').trim().toUpperCase();
   if (!hallTicket) {
     res.status(400).json({ success: false, error: 'Hall ticket parameter is required' });
     return;
@@ -1714,12 +1715,167 @@ export async function getStudentInstitutionalReport(req: Request, res: Response)
       }
     }
 
-    const latestResult = allCompletedResults[allCompletedResults.length - 1] || null;
-    const latestAttempt = completedEcAttempts[completedEcAttempts.length - 1] || null;
+    const focusAttempt = (requestedExamCode
+      ? completedEcAttempts.find((a: any) => String(a.exam_code || '').toUpperCase() === requestedExamCode)
+      : null) || completedEcAttempts[completedEcAttempts.length - 1] || null;
+    const focusResult = (focusAttempt
+      ? allCompletedResults.find((r: any) => String(r.attempt_id || r.id) === String(focusAttempt.id))
+      : null) || allCompletedResults[allCompletedResults.length - 1] || null;
     const pExamTitle = (participants?.[0]?.exams as any)?.title;
-    const ecExamName = (latestAttempt?.exam_codes as any)?.exam_name;
-    const examCode = latestAttempt?.exam_code || pExamTitle || 'ASSESSMENT';
-    const examTitle = ecExamName || latestAttempt?.exam_code || pExamTitle || 'Assessment';
+    const ecExamName = (focusAttempt?.exam_codes as any)?.exam_name;
+    const examCode = focusAttempt?.exam_code || pExamTitle || 'ASSESSMENT';
+    const examTitle = ecExamName || focusAttempt?.exam_code || pExamTitle || 'Assessment';
+
+    // Build canonical Question-Bank ordered Section Breakdown (01 -> 07 / 01 -> N) for the selected assessment
+    const sectionBreakdown: Array<{
+      section: string;
+      order: number;
+      totalQuestions: number;
+      maxMarks: number;
+      correct: number;
+      wrong: number;
+      skipped: number;
+      score: number;
+      accuracyPct: number;
+      elapsedSeconds: number;
+      allocatedSeconds: number;
+    }> = [];
+
+    if (focusAttempt?.exam_code) {
+      try {
+        const focusCode = String(focusAttempt.exam_code).toUpperCase();
+        const qList = await getQuestionsForExamCached(focusCode).catch(() => []);
+        const timerSecs = (focusAttempt.section_timers as any)?.sections || (focusAttempt.topic_breakdown as any)?.__section_timers?.sections || {};
+        const ansMap: Record<string, any> = (focusAttempt.answers && typeof focusAttempt.answers === 'object' && Object.keys(focusAttempt.answers).length > 0)
+          ? focusAttempt.answers
+          : ((focusAttempt.partial_answers && typeof focusAttempt.partial_answers === 'object') ? focusAttempt.partial_answers : {});
+        const codeAnsMap: Record<string, any> = (focusAttempt.code_answers && typeof focusAttempt.code_answers === 'object') ? focusAttempt.code_answers : {};
+        const optOrders = (focusAttempt.option_orders && typeof focusAttempt.option_orders === 'object' && Object.keys(focusAttempt.option_orders).length > 0)
+          ? focusAttempt.option_orders
+          : ((focusAttempt.section_timers as any)?.__meta?.option_orders || {});
+
+        const secMap = new Map<string, {
+          section: string;
+          order: number;
+          totalQuestions: number;
+          maxMarks: number;
+          correct: number;
+          wrong: number;
+          skipped: number;
+          score: number;
+          elapsedSeconds: number;
+          allocatedSeconds: number;
+        }>();
+
+        (qList || []).forEach((q: any, qIdx: number) => {
+          const secName = String(q.section || q.module_name || q.topic || 'General').trim() || 'General';
+          const qt = String(q.question_type || q.type || 'mcq').toLowerCase();
+          const isEssayQ = qt === 'essay' || qt === 'writing' || qt === 'subjective' || qt === 'descriptive';
+          const isCodingQ = !isEssayQ && (qt === 'code' || qt === 'coding' || (!q.option_a && !q.option_b && (String(q.topic || '').toLowerCase().includes('algorithm') || String(q.topic || '').toLowerCase().includes('code'))));
+          const qMarks = isEssayQ ? 0 : Number(q.marks || 1);
+
+          if (!secMap.has(secName)) {
+            const tEntry = timerSecs?.[secName];
+            const alloc = Number(tEntry?.duration_seconds ?? tEntry?.total_seconds ?? tEntry?.total ?? 0);
+            const rem = Number(tEntry?.remaining_seconds ?? tEntry?.remaining ?? 0);
+            const elapsed = Number(tEntry?.elapsed_seconds ?? (alloc > 0 ? Math.max(0, alloc - rem) : 0));
+            const ord = Number.isFinite(Number(tEntry?.order)) ? Number(tEntry.order) : qIdx;
+            secMap.set(secName, {
+              section: secName,
+              order: ord,
+              totalQuestions: 0,
+              maxMarks: 0,
+              correct: 0,
+              wrong: 0,
+              skipped: 0,
+              score: 0,
+              elapsedSeconds: elapsed,
+              allocatedSeconds: alloc,
+            });
+          }
+          const agg = secMap.get(secName)!;
+          agg.totalQuestions += 1;
+          agg.maxMarks += qMarks;
+
+          if (isEssayQ || isCodingQ) {
+            const txt = String(codeAnsMap[q.id] ?? ansMap[q.id] ?? '').trim();
+            if (!txt) agg.skipped += 1;
+            return;
+          }
+
+          const optsObj: Record<string, string> = {};
+          if (Array.isArray(q.options) && q.options.length > 0) {
+            ['A', 'B', 'C', 'D'].forEach((L, i) => { if (q.options[i] !== undefined && q.options[i] !== null) optsObj[L] = String(q.options[i]); });
+          } else {
+            if (q.option_a) optsObj.A = String(q.option_a);
+            if (q.option_b) optsObj.B = String(q.option_b);
+            if (q.option_c) optsObj.C = String(q.option_c);
+            if (q.option_d) optsObj.D = String(q.option_d);
+          }
+
+          let given = ansMap[q.id] !== undefined && ansMap[q.id] !== null ? String(ansMap[q.id]).trim() : '';
+          if (given && given.toLowerCase().startsWith('opt_')) {
+            const rkLower = given.toLowerCase();
+            const oo = optOrders?.[q.id];
+            if (Array.isArray(oo)) {
+              const matched = oo.find((o: any) => String(o.option_id || '').toLowerCase() === rkLower);
+              if (matched?.origKey) given = String(matched.origKey).toUpperCase();
+            } else if (oo && typeof oo === 'object') {
+              const direct = Object.entries(oo).find(([k, v]) => k.toLowerCase() === rkLower || String(v).toLowerCase() === rkLower);
+              if (direct) given = (direct[0].toLowerCase() === rkLower ? String(direct[1]) : String(direct[0])).toUpperCase();
+            }
+            if (given.toLowerCase().startsWith('opt_')) {
+              const mk = resolveMasterLetterForStudentAnswer(q, given, focusCode, focusAttempt.hall_ticket_no || hallTicket);
+              if (mk) given = mk.toUpperCase();
+            }
+          } else if (/^[1-4]$/.test(given)) {
+            given = ['A', 'B', 'C', 'D'][Number(given) - 1] || given;
+          } else if (/^[a-d]$/i.test(given)) {
+            given = given.toUpperCase();
+          } else if (given) {
+            const byText = Object.entries(optsObj).find(([, t]) => t.trim().toLowerCase() === given.toLowerCase());
+            if (byText) given = byText[0];
+          }
+
+          let expected = String(q.correct_answer ?? q.correct_option ?? '').trim();
+          if (/^[1-4]$/.test(expected)) expected = ['A', 'B', 'C', 'D'][Number(expected) - 1] || expected;
+          else if (/^[a-d]$/i.test(expected)) expected = expected.toUpperCase();
+          else if (expected) {
+            const m = expected.match(/(?:option\s*)?([A-D])\b/i);
+            if (m) expected = m[1].toUpperCase();
+            else {
+              const byTxt = Object.entries(optsObj).find(([, t]) => t.trim().toLowerCase() === expected.toLowerCase());
+              if (byTxt) expected = byTxt[0];
+            }
+          }
+
+          const hasGiven = Boolean(given && optsObj[given] !== undefined);
+          if (!hasGiven) {
+            agg.skipped += 1;
+          } else if (expected && given === expected) {
+            agg.correct += 1;
+            agg.score += qMarks;
+          } else {
+            agg.wrong += 1;
+            const pen = Number(q.penalty ?? q.negative_marks ?? 0);
+            if (pen > 0) agg.score = Math.max(0, agg.score - pen);
+          }
+        });
+
+        for (const item of Array.from(secMap.values()).sort((a, b) => {
+          if (a.order !== b.order) return a.order - b.order;
+          return a.section.localeCompare(b.section, undefined, { numeric: true, sensitivity: 'base' });
+        })) {
+          const attempted = item.correct + item.wrong;
+          sectionBreakdown.push({
+            ...item,
+            accuracyPct: attempted > 0 ? Math.round((item.correct / attempted) * 100) : 0,
+          });
+        }
+      } catch {
+        // Fallback cleanly to aggregatedTopics on UI
+      }
+    }
 
     // Compute real cohort/batch comparison metrics if student has completed attempts
     let cohortStats: {
@@ -1736,12 +1892,12 @@ export async function getStudentInstitutionalReport(req: Request, res: Response)
       examCode: null,
     };
 
-    if (hasAttempts && latestAttempt?.exam_code) {
+    if (hasAttempts && focusAttempt?.exam_code) {
       try {
         const { data: cohortAttempts } = await supabase
           .from('exam_code_attempts')
           .select('hall_ticket_no, student_id, score, status')
-          .eq('exam_code', latestAttempt.exam_code)
+          .eq('exam_code', focusAttempt.exam_code)
           .in('status', ['submitted', 'completed', 'auto_submitted_expired', 'auto_submitted', 'terminated', 'terminated_cheating', 'terminated_violation']);
 
         if (cohortAttempts && cohortAttempts.length > 0) {
@@ -1752,14 +1908,14 @@ export async function getStudentInstitutionalReport(req: Request, res: Response)
 
           if (scores.length > 0) {
             const sum = scores.reduce((acc: number, s: number) => acc + s, 0);
-            const myScore = Number(latestResult?.total_score ?? latestAttempt.score ?? 0);
+            const myScore = Number(focusResult?.total_score ?? focusAttempt.score ?? 0);
             const higherCount = scores.filter((s: number) => s > myScore).length;
             cohortStats = {
               batchAverageScore: Math.round((sum / scores.length) * 10) / 10,
               topPerformerScore: Math.round(scores[0] * 10) / 10,
               sectionRank: higherCount + 1,
               totalInCohort: scores.length,
-              examCode: latestAttempt.exam_code,
+              examCode: focusAttempt.exam_code,
             };
           }
         }
@@ -1771,6 +1927,8 @@ export async function getStudentInstitutionalReport(req: Request, res: Response)
     const assessmentHistory = allCompletedResults.map((r: any, idx: number) => ({
       index: idx + 1,
       examCode: r.exam_code || examCode || `ASSESSMENT-${idx + 1}`,
+      examTitle: r.exam_title || r.exam_code || examTitle,
+      status: r.status || 'completed',
       totalScore: Number(r.total_score) || 0,
       maxScore: Number(r.max_score) || 0,
       percentage: Number(r.percentage) || 0,
@@ -1781,7 +1939,7 @@ export async function getStudentInstitutionalReport(req: Request, res: Response)
     const diagnostic = hasAttempts
       ? {
           status: 'assessed',
-          message: `Candidate ${student.name} completed assessment "${examTitle}" with score ${latestResult?.total_score ?? latestAttempt?.score ?? 0} / ${latestResult?.max_score ?? latestAttempt?.max_score ?? 0}. Detailed sector telemetry recorded below.`,
+          message: `Candidate ${student.name} completed assessment "${examTitle}" with score ${focusResult?.total_score ?? focusAttempt?.score ?? 0} / ${focusResult?.max_score ?? focusAttempt?.max_score ?? 0}. Detailed sector telemetry recorded below.`,
         }
       : {
           status: 'baseline',
@@ -1791,6 +1949,7 @@ export async function getStudentInstitutionalReport(req: Request, res: Response)
     res.json({
       success: true,
       hasAttempts,
+      selectedExamCode: focusAttempt?.exam_code || examCode,
       student: {
         id: student.id,
         name: student.name || `${student.first_name || ''} ${student.last_name || ''}`.trim() || 'Candidate',
@@ -1803,19 +1962,20 @@ export async function getStudentInstitutionalReport(req: Request, res: Response)
         registeredAt: student.created_at,
       },
       summary: hasAttempts ? {
-        totalScore: latestResult?.total_score ?? Number(latestAttempt?.score) ?? 0,
-        maxScore: latestResult?.max_score ?? Number(latestAttempt?.max_score) ?? 0,
-        percentage: latestResult?.percentage ?? (latestAttempt?.max_score ? Math.round((Number(latestAttempt.score) / Number(latestAttempt.max_score)) * 100) : 0),
-        correctCount: latestResult?.correct_count ?? 0,
-        wrongCount: latestResult?.wrong_count ?? 0,
-        timeTakenSeconds: latestResult?.time_taken_seconds ?? Number(latestAttempt?.time_taken_seconds) ?? 0,
+        totalScore: focusResult?.total_score ?? Number(focusAttempt?.score) ?? 0,
+        maxScore: focusResult?.max_score ?? Number(focusAttempt?.max_score) ?? 0,
+        percentage: focusResult?.percentage ?? (focusAttempt?.max_score ? Math.round((Number(focusAttempt.score) / Number(focusAttempt.max_score)) * 100) : 0),
+        correctCount: focusResult?.correct_count ?? 0,
+        wrongCount: focusResult?.wrong_count ?? 0,
+        timeTakenSeconds: focusResult?.time_taken_seconds ?? Number(focusAttempt?.time_taken_seconds) ?? 0,
         examCode,
         examTitle,
         examsCompleted: allCompletedResults.length,
-        gradedAt: latestResult?.graded_at || latestAttempt?.submitted_at || null,
+        gradedAt: focusResult?.graded_at || focusAttempt?.submitted_at || null,
       } : null,
       cohortStats,
       assessmentHistory,
+      sectionBreakdown,
       topicBreakdown: hasAttempts && Object.keys(aggregatedTopics).length > 0 ? aggregatedTopics : null,
       diagnostic,
       attempts: ecAttempts || [],

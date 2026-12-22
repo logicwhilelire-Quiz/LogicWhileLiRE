@@ -1890,6 +1890,41 @@ router.get('/exam-code/:code/result', async (req: Request, res: Response) => {
       }
     } catch { }
 
+    const formatViolationLabel = (rawType: string): string => {
+      const t = String(rawType || '').toLowerCase();
+      if (t.includes('window_minimize') || t.includes('minimize')) return 'Window Minimized / Desktop Shortcut';
+      if (t.includes('tab_switch') || t.includes('window_blur') || t.includes('visibility')) return 'Switched Tab / Lost Exam Focus';
+      if (t.includes('fullscreen')) return 'Exited Fullscreen Mode';
+      if (t.includes('camera_off') || t.includes('camera_disabled')) return 'Camera Turned Off / Blocked';
+      if (t.includes('camera_covered') || t.includes('obstruction')) return 'Camera Lens Covered / Obstructed';
+      if (t.includes('no_face')) return 'Candidate Not Visible in Camera';
+      if (t.includes('multiple_faces') || t.includes('two_face')) return 'Multiple Faces Detected in Camera';
+      if (t.includes('devtools') || t.includes('copy') || t.includes('paste')) return 'Restricted Shortcut / Clipboard Action';
+      return rawType ? rawType.replace(/_/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase()) : 'Proctoring Security Flag';
+    };
+
+    const rawTimeline = Array.isArray((attempt as any).violation_timeline) ? (attempt as any).violation_timeline : [];
+    const violationTimeline = rawTimeline.map((item: any, idx: number) => ({
+      id: String(item?.id || `v_${idx + 1}`),
+      strike: Number(item?.strike || idx + 1),
+      type: String(item?.type || item?.violation_type || 'security_flag'),
+      label: formatViolationLabel(String(item?.type || item?.violation_type || '')),
+      details: String(item?.details || item?.message || item?.notes || ''),
+      timestamp: item?.timestamp || item?.created_at || attempt.submitted_at || attempt.end_time || attempt.created_at || null,
+      is_false_positive: Boolean(item?.is_false_positive),
+    }));
+    if (violationTimeline.length === 0 && (realViolations > 0 || isTerminated)) {
+      violationTimeline.push({
+        id: 'v_summary_1',
+        strike: realViolations || 1,
+        type: isTerminated ? 'terminated_violation' : 'security_flag',
+        label: isTerminated ? 'Session Terminated for Integrity Violation' : 'Recorded Proctoring Flag',
+        details: String(attempt.termination_reason || attempt.override_reason || `${realViolations || 1} integrity strike(s) recorded by proctoring engine.`),
+        timestamp: attempt.submitted_at || attempt.end_time || attempt.updated_at || attempt.created_at || null,
+        is_false_positive: false,
+      });
+    }
+
     res.json({
       success: true,
       data: {
@@ -1900,6 +1935,7 @@ router.get('/exam-code/:code/result', async (req: Request, res: Response) => {
         essay_rubric_reasons: (attempt as any).essay_rubric_reasons || (attempt.topic_breakdown as any)?.__essay_ai?.rubricReasons || null,
         violation_count: realViolations,
         violations: realViolations,
+        violation_timeline: violationTimeline,
         is_terminated: isTerminated,
         termination_reason: isTerminated ? (attempt.termination_reason || attempt.override_reason || 'Proctoring security violation') : null,
         score: isTerminated ? 0 : mcqScore,

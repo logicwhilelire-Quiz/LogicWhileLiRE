@@ -1745,12 +1745,12 @@ export default function QuizPage() {
         let hasCam = false
         if (videoEl && videoEl.readyState >= 2 && videoEl.videoWidth > 0) {
           const c = document.createElement('canvas')
-          c.width = 160
-          c.height = 120
+          c.width = 200
+          c.height = 150
           const ctx = c.getContext('2d')
           if (ctx) {
-            ctx.drawImage(videoEl, 0, 0, 160, 120)
-            dataUrl = c.toDataURL('image/jpeg', 0.45)
+            ctx.drawImage(videoEl, 0, 0, 200, 150)
+            dataUrl = c.toDataURL('image/jpeg', 0.55)
             hasCam = dataUrl.startsWith('data:image/jpeg;base64,')
           }
         }
@@ -1771,8 +1771,8 @@ export default function QuizPage() {
         if (activeSocket?.connected) {
           activeSocket.emit('cam:snapshot', snapPayload)
         }
-        // Dual-transport HTTP RAM fallback (initial frame, socket offline, or every ~16s) so Render/firewall never hides live cams
-        if (forceHttp || !activeSocket?.connected || snapshotSeq === 1 || snapshotSeq % 2 === 0) {
+        // Dual-transport HTTP RAM fallback (first 2 warm-up frames, socket offline, or every ~12s) so Admin always sees live faces
+        if (forceHttp || !activeSocket?.connected || snapshotSeq <= 2 || snapshotSeq % 2 === 0) {
           axios.post(`${BASE}/api/exam-code/${encodeURIComponent(examCode)}/cam-snapshot`, snapPayload, { timeout: 6000 }).catch(() => { })
         }
       } catch { }
@@ -1890,13 +1890,15 @@ export default function QuizPage() {
       })
     } catch { }
 
-      // Periodic ephemeral camera snapshot (160x120 JPEG at 1.5s + every 8s — zero recording stored anywhere)
-      const initialSnapTimer = setTimeout(() => emitCameraSnapshot(true), 1500)
-      const camSnapTimer = setInterval(() => emitCameraSnapshot(false), 8000)
+      // Periodic ephemeral camera snapshot (200x150 JPEG at 0.8s, 2.5s warm-up & every 6s — zero recording stored anywhere)
+      const initialSnapTimer = setTimeout(() => emitCameraSnapshot(true), 800)
+      const warmupSnapTimer = setTimeout(() => emitCameraSnapshot(true), 2500)
+      const camSnapTimer = setInterval(() => emitCameraSnapshot(false), 6000)
 
     return () => {
       clearInterval(interval)
       clearTimeout(initialSnapTimer)
+      clearTimeout(warmupSnapTimer)
       clearInterval(camSnapTimer)
       window.removeEventListener('online', handleNetworkOrFocus)
       window.removeEventListener('focus', handleNetworkOrFocus)

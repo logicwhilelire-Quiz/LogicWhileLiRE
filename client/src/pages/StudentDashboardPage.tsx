@@ -1224,19 +1224,29 @@ export default function StudentDashboardPage() {
                       </div>
 
                       {result.exam_code && (
-                        <Link
-                          to={`/result-ec/${encodeURIComponent(result.exam_code)}`}
-                          state={{ hallTicket: student.hall_ticket || student.roll_number }}
-                          className="btn btn-outline text-xs"
-                          style={{ padding: '6px 12px', borderColor: 'rgba(56,189,248,0.4)', color: '#38BDF8' }}
-                        >
-                          Answer Sheet &amp; Result
-                        </Link>
+                        <>
+                          <Link
+                            to={`/result-ec/${encodeURIComponent(result.exam_code)}`}
+                            state={{ hallTicket: student.hall_ticket || student.roll_number }}
+                            className="btn btn-outline text-xs"
+                            style={{ padding: '6px 12px', borderColor: 'rgba(255,180,0,0.45)', color: '#FFB400' }}
+                          >
+                            View Result
+                          </Link>
+                          <Link
+                            to={`/result-ec/${encodeURIComponent(result.exam_code)}?tab=answers#answer-sheet`}
+                            state={{ hallTicket: student.hall_ticket || student.roll_number, openAnswerSheet: true }}
+                            className="btn btn-outline text-xs"
+                            style={{ padding: '6px 12px', borderColor: 'rgba(56,189,248,0.45)', color: '#38BDF8' }}
+                          >
+                            Answer Sheet
+                          </Link>
+                        </>
                       )}
                       <Link
-                        to={`/reports/student/${encodeURIComponent(student.roll_number)}`}
+                        to={`/reports/student/${encodeURIComponent(student.roll_number)}${result.exam_code ? `?examCode=${encodeURIComponent(result.exam_code)}` : ''}`}
                         className="btn btn-outline text-xs"
-                        style={{ padding: '6px 12px' }}
+                        style={{ padding: '6px 12px', borderColor: 'rgba(16,185,129,0.45)', color: '#34D399' }}
                       >
                         Report
                       </Link>

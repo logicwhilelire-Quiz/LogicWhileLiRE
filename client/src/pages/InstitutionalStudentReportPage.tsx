@@ -1,5 +1,5 @@
 import { useState, useEffect } from 'react'
-import { useParams, Link } from 'react-router-dom'
+import { useParams, Link, useSearchParams } from 'react-router-dom'
 import axios from 'axios'
 import SiteHeader from '../components/SiteHeader'
 import SiteFooter from '../components/SiteFooter'
@@ -30,11 +30,14 @@ function sanitizeCsvCell(v: unknown): string {
 
 export default function InstitutionalStudentReportPage() {
   const { hallTicket: paramHallTicket } = useParams<{ hallTicket?: string }>()
+  const [searchParams, setSearchParams] = useSearchParams()
+  const initialExamCode = (searchParams.get('examCode') || '').trim().toUpperCase()
 
   const storedUserStr = localStorage.getItem('student_user')
   const storedUser = storedUserStr ? JSON.parse(storedUserStr) : null
   const targetRoll = (paramHallTicket || storedUser?.hall_ticket || storedUser?.roll_number || '').trim()
 
+  const [selectedExamCode, setSelectedExamCode] = useState<string>(initialExamCode)
   const [reportData, setReportData] = useState<any>(null)
   const [authNotice, setAuthNotice] = useState<string | null>(null)
   const [activeTab, setActiveTab] = useState<'section_analysis' | 'comparison' | 'time_analysis' | 'progress' | 'activity'>('section_analysis')
@@ -47,11 +50,15 @@ export default function InstitutionalStudentReportPage() {
         setAuthNotice(null)
         const authTok = getActivePortalToken(hasStaffToken())
         const res = await axios.get(`${API_BASE_URL}/api/student/report/${encodeURIComponent(targetRoll)}`, {
+          params: selectedExamCode ? { examCode: selectedExamCode } : undefined,
           withCredentials: true,
           headers: authTok ? { Authorization: `Bearer ${authTok}` } : undefined,
         })
         if (isMounted && res.data?.success) {
           setReportData(res.data)
+          if (!selectedExamCode && res.data?.selectedExamCode) {
+            setSelectedExamCode(String(res.data.selectedExamCode))
+          }
         }
       } catch (err: any) {
         const status = err?.response?.status
@@ -63,7 +70,7 @@ export default function InstitutionalStudentReportPage() {
     }
     loadReport()
     return () => { isMounted = false }
-  }, [targetRoll])
+  }, [targetRoll, selectedExamCode])
 
   const student = reportData?.student || (storedUser && (storedUser.hall_ticket === targetRoll || storedUser.roll_number === targetRoll) ? storedUser : null)
 
@@ -104,38 +111,67 @@ export default function InstitutionalStudentReportPage() {
   }
 
   const topicStats = hasAttempts ? (reportData?.topicBreakdown || null) : null
+  const canonicalSections: any[] = hasAttempts && Array.isArray(reportData?.sectionBreakdown) ? reportData.sectionBreakdown : []
 
-  const sectionAnalysisData = (hasAttempts && topicStats
-    ? Object.keys(topicStats)
-        .filter((k) => !k.startsWith('__'))
-        .sort((a, b) => a.localeCompare(b, undefined, { numeric: true, sensitivity: 'base' }))
-        .map((key, idx) => {
-          const t = topicStats[key] || {}
-          const correct = Number(t?.correct) || 0
-          const incorrect = Number(t?.wrong) || 0
-          const score = Math.max(0, Number(t?.score) || 0)
-          const totQue = (Number(t?.correct) || 0) + (Number(t?.wrong) || 0) + (Number(t?.skipped) || 0)
-          const totMarks = Number(t?.maxScore) || 0
-          const scorePct = totalScoreVal && totalScoreVal > 0 && totQue > 0
-            ? `${Math.round((score / totalScoreVal) * 1000) / 10}%`
-            : '—'
-          const accuracy = totQue > 0
-            ? `${Math.round((correct / totQue) * 100)}%`
-            : '—'
-          return {
-            section: key,
-            fullName: key,
-            totQue,
-            totMarks,
-            correct,
-            incorrect,
-            score,
-            scorePct,
-            accuracy,
-            color: SECTION_PALETTE[idx % SECTION_PALETTE.length],
-          }
-        })
-    : [])
+  const sectionAnalysisData = canonicalSections.length > 0
+    ? canonicalSections.map((row: any, idx: number) => {
+        const correct = Number(row.correct) || 0
+        const incorrect = Number(row.wrong) || 0
+        const score = Math.max(0, Number(row.score) || 0)
+        const totQue = Number(row.totalQuestions) || (correct + incorrect + (Number(row.skipped) || 0))
+        const totMarks = Number(row.maxMarks) || 0
+        const scorePct = totalScoreVal && totalScoreVal > 0 && totQue > 0
+          ? `${Math.round((score / totalScoreVal) * 1000) / 10}%`
+          : '—'
+        const accuracy = Number.isFinite(Number(row.accuracyPct)) && totQue > 0
+          ? `${Number(row.accuracyPct)}%`
+          : (totQue > 0 ? `${Math.round((correct / totQue) * 100)}%` : '—')
+        return {
+          section: String(row.section || `Section ${idx + 1}`),
+          fullName: String(row.section || `Section ${idx + 1}`),
+          totQue,
+          totMarks,
+          correct,
+          incorrect,
+          score,
+          scorePct,
+          accuracy,
+          elapsedSeconds: Number(row.elapsedSeconds) || 0,
+          color: SECTION_PALETTE[idx % SECTION_PALETTE.length],
+        }
+      })
+    : (hasAttempts && topicStats
+      ? Object.keys(topicStats)
+          .filter((k) => !k.startsWith('__'))
+          .sort((a, b) => a.localeCompare(b, undefined, { numeric: true, sensitivity: 'base' }))
+          .map((key, idx) => {
+            const t = topicStats[key] || {}
+            const correct = Number(t?.correct) || 0
+            const incorrect = Number(t?.wrong) || 0
+            const score = Math.max(0, Number(t?.score) || 0)
+            const totQue = (Number(t?.correct) || 0) + (Number(t?.wrong) || 0) + (Number(t?.skipped) || 0)
+            const totMarks = Number(t?.maxScore) || 0
+            const scorePct = totalScoreVal && totalScoreVal > 0 && totQue > 0
+              ? `${Math.round((score / totalScoreVal) * 1000) / 10}%`
+              : '—'
+            const accuracy = totQue > 0
+              ? `${Math.round((correct / totQue) * 100)}%`
+              : '—'
+            return {
+              section: key,
+              fullName: key,
+              totQue,
+              totMarks,
+              correct,
+              incorrect,
+              score,
+              scorePct,
+              accuracy,
+              elapsedSeconds: 0,
+              color: SECTION_PALETTE[idx % SECTION_PALETTE.length],
+            }
+          })
+      : [])
 
   const totalTopicQuestions = sectionAnalysisData.reduce((s, r) => s + r.totQue, 0)
   const totalTopicCorrect = sectionAnalysisData.reduce((s, r) => s + r.correct, 0)
@@ -304,6 +340,35 @@ export default function InstitutionalStudentReportPage() {
                 </div>
               </div>
             </div>
+            {assessmentHistory.length > 0 && (
+              <div className="print-hide" style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                <label style={{ fontSize: '0.76rem', fontWeight: 700, color: '#A7F3D0' }}>Assessment:</label>
+                <select
+                  aria-label="Select Assessment"
+                  value={selectedExamCode || summary?.examCode || ''}
+                  onChange={(e) => {
+                    const nextCode = e.target.value
+                    setSelectedExamCode(nextCode)
+                    setSearchParams(nextCode ? { examCode: nextCode } : {}, { replace: true })
+                  }}
+                  style={{
+                    background: '#050B22',
+                    border: '1px solid rgba(52, 211, 153, 0.45)',
+                    color: '#FFFFFF',
+                    borderRadius: 8,
+                    padding: '6px 12px',
+                    fontSize: '0.8rem',
+                    fontWeight: 700,
+                  }}
+                >
+                  {[...assessmentHistory].reverse().map((ah) => (
+                    <option key={`${ah.index}_${ah.examCode}`} value={ah.examCode}>
+                      {ah.examCode} ({ah.totalScore}/{ah.maxScore} · {ah.percentage}%)
+                    </option>
+                  ))}
+                </select>
+              </div>
+            )}
           </div>
         )}
 
@@ -311,7 +376,7 @@ export default function InstitutionalStudentReportPage() {
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', flexWrap: 'wrap', gap: 16, marginBottom: 24 }}>
           <div>
             <div style={{ fontSize: '0.76rem', fontWeight: 600, marginBottom: 5 }}>
-              <span style={{ color: '#FF7A00' }}>Logic</span><span style={{ color: '#FFFFFF' }}>While</span><span style={{ color: '#FFB400' }}>LiRE</span> <span style={{ color: '#94A3B8' }}>· Performance Dossier</span>
+              <span style={{ color: '#FF7A00' }}>Logic</span><span style={{ color: '#FFFFFF' }}>While </span><span style={{ color: '#FFB400' }}>LiRE</span> <span style={{ color: '#94A3B8' }}>· Performance Dossier</span>
             </div>
             <h1 style={{ fontSize: '1.85rem', fontWeight: 600, margin: 0, color: '#FFFFFF', fontFamily: "'Rajdhani', sans-serif" }}>
               Student Analysis Report: {studentMeta.studentName}

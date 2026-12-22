@@ -714,7 +714,7 @@ export default function AdminMonitorPage() {
     const camPoll = setInterval(() => {
       if (typeof document !== 'undefined' && document.hidden) return
       pullEphemeralCams()
-    }, 10000)
+    }, 5000)
     const poll = setInterval(() => {
       if (typeof document !== 'undefined' && document.hidden) return
       loadSnapshot(examCode, true)
@@ -1599,7 +1599,15 @@ export default function AdminMonitorPage() {
               <button
                 key={t.id}
                 type="button"
-                onClick={() => setMonitorTab(t.id as any)}
+                onClick={() => {
+                  setMonitorTab(t.id as any)
+                  if (t.id === 'cameras' && examCode && socketRef.current?.connected) {
+                    socketRef.current.emit('monitor:join', {
+                      examCode: examCode.toUpperCase(),
+                      token: localStorage.getItem('inspector_token') || sessionStorage.getItem('inspector_token') || localStorage.getItem('admin_token') || sessionStorage.getItem('admin_token') || undefined,
+                    })
+                  }
+                }}
                 style={{
                   padding: '8px 16px',
                   borderRadius: 10,
@@ -1704,6 +1712,7 @@ export default function AdminMonitorPage() {
                 examCode={examCode}
                 candidates={filteredStudents.map((s) => ({ ...s, hallTicket: s.hallTicket || s.id }))}
                 camSnapshots={camSnapshots}
+                adminToken={localStorage.getItem('admin_token') || sessionStorage.getItem('admin_token') || localStorage.getItem('inspector_token') || sessionStorage.getItem('inspector_token') || ''}
                 onWarn={(c) => handleSendWarning(c as StudentTile)}
                 onTerminate={(c) => handleTerminateStudent(c as StudentTile)}
                 onDismissStrike={() => { if (examCode) loadSnapshot(examCode, true) }}
