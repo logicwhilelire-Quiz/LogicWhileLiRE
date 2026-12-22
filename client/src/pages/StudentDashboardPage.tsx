@@ -700,50 +700,51 @@ export default function StudentDashboardPage() {
           {/* Candidate Profile Hero Banner */}
           <section
             style={{
-              background: '#081232',
-              border: '1px solid rgba(255, 255, 255, 0.1)',
+              background: 'var(--color-surface, #081232)',
+              border: '1px solid var(--color-border, rgba(255, 255, 255, 0.1))',
               borderRadius: 14,
-              padding: '24px 28px',
+              padding: '24px 20px',
               marginBottom: 24,
               position: 'relative',
+              boxShadow: '0 4px 20px rgba(0, 0, 0, 0.08)',
             }}
           >
             <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: 20 }}>
               <div>
                 <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: 6 }}>
-                  <h1 style={{ fontSize: '1.65rem', fontWeight: 600, margin: 0, color: '#f8fafc' }}>
+                  <h1 style={{ fontSize: '1.65rem', fontWeight: 700, margin: 0, color: 'var(--color-text, #f8fafc)' }}>
                     Candidate Assessment Hub — {student.name}
                   </h1>
                 </div>
 
-                <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 10, marginTop: 10, fontSize: '0.86rem', color: '#CBD5E1' }}>
-                  <span style={{ fontFamily: 'monospace', fontWeight: 800, color: '#FFBE00', background: 'rgba(255, 190, 0, 0.14)', border: '1px solid rgba(255, 190, 0, 0.38)', padding: '4px 10px', borderRadius: 6 }}>
+                <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 10, marginTop: 10, fontSize: '0.86rem', color: 'var(--color-text-muted, #CBD5E1)' }}>
+                  <span style={{ fontFamily: 'monospace', fontWeight: 800, color: '#FFBE00', background: 'rgba(15, 23, 42, 0.9)', border: '1px solid rgba(255, 190, 0, 0.45)', padding: '4px 10px', borderRadius: 6 }}>
                     Hall Ticket: {student.hall_ticket || student.roll_number}
                   </span>
-                  <span style={{ background: 'rgba(56, 189, 248, 0.12)', border: '1px solid rgba(56, 189, 248, 0.3)', color: '#7DD3FC', padding: '4px 10px', borderRadius: 6, fontWeight: 700, display: 'inline-flex', alignItems: 'center', gap: 5 }}>
+                  <span style={{ background: 'rgba(15, 23, 42, 0.85)', border: '1px solid rgba(56, 189, 248, 0.4)', color: '#7DD3FC', padding: '4px 10px', borderRadius: 6, fontWeight: 700, display: 'inline-flex', alignItems: 'center', gap: 5 }}>
                     <IconBuilding size={13} color="#7DD3FC" /> {student.college_name || 'Institution'}
                   </span>
                   {(student.course || student.branch) && (
-                    <span style={{ background: 'rgba(139, 92, 246, 0.14)', border: '1px solid rgba(167, 139, 250, 0.3)', color: '#DDD6FE', padding: '4px 10px', borderRadius: 6, fontWeight: 700 }}>
+                    <span style={{ background: 'rgba(15, 23, 42, 0.85)', border: '1px solid rgba(167, 139, 250, 0.4)', color: '#DDD6FE', padding: '4px 10px', borderRadius: 6, fontWeight: 700 }}>
                       Course: {[student.course, student.branch].filter(Boolean).join(' · ')}
                     </span>
                   )}
                   {student.section && (
-                    <span style={{ background: 'rgba(16, 185, 129, 0.12)', border: '1px solid rgba(16, 185, 129, 0.3)', color: '#6EE7B7', padding: '4px 10px', borderRadius: 6, fontWeight: 700 }}>
+                    <span style={{ background: 'rgba(15, 23, 42, 0.85)', border: '1px solid rgba(16, 185, 129, 0.4)', color: '#6EE7B7', padding: '4px 10px', borderRadius: 6, fontWeight: 700 }}>
                       Section: {student.section}
                     </span>
                   )}
                   {(student.passing_year || student.year_of_passing || student.batch) && (
-                    <span style={{ background: 'rgba(245, 158, 11, 0.12)', border: '1px solid rgba(245, 158, 11, 0.3)', color: '#FDE047', padding: '4px 10px', borderRadius: 6, fontWeight: 700 }}>
+                    <span style={{ background: 'rgba(15, 23, 42, 0.85)', border: '1px solid rgba(245, 158, 11, 0.4)', color: '#FDE047', padding: '4px 10px', borderRadius: 6, fontWeight: 700 }}>
                       Passing Year: {student.passing_year || student.year_of_passing || student.batch}
                     </span>
                   )}
                   {student.address && (
-                    <span style={{ background: 'rgba(255, 255, 255, 0.06)', border: '1px solid rgba(255, 255, 255, 0.16)', color: '#E2E8F0', padding: '4px 10px', borderRadius: 6, fontWeight: 600 }}>
+                    <span style={{ background: 'rgba(15, 23, 42, 0.85)', border: '1px solid rgba(255, 255, 255, 0.2)', color: '#E2E8F0', padding: '4px 10px', borderRadius: 6, fontWeight: 600 }}>
                       Area / Address: {student.address}
                     </span>
                   )}
-                  <span style={{ color: '#94A3B8', fontSize: '0.82rem' }}>{student.email}</span>
+                  <span style={{ color: 'var(--color-text-muted, #94A3B8)', fontSize: '0.82rem' }}>{student.email}</span>
                 </div>
               </div>
 
@@ -794,37 +795,37 @@ export default function StudentDashboardPage() {
           {/* Dedicated Examination Launchpad Station (Prominent & Seamless) */}
           <section
             style={{
-              background: 'linear-gradient(135deg, rgba(255, 122, 0, 0.08) 0%, rgba(15, 23, 42, 0.9) 100%)',
-              border: '2px solid rgba(255, 190, 0, 0.4)',
+              background: 'var(--color-surface, rgba(15, 23, 42, 0.9))',
+              border: '2px solid rgba(255, 190, 0, 0.45)',
               borderRadius: 14,
-              padding: '24px 28px',
+              padding: '22px 20px',
               marginBottom: 32,
-              boxShadow: '0 8px 32px rgba(255, 122, 0, 0.12)',
+              boxShadow: '0 8px 28px rgba(255, 122, 0, 0.10)',
             }}
           >
             <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: 16, marginBottom: 16 }}>
               <div>
                 <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 4 }}>
-                  <IconLaunch size={20} color="#FFBE00" />
-                  <h2 style={{ fontSize: '1.25rem', fontWeight: 800, margin: 0, color: '#f8fafc' }}>
+                  <IconLaunch size={20} color="#FF7A00" />
+                  <h2 style={{ fontSize: '1.25rem', fontWeight: 800, margin: 0, color: 'var(--color-text, #f8fafc)' }}>
                     Live Assessment Station &amp; Exam Launcher
                   </h2>
                 </div>
-                <p style={{ margin: 0, fontSize: '0.86rem', color: '#94a3b8' }}>
+                <p style={{ margin: 0, fontSize: '0.86rem', color: 'var(--color-text-muted, #94a3b8)' }}>
                   Enter your assigned examination passcode below or select a live assessment session to begin immediately.
                 </p>
               </div>
 
               {/* Live Proctor Readiness Indicators */}
               <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', fontSize: '0.75rem' }}>
-                <span style={{ padding: '3px 8px', borderRadius: 4, background: 'rgba(34, 197, 94, 0.12)', color: '#4ade80', border: '1px solid rgba(34, 197, 94, 0.25)', display: 'inline-flex', alignItems: 'center', gap: 5 }}>
+                <span style={{ padding: '3px 8px', borderRadius: 4, background: 'rgba(15, 23, 42, 0.85)', color: '#4ade80', border: '1px solid rgba(34, 197, 94, 0.35)', display: 'inline-flex', alignItems: 'center', gap: 5 }}>
                   <IconCheck size={12} color="#4ade80" /> AI Proctor Engine Ready
                 </span>
-                <span style={{ padding: '3px 8px', borderRadius: 4, background: 'rgba(56, 189, 248, 0.12)', color: '#38bdf8', border: '1px solid rgba(56, 189, 248, 0.25)', display: 'inline-flex', alignItems: 'center', gap: 5 }}>
+                <span style={{ padding: '3px 8px', borderRadius: 4, background: 'rgba(15, 23, 42, 0.85)', color: '#38bdf8', border: '1px solid rgba(56, 189, 248, 0.35)', display: 'inline-flex', alignItems: 'center', gap: 5 }}>
                   <IconCheck size={12} color="#38bdf8" /> Low-Latency Socket (12ms)
                 </span>
-                <span style={{ padding: '3px 8px', borderRadius: 4, background: 'rgba(245, 158, 11, 0.12)', color: '#f59e0b', border: '1px solid rgba(245, 158, 11, 0.25)', display: 'inline-flex', alignItems: 'center', gap: 5 }}>
-                  <IconShield size={12} color="#f59e0b" /> Anti-Tab Lock Enforced
+                <span style={{ padding: '3px 8px', borderRadius: 4, background: 'rgba(15, 23, 42, 0.85)', color: '#FBBF24', border: '1px solid rgba(245, 158, 11, 0.35)', display: 'inline-flex', alignItems: 'center', gap: 5 }}>
+                  <IconShield size={12} color="#FBBF24" /> Anti-Tab Lock Enforced
                 </span>
               </div>
             </div>
@@ -836,11 +837,11 @@ export default function StudentDashboardPage() {
             )}
 
             <div style={{ display: 'flex', flexWrap: 'wrap', gap: 12, alignItems: 'center' }}>
-              <div style={{ flex: '1 1 260px', position: 'relative' }}>
+              <div style={{ flex: '1 1 200px', minWidth: 0, position: 'relative' }}>
                 <input
                   id="dashboard-exam-code-input"
                   type="text"
-                  placeholder="Enter Exam Code (e.g. EXAM2026, DSA-SECTOR-04)"
+                  placeholder="Enter Exam Code (e.g. EXAM2026)"
                   value={examCodeInput}
                   onChange={(e) => {
                     setExamCodeInput(e.target.value.toUpperCase());
@@ -851,15 +852,16 @@ export default function StudentDashboardPage() {
                   }}
                   style={{
                     width: '100%',
-                    padding: '12px 16px',
+                    boxSizing: 'border-box',
+                    padding: '12px 14px',
                     borderRadius: 8,
-                    background: 'rgba(15, 23, 42, 0.8)',
-                    border: '1px solid rgba(255, 190, 0, 0.5)',
-                    color: '#f8fafc',
+                    background: 'var(--color-bg, rgba(15, 23, 42, 0.8))',
+                    border: '1px solid rgba(255, 190, 0, 0.55)',
+                    color: 'var(--color-text, #f8fafc)',
                     fontSize: '0.95rem',
                     fontFamily: 'monospace',
                     fontWeight: 700,
-                    letterSpacing: '0.05em',
+                    letterSpacing: '0.04em',
                   }}
                 />
               </div>
@@ -869,18 +871,19 @@ export default function StudentDashboardPage() {
                 type="button"
                 onClick={() => handleLaunchExam()}
                 style={{
-                  padding: '12px 26px',
+                  padding: '12px 20px',
+                  maxWidth: '100%',
                   borderRadius: 8,
                   background: 'linear-gradient(135deg, #FF7A00 0%, #EA580C 100%)',
                   color: '#ffffff',
                   fontWeight: 800,
-                  fontSize: '0.92rem',
+                  fontSize: '0.9rem',
                   border: 'none',
                   cursor: 'pointer',
                   boxShadow: '0 4px 16px rgba(255, 122, 0, 0.4)',
-                  whiteSpace: 'nowrap',
                   display: 'inline-flex',
                   alignItems: 'center',
+                  justifyContent: 'center',
                   gap: 8,
                 }}
               >
@@ -1262,19 +1265,19 @@ export default function StudentDashboardPage() {
             id="student-help-guide"
             style={{
               marginTop: 28,
-              background: 'rgba(15, 23, 42, 0.78)',
-              border: '1px solid rgba(56, 189, 248, 0.25)',
+              background: 'var(--color-surface, rgba(15, 23, 42, 0.78))',
+              border: '1px solid var(--color-border, rgba(56, 189, 248, 0.25))',
               borderRadius: 14,
-              padding: '22px 24px',
+              padding: '22px 20px',
             }}
           >
             <div style={{ display: 'flex', flexWrap: 'wrap', justifyContent: 'space-between', alignItems: 'center', gap: 12, marginBottom: 16 }}>
               <div>
-                <h2 style={{ fontSize: '1.1rem', fontWeight: 800, margin: '0 0 4px 0', color: '#f8fafc', display: 'inline-flex', alignItems: 'center', gap: 8 }}>
+                <h2 style={{ fontSize: '1.1rem', fontWeight: 800, margin: '0 0 4px 0', color: 'var(--color-text, #f8fafc)', display: 'inline-flex', alignItems: 'center', gap: 8 }}>
                   <IconShield size={18} color="#38BDF8" /> Student Exam Readiness &amp; Help Guide
                 </h2>
-                <p style={{ margin: 0, fontSize: '0.82rem', color: '#94a3b8' }}>
-                  Portal URL: <strong style={{ color: '#38BDF8' }}>https://logicwhilelire.com</strong> • Check camera, browser &amp; connection before entering the lobby.
+                <p style={{ margin: 0, fontSize: '0.82rem', color: 'var(--color-text-muted, #94a3b8)' }}>
+                  Portal URL: <strong style={{ color: '#0284C7' }}>https://logicwhilelire.com</strong> • Check camera, browser &amp; connection before entering the lobby.
                 </p>
               </div>
               <button
@@ -1283,7 +1286,7 @@ export default function StudentDashboardPage() {
                 onClick={handleRunSystemChecks}
                 disabled={diagRunning}
                 className="btn btn-primary btn-sm"
-                style={{ fontWeight: 700 }}
+                style={{ fontWeight: 700, maxWidth: '100%' }}
               >
                 {diagRunning ? 'Checking System...' : 'Run Camera, Browser & Internet Check'}
               </button>
@@ -1291,35 +1294,35 @@ export default function StudentDashboardPage() {
 
             {diagResult && (
               <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(210px, 1fr))', gap: 10, marginBottom: 16 }}>
-                <div style={{ padding: '10px 12px', borderRadius: 10, background: 'rgba(255,255,255,0.04)', border: '1px solid rgba(255,255,255,0.1)' }}>
+                <div style={{ padding: '10px 12px', borderRadius: 10, background: 'rgba(15, 23, 42, 0.85)', border: '1px solid rgba(255,255,255,0.1)' }}>
                   <div style={{ fontSize: '0.72rem', color: '#94a3b8', fontWeight: 700 }}>WEBCAM CHECK</div>
                   <div style={{ fontSize: '0.86rem', color: diagResult.camera.startsWith('Ready') ? '#4ADE80' : '#FBBF24', fontWeight: 700 }}>{diagResult.camera}</div>
                 </div>
-                <div style={{ padding: '10px 12px', borderRadius: 10, background: 'rgba(255,255,255,0.04)', border: '1px solid rgba(255,255,255,0.1)' }}>
+                <div style={{ padding: '10px 12px', borderRadius: 10, background: 'rgba(15, 23, 42, 0.85)', border: '1px solid rgba(255,255,255,0.1)' }}>
                   <div style={{ fontSize: '0.72rem', color: '#94a3b8', fontWeight: 700 }}>BROWSER CHECK</div>
                   <div style={{ fontSize: '0.86rem', color: diagResult.browser.includes('Supported') ? '#4ADE80' : '#FBBF24', fontWeight: 700 }}>{diagResult.browser}</div>
                 </div>
-                <div style={{ padding: '10px 12px', borderRadius: 10, background: 'rgba(255,255,255,0.04)', border: '1px solid rgba(255,255,255,0.1)' }}>
+                <div style={{ padding: '10px 12px', borderRadius: 10, background: 'rgba(15, 23, 42, 0.85)', border: '1px solid rgba(255,255,255,0.1)' }}>
                   <div style={{ fontSize: '0.72rem', color: '#94a3b8', fontWeight: 700 }}>INTERNET &amp; API ({diagResult.checkedAt})</div>
                   <div style={{ fontSize: '0.86rem', color: diagResult.internet.startsWith('Connected') ? '#4ADE80' : '#FBBF24', fontWeight: 700 }}>{diagResult.internet}</div>
                 </div>
               </div>
             )}
 
-            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: 14, fontSize: '0.82rem', color: '#CBD5E1' }}>
-              <div style={{ padding: '12px', borderRadius: 10, background: 'rgba(2, 6, 23, 0.45)', border: '1px solid rgba(255,255,255,0.06)' }}>
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: 14, fontSize: '0.82rem', color: '#E2E8F0' }}>
+              <div style={{ padding: '12px', borderRadius: 10, background: 'rgba(15, 23, 42, 0.88)', border: '1px solid rgba(255,255,255,0.1)' }}>
                 <strong style={{ color: '#FDE047', display: 'block', marginBottom: 6 }}>1. Registration &amp; Activation</strong>
                 <div style={{ lineHeight: 1.55 }}>
                   Use <strong>https://logicwhilelire.com/register</strong> for self-registration, or sign in directly at <strong>/login</strong> with your Roll Number / Email if Admin pre-registered your college roster.
                 </div>
               </div>
-              <div style={{ padding: '12px', borderRadius: 10, background: 'rgba(2, 6, 23, 0.45)', border: '1px solid rgba(255,255,255,0.06)' }}>
+              <div style={{ padding: '12px', borderRadius: 10, background: 'rgba(15, 23, 42, 0.88)', border: '1px solid rgba(255,255,255,0.1)' }}>
                 <strong style={{ color: '#38BDF8', display: 'block', marginBottom: 6 }}>2. Exam Lobby &amp; Network</strong>
                 <div style={{ lineHeight: 1.55 }}>
                   Join the lobby 10 minutes early. Answers auto-save locally and sync with retry during brief disconnects. Never close the tab until confirmation is shown.
                 </div>
               </div>
-              <div style={{ padding: '12px', borderRadius: 10, background: 'rgba(2, 6, 23, 0.45)', border: '1px solid rgba(255,255,255,0.06)' }}>
+              <div style={{ padding: '12px', borderRadius: 10, background: 'rgba(15, 23, 42, 0.88)', border: '1px solid rgba(255,255,255,0.1)' }}>
                 <strong style={{ color: '#4ADE80', display: 'block', marginBottom: 6 }}>3. Whom to Contact</strong>
                 <div style={{ lineHeight: 1.55 }}>
                   During an exam, use <strong>Report Issue</strong> inside the exam header to alert your Exam Inspector immediately, or contact your college placement coordinator / Admin desk (<span style={{ color: '#93C5FD' }}>support@logicwhilelire.com</span>).
@@ -1332,10 +1335,10 @@ export default function StudentDashboardPage() {
               onSubmit={handleSubmitIssue}
               style={{
                 marginTop: 18,
-                padding: '16px 18px',
+                padding: '16px 16px',
                 borderRadius: 12,
-                background: 'rgba(2, 6, 23, 0.6)',
-                border: '1px solid rgba(255, 180, 0, 0.28)',
+                background: 'rgba(15, 23, 42, 0.9)',
+                border: '1px solid rgba(255, 180, 0, 0.35)',
               }}
             >
               <div style={{ display: 'flex', flexWrap: 'wrap', justifyContent: 'space-between', alignItems: 'center', gap: 10, marginBottom: 10 }}>
