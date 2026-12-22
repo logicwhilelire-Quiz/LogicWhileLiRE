@@ -257,15 +257,15 @@ export default function SettingsControl() {
       if (saved) return JSON.parse(saved);
     } catch {}
     return {
-      platformName: 'LogicWhileLiRE',
+      platformName: 'LogicWhile LiRE',
       tagline: 'Elevating Coding Knowledge',
       engineBrand: 'Live • Rank • Engine',
-      institutionName: 'LogicWhileLiRE Institutional Assessment Platform',
+      institutionName: 'LogicWhile LiRE Institutional Assessment Platform',
       primaryColor: '#FFBE00',
       electricBlue: '#2B7FFF',
       midnightNavy: '#050814',
       maintenanceMode: false,
-      maintenanceMsg: 'LogicWhileLiRE portal is undergoing scheduled administrative maintenance.',
+      maintenanceMsg: 'LogicWhile LiRE portal is undergoing scheduled administrative maintenance.',
     };
   });
 
@@ -293,10 +293,10 @@ export default function SettingsControl() {
       if (saved) return JSON.parse(saved);
     } catch {}
     return {
-      otpSubject: 'LogicWhileLiRE Verification Code',
-      otpBody: 'Your LogicWhileLiRE verification code is: {{OTP}}\n\nThis one-time passcode is valid for 10 minutes. Please do not share this code with anyone.',
-      loginSubject: 'LogicWhileLiRE - Candidate Portal Credentials',
-      loginBody: 'Dear {{NAME}},\n\nYour institutional candidate account for LogicWhileLiRE has been authorized.\n\nHall Ticket: {{HALL_TICKET}}\nTemporary Password: {{PASSWORD}}\nExam Portal URL: {{PORTAL_URL}}\n\nPlease sign in and verify your section details before your exam slot.',
+      otpSubject: 'LogicWhile LiRE Verification Code',
+      otpBody: 'Your LogicWhile LiRE verification code is: {{OTP}}\n\nThis one-time passcode is valid for 10 minutes. Please do not share this code with anyone.',
+      loginSubject: 'LogicWhile LiRE - Candidate Portal Credentials',
+      loginBody: 'Dear {{NAME}},\n\nYour institutional candidate account for LogicWhile LiRE has been authorized.\n\nHall Ticket: {{HALL_TICKET}}\nTemporary Password: {{PASSWORD}}\nExam Portal URL: {{PORTAL_URL}}\n\nPlease sign in and verify your section details before your exam slot.',
     };
   });
 

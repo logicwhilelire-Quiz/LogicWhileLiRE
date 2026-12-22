@@ -50,7 +50,7 @@ export default function SystemHealthPage() {
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 12 }}>
               <div>
                 <h1 style={{ fontSize: '1.45rem', fontWeight: 800, color: '#FFFFFF', margin: 0 }}>
-                  LogicWhileLiRE · System Health &amp; Error Telemetry
+                  LogicWhile LiRE · System Health &amp; Error Telemetry
                 </h1>
                 <p style={{ fontSize: '0.84rem', color: '#94A3B8', marginTop: 4 }}>
                   Live database latency, memory/CPU telemetry, automation schedulers, and security/server alerts

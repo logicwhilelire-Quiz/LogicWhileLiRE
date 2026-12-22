@@ -127,7 +127,7 @@ export default function FullscreenEnforcementOverlay({
             }}
           >
             {exitCount > 0
-              ? 'You have exited fullscreen mode. LogicWhileLiRE assessment integrity requires uninterrupted fullscreen throughout your session. Questions are hidden until fullscreen is restored.'
+              ? 'You have exited fullscreen mode. LogicWhile LiRE assessment integrity requires uninterrupted fullscreen throughout your session. Questions are hidden until fullscreen is restored.'
               : 'Fullscreen mode is required to protect question integrity. All questions remain hidden until you activate fullscreen.'}
           </p>
 
