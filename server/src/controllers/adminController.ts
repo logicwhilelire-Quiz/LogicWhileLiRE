@@ -2223,8 +2223,8 @@ export async function createStaff(req: Request, res: Response): Promise<void> {
   // Lookup college name if college_id is set
   let collegeName: string | undefined = undefined;
   if (effectiveCollegeId) {
-    const { data: col } = await supabase.from('colleges').select('name').eq('id', effectiveCollegeId).maybeSingle();
-    if (col?.name) collegeName = col.name;
+    const { data: col } = await supabase.from('colleges').select('college_name').eq('id', effectiveCollegeId).maybeSingle();
+    if (col?.college_name) collegeName = col.college_name;
   }
 
   // Trigger role-based email template (Resend)
