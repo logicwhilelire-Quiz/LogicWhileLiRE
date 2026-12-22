@@ -821,7 +821,7 @@ export default function AdminMonitorPage() {
       examCode,
       message: broadcastMessage,
       inspectorName: 'Chief Exam Invigilator',
-    }).catch(() => {})
+    }, { withCredentials: true, headers: adminHeaders() }).catch(() => {})
 
     setActionNotice(`Announcement broadcasted to all ${students.length} candidates in ${examCode}!`)
     setBroadcastMessage('')
@@ -848,7 +848,7 @@ export default function AdminMonitorPage() {
       hallTicket: whisperModalStudent.hallTicket,
       action: 'whisper',
       message: whisperMessage,
-    }).catch(() => {})
+    }, { withCredentials: true, headers: adminHeaders() }).catch(() => {})
 
     setActionNotice(`Direct notice sent to ${whisperModalStudent.hallTicket}`)
     setWhisperModalStudent(null)
@@ -875,7 +875,7 @@ export default function AdminMonitorPage() {
       hallTicket: student.hallTicket,
       action: 'extend_time',
       seconds: secs,
-    }).catch(() => {})
+    }, { withCredentials: true, headers: adminHeaders() }).catch(() => {})
 
     setActionNotice(`⏱️ +${mins}m extension granted to ${student.hallTicket}`)
     setTimeout(() => setActionNotice(''), 3000)
@@ -900,7 +900,7 @@ export default function AdminMonitorPage() {
       examCode,
       hallTicket: student.hallTicket,
       action: newAction,
-    }).catch(() => {})
+    }, { withCredentials: true, headers: adminHeaders() }).catch(() => {})
 
     setStudents(prev =>
       prev.map(s => s.id === student.id ? { ...s, status: isPaused ? 'active' : 'idle' } : s)
@@ -927,7 +927,7 @@ export default function AdminMonitorPage() {
       examCode,
       hallTicket: 'ALL',
       action: next ? 'pause' : 'resume',
-    }).catch(() => {})
+    }, { withCredentials: true, headers: adminHeaders() }).catch(() => {})
 
     setStudents(prev =>
       prev.map(s => (s.status === 'active' || s.status === 'idle') ? { ...s, status: next ? 'idle' : 'active' } : s)
@@ -968,7 +968,10 @@ export default function AdminMonitorPage() {
 
   /* ── Outbound Email Dispatch Log Fetcher ── */
   const fetchEmailLogs = useCallback(() => {
-    axios.get(`${BASE_URL}/api/v1/inspector/email-logs/${examCode}`)
+    axios.get(`${BASE_URL}/api/v1/inspector/email-logs/${examCode}`, {
+      withCredentials: true,
+      headers: adminHeaders(),
+    })
       .then(res => {
         if (res.data?.emails) setEmailLogs(res.data.emails)
       })
@@ -990,7 +993,7 @@ export default function AdminMonitorPage() {
         recipient: testEmailRecipient.trim(),
         examCode,
         examTitle: `Exam ${examCode}`,
-      })
+      }, { withCredentials: true, headers: adminHeaders() })
       setActionNotice(`Test ${testEmailType} dispatched to ${testEmailRecipient}!`)
       fetchEmailLogs()
       setTimeout(() => setActionNotice(''), 3500)
