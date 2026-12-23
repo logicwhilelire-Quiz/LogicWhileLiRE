@@ -24,6 +24,14 @@ export default defineConfig({
     rollupOptions: {
       output: {
         manualChunks(id) {
+          const normalizedId = id.replace(/\\/g, '/')
+          if (
+            normalizedId.includes('/src/components/ui/ThemeToggle') ||
+            normalizedId.includes('/src/components/BrandLogo') ||
+            normalizedId.includes('/src/components/icons/HumanIcons')
+          ) {
+            return 'ui-core'
+          }
           if (id.includes('node_modules')) {
             if (id.includes('@react-three/drei')) {
               return 'vendor-three-drei'
