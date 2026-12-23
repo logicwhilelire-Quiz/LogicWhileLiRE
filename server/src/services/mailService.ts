@@ -1720,12 +1720,17 @@ export function renderResultReportTemplate(data: {
         <tr style="background:rgba(255,255,255,0.06); color:#94a3b8; text-align:left;">
           <th>Section</th><th style="text-align:center;">Correct</th><th style="text-align:center;">Wrong</th><th style="text-align:right;">Marks</th>
         </tr>
-        ${Object.entries(sectionBreakdown).map(([secName, stats]) => `<tr>
+        ${Object.entries(sectionBreakdown)
+          .sort(([a], [b]) => a.localeCompare(b, undefined, { numeric: true, sensitivity: 'base' }))
+          .map(([secName, stats]) => {
+            const isEssaySec = stats.maxScore === 0 || /essay|writing/i.test(secName);
+            return `<tr>
           <td style="font-weight:700; color:#f8fafc;">${secName}</td>
-          <td style="text-align:center; color:#34d399;">${stats.correct}</td>
-          <td style="text-align:center; color:#f87171;">${stats.wrong}</td>
-          <td style="text-align:right; font-weight:700;">${stats.score} / ${stats.maxScore}</td>
-        </tr>`).join('')}
+          <td style="text-align:center; color:#34d399;">${isEssaySec ? 'NA' : stats.correct}</td>
+          <td style="text-align:center; color:#f87171;">${isEssaySec ? 'NA' : stats.wrong}</td>
+          <td style="text-align:right; font-weight:700;">${isEssaySec ? 'NA (AI Rated)' : `${stats.score} / ${stats.maxScore}`}</td>
+        </tr>`;
+          }).join('')}
       </table>
     </div>` : ''}
     ${breakdownHtml}

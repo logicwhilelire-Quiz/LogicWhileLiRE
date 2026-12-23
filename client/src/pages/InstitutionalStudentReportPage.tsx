@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react'
+import { useState, useEffect, useRef } from 'react'
 import { useParams, Link, useSearchParams } from 'react-router-dom'
 import axios from 'axios'
 import SiteHeader from '../components/SiteHeader'
@@ -41,9 +41,14 @@ export default function InstitutionalStudentReportPage() {
   const [reportData, setReportData] = useState<any>(null)
   const [authNotice, setAuthNotice] = useState<string | null>(null)
   const [activeTab, setActiveTab] = useState<'section_analysis' | 'comparison' | 'time_analysis' | 'progress' | 'activity'>('section_analysis')
+  const loadedKeyRef = useRef<string>('')
 
   useEffect(() => {
     let isMounted = true
+    const reqKey = `${targetRoll}::${selectedExamCode || '__DEFAULT__'}`
+    if (loadedKeyRef.current === reqKey && reportData) {
+      return () => { isMounted = false }
+    }
     async function loadReport() {
       if (!targetRoll) return
       try {
@@ -55,9 +60,11 @@ export default function InstitutionalStudentReportPage() {
           headers: authTok ? { Authorization: `Bearer ${authTok}` } : undefined,
         })
         if (isMounted && res.data?.success) {
+          const resolvedCode = String(res.data?.selectedExamCode || '').trim().toUpperCase()
+          loadedKeyRef.current = `${targetRoll}::${resolvedCode || selectedExamCode || '__DEFAULT__'}`
           setReportData(res.data)
-          if (!selectedExamCode && res.data?.selectedExamCode) {
-            setSelectedExamCode(String(res.data.selectedExamCode))
+          if (!selectedExamCode && resolvedCode) {
+            setSelectedExamCode(resolvedCode)
           }
         }
       } catch (err: any) {
@@ -184,16 +191,19 @@ export default function InstitutionalStudentReportPage() {
   const handleExportCSV = () => {
     const rows = [
       ['Section', 'Total Questions', 'Total Marks', 'Correct', 'Incorrect', 'Score', 'Score %', 'Accuracy %'],
-      ...sectionAnalysisData.map((r) => [
-        r.section,
-        r.totQue,
-        r.totMarks,
-        r.correct,
-        r.incorrect,
-        hasAttempts ? r.score : 0,
-        r.scorePct,
-        r.accuracy,
-      ]),
+      ...sectionAnalysisData.map((r) => {
+        const isEssayRow = r.totMarks === 0 && /essay|writing/i.test(r.section)
+        return [
+          r.section,
+          r.totQue,
+          isEssayRow ? 'NA' : r.totMarks,
+          isEssayRow ? 'NA' : r.correct,
+          isEssayRow ? 'NA' : r.incorrect,
+          isEssayRow ? 'NA' : (hasAttempts ? r.score : 0),
+          isEssayRow ? 'NA' : r.scorePct,
+          isEssayRow ? 'NA' : r.accuracy,
+        ]
+      }),
       [
         'Total',
         hasAttempts ? (totalTopicQuestions || (summary?.correctCount ?? 0) + (summary?.wrongCount ?? 0)) : 0,
@@ -510,23 +520,26 @@ export default function InstitutionalStudentReportPage() {
                     </tr>
                   </thead>
                   <tbody>
-                    {sectionAnalysisData.map((row, idx) => (
+                    {sectionAnalysisData.map((row, idx) => {
+                      const isEssayRow = row.totMarks === 0 && /essay|writing/i.test(row.section)
+                      return (
                       <tr key={idx} style={{ borderBottom: '1px solid rgba(255,255,255,0.05)' }}>
                         <td style={{ padding: '12px 16px', fontWeight: 700, color: '#FFF' }}>
                           <span style={{ display: 'inline-block', width: 8, height: 8, borderRadius: '50%', background: row.color, marginRight: 8 }} />
                           {row.section}
                         </td>
                         <td style={{ padding: '12px 16px', textAlign: 'center', color: '#94A3B8' }}>{row.totQue}</td>
-                        <td style={{ padding: '12px 16px', textAlign: 'center', color: '#94A3B8' }}>{row.totMarks}</td>
-                        <td style={{ padding: '12px 16px', textAlign: 'center', color: hasAttempts && row.correct > 0 ? '#10B981' : '#64748B', fontWeight: 700 }}>{row.correct}</td>
-                        <td style={{ padding: '12px 16px', textAlign: 'center', color: hasAttempts && row.incorrect > 0 ? '#EF4444' : '#64748B' }}>{row.incorrect}</td>
-                        <td style={{ padding: '12px 16px', textAlign: 'right', fontWeight: 800, color: hasAttempts && row.totQue > 0 ? '#FFD000' : '#64748B' }}>{hasAttempts ? row.score : '—'}</td>
-                        <td style={{ padding: '12px 16px', textAlign: 'right', color: '#E2E8F0' }}>{row.scorePct}</td>
-                        <td style={{ padding: '12px 16px', textAlign: 'right', fontWeight: 700, color: hasAttempts && row.totQue > 0 ? '#10B981' : '#64748B' }}>
-                          {row.accuracy}
+                        <td style={{ padding: '12px 16px', textAlign: 'center', color: '#94A3B8' }}>{isEssayRow ? 'NA' : row.totMarks}</td>
+                        <td style={{ padding: '12px 16px', textAlign: 'center', color: !isEssayRow && hasAttempts && row.correct > 0 ? '#10B981' : '#64748B', fontWeight: 700 }}>{isEssayRow ? 'NA' : row.correct}</td>
+                        <td style={{ padding: '12px 16px', textAlign: 'center', color: !isEssayRow && hasAttempts && row.incorrect > 0 ? '#EF4444' : '#64748B' }}>{isEssayRow ? 'NA' : row.incorrect}</td>
+                        <td style={{ padding: '12px 16px', textAlign: 'right', fontWeight: 800, color: !isEssayRow && hasAttempts && row.totQue > 0 ? '#FFD000' : '#64748B' }}>{isEssayRow ? 'NA' : (hasAttempts ? row.score : '—')}</td>
+                        <td style={{ padding: '12px 16px', textAlign: 'right', color: '#E2E8F0' }}>{isEssayRow ? 'NA' : row.scorePct}</td>
+                        <td style={{ padding: '12px 16px', textAlign: 'right', fontWeight: 700, color: !isEssayRow && hasAttempts && row.totQue > 0 ? '#10B981' : '#64748B' }}>
+                          {isEssayRow ? 'NA' : row.accuracy}
                         </td>
                       </tr>
-                    ))}
+                      )
+                    })}
                     <tr style={{ background: 'rgba(255, 180, 0, 0.08)', fontWeight: 800 }}>
                       <td style={{ padding: '12px 16px', color: '#FFD000' }}>Total Aggregate</td>
                       <td style={{ padding: '12px 16px', textAlign: 'center' }}>

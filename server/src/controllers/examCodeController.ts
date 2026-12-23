@@ -3653,7 +3653,7 @@ export async function submitExamCodeAttempt(req: Request, res: Response): Promis
         section: secName,
         question_type: semanticType,
         question_text: q.question_text || q.question || '',
-        marks: Number(q.marks || 1),
+        marks: dbType === 'essay' ? 0 : (Number(q.marks) > 0 ? Number(q.marks) : 1),
         student_answer: textAns || null,
         status: textAns ? 'evaluated' : 'unanswered',
       };
@@ -3700,7 +3700,7 @@ export async function submitExamCodeAttempt(req: Request, res: Response): Promis
       question_type: semanticType,
       question_text: q.question_text || q.question || '',
       options: opts,
-      marks: Number(q.marks || 1),
+      marks: Number(q.marks) > 0 ? Number(q.marks) : 1,
       student_answer: isUnanswered
         ? null
         : isRawOptFallback
@@ -3715,8 +3715,8 @@ export async function submitExamCodeAttempt(req: Request, res: Response): Promis
       if (q.explanation) reviewItem.explanation = q.explanation;
     }
     return reviewItem;
-  releaseActiveExamClient(effectiveCode, canonicalCandidate, false);
   });
+  releaseActiveExamClient(effectiveCode, canonicalCandidate, false);
 
   // Queue non-blocking result scorecard + leaderboard + attempted/unattempted question summary email
   setImmediate(async () => {
@@ -3749,10 +3749,13 @@ export async function submitExamCodeAttempt(req: Request, res: Response): Promis
           sectionBreakdown[secKey] = { score: 0, maxScore: 0, correct: 0, wrong: 0, unanswered: 0 };
         }
         const entry = sectionBreakdown[secKey];
-        entry.maxScore += Number((qr as any).marks || 1);
+        const qrType = String((qr as any).question_type || '').toLowerCase();
+        const isEssayQr = qrType === 'essay' || qrType === 'writing' || qrType === 'subjective';
+        const qrMarks = isEssayQr ? 0 : (Number((qr as any).marks) > 0 ? Number((qr as any).marks) : 1);
+        entry.maxScore += qrMarks;
         if ((qr as any).status === 'correct') {
           entry.correct += 1;
-          entry.score += Number((qr as any).earnedMarks ?? (qr as any).marks ?? 1);
+          entry.score += Number((qr as any).earnedMarks ?? qrMarks);
         } else if ((qr as any).status === 'wrong') {
           entry.wrong += 1;
         } else {

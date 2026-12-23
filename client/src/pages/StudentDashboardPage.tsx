@@ -955,12 +955,16 @@ export default function StudentDashboardPage() {
                   <IconTrophy size={20} color="#facc15" />
                 </div>
                 <div style={{ fontSize: '2rem', fontWeight: 900, color: '#facc15' }}>
-                  {pastResults.length > 0 && rank?.college_rank
+                  {pastResults.some((r) => r.results_published !== false) && rank?.college_rank
                     ? `#${rank.college_rank}${rank.college_total_students ? ` / ${rank.college_total_students}` : ''}`
                     : '—'}
                 </div>
                 <div style={{ fontSize: '0.78rem', color: '#94a3b8', marginTop: 4 }}>
-                  {pastResults.length > 0 ? `Rank in ${student.college_name || 'your institution'}` : 'No completed assessments'}
+                  {pastResults.some((r) => r.results_published !== false)
+                    ? `Rank in ${student.college_name || 'your institution'}`
+                    : pastResults.length > 0
+                      ? 'Pending result publication'
+                      : 'No completed assessments'}
                 </div>
               </div>
 
@@ -980,10 +984,14 @@ export default function StudentDashboardPage() {
                   <IconRadio size={20} color="#60a5fa" />
                 </div>
                 <div style={{ fontSize: '2rem', fontWeight: 900, color: '#60a5fa' }}>
-                  {pastResults.length > 0 && rank?.overall_rank ? `#${rank.overall_rank}` : '—'}
+                  {pastResults.some((r) => r.results_published !== false) && rank?.overall_rank ? `#${rank.overall_rank}` : '—'}
                 </div>
                 <div style={{ fontSize: '0.78rem', color: '#94a3b8', marginTop: 4 }}>
-                  {pastResults.length > 0 && rank?.percentile ? `Top ${100 - rank.percentile}% across all cohorts` : 'Pending completed assessments'}
+                  {pastResults.some((r) => r.results_published !== false) && rank?.percentile
+                    ? `Top ${100 - rank.percentile}% across all cohorts`
+                    : pastResults.length > 0
+                      ? 'Pending result publication'
+                      : 'Pending completed assessments'}
                 </div>
               </div>
 
@@ -1003,10 +1011,14 @@ export default function StudentDashboardPage() {
                   <IconAnalytics size={20} color="#c084fc" />
                 </div>
                 <div style={{ fontSize: '2rem', fontWeight: 900, color: '#c084fc' }}>
-                  {pastResults.length > 0 && rank?.average_score !== undefined && rank?.average_score !== null ? `${rank.average_score}%` : '—'}
+                  {pastResults.some((r) => r.results_published !== false) && rank?.average_score !== undefined && rank?.average_score !== null ? `${rank.average_score}%` : '—'}
                 </div>
                 <div style={{ fontSize: '0.78rem', color: '#94a3b8', marginTop: 4 }}>
-                  {pastResults.length > 0 ? 'Normalized accuracy metric' : 'No verified submissions yet'}
+                  {pastResults.some((r) => r.results_published !== false)
+                    ? 'Normalized accuracy metric'
+                    : pastResults.length > 0
+                      ? 'Pending result publication'
+                      : 'No verified submissions yet'}
                 </div>
               </div>
 
