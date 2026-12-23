@@ -33,6 +33,7 @@ export default function ThemeToggle({
 
   useEffect(() => {
     const saved = (localStorage.getItem('logicwhilelire_theme') ||
+      localStorage.getItem('lw_theme') ||
       localStorage.getItem('LOGICWHILELIRE_theme') ||
       'dark') as ThemeMode;
 

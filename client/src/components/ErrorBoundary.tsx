@@ -27,7 +27,8 @@ export default class ErrorBoundary extends Component<Props, State> {
     if (
       msg.includes('Failed to fetch dynamically imported module') ||
       msg.includes('Importing a module script failed') ||
-      msg.includes('dynamically imported module')
+      msg.includes('dynamically imported module') ||
+      msg.includes("reading 'default'")
     ) {
       const lastReload = sessionStorage.getItem('chunk_error_reload');
       const now = Date.now();
