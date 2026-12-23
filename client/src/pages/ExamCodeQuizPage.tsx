@@ -94,6 +94,9 @@ interface ExamSession {
   duration: number   // seconds
   questions: ExamQuestion[]
   proctoringMode?: 'webcam' | 'screen' | 'dual'
+  proctoringEnabled?: boolean
+  fullscreenLock?: boolean
+  tabSwitchDetection?: boolean
   endTimeMs?: number
   violationThreshold?: number
   watermarkOpacity?: number
@@ -459,9 +462,10 @@ export default function QuizPage() {
       sessionIdRef.current = data.sessionId || data.session_id
       if (data.attempt_id) attemptIdRef.current = String(data.attempt_id)
       if (data.session_token) sessionTokenRef.current = String(data.session_token)
-      const fsActiveNow = Boolean(document.fullscreenElement)
+      const requiresFullscreen = exam?.fullscreen_lock !== false
+      const fsActiveNow = Boolean(document.fullscreenElement) || !requiresFullscreen
       setIsFullscreen(fsActiveNow)
-      if (!fsActiveNow) {
+      if (!fsActiveNow && requiresFullscreen) {
         try {
           if (document.documentElement.requestFullscreen) {
             await document.documentElement.requestFullscreen()
@@ -550,6 +554,9 @@ export default function QuizPage() {
         duration: fullDuration,
         questions: randomizedQuestions,
         proctoringMode,
+        proctoringEnabled: exam?.proctoring_enabled !== false,
+        fullscreenLock: exam?.fullscreen_lock !== false,
+        tabSwitchDetection: exam?.tab_switch_detection !== false,
         endTimeMs: computedEndTimeMs,
         violationThreshold: Number(exam?.max_violations) || Number(exam?.violation_threshold) || adminTabLimit || 3,
         watermarkOpacity: Number(exam?.watermark_opacity) > 0 ? Number(exam.watermark_opacity) : 0.08,
@@ -1227,6 +1234,7 @@ export default function QuizPage() {
     // 1. Detect tab switch / Win+D minimize / hiding exam window (Strike-based enforcement)
     const handleVisibilityChange = () => {
       if (isUnloadingRef.current) return
+      if (session.tabSwitchDetection === false) return
       if (document.hidden) {
         wasFocusedOrVisibleRef.current = false
         setShowFullscreenOverlay(true)
@@ -1243,6 +1251,7 @@ export default function QuizPage() {
     // 2. Detect window blur / sliding away to another app or Windows Desktop (Win+D)
     const handleWindowBlur = () => {
       if (isUnloadingRef.current) return
+      if (session.tabSwitchDetection === false) return
       wasFocusedOrVisibleRef.current = false
       if (!document.fullscreenElement) {
         setIsFullscreen(false)
@@ -1257,6 +1266,7 @@ export default function QuizPage() {
     // 3. Detect window resize / OS minimize (Win+D / Restore Down)
     const handleResize = () => {
       if (isUnloadingRef.current) return
+      if (session.fullscreenLock === false && session.tabSwitchDetection === false) return
       const isMinimizedBounds =
         window.outerWidth < 650 ||
         window.outerHeight < 450 ||
@@ -1387,6 +1397,7 @@ export default function QuizPage() {
 
     // 9. Fullscreen change detection (hides questions immediately & enforces admin-configured limit)
     const handleFullscreenChange = () => {
+      if (session.fullscreenLock === false) return
       const fsActive = Boolean(document.fullscreenElement)
       setIsFullscreen(fsActive)
       if (!fsActive && !hasTerminatedRef.current && !submitting && !isUnloadingRef.current) {
@@ -2271,6 +2282,7 @@ export default function QuizPage() {
       }
 
       // Only escalate once sustained for >= persistMs (and respect cooldown)
+      if (sessionRef.current?.proctoringEnabled === false) return
       const anchor = faceAnomalyStartRef.current || { status, startedAt: now, lastLoggedAt: 0 }
       if (now - anchor.startedAt < persistMs || (anchor.lastLoggedAt > 0 && now - anchor.lastLoggedAt < cooldownMs)) {
         return

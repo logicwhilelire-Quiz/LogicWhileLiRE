@@ -281,10 +281,27 @@ export function parsePdfQuestions(buffer: Buffer): ParsedPdfQuestionRow[] {
 
   const commitCurrent = () => {
     if (!current) return;
-    const qText = current.question.join('\n').replace(/\*\*(.+?)\*\*/gs, '$1').trim();
+    let qText = current.question.join('\n').replace(/\*\*(.+?)\*\*/gs, '$1').trim();
     if (!qText) {
       current = null;
       return;
+    }
+    let starterCode = '';
+    const fence = qText.match(/```[a-zA-Z0-9_-]*\r?\n?([\s\S]*?)```/);
+    if (fence) {
+      starterCode = fence[1].trim();
+      qText = qText.replace(fence[0], '').trim() || qText;
+    } else {
+      const qLines = qText.split('\n');
+      const codeStartIdx = qLines.findIndex((ln, idx) => {
+        if (idx === 0) return false;
+        const t = ln.trim();
+        return /^(?:Function\s+[a-zA-Z_]|Set\s+[a-zA-Z_]\w*\s*(?:,\s*[a-zA-Z_]\w*\s*)*=|Declare\s+[a-zA-Z_]|Integer\s+[a-zA-Z_]|def\s+[a-zA-Z_]|class\s+[a-zA-Z_]|#include\b|public\s+static\b|int\s+main\b)/i.test(t);
+      });
+      if (codeStartIdx > 0) {
+        starterCode = qLines.slice(codeStartIdx).join('\n').trim();
+        qText = qLines.slice(0, codeStartIdx).join('\n').trim() || qText;
+      }
     }
     const keyInfo = current.num ? keyMap.get(current.num) : undefined;
     const isEssay = current.type.toLowerCase() === 'essay';
@@ -308,7 +325,7 @@ export function parsePdfQuestions(buffer: Buffer): ParsedPdfQuestionRow[] {
       Marks: isEssay ? 0 : (current.marks > 0 ? current.marks : 1),
       Difficulty: current.difficulty || 'Medium',
       Explanation: resolvedExpl,
-      'Starter Code': '',
+      'Starter Code': starterCode,
     });
     current = null;
     lastOpt = null;
