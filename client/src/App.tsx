@@ -4,6 +4,7 @@ import { MotionConfig } from 'framer-motion';
 import ErrorBoundary from './components/ErrorBoundary';
 import PageLoader from './components/PageLoader';
 import RequireStaffRoute from './components/RequireStaffRoute';
+import RequireStudentRoute from './components/RequireStudentRoute';
 
 const ADMIN_INSPECTOR_ROLES = ['super_admin', 'admin', 'inspector', 'college_admin'];
 const MASTER_GOVERNANCE_ROLES = ['super_admin', 'admin'];
@@ -127,7 +128,7 @@ function AppRoutes() {
         <Route path="/exam-enter" element={<EnterExamPage />} />
         <Route path="/instructions/:examCode" element={<InstructionsPage />} />
         <Route path="/quiz/:examCode" element={<ExamCodeQuizPage />} />
-        <Route path="/result-ec/:examCode" element={<ResultECPage />} />
+        <Route path="/result-ec/:examCode" element={<RequireStudentRoute allowStaff allowActiveAttempt><ResultECPage /></RequireStudentRoute>} />
         <Route path="/leaderboard-ec/:examCode" element={<RequireStaffRoute allowedRoles={['super_admin', 'admin', 'inspector']}><LeaderboardECPage /></RequireStaffRoute>} />
         <Route path="/leaderboard" element={<RequireStaffRoute allowedRoles={['super_admin', 'admin', 'inspector']}><ApplicationLeaderboardPage /></RequireStaffRoute>} />
         <Route path="/leaderboard/:examCode" element={<RequireStaffRoute allowedRoles={['super_admin', 'admin', 'inspector']}><ApplicationLeaderboardPage /></RequireStaffRoute>} />
@@ -138,11 +139,11 @@ function AppRoutes() {
         <Route path="/sectors" element={<Navigate to="/student/dashboard" replace />} />
 
         {/* ── INSTITUTIONAL PERFORMANCE REPORTS (PDF Pages 11-14) ── */}
-        <Route path="/reports/student/:hallTicket" element={<InstitutionalStudentReportPage />} />
-        <Route path="/reports/student" element={<InstitutionalStudentReportPage />} />
-        <Route path="/student/report/:hallTicket" element={<InstitutionalStudentReportPage />} />
-        <Route path="/student/report" element={<InstitutionalStudentReportPage />} />
-        <Route path="/report" element={<InstitutionalStudentReportPage />} />
+        <Route path="/reports/student/:hallTicket" element={<RequireStudentRoute allowStaff><InstitutionalStudentReportPage /></RequireStudentRoute>} />
+        <Route path="/reports/student" element={<RequireStudentRoute allowStaff><InstitutionalStudentReportPage /></RequireStudentRoute>} />
+        <Route path="/student/report/:hallTicket" element={<RequireStudentRoute allowStaff><InstitutionalStudentReportPage /></RequireStudentRoute>} />
+        <Route path="/student/report" element={<RequireStudentRoute allowStaff><InstitutionalStudentReportPage /></RequireStudentRoute>} />
+        <Route path="/report" element={<RequireStudentRoute allowStaff><InstitutionalStudentReportPage /></RequireStudentRoute>} />
 
         {/* ── CANDIDATE / STUDENT REGISTRATION PORTAL ── */}
         <Route path="/register" element={<CandidateRegisterGatePage />} />
@@ -150,7 +151,7 @@ function AppRoutes() {
         <Route path="/student-register" element={<CandidateRegisterGatePage />} />
         <Route path="/register-candidate" element={<CandidateRegisterGatePage />} />
         <Route path="/gate" element={<CandidateRegisterGatePage />} />
-        <Route path="/student/dashboard" element={<StudentDashboardPage />} />
+        <Route path="/student/dashboard" element={<RequireStudentRoute><StudentDashboardPage /></RequireStudentRoute>} />
         <Route path="/verify-email" element={<VerifyEmailPage />} />
 
         {/* Contest Waiting Lobby (Section 4 Handoff) */}

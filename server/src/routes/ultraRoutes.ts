@@ -2884,10 +2884,12 @@ router.get('/v1/exams/:examCode/lobby-stats', async (req: Request, res: Response
     const rawSections = (examRowData as any)?.section_ids || ((examRowData as any)?.section_id ? [(examRowData as any)?.section_id] : ['A']);
     const targetSections = Array.isArray(rawSections) && rawSections.length > 0 ? rawSections : ['A'];
 
+    const adminUser = verifyOptionalAdmin(req);
+
     res.json({
       success: true,
       exam_code: code,
-      college_id: (examRowData as any)?.college_id || null,
+      college_id: adminUser ? ((examRowData as any)?.college_id || null) : null,
       exam_name: (examRowData as any)?.exam_name || code,
       subject: (examRowData as any)?.subject || 'Core Curriculum',
       total_questions: totalActualQ || (examRowData as any)?.total_questions || 0,
@@ -2902,7 +2904,7 @@ router.get('/v1/exams/:examCode/lobby-stats', async (req: Request, res: Response
       queue_count: waitingList.length,
       pending: Math.max(0, Math.max(enrolledCount, waitingList.length) - Math.max(stats.connected, waitingList.length)),
       duration_seconds: durationSec,
-      waiting_students: waitingList.slice(0, 50),
+      waiting_students: adminUser ? waitingList.slice(0, 50) : [],
       // Exam started state — null if not yet started
       exam_started: finalStartedState
         ? {

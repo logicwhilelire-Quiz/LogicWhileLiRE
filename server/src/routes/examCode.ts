@@ -705,14 +705,20 @@ router.post('/exam-code/:code/cam-snapshot', async (req, res) => {
     return res.status(400).json({ success: false, error: 'examCode and hallTicket required' });
   }
 
-  if (attemptId && sessionToken) {
-    const tc = await verifyAttemptToken(attemptId, code, sessionToken, hallTicket);
-    if (!tc.valid) {
-      return res.status(tc.evicted ? 409 : 403).json({
-        success: false,
-        code: tc.evicted ? 'SESSION_EVICTED' : 'INVALID_ATTEMPT',
-      });
-    }
+  if (!attemptId || !sessionToken) {
+    return res.status(401).json({
+      success: false,
+      code: 'AUTH_REQUIRED',
+      error: 'Valid attemptId and session_token required',
+    });
+  }
+
+  const tc = await verifyAttemptToken(attemptId, code, sessionToken, hallTicket);
+  if (!tc.valid) {
+    return res.status(tc.evicted ? 409 : 403).json({
+      success: false,
+      code: tc.evicted ? 'SESSION_EVICTED' : 'INVALID_ATTEMPT',
+    });
   }
 
   touchActiveExamClient({

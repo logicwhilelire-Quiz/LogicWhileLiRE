@@ -6,6 +6,7 @@ import {
 } from '../controllers/candidateController';
 import { verifyRegistrationOtp } from '../controllers/authController';
 import { authRateLimit, otpRateLimit } from '../middleware/rateLimiter';
+import { adminAuth, requireRole } from '../middleware/adminAuth';
 import { validateBody, candidateRegisterSchema } from '../middleware/validate';
 import { ALL_COLLEGES, TOP_CAMPUSES, BRANCH_CODES, VALID_YOP, VALID_SECTIONS } from '../constants/assessmentGateData';
 
@@ -42,7 +43,7 @@ router.get('/system-check', getSystemCheck);
  * GET /api/v1/assessment/lobby-status
  * Contest waiting lobby real-time queue & connection status
  */
-router.get('/lobby-status', getLobbyStatus);
+router.get('/lobby-status', adminAuth, requireRole('super_admin', 'admin', 'inspector'), getLobbyStatus);
 
 /**
  * GET /api/v1/assessment/metadata

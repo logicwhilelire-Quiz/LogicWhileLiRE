@@ -14,6 +14,7 @@ import { Server as IOServer, Socket } from 'socket.io';
 import { supabase } from '../db/supabase';
 import { isStudentEligibleForExam } from '../utils/academicYear';
 import { validateStudentEligibility } from '../controllers/examCodeController';
+import { timingSafeStringEqual } from '../utils/requestAuth';
 
 export let io: IOServer | null = null;
 
@@ -581,11 +582,11 @@ export async function emitBatchRoomTelemetry(examCode: string): Promise<void> {
     timestamp: Date.now(),
   };
 
-  // Lightweight payload for up to 300+ student lobby sockets (avoids multiplying O(N^2) JSON broadcasts)
+  // Lightweight anonymized payload for student lobby sockets (never broadcast classmate PII or ranks)
   const studentLobbyPayload = {
     ...monitorPayload,
-    live_ranks: ranked.slice(0, 10),
-    waiting_students: waitingFormatted.slice(0, 25),
+    live_ranks: [],
+    waiting_students: [],
   };
 
   // Broadcast scoped telemetry to all rooms
@@ -593,9 +594,9 @@ export async function emitBatchRoomTelemetry(examCode: string): Promise<void> {
   io.to(`leaderboard:${code}`).emit('telemetry:update', monitorPayload);
   io.to(`monitor:${code}`).emit('telemetry:update', monitorPayload);
 
-  // Backwards compatibility for existing views (counts preserved, list bounded on public lobby room)
+  // Backwards compatibility for existing views (counts preserved, zero PII exposed on lobby room)
   io.to(`lobby:${code}`).emit('lobby:update', {
-    participants: waitingFormatted.slice(0, 25),
+    participants: [],
     meta: {
       enrolled: monitorPayload.total_enrolled,
       connected: connectedCount,
@@ -1048,17 +1049,53 @@ export function initSocketIO(httpServer: HttpServer): IOServer {
     });
 
     // Ephemeral live camera snapshot relay (Admin/Inspector monitor ONLY — ZERO recording to DB/disk)
-    socket.on('cam:snapshot', (data: {
+    socket.on('cam:snapshot', async (data: {
       examCode?: string;
       hallTicket?: string;
       studentName?: string;
       attemptId?: string;
+      session_token?: string;
       currentSection?: string;
       faceStatus?: string;
       hasCamera?: boolean;
       dataUrl?: string;
       violationCount?: number;
     }) => {
+      const code = String(data?.examCode || '').toUpperCase().trim();
+      const ht = String(data?.hallTicket || '').toUpperCase().trim();
+      if (!code || !ht) return;
+
+      const key = activeClientKey(code, ht);
+      const socketBound = socketToActiveExamKey.get(socket.id) === key;
+      const activeEntry = activeExamClients.get(key);
+      const tokenMatches = Boolean(
+        data?.session_token &&
+        activeEntry?.sessionToken &&
+        timingSafeStringEqual(String(data.session_token).trim(), activeEntry.sessionToken)
+      );
+
+      if (!socketBound && !tokenMatches) {
+        if (!data?.attemptId || !data?.session_token) return;
+        try {
+          const { data: att } = await supabase
+            .from('exam_code_attempts')
+            .select('id, session_token')
+            .eq('id', String(data.attemptId).trim())
+            .eq('exam_code', code)
+            .ilike('hall_ticket_no', ht)
+            .maybeSingle();
+          if (
+            !att ||
+            !att.session_token ||
+            !timingSafeStringEqual(String(data.session_token).trim(), String(att.session_token))
+          ) {
+            return;
+          }
+        } catch {
+          return;
+        }
+      }
+
       recordEphemeralCamSnapshot(data);
     });
 

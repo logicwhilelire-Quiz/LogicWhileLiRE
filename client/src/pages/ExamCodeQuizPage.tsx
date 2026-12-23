@@ -1772,7 +1772,11 @@ export default function QuizPage() {
           activeSocket.emit('cam:snapshot', snapPayload)
         }
         // Dual-transport HTTP RAM fallback (first 2 warm-up frames, socket offline, or every ~12s) so Admin always sees live faces
-        if (forceHttp || !activeSocket?.connected || snapshotSeq <= 2 || snapshotSeq % 2 === 0) {
+        if (
+          snapPayload.attemptId &&
+          snapPayload.session_token &&
+          (forceHttp || !activeSocket?.connected || snapshotSeq <= 2 || snapshotSeq % 2 === 0)
+        ) {
           axios.post(`${BASE}/api/exam-code/${encodeURIComponent(examCode)}/cam-snapshot`, snapPayload, { timeout: 6000 }).catch(() => { })
         }
       } catch { }

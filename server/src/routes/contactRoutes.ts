@@ -3,6 +3,7 @@ import { supabase } from '../db/supabase';
 import { emailQueue } from '../services/emailQueue';
 import { dailyEmailQuota } from '../services/emailService';
 import { contactRateLimit } from '../middleware/rateLimiter';
+import { adminAuth, requireRole } from '../middleware/adminAuth';
 
 const router = Router();
 
@@ -108,7 +109,7 @@ router.post('/', contactRateLimit, async (req: Request, res: Response): Promise<
  * GET /api/contact/mail-stats
  * Real-time email telemetry (Daily quota stats & queue stats)
  */
-router.get('/mail-stats', (_req: Request, res: Response) => {
+router.get('/mail-stats', adminAuth, requireRole('super_admin', 'admin', 'inspector'), (_req: Request, res: Response) => {
   const quota = dailyEmailQuota.getStats();
   const queue = emailQueue.getStats();
   res.json({

@@ -411,12 +411,24 @@ async function run() {
     assert.ok(validRes.body?.reference_id.startsWith('REF-'), 'Must return formatted reference ID');
     pass(17, `Contact route creates inquiry with reference ID: ${validRes.body?.reference_id}`);
 
-    // Check stats endpoint
-    const statsRes = await request('GET', '/api/contact/mail-stats');
+    // Check stats endpoint (requires staff authentication)
+    const unauthStatsRes = await request('GET', '/api/contact/mail-stats');
+    assert.strictEqual(unauthStatsRes.status, 401, 'Unauthenticated /api/contact/mail-stats must fail 401');
+
+    const jwt = require('jsonwebtoken');
+    const { getAdminJwtSecret } = require('./dist/middleware/adminAuth');
+    const adminToken = jwt.sign(
+      { id: 'mail-test-admin', role: 'super_admin', email: 'admin@logicwhilelire.com' },
+      getAdminJwtSecret(),
+      { expiresIn: '1h' }
+    );
+    const statsRes = await request('GET', '/api/contact/mail-stats', null, {
+      Authorization: `Bearer ${adminToken}`,
+    });
     assert.strictEqual(statsRes.status, 200);
     assert.ok(statsRes.body?.quota);
     assert.ok(statsRes.body?.queue);
-    pass(18, 'Real-time mail statistics endpoint /api/contact/mail-stats functional');
+    pass(18, 'Real-time mail statistics endpoint /api/contact/mail-stats rejects unauth (401) & serves staff (200)');
 
     // Await queue drain
     await emailQueue.drain(2000);
