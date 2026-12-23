@@ -131,7 +131,18 @@ app.use(
     },
     credentials: true,
     methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
-    allowedHeaders: ['Content-Type', 'Authorization', 'x-request-id', 'x-load-test', 'x-xsrf-token', 'x-csrf-token'],
+    allowedHeaders: [
+      'Content-Type',
+      'Authorization',
+      'x-request-id',
+      'x-load-test',
+      'x-xsrf-token',
+      'x-csrf-token',
+      'x-device-id',
+      'x-tab-id',
+      'x-session-token',
+      'x-exam-session-token',
+    ],
   })
 );
 

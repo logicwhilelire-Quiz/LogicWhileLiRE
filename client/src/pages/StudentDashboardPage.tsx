@@ -326,11 +326,17 @@ export default function StudentDashboardPage() {
       const BASE = API_BASE_URL;
       const devId = getClientDeviceId();
       const tabId = getClientTabId();
+      const entryToken = localStorage.getItem('student_token') || '';
       const { data } = await axios.get(
         `${BASE}/api/exam-code/${encodeURIComponent(targetCode)}/verify`,
         {
           params: { hallTicket, device_id: devId, tab_id: tabId },
-          headers: { 'x-device-id': devId, 'x-tab-id': tabId },
+          withCredentials: true,
+          headers: {
+            ...(entryToken ? { Authorization: `Bearer ${entryToken}` } : {}),
+            'x-device-id': devId,
+            'x-tab-id': tabId,
+          },
         }
       );
       if (data.success || data.valid) {
@@ -412,9 +418,11 @@ export default function StudentDashboardPage() {
       }
 
       setLaunchError(
-        err.response?.status === 404
-          ? (errMsg || 'No exam available or exam code does not exist for your section.')
-          : (errMsg || 'Failed to verify exam eligibility.')
+        !err.response
+          ? 'Unable to reach the exam server. Please check your internet connection and try again.'
+          : err.response.status === 404
+            ? (errMsg || 'No exam available or exam code does not exist for your section.')
+            : (errMsg || 'Failed to verify exam eligibility.')
       );
     } finally {
       setLaunchingCode(null);
