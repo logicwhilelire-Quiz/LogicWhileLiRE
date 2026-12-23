@@ -945,7 +945,7 @@ export default function CollegesPage() {
         <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 24, flexWrap: 'wrap', gap: 14 }}>
           <div>
             <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: 4 }}>
-              <h1 style={{ fontSize: '1.75rem', fontWeight: 800, margin: 0, letterSpacing: '-0.02em', color: '#f8fafc', display: 'inline-flex', alignItems: 'center', gap: 8 }}>
+              <h1 style={{ fontSize: '1.75rem', fontWeight: 800, margin: 0, letterSpacing: '-0.02em', color: 'var(--color-text)', display: 'inline-flex', alignItems: 'center', gap: 8 }}>
                 <IconBuilding size={24} color="#38BDF8" /> College & Session Control
               </h1>
               <span className="badge badge-primary" style={{ fontSize: '0.75rem', padding: '3px 8px' }}>
@@ -971,7 +971,7 @@ export default function CollegesPage() {
               onClick={load}
               disabled={loading}
               title="Refresh live college data and candidate telemetry"
-              style={{ background: 'rgba(255,255,255,0.05)', color: '#e2e8f0', border: '1px solid rgba(255,255,255,0.1)', display: 'inline-flex', alignItems: 'center', gap: 6 }}
+              style={{ background: 'var(--color-surface-2)', color: 'var(--color-text)', border: '1px solid var(--color-border)', display: 'inline-flex', alignItems: 'center', gap: 6 }}
             >
               <IconRefresh size={14} /> Refresh
             </button>
@@ -1018,31 +1018,31 @@ export default function CollegesPage() {
 
         {/* Real-time Telemetry & Intelligence KPI Cards */}
         <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))', gap: 14, marginBottom: 24 }}>
-          <div className="card card-sm" style={{ background: 'rgba(15, 23, 42, 0.7)', border: '1px solid rgba(255,255,255,0.08)' }}>
+          <div className="card card-sm">
             <div className="text-muted text-xs" style={{ textTransform: 'uppercase', letterSpacing: '0.06em', marginBottom: 4, display: 'inline-flex', alignItems: 'center', gap: 6 }}>
-              <IconBuilding size={13} color="#38BDF8" /> Colleges Configured
+              <IconBuilding size={13} color="var(--lw-blue-text, #38BDF8)" /> Colleges Configured
             </div>
-            <div style={{ fontSize: '1.9rem', fontWeight: 800, color: '#f8fafc' }}>{colleges.length}</div>
+            <div style={{ fontSize: '1.9rem', fontWeight: 800, color: 'var(--color-text)' }}>{colleges.length}</div>
             <div className="text-muted text-xs">{colleges.filter(c => c.is_active).length} Active Campuses</div>
           </div>
 
-          <div className="card card-sm" style={{ background: 'rgba(15, 23, 42, 0.7)', borderLeft: '3px solid #6366f1', border: '1px solid rgba(255,255,255,0.08)' }}>
+          <div className="card card-sm" style={{ borderLeft: '3px solid #6366f1' }}>
             <div className="text-muted text-xs" style={{ textTransform: 'uppercase', letterSpacing: '0.06em', marginBottom: 4, display: 'inline-flex', alignItems: 'center', gap: 6 }}>
-              <IconLayers size={13} color="#818CF8" /> Branches & Batches
+              <IconLayers size={13} color="var(--lw-blue-text, #818CF8)" /> Branches & Batches
             </div>
-            <div style={{ fontSize: '1.9rem', fontWeight: 800, color: '#818cf8' }}>{totalBranchesCount}</div>
+            <div style={{ fontSize: '1.9rem', fontWeight: 800, color: 'var(--lw-blue-text, #818cf8)' }}>{totalBranchesCount}</div>
             <div className="text-muted text-xs">Mapped across campuses</div>
           </div>
 
-          <div className="card card-sm" style={{ background: 'rgba(15, 23, 42, 0.7)', borderLeft: '3px solid #38bdf8', border: '1px solid rgba(255,255,255,0.08)' }}>
+          <div className="card card-sm" style={{ borderLeft: '3px solid #38bdf8' }}>
             <div className="text-muted text-xs" style={{ textTransform: 'uppercase', letterSpacing: '0.06em', marginBottom: 4, display: 'inline-flex', alignItems: 'center', gap: 6 }}>
-              <IconUsers size={13} color="#38BDF8" /> Registered Candidates
+              <IconUsers size={13} color="var(--lw-blue-text, #38BDF8)" /> Registered Candidates
             </div>
-            <div style={{ fontSize: '1.9rem', fontWeight: 800, color: '#38bdf8' }}>{totalRegisteredStudents}</div>
+            <div style={{ fontSize: '1.9rem', fontWeight: 800, color: 'var(--lw-blue-text, #38bdf8)' }}>{totalRegisteredStudents}</div>
             <div className="text-muted text-xs">Full student rosters</div>
           </div>
 
-          <div className="card card-sm" style={{ background: 'rgba(15, 23, 42, 0.7)', borderLeft: '3px solid #10b981', border: '1px solid rgba(255,255,255,0.08)' }}>
+          <div className="card card-sm" style={{ borderLeft: '3px solid #10b981' }}>
             <div className="text-muted text-xs" style={{ textTransform: 'uppercase', letterSpacing: '0.06em', marginBottom: 4, display: 'inline-flex', alignItems: 'center', gap: 6 }}>
               <span style={{ width: 8, height: 8, borderRadius: '50%', background: '#10B981', display: 'inline-block' }} /> Live in Exam Now
             </div>

@@ -260,7 +260,7 @@ export default function ActivityLogPage() {
           />
 
           {/* Activity Table */}
-          <div className="card" style={{ padding: 20, background: 'rgba(15, 23, 42, 0.75)', border: '1px solid var(--color-border)' }}>
+          <div className="card" style={{ padding: 20, border: '1px solid var(--color-border)' }}>
             {loading ? (
               <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
                 {[1, 2, 3, 4].map((i) => (
@@ -292,11 +292,11 @@ export default function ActivityLogPage() {
                       const isPermChange = item.action.includes('PERMISSIONS');
 
                       return (
-                        <tr key={item.id || idx} style={{ borderBottom: '1px solid rgba(255,255,255,0.05)', fontSize: '0.85rem' }}>
+                        <tr key={item.id || idx} style={{ borderBottom: '1px solid var(--color-border)', fontSize: '0.85rem' }}>
                           <td style={{ padding: '10px', whiteSpace: 'nowrap' }} className="font-mono text-xs text-muted">
                             {new Date(item.timestamp).toLocaleString()}
                           </td>
-                          <td style={{ padding: '10px', fontWeight: 600, color: '#f8fafc' }}>
+                          <td style={{ padding: '10px', fontWeight: 600, color: 'var(--color-text)' }}>
                             {item.user_id}
                           </td>
                           <td style={{ padding: '10px' }}>
@@ -308,16 +308,16 @@ export default function ActivityLogPage() {
                                 fontWeight: 700,
                                 background:
                                   item.role === 'super_admin'
-                                    ? 'rgba(59, 130, 246, 0.2)'
+                                    ? 'rgba(59, 130, 246, 0.16)'
                                     : item.role === 'inspector'
-                                      ? 'rgba(234, 179, 8, 0.2)'
-                                      : 'rgba(16, 185, 129, 0.2)',
+                                      ? 'rgba(234, 179, 8, 0.16)'
+                                      : 'rgba(16, 185, 129, 0.16)',
                                 color:
                                   item.role === 'super_admin'
-                                    ? '#93C5FD'
+                                    ? 'var(--lw-blue-text, #93C5FD)'
                                     : item.role === 'inspector'
-                                      ? '#FDE047'
-                                      : '#6EE7B7',
+                                      ? 'var(--lw-gold-text, #FDE047)'
+                                      : 'var(--lw-emerald-text, #6EE7B7)',
                               }}
                             >
                               {item.role}
@@ -332,21 +332,21 @@ export default function ActivityLogPage() {
                                 fontWeight: 700,
                                 fontFamily: 'monospace',
                                 background: isDangerAction
-                                  ? 'rgba(239, 68, 68, 0.2)'
+                                  ? 'rgba(239, 68, 68, 0.16)'
                                   : isPermChange
-                                    ? 'rgba(168, 85, 247, 0.2)'
-                                    : 'rgba(59, 130, 246, 0.15)',
+                                    ? 'rgba(168, 85, 247, 0.16)'
+                                    : 'rgba(59, 130, 246, 0.14)',
                                 color: isDangerAction
-                                  ? '#FCA5A5'
+                                  ? 'var(--color-danger, #EF4444)'
                                   : isPermChange
-                                    ? '#D8B4FE'
-                                    : '#93C5FD',
+                                    ? 'var(--lw-blue-text, #8B5CF6)'
+                                    : 'var(--lw-blue-text, #60A5FA)',
                               }}
                             >
                               {item.action}
                             </span>
                           </td>
-                          <td style={{ padding: '10px', color: 'var(--color-text-faint)' }}>
+                          <td style={{ padding: '10px', color: 'var(--color-text-muted)' }}>
                             {item.target || '—'}
                             {item.second_device_login && (
                               <span
@@ -356,9 +356,9 @@ export default function ActivityLogPage() {
                                   borderRadius: 4,
                                   fontSize: '0.68rem',
                                   fontWeight: 800,
-                                  background: 'rgba(239, 68, 68, 0.22)',
-                                  border: '1px solid rgba(239, 68, 68, 0.5)',
-                                  color: '#FCA5A5',
+                                  background: 'rgba(239, 68, 68, 0.18)',
+                                  border: '1px solid rgba(239, 68, 68, 0.45)',
+                                  color: 'var(--color-danger, #EF4444)',
                                 }}
                                 title="Login detected from a different device/browser than previous session"
                               >
@@ -368,15 +368,15 @@ export default function ActivityLogPage() {
                           </td>
                           <td style={{ padding: '10px', fontSize: '0.76rem' }} className="text-muted">
                             <div style={{ fontFamily: 'monospace' }}>{item.ip}</div>
-                            {item.location && <div style={{ fontSize: '0.68rem', color: '#94A3B8' }}>{item.location}</div>}
+                            {item.location && <div style={{ fontSize: '0.68rem', color: 'var(--color-text-muted)' }}>{item.location}</div>}
                           </td>
                           <td style={{ padding: '10px', maxWidth: 210 }} className="text-muted text-xs" title={item.user_agent}>
-                            <div style={{ fontWeight: 700, color: '#E2E8F0' }}>{item.device_name || '—'}</div>
+                            <div style={{ fontWeight: 700, color: 'var(--color-text)' }}>{item.device_name || '—'}</div>
                             <div style={{ fontSize: '0.68rem', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
                               {item.os || item.browser ? `${item.os || ''} · ${item.browser || ''}` : item.user_agent}
                             </div>
                           </td>
-                          <td style={{ padding: '10px', fontSize: '0.75rem', color: '#38BDF8', fontWeight: 700 }}>
+                          <td style={{ padding: '10px', fontSize: '0.75rem', color: 'var(--lw-blue-text, #38BDF8)', fontWeight: 700 }}>
                             {item.network_type || '—'}
                           </td>
                           <td style={{ padding: '10px', textAlign: 'right' }}>

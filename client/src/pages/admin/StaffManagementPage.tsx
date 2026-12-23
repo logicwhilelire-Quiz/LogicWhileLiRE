@@ -240,9 +240,16 @@ export default function StaffManagementPage() {
       setError('Please enter a valid institutional email address.');
       return;
     }
-    if (cleanPass && cleanPass.length < 6) {
-      setError('Temporary password must be at least 6 characters (or leave blank to auto-generate).');
-      return;
+    if (cleanPass) {
+      if (['super_admin', 'inspector'].includes(form.role)) {
+        if (cleanPass.length < 8 || !/[A-Z]/.test(cleanPass) || !/[a-z]/.test(cleanPass) || !/\d/.test(cleanPass) || !/[^A-Za-z0-9]/.test(cleanPass)) {
+          setError('Admin/Inspector password must be at least 8 characters and include uppercase, lowercase, number, and symbol (or leave blank to auto-generate).');
+          return;
+        }
+      } else if (cleanPass.length < 6) {
+        setError('Temporary password must be at least 6 characters (or leave blank to auto-generate).');
+        return;
+      }
     }
     setSubmitting(true);
     try {
@@ -368,16 +375,16 @@ export default function StaffManagementPage() {
           {/* Role Capabilities Summary Cards */}
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(230px, 1fr))', gap: 12, marginBottom: 20 }}>
             <div className="card card-sm" style={{ borderLeft: '3px solid #6366f1', padding: '12px 14px' }}>
-              <div style={{ fontSize: '0.78rem', fontWeight: 800, color: '#A5B4FC', marginBottom: 4 }}>SUPER ADMIN / ADMIN</div>
-              <div style={{ fontSize: '0.76rem', color: '#CBD5E1', lineHeight: 1.45 }}>Full access: Staff CRUD, Backups, Settings, Colleges, Hierarchy, Exams, Monitor, Leaderboard &amp; Mail Logs.</div>
+              <div style={{ fontSize: '0.78rem', fontWeight: 800, color: 'var(--lw-blue-text, #60A5FA)', marginBottom: 4 }}>SUPER ADMIN / ADMIN</div>
+              <div style={{ fontSize: '0.76rem', color: 'var(--color-text-muted)', lineHeight: 1.45 }}>Full access: Staff CRUD, Backups, Settings, Colleges, Hierarchy, Exams, Monitor, Leaderboard &amp; Mail Logs.</div>
             </div>
             <div className="card card-sm" style={{ borderLeft: '3px solid #EAB308', padding: '12px 14px' }}>
-              <div style={{ fontSize: '0.78rem', fontWeight: 800, color: '#FDE047', marginBottom: 4 }}>INSPECTOR (OPS)</div>
-              <div style={{ fontSize: '0.76rem', color: '#CBD5E1', lineHeight: 1.45 }}>Lobby, Start/Stop, Monitor, Leaderboard, Issues, Results Publish &amp; Restart. Blocked (403) from Staff, Settings &amp; Backups.</div>
+              <div style={{ fontSize: '0.78rem', fontWeight: 800, color: 'var(--lw-gold-text, #FACC15)', marginBottom: 4 }}>INSPECTOR (OPS)</div>
+              <div style={{ fontSize: '0.76rem', color: 'var(--color-text-muted)', lineHeight: 1.45 }}>Lobby, Start/Stop, Monitor, Leaderboard, Issues, Results Publish &amp; Restart. Blocked (403) from Staff, Settings &amp; Backups.</div>
             </div>
             <div className="card card-sm" style={{ borderLeft: '3px solid #10B981', padding: '12px 14px' }}>
-              <div style={{ fontSize: '0.78rem', fontWeight: 800, color: '#6EE7B7', marginBottom: 4 }}>FACULTY (SCOPED)</div>
-              <div style={{ fontSize: '0.76rem', color: '#CBD5E1', lineHeight: 1.45 }}>Question Bank, Assigned Exams &amp; Scoped Results. Blocked (403) from Leaderboard, Monitor, Mail, Staff &amp; Backups.</div>
+              <div style={{ fontSize: '0.78rem', fontWeight: 800, color: 'var(--lw-emerald-text, #34D399)', marginBottom: 4 }}>FACULTY (SCOPED)</div>
+              <div style={{ fontSize: '0.76rem', color: 'var(--color-text-muted)', lineHeight: 1.45 }}>Question Bank, Assigned Exams &amp; Scoped Results. Blocked (403) from Leaderboard, Monitor, Mail, Staff &amp; Backups.</div>
             </div>
           </div>
 
@@ -507,9 +514,9 @@ export default function StaffManagementPage() {
                       );
 
                     return (
-                      <tr key={member.id} style={{ borderBottom: '1px solid rgba(255,255,255,0.05)' }}>
+                      <tr key={member.id} style={{ borderBottom: '1px solid var(--color-border)' }}>
                         <td style={{ padding: '12px' }}>
-                          <div style={{ fontWeight: 700, color: '#f8fafc' }}>{member.name}</div>
+                          <div style={{ fontWeight: 700, color: 'var(--color-text)' }}>{member.name}</div>
                           <div className="text-muted text-xs font-mono">{member.email}</div>
                         </td>
                         <td style={{ padding: '12px' }}>
@@ -524,16 +531,16 @@ export default function StaffManagementPage() {
                               gap: 5,
                               background:
                                 member.role === 'super_admin' || member.role === 'admin'
-                                  ? 'rgba(59, 130, 246, 0.2)'
+                                  ? 'rgba(59, 130, 246, 0.16)'
                                   : member.role === 'inspector' || member.role === 'college_admin'
-                                  ? 'rgba(234, 179, 8, 0.2)'
-                                  : 'rgba(16, 185, 129, 0.2)',
+                                  ? 'rgba(234, 179, 8, 0.16)'
+                                  : 'rgba(16, 185, 129, 0.16)',
                               color:
                                 member.role === 'super_admin' || member.role === 'admin'
-                                  ? '#93C5FD'
+                                  ? 'var(--lw-blue-text, #60A5FA)'
                                   : member.role === 'inspector' || member.role === 'college_admin'
-                                  ? '#FDE047'
-                                  : '#6EE7B7',
+                                  ? 'var(--lw-gold-text, #FACC15)'
+                                  : 'var(--lw-emerald-text, #34D399)',
                             }}
                           >
                             {roleIcon}
@@ -542,22 +549,22 @@ export default function StaffManagementPage() {
                         </td>
                         <td style={{ padding: '12px' }}>
                           {member.two_factor_enabled ? (
-                            <span style={{ fontSize: '0.74rem', color: '#34D399', fontWeight: 700, display: 'inline-flex', alignItems: 'center', gap: 4 }}>
-                              <IconKey size={12} color="#34D399" /> 2FA Active (TOTP)
+                            <span style={{ fontSize: '0.74rem', color: 'var(--lw-emerald-text, #34D399)', fontWeight: 700, display: 'inline-flex', alignItems: 'center', gap: 4 }}>
+                              <IconKey size={12} color="var(--lw-emerald-text, #34D399)" /> 2FA Active (TOTP)
                             </span>
                           ) : (member.role === 'super_admin' || member.role === 'admin') ? (
-                            <span style={{ fontSize: '0.74rem', color: '#FBBF24', fontWeight: 700, display: 'inline-flex', alignItems: 'center', gap: 4 }}>
-                              <IconAlert size={12} color="#FBBF24" /> 2FA Required
+                            <span style={{ fontSize: '0.74rem', color: 'var(--lw-gold-text, #FBBF24)', fontWeight: 700, display: 'inline-flex', alignItems: 'center', gap: 4 }}>
+                              <IconAlert size={12} color="var(--lw-gold-text, #FBBF24)" /> 2FA Required
                             </span>
                           ) : (
-                            <span style={{ fontSize: '0.74rem', color: '#94A3B8' }}>
+                            <span style={{ fontSize: '0.74rem', color: 'var(--color-text-muted)' }}>
                               Standard Password
                             </span>
                           )}
                         </td>
-                        <td style={{ padding: '12px', fontSize: '0.76rem', color: '#CBD5E1' }}>
+                        <td style={{ padding: '12px', fontSize: '0.76rem', color: 'var(--color-text)' }}>
                           <div>{(member as any).last_login_at ? new Date((member as any).last_login_at).toLocaleString() : 'Never logged in'}</div>
-                          <div style={{ fontSize: '0.7rem', color: '#94A3B8' }}>
+                          <div style={{ fontSize: '0.7rem', color: 'var(--color-text-muted)' }}>
                             {[(member as any).last_device, (member as any).last_ip].filter(Boolean).join(' · ') || '—'}
                           </div>
                         </td>
@@ -750,7 +757,7 @@ export default function StaffManagementPage() {
             <div
               className="modal animate-slide-up"
               onClick={(e) => e.stopPropagation()}
-              style={{ maxWidth: 580, background: 'rgba(15, 23, 42, 0.95)', border: '1px solid rgba(59, 130, 246, 0.3)' }}
+              style={{ maxWidth: 580, background: 'var(--color-surface)', border: '1px solid var(--color-border-strong, rgba(59, 130, 246, 0.35))', color: 'var(--color-text)' }}
             >
               <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 6 }}>
                 <h3 style={{ fontSize: '1.25rem', fontWeight: 800, margin: 0, display: 'inline-flex', alignItems: 'center', gap: 6 }}>
@@ -810,7 +817,7 @@ export default function StaffManagementPage() {
                       />
                       <div style={{ flex: 1 }}>
                         <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 2 }}>
-                          <span style={{ fontWeight: 700, fontSize: '0.92rem', color: isChecked ? '#93C5FD' : '#f8fafc' }}>
+                          <span style={{ fontWeight: 700, fontSize: '0.92rem', color: isChecked ? 'var(--lw-blue-text, #60A5FA)' : 'var(--color-text)' }}>
                             {perm.label}
                           </span>
                           <span className="badge badge-neutral text-xs" style={{ fontSize: '0.68rem', padding: '1px 6px' }}>
