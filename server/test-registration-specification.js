@@ -73,15 +73,16 @@ async function runGateSpecificationTests() {
   }
   console.log('  ✅ Discrete YOP cohort restriction verified (2027, 2028, 2029, 2030 allowed only).');
 
-  // Test 4: Section Selection Mutex (A, B, C, D, E)
-  console.log('\n[4/10] Testing Classroom Micro-Rankings section restriction (A, B, C, D, E)...');
+  // Test 4: Dynamic Sections Selection (supports 10+ admin-configured sections while rejecting invalid chars)
+  console.log('\n[4/10] Testing Dynamic Classroom section validation (10+ sections supported)...');
   const validSecA = candidateRegisterSchema.safeParse({ ...specPayload, section: 'A' });
-  const validSecE = candidateRegisterSchema.safeParse({ ...specPayload, section: 'E' });
-  const invalidSecF = candidateRegisterSchema.safeParse({ ...specPayload, section: 'F' });
-  if (!validSecA.success || !validSecE.success || invalidSecF.success) {
-    throw new Error('Section must be strictly one of A, B, C, D, E!');
+  const validSecJ = candidateRegisterSchema.safeParse({ ...specPayload, section: 'J' });
+  const validSecCustom = candidateRegisterSchema.safeParse({ ...specPayload, section: 'CSE-10' });
+  const invalidSecSym = candidateRegisterSchema.safeParse({ ...specPayload, section: 'A!@' });
+  if (!validSecA.success || !validSecJ.success || !validSecCustom.success || invalidSecSym.success) {
+    throw new Error('Dynamic section validation failed (10+ sections must pass, invalid characters must fail)!');
   }
-  console.log('  ✅ Single-selection section group validated (A..E MUTEX).');
+  console.log('  ✅ Dynamic section validation verified (A..J & CSE-10 allowed, invalid characters rejected).');
 
   // Test 5: Contact Number (10 digits starting with 6-9)
   console.log('\n[5/10] Testing Contact Number validation (^[6-9][0-9]{9}$)...');

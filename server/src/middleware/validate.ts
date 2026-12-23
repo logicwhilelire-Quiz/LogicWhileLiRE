@@ -332,10 +332,10 @@ export const candidateRegisterSchema = z
     section: z
       .string()
       .trim()
-      .transform((val) => val.toUpperCase())
-      .refine((val) => ['A', 'B', 'C', 'D', 'E'].includes(val), {
-        message: 'Section must be strictly one of A, B, C, D, E',
-      }),
+      .min(1, 'Section is required')
+      .max(32, 'Section code cannot exceed 32 characters')
+      .regex(/^[A-Za-z0-9\s_-]+$/, 'Section contains invalid characters')
+      .transform((val) => val.toUpperCase()),
     batch: z.string().optional(),
     email: z
       .string()

@@ -50,7 +50,7 @@ export const ALL_COLLEGES: CollegeOption[] = [
 export const VALID_YOP = [2026, 2027, 2028, 2029, 2030, 2031, 2032] as const;
 export type YearOfPassing = (typeof VALID_YOP)[number];
 
-export const VALID_SECTIONS = ['A', 'B', 'C', 'D', 'E'] as const;
+export const VALID_SECTIONS = ['A', 'B', 'C', 'D', 'E', 'F', 'G', 'H', 'I', 'J'] as const;
 export type SectionType = (typeof VALID_SECTIONS)[number];
 
 export const BRANCH_CODES: BranchOption[] = [
