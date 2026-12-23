@@ -2123,7 +2123,7 @@ export default function AdminMonitorPage() {
                                     setBulkRestartOpen(false)
                                     loadSnapshot(examCode, true)
                                   } catch (err: any) {
-                                    setActionNotice(err?.message || 'Bulk restart failed')
+                                    setActionNotice(err?.response?.data?.error || 'Could not bulk restart candidates right now. Check connection and retry.')
                                   } finally {
                                     setBulkRestartBusy(false)
                                   }

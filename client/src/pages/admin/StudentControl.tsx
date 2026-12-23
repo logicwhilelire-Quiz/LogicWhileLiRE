@@ -3339,7 +3339,7 @@ export default function StudentControl() {
                     setBulkFeedback(d?.success ? `[SUCCESS] Restarted ${d.restarted_count} student(s) for ${bulkRestartCode.trim()}.` : `[ERROR] ${d?.error || 'Bulk restart failed'}`);
                     setBulkRestartOpen(false);
                   } catch (err: any) {
-                    setBulkFeedback(`[ERROR] ${err?.message || 'Bulk restart failed'}`);
+                    setBulkFeedback(`[ERROR] ${err?.response?.data?.error || 'Could not complete bulk restart. Please check connection and retry.'}`);
                   } finally {
                     setBulkRestartBusy(false);
                   }

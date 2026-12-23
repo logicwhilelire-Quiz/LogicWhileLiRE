@@ -928,7 +928,7 @@ export default function StudentDashboardPage() {
 
           {/* Ranking & Performance KPI Grid */}
           <section style={{ marginBottom: 32 }}>
-            <h2 style={{ fontSize: '1.15rem', fontWeight: 700, marginBottom: 16, color: '#e2e8f0' }}>
+            <h2 style={{ fontSize: '1.15rem', fontWeight: 700, marginBottom: 16, color: 'var(--color-text, #e2e8f0)' }}>
               Academic Performance & Standing
             </h2>
 
@@ -942,24 +942,24 @@ export default function StudentDashboardPage() {
               {/* College Rank Card */}
               <div
                 style={{
-                  background: 'rgba(30, 41, 59, 0.5)',
-                  border: '1px solid rgba(234, 179, 8, 0.3)',
+                  background: 'var(--color-surface, rgba(30, 41, 59, 0.5))',
+                  border: '1px solid rgba(217, 119, 6, 0.35)',
                   borderRadius: 12,
                   padding: '20px 22px',
                 }}
               >
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8 }}>
-                  <span style={{ fontSize: '0.82rem', fontWeight: 600, color: '#fef08a', textTransform: 'uppercase', letterSpacing: '0.5px' }}>
+                  <span style={{ fontSize: '0.82rem', fontWeight: 700, color: '#D97706', textTransform: 'uppercase', letterSpacing: '0.5px' }}>
                     Institutional Rank
                   </span>
-                  <IconTrophy size={20} color="#facc15" />
+                  <IconTrophy size={20} color="#D97706" />
                 </div>
-                <div style={{ fontSize: '2rem', fontWeight: 900, color: '#facc15' }}>
+                <div style={{ fontSize: '2rem', fontWeight: 900, color: '#D97706' }}>
                   {pastResults.some((r) => r.results_published !== false) && rank?.college_rank
                     ? `#${rank.college_rank}${rank.college_total_students ? ` / ${rank.college_total_students}` : ''}`
                     : '—'}
                 </div>
-                <div style={{ fontSize: '0.78rem', color: '#94a3b8', marginTop: 4 }}>
+                <div style={{ fontSize: '0.78rem', color: 'var(--color-text-muted, #94a3b8)', marginTop: 4 }}>
                   {pastResults.some((r) => r.results_published !== false)
                     ? `Rank in ${student.college_name || 'your institution'}`
                     : pastResults.length > 0
@@ -971,22 +971,22 @@ export default function StudentDashboardPage() {
               {/* Overall Platform Rank Card */}
               <div
                 style={{
-                  background: 'rgba(30, 41, 59, 0.5)',
-                  border: '1px solid rgba(59, 130, 246, 0.3)',
+                  background: 'var(--color-surface, rgba(30, 41, 59, 0.5))',
+                  border: '1px solid rgba(37, 99, 235, 0.35)',
                   borderRadius: 12,
                   padding: '20px 22px',
                 }}
               >
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8 }}>
-                  <span style={{ fontSize: '0.82rem', fontWeight: 600, color: '#93c5fd', textTransform: 'uppercase', letterSpacing: '0.5px' }}>
+                  <span style={{ fontSize: '0.82rem', fontWeight: 700, color: '#2563EB', textTransform: 'uppercase', letterSpacing: '0.5px' }}>
                     Global Standing
                   </span>
-                  <IconRadio size={20} color="#60a5fa" />
+                  <IconRadio size={20} color="#2563EB" />
                 </div>
-                <div style={{ fontSize: '2rem', fontWeight: 900, color: '#60a5fa' }}>
+                <div style={{ fontSize: '2rem', fontWeight: 900, color: '#2563EB' }}>
                   {pastResults.some((r) => r.results_published !== false) && rank?.overall_rank ? `#${rank.overall_rank}` : '—'}
                 </div>
-                <div style={{ fontSize: '0.78rem', color: '#94a3b8', marginTop: 4 }}>
+                <div style={{ fontSize: '0.78rem', color: 'var(--color-text-muted, #94a3b8)', marginTop: 4 }}>
                   {pastResults.some((r) => r.results_published !== false) && rank?.percentile
                     ? `Top ${100 - rank.percentile}% across all cohorts`
                     : pastResults.length > 0
@@ -998,22 +998,22 @@ export default function StudentDashboardPage() {
               {/* Average Assessment Score */}
               <div
                 style={{
-                  background: 'rgba(30, 41, 59, 0.5)',
-                  border: '1px solid rgba(168, 85, 247, 0.3)',
+                  background: 'var(--color-surface, rgba(30, 41, 59, 0.5))',
+                  border: '1px solid rgba(124, 58, 237, 0.35)',
                   borderRadius: 12,
                   padding: '20px 22px',
                 }}
               >
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8 }}>
-                  <span style={{ fontSize: '0.82rem', fontWeight: 600, color: '#d8b4fe', textTransform: 'uppercase', letterSpacing: '0.5px' }}>
+                  <span style={{ fontSize: '0.82rem', fontWeight: 700, color: '#7C3AED', textTransform: 'uppercase', letterSpacing: '0.5px' }}>
                     Average Score
                   </span>
-                  <IconAnalytics size={20} color="#c084fc" />
+                  <IconAnalytics size={20} color="#7C3AED" />
                 </div>
-                <div style={{ fontSize: '2rem', fontWeight: 900, color: '#c084fc' }}>
+                <div style={{ fontSize: '2rem', fontWeight: 900, color: '#7C3AED' }}>
                   {pastResults.some((r) => r.results_published !== false) && rank?.average_score !== undefined && rank?.average_score !== null ? `${rank.average_score}%` : '—'}
                 </div>
-                <div style={{ fontSize: '0.78rem', color: '#94a3b8', marginTop: 4 }}>
+                <div style={{ fontSize: '0.78rem', color: 'var(--color-text-muted, #94a3b8)', marginTop: 4 }}>
                   {pastResults.some((r) => r.results_published !== false)
                     ? 'Normalized accuracy metric'
                     : pastResults.length > 0
@@ -1025,22 +1025,22 @@ export default function StudentDashboardPage() {
               {/* Assessments Completed */}
               <div
                 style={{
-                  background: 'rgba(30, 41, 59, 0.5)',
-                  border: '1px solid rgba(34, 197, 94, 0.3)',
+                  background: 'var(--color-surface, rgba(30, 41, 59, 0.5))',
+                  border: '1px solid rgba(22, 163, 74, 0.35)',
                   borderRadius: 12,
                   padding: '20px 22px',
                 }}
               >
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8 }}>
-                  <span style={{ fontSize: '0.82rem', fontWeight: 600, color: '#86efac', textTransform: 'uppercase', letterSpacing: '0.5px' }}>
+                  <span style={{ fontSize: '0.82rem', fontWeight: 700, color: '#16A34A', textTransform: 'uppercase', letterSpacing: '0.5px' }}>
                     Assessments Taken
                   </span>
-                  <IconCheck size={20} color="#4ade80" />
+                  <IconCheck size={20} color="#16A34A" />
                 </div>
-                <div style={{ fontSize: '2rem', fontWeight: 900, color: '#4ade80' }}>
+                <div style={{ fontSize: '2rem', fontWeight: 900, color: '#16A34A' }}>
                   {pastResults.length}
                 </div>
-                <div style={{ fontSize: '0.78rem', color: '#94a3b8', marginTop: 4 }}>
+                <div style={{ fontSize: '0.78rem', color: 'var(--color-text-muted, #94a3b8)', marginTop: 4 }}>
                   Official verified submissions
                 </div>
               </div>
@@ -1051,7 +1051,7 @@ export default function StudentDashboardPage() {
           {inProgressAttempts.length > 0 && (
             <section style={{ marginBottom: 24 }}>
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12 }}>
-                <h2 style={{ fontSize: '1.15rem', fontWeight: 700, margin: 0, color: '#FDE68A' }}>
+                <h2 style={{ fontSize: '1.15rem', fontWeight: 700, margin: 0, color: 'var(--color-text, #f8fafc)' }}>
                   In-Progress Assessments — Resume
                 </h2>
                 <span style={{ fontSize: '0.75rem', color: '#FBBF24', fontWeight: 700 }}>
@@ -1306,38 +1306,38 @@ export default function StudentDashboardPage() {
 
             {diagResult && (
               <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(210px, 1fr))', gap: 10, marginBottom: 16 }}>
-                <div style={{ padding: '10px 12px', borderRadius: 10, background: 'rgba(15, 23, 42, 0.85)', border: '1px solid rgba(255,255,255,0.1)' }}>
-                  <div style={{ fontSize: '0.72rem', color: '#94a3b8', fontWeight: 700 }}>WEBCAM CHECK</div>
-                  <div style={{ fontSize: '0.86rem', color: diagResult.camera.startsWith('Ready') ? '#4ADE80' : '#FBBF24', fontWeight: 700 }}>{diagResult.camera}</div>
+                <div style={{ padding: '10px 12px', borderRadius: 10, background: 'var(--color-bg, rgba(15, 23, 42, 0.85))', border: '1px solid var(--color-border, rgba(255,255,255,0.1))' }}>
+                  <div style={{ fontSize: '0.72rem', color: 'var(--color-text-muted, #94a3b8)', fontWeight: 700 }}>WEBCAM CHECK</div>
+                  <div style={{ fontSize: '0.86rem', color: diagResult.camera.startsWith('Ready') ? '#16A34A' : '#D97706', fontWeight: 700 }}>{diagResult.camera}</div>
                 </div>
-                <div style={{ padding: '10px 12px', borderRadius: 10, background: 'rgba(15, 23, 42, 0.85)', border: '1px solid rgba(255,255,255,0.1)' }}>
-                  <div style={{ fontSize: '0.72rem', color: '#94a3b8', fontWeight: 700 }}>BROWSER CHECK</div>
-                  <div style={{ fontSize: '0.86rem', color: diagResult.browser.includes('Supported') ? '#4ADE80' : '#FBBF24', fontWeight: 700 }}>{diagResult.browser}</div>
+                <div style={{ padding: '10px 12px', borderRadius: 10, background: 'var(--color-bg, rgba(15, 23, 42, 0.85))', border: '1px solid var(--color-border, rgba(255,255,255,0.1))' }}>
+                  <div style={{ fontSize: '0.72rem', color: 'var(--color-text-muted, #94a3b8)', fontWeight: 700 }}>BROWSER CHECK</div>
+                  <div style={{ fontSize: '0.86rem', color: diagResult.browser.includes('Supported') ? '#16A34A' : '#D97706', fontWeight: 700 }}>{diagResult.browser}</div>
                 </div>
-                <div style={{ padding: '10px 12px', borderRadius: 10, background: 'rgba(15, 23, 42, 0.85)', border: '1px solid rgba(255,255,255,0.1)' }}>
-                  <div style={{ fontSize: '0.72rem', color: '#94a3b8', fontWeight: 700 }}>INTERNET &amp; API ({diagResult.checkedAt})</div>
-                  <div style={{ fontSize: '0.86rem', color: diagResult.internet.startsWith('Connected') ? '#4ADE80' : '#FBBF24', fontWeight: 700 }}>{diagResult.internet}</div>
+                <div style={{ padding: '10px 12px', borderRadius: 10, background: 'var(--color-bg, rgba(15, 23, 42, 0.85))', border: '1px solid var(--color-border, rgba(255,255,255,0.1))' }}>
+                  <div style={{ fontSize: '0.72rem', color: 'var(--color-text-muted, #94a3b8)', fontWeight: 700 }}>INTERNET &amp; API ({diagResult.checkedAt})</div>
+                  <div style={{ fontSize: '0.86rem', color: diagResult.internet.startsWith('Connected') ? '#16A34A' : '#D97706', fontWeight: 700 }}>{diagResult.internet}</div>
                 </div>
               </div>
             )}
 
-            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: 14, fontSize: '0.82rem', color: '#E2E8F0' }}>
-              <div style={{ padding: '12px', borderRadius: 10, background: 'rgba(15, 23, 42, 0.88)', border: '1px solid rgba(255,255,255,0.1)' }}>
-                <strong style={{ color: '#FDE047', display: 'block', marginBottom: 6 }}>1. Registration &amp; Activation</strong>
-                <div style={{ lineHeight: 1.55 }}>
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: 14, fontSize: '0.82rem', color: 'var(--color-text, #E2E8F0)' }}>
+              <div style={{ padding: '12px', borderRadius: 10, background: 'var(--color-bg, rgba(15, 23, 42, 0.88))', border: '1px solid var(--color-border, rgba(255,255,255,0.1))' }}>
+                <strong style={{ color: '#D97706', display: 'block', marginBottom: 6 }}>1. Registration &amp; Activation</strong>
+                <div style={{ lineHeight: 1.55, color: 'var(--color-text-muted, #CBD5E1)' }}>
                   Use <strong>https://logicwhilelire.com/register</strong> for self-registration, or sign in directly at <strong>/login</strong> with your Roll Number / Email if Admin pre-registered your college roster.
                 </div>
               </div>
-              <div style={{ padding: '12px', borderRadius: 10, background: 'rgba(15, 23, 42, 0.88)', border: '1px solid rgba(255,255,255,0.1)' }}>
-                <strong style={{ color: '#38BDF8', display: 'block', marginBottom: 6 }}>2. Exam Lobby &amp; Network</strong>
-                <div style={{ lineHeight: 1.55 }}>
+              <div style={{ padding: '12px', borderRadius: 10, background: 'var(--color-bg, rgba(15, 23, 42, 0.88))', border: '1px solid var(--color-border, rgba(255,255,255,0.1))' }}>
+                <strong style={{ color: '#0284C7', display: 'block', marginBottom: 6 }}>2. Exam Lobby &amp; Network</strong>
+                <div style={{ lineHeight: 1.55, color: 'var(--color-text-muted, #CBD5E1)' }}>
                   Join the lobby 10 minutes early. Answers auto-save locally and sync with retry during brief disconnects. Never close the tab until confirmation is shown.
                 </div>
               </div>
-              <div style={{ padding: '12px', borderRadius: 10, background: 'rgba(15, 23, 42, 0.88)', border: '1px solid rgba(255,255,255,0.1)' }}>
-                <strong style={{ color: '#4ADE80', display: 'block', marginBottom: 6 }}>3. Whom to Contact</strong>
-                <div style={{ lineHeight: 1.55 }}>
-                  During an exam, use <strong>Report Issue</strong> inside the exam header to alert your Exam Inspector immediately, or contact your college placement coordinator / Admin desk (<span style={{ color: '#93C5FD' }}>support@logicwhilelire.com</span>).
+              <div style={{ padding: '12px', borderRadius: 10, background: 'var(--color-bg, rgba(15, 23, 42, 0.88))', border: '1px solid var(--color-border, rgba(255,255,255,0.1))' }}>
+                <strong style={{ color: '#059669', display: 'block', marginBottom: 6 }}>3. Whom to Contact</strong>
+                <div style={{ lineHeight: 1.55, color: 'var(--color-text-muted, #CBD5E1)' }}>
+                  During an exam, use <strong>Report Issue</strong> inside the exam header to alert your Exam Inspector immediately, or contact your college placement coordinator / Admin desk (<span style={{ color: '#0284C7', fontWeight: 600 }}>support@logicwhilelire.com</span>).
                 </div>
               </div>
             </div>
@@ -1349,16 +1349,16 @@ export default function StudentDashboardPage() {
                 marginTop: 18,
                 padding: '16px 16px',
                 borderRadius: 12,
-                background: 'rgba(15, 23, 42, 0.9)',
-                border: '1px solid rgba(255, 180, 0, 0.35)',
+                background: 'var(--color-bg, rgba(15, 23, 42, 0.9))',
+                border: '1px solid rgba(255, 180, 0, 0.42)',
               }}
             >
               <div style={{ display: 'flex', flexWrap: 'wrap', justifyContent: 'space-between', alignItems: 'center', gap: 10, marginBottom: 10 }}>
                 <div>
-                  <div style={{ fontSize: '0.92rem', fontWeight: 800, color: '#FDE047' }}>
+                  <div style={{ fontSize: '0.92rem', fontWeight: 800, color: '#D97706' }}>
                     Area Availability Check-In &amp; Message to Admin / Inspector
                   </div>
-                  <div style={{ fontSize: '0.78rem', color: '#94A3B8' }}>
+                  <div style={{ fontSize: '0.78rem', color: 'var(--color-text-muted, #94A3B8)' }}>
                     Confirm who you are, confirm you are available in the exam area/campus, or message your Invigilator directly.
                   </div>
                 </div>
@@ -1374,8 +1374,8 @@ export default function StudentDashboardPage() {
                   }}
                   style={{
                     background: 'rgba(16, 185, 129, 0.14)',
-                    border: '1px solid rgba(16, 185, 129, 0.4)',
-                    color: '#6EE7B7',
+                    border: '1px solid rgba(16, 185, 129, 0.45)',
+                    color: '#059669',
                     borderRadius: 8,
                     padding: '6px 12px',
                     fontSize: '0.76rem',

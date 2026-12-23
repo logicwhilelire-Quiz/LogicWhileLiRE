@@ -589,7 +589,7 @@ export default function InstructorConsolePage() {
       setExamStarted(false);
       addLog(`[STOPPED] EXAM STOPPED by Inspector for ${currentCode}.`);
     } catch (err: any) {
-      addLog(`[STOP ERROR] ${err?.message}`);
+      addLog(`[STOP ERROR] ${err?.response?.data?.error || 'Could not stop exam right now. Check connection and try again.'}`);
     } finally {
       setStopping(false);
     }
