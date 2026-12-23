@@ -71,14 +71,25 @@ async function run() {
     status: 'submitted',
   });
 
-  // 1. Non-staff / student request blocked with 403 when leaderboard is unpublished
+  // 1. Logged-out requests and non-staff (students) always return 401 on Admin/Inspector leaderboard; faculty returns 403
   {
-    const req = { headers: {}, cookies: {}, params: { code }, body: {}, query: {} };
+    const unauthReq = { headers: {}, cookies: {}, params: { code }, body: {}, query: {} };
+    const unauthRes = makeRes();
+    await getExamCodeLeaderboard(unauthReq, unauthRes);
+    assert.strictEqual(unauthRes.statusCode, 401, 'Logged-out request must return 401');
+
+    const stuToken = jwt.sign({ studentId: 'stu-b1', hallTicket: '26CS001', role: 'student' }, process.env.JWT_SECRET, { expiresIn: '1h' });
+    const req = { headers: { authorization: `Bearer ${stuToken}` }, cookies: {}, params: { code }, body: {}, query: {} };
     const res = makeRes();
     await getExamCodeLeaderboard(req, res);
-    assert.strictEqual(res.statusCode, 403, 'Unpublished leaderboard must return 403 to public/students');
+    assert.strictEqual(res.statusCode, 401, 'Non-staff student token must return 401 on Admin/Inspector-only leaderboard');
     assert.strictEqual(res.body.published, false);
-    console.log('  ✅ [1] Student/public blocked (HTTP 403) while leaderboard is unpublished');
+
+    const facReq = makeStaffReq({ role: 'faculty', params: { code } });
+    const facRes = makeRes();
+    await getExamCodeLeaderboard(facReq, facRes);
+    assert.strictEqual(facRes.statusCode, 403, 'Faculty token must return 403 on Admin/Inspector-only leaderboard');
+    console.log('  ✅ [1] Logged-out/student (401) & faculty (403) blocked on Admin/Inspector-only leaderboard');
   }
 
   // 2. Inspector can still view unpublished leaderboard
@@ -114,23 +125,17 @@ async function run() {
     console.log('  ✅ [4] Inspector published leaderboard successfully');
   }
 
-  // 5. Public/student can now see live leaderboard
+  // 5. Public/student remain blocked (401) even after publish (leaderboard is Admin/Inspector only)
   {
     const req = { headers: {}, cookies: {}, params: { code }, body: {}, query: {} };
     const res = makeRes();
     await getExamCodeLeaderboard(req, res);
-    assert.strictEqual(res.statusCode, 200);
-    assert.strictEqual(res.body.is_leaderboard_public, true);
-    assert.strictEqual(res.body.leaderboard[0].hall_ticket, '26C**01');
-    assert.strictEqual(res.body.leaderboard[0].hall_ticket_no, undefined);
-    assert.strictEqual(res.body.leaderboard[0].correct_count, undefined);
-    assert.strictEqual(res.body.leaderboard[0].wrong_count, undefined);
-    assert.strictEqual(res.body.leaderboard[0].time_taken_seconds, undefined);
-    assert.strictEqual(res.body.leaderboard[0].topic_breakdown, undefined);
-    console.log('  ✅ [5] Student/public sees masked minimal live leaderboard after publish');
+    assert.strictEqual(res.statusCode, 401);
+    assert.strictEqual(res.body.code, 'LEADERBOARD_ADMIN_INSPECTOR_ONLY');
+    console.log('  ✅ [5] Non-staff/public remains blocked (HTTP 401) per Admin/Inspector-only leaderboard rule');
   }
 
-  // 6. Admin unpublishes the leaderboard -> students blocked again
+  // 6. Admin unpublishes the leaderboard & super_admin continues viewing full standings
   {
     const req = makeStaffReq({ role: 'super_admin', params: { code }, body: { publish: false } });
     const res = makeRes();
@@ -138,54 +143,29 @@ async function run() {
     assert.strictEqual(res.statusCode, 200);
     assert.strictEqual(res.body.is_leaderboard_public, false);
 
-    const pubReq = { headers: {}, cookies: {}, params: { code }, body: {}, query: {} };
-    const pubRes = makeRes();
-    await getExamCodeLeaderboard(pubReq, pubRes);
-    assert.strictEqual(pubRes.statusCode, 403);
-    console.log('  ✅ [6] Admin unpublish immediately re-hides leaderboard from students');
+    const admViewReq = makeStaffReq({ role: 'super_admin', params: { code } });
+    const admViewRes = makeRes();
+    await getExamCodeLeaderboard(admViewReq, admViewRes);
+    assert.strictEqual(admViewRes.statusCode, 200);
+    assert.strictEqual(admViewRes.body.leaderboard.length, 1);
+    console.log('  ✅ [6] Admin unpublish succeeds & Admin continues viewing full leaderboard');
   }
 
-  // 7. Cross-college college_admin isolation (unpublished & published)
+  // 7. Cross-role isolation for college_admin (rejected 403 on super_admin/admin/inspector-only route)
   {
     const colACode = 'LW-COL-A-LB';
-    const colBCode = 'LW-COL-B-LB';
-    const colBPubCode = 'LW-COL-B-PUB';
     await supabase.from('exam_codes').insert([
       { exam_code: colACode, exam_name: 'College A Unpublished', college_id: 101, duration_minutes: 30, total_marks: 10, is_active: true, is_leaderboard_public: false },
-      { exam_code: colBCode, exam_name: 'College B Unpublished', college_id: 202, duration_minutes: 30, total_marks: 10, is_active: true, is_leaderboard_public: false },
-      { exam_code: colBPubCode, exam_name: 'College B Published', college_id: 202, duration_minutes: 30, total_marks: 10, is_active: true, is_leaderboard_public: true },
     ]);
     await supabase.from('exam_code_attempts').insert([
       { exam_code: colACode, hall_ticket_no: '26CA001', student_name: 'Col A Student', score: 9, max_score: 10, correct_count: 9, wrong_count: 1, time_taken_seconds: 500, status: 'completed' },
-      { exam_code: colBCode, hall_ticket_no: '26CB001', student_name: 'Col B Secret', score: 8, max_score: 10, correct_count: 8, wrong_count: 2, time_taken_seconds: 600, status: 'completed' },
-      { exam_code: colBPubCode, hall_ticket_no: '26CB002', student_name: 'Col B Public', score: 7, max_score: 10, correct_count: 7, wrong_count: 3, time_taken_seconds: 700, status: 'completed' },
     ]);
 
-    // college_admin A cannot see college B's unpublished leaderboard (HTTP 403)
-    const crossUnpubReq = makeStaffReq({ role: 'college_admin', college_id: 101, params: { code: colBCode } });
-    const crossUnpubRes = makeRes();
-    await getExamCodeLeaderboard(crossUnpubReq, crossUnpubRes);
-    assert.strictEqual(crossUnpubRes.statusCode, 403);
-    console.log('  ✅ [7] college_admin A blocked (HTTP 403) from college B unpublished leaderboard');
-
-    // college_admin A sees full rows for its own college A unpublished leaderboard
-    const ownUnpubReq = makeStaffReq({ role: 'college_admin', college_id: 101, params: { code: colACode } });
-    const ownUnpubRes = makeRes();
-    await getExamCodeLeaderboard(ownUnpubReq, ownUnpubRes);
-    assert.strictEqual(ownUnpubRes.statusCode, 200);
-    assert.strictEqual(ownUnpubRes.body.leaderboard[0].hall_ticket, '26CA001');
-    assert.strictEqual(ownUnpubRes.body.leaderboard[0].correct_count, 9);
-    console.log('  ✅ [8] college_admin A sees full rows for own college A unpublished leaderboard');
-
-    // college_admin A sees minimal masked view for college B's published leaderboard
-    const crossPubReq = makeStaffReq({ role: 'college_admin', college_id: 101, params: { code: colBPubCode } });
-    const crossPubRes = makeRes();
-    await getExamCodeLeaderboard(crossPubReq, crossPubRes);
-    assert.strictEqual(crossPubRes.statusCode, 200);
-    assert.strictEqual(crossPubRes.body.leaderboard[0].hall_ticket, '26C**02');
-    assert.strictEqual(crossPubRes.body.leaderboard[0].correct_count, undefined);
-    assert.strictEqual(crossPubRes.body.leaderboard[0].hall_ticket_no, undefined);
-    console.log('  ✅ [9] college_admin A gets masked minimal view for college B published leaderboard');
+    const caReq = makeStaffReq({ role: 'college_admin', college_id: 101, params: { code: colACode } });
+    const caRes = makeRes();
+    await getExamCodeLeaderboard(caReq, caRes);
+    assert.strictEqual(caRes.statusCode, 403);
+    console.log('  ✅ [7] college_admin blocked (HTTP 403) per Admin/Inspector-only policy');
   }
 
   console.log('\n🎉 ALL BATCH 1 TESTS PASSED!\n');

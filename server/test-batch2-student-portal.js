@@ -134,6 +134,7 @@ async function run() {
       duration_minutes: 45,
       total_marks: 6,
       is_active: true,
+      results_published: false,
       show_answers_in_review: false,
     });
 
@@ -259,17 +260,14 @@ async function run() {
       assert.strictEqual(hiddenRes.data.data.section_times.Reasoning.elapsed_seconds, 300);
       assert.strictEqual(hiddenRes.data.data.section_times.Technical.elapsed_seconds, 300);
       assert.strictEqual(hiddenRes.data.data.answer_reveal_enabled, false);
-      assert.strictEqual(hiddenRes.data.data.question_review.length, 3);
-      assert.strictEqual(hiddenRes.data.data.question_review[0].status, 'correct');
-      assert.strictEqual(hiddenRes.data.data.question_review[1].status, 'wrong');
-      assert.strictEqual(hiddenRes.data.data.question_review[2].status, 'unanswered');
-      assert.strictEqual(hiddenRes.data.data.question_review[1].correct_answer, undefined, 'Must NOT reveal correct answer when admin disabled it');
-      console.log('  ✅ [3] Result API hides correct answers when admin reveal is OFF & returns per-section times');
+      assert.strictEqual(hiddenRes.data.data.results_published, false);
+      assert.strictEqual(hiddenRes.data.data.question_review.length, 0, 'Must NOT reveal question review while results_published=false');
+      console.log('  ✅ [3] Result API hides question review & answers while results_published is false & returns per-section times');
 
-      // Admin enables answer reveal
+      // Admin enables results_published & answer reveal
       const updReq = {
         params: { code: examCode },
-        body: { show_answers_in_review: true },
+        body: { results_published: true, show_answers_in_review: true },
         admin: { staff_id: 'staff-super_admin', role: 'super_admin' },
       };
       const updRes = makeRes();

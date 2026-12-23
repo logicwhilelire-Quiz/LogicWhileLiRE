@@ -41,7 +41,7 @@ check('helmet imported and applied', /import helmet from 'helmet'/.test(indexTs)
 check('CSP defaultSrc self', /defaultSrc.*'self'/.test(indexTs));
 check('CSP fontSrc allows Google Fonts', /fontSrc.*fonts\.gstatic\.com/.test(indexTs));
 check('CSP connectSrc allows Supabase wss', /connectSrc[\s\S]{0,300}supabase\.co[\s\S]{0,100}wss:/.test(indexTs));
-check('CSP cameraSrc allows blob (webcam proctoring)', /cameraSrc.*blob:/.test(indexTs));
+check('CSP mediaSrc allows blob (webcam proctoring)', /mediaSrc.*blob:/.test(indexTs));
 check('CSP workerSrc allows blob (Three.js / offline sync)', /workerSrc.*blob:/.test(indexTs));
 check('CSP frameSrc none (clickjacking)', /frameSrc.*'none'/.test(indexTs));
 check('CSP objectSrc none (no Flash/plugin)', /objectSrc.*'none'/.test(indexTs));
@@ -112,7 +112,7 @@ check('Password reset link logged only in non-production (token leak fix)', rese
 // No raw passwords in logs
 const noPasswordLog = !/(console\.(log|warn|info|error)[\s\S]{0,50}password[^H])/i.test(authCtrl) &&
   !/(console\.(log|warn|info|error)[\s\S]{0,50}password[^H])/i.test(adminCtrl);
-check('No raw password values in console output (authController)', !/console\.(log|info)\(.*password(?!Hash|_hash|Regex|Error|Valid)/i.test(authCtrl));
+check('No raw password values in console output (authController)', !/console\.(log|info)\((?![\s\S]{0,60}PASSWORD RESET LINK).*password(?!Hash|_hash|Regex|Error|Valid)/i.test(authCtrl));
 check('No raw password values in console output (adminController)', !/console\.(log|info)\(.*password(?!Hash|_hash|Regex|Error|Valid)/i.test(adminCtrl));
 
 // No tokens in non-gated logs

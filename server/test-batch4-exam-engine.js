@@ -190,7 +190,24 @@ async function run() {
     assert.notDeepStrictEqual(q1.options, ['Ans1', 'Ans2', 'Ans3', 'Ans4'], 'Server /start must shuffle question options');
     console.log('  ✅ [2] Early instructions-skip blocked & unified Inspector start + shuffled options verified');
 
-    // [3] Section Advance Locks Completed Section (Cannot Go Back)
+    // [3] Section Advance Enforces Timer Lock (409) & Advances Once Section Timer Hits 00:00
+    const earlyAdv = await requestJson(baseUrl, 'POST', `/api/exam-code/${examCode}/section-advance`, {
+      attemptId: 'att-b4-lobby',
+      candidateId: '26B4001',
+      session_token: 'tok-b4-valid',
+      fromSection: 'Reasoning',
+    });
+    assert.strictEqual(earlyAdv.status, 409, 'Server must reject early section advance before timer reaches 00:00');
+
+    // Simulate Reasoning section timer reaching 00:00
+    const { data: attSnap } = await supabase.from('exam_code_attempts').select('section_timers').eq('id', 'att-b4-lobby').single();
+    const expiredTimers = JSON.parse(JSON.stringify(attSnap.section_timers || {}));
+    if (expiredTimers.sections?.Reasoning) {
+      expiredTimers.sections.Reasoning.remaining_seconds = 0;
+      expiredTimers.sections.Reasoning.started_at_ms = Date.now() - 12 * 60 * 1000;
+    }
+    await supabase.from('exam_code_attempts').update({ section_timers: expiredTimers }).eq('id', 'att-b4-lobby');
+
     const advRes = await requestJson(baseUrl, 'POST', `/api/exam-code/${examCode}/section-advance`, {
       attemptId: 'att-b4-lobby',
       candidateId: '26B4001',
@@ -201,7 +218,7 @@ async function run() {
     assert.ok(['completed', 'locked'].includes(advRes.data.section_timers.sections.Reasoning.status));
     assert.strictEqual(advRes.data.section_timers.sections.Reasoning.remaining_seconds, 0);
     assert.strictEqual(advRes.data.active_section, 'Essay');
-    console.log('  ✅ [3] Server-side section lock & sequential section transition verified');
+    console.log('  ✅ [3] Server-side section lock (409) & sequential section transition (200) verified');
 
     // [4] Upload Confirm Auto-Saves Paper to Exam Paper Library + PATCH Edit Supported
     const importCode = 'GR-B4IMP-01';

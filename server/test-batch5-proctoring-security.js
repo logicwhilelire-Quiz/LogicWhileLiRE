@@ -197,7 +197,7 @@ function requestJson(serverUrl, method, urlPath, headers = {}, body = null) {
       path.join(__dirname, '..', 'client', 'src', 'pages', 'ExamCodeQuizPage.tsx'),
       'utf8'
     );
-    assert.ok(examPageSrc.includes('Face not visible. Please open/adjust your camera'), 'Exact no-face prompt required');
+    assert.ok(examPageSrc.includes('Person not visible in camera'), 'Exact no-face prompt required');
     assert.ok(examPageSrc.includes('stopAllMediaStreams'), 'Camera cleanup handler required on exit/submit');
     assert.ok(examPageSrc.includes('escape_key'), 'Escape key violation handler required');
 

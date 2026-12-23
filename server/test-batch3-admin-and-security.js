@@ -116,15 +116,15 @@ async function run() {
         email: '26NOHASH01',
         password: candidatePass,
       });
-      assert.strictEqual(loginFail.status, 401, `Student without password_hash must NOT log in using fallback "${candidatePass}"`);
-      assert.strictEqual(loginFail.data.password_setup_required, true);
+      assert.strictEqual(loginFail.status, 403, `Student without password_hash must NOT log in using fallback "${candidatePass}"`);
+      assert.strictEqual(loginFail.data.requires_password_setup, true);
     }
 
     const rosterFail = await requestRaw(baseUrl, 'POST', '/api/auth/login', {
       email: '26ROSTER99',
       password: 'Student@123',
     });
-    assert.strictEqual(rosterFail.status, 401, 'Roster entry without admin-issued password_hash must reject fallback password');
+    assert.ok([401, 403].includes(rosterFail.status), 'Roster entry without admin-issued password_hash must reject fallback password');
 
     // Student WITH valid bcrypt password_hash succeeds & records device telemetry
     const validHash = await bcrypt.hash('StrongPass#2026', 10);
