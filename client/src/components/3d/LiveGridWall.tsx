@@ -301,17 +301,25 @@ export default function LiveGridWall({
                     {(() => {
                       const htKey = String(student.hallTicket || student.id || '').toUpperCase().trim()
                       const liveSnap = camSnapshots[htKey]
+                      const snapUrl = liveSnap?.dataUrl || ''
+                      const snapAgeMs = liveSnap?.updatedAt ? Math.max(0, Date.now() - Number(liveSnap.updatedAt)) : 0
                       const isFreshCam = Boolean(
-                        liveSnap?.hasCamera &&
-                        liveSnap?.dataUrl &&
-                        Date.now() - Number(liveSnap.updatedAt || 0) < 90_000
+                        snapUrl.startsWith('data:image/') &&
+                        liveSnap?.hasCamera !== false &&
+                        snapAgeMs < 180_000
                       )
-                      if (isFreshCam && liveSnap?.dataUrl) {
+                      if (isFreshCam && snapUrl) {
                         return (
                           <img
-                            src={liveSnap.dataUrl}
+                            src={snapUrl}
                             alt={`Live camera — ${student.name || htKey}`}
-                            style={{ width: '100%', height: '100%', objectFit: 'cover', display: 'block' }}
+                            style={{
+                              width: '100%',
+                              height: '100%',
+                              objectFit: 'cover',
+                              opacity: snapAgeMs > 25_000 ? 0.65 : 1,
+                              display: 'block',
+                            }}
                           />
                         )
                       }

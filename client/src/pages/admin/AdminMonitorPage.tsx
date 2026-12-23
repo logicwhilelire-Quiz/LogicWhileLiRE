@@ -691,6 +691,7 @@ export default function AdminMonitorPage() {
           ''
         const res = await axios.get(`${BASE_URL}/api/admin/exam-codes/${encodeURIComponent(examCode.toUpperCase())}/cam-snapshots`, {
           headers: staffTok ? { Authorization: `Bearer ${staffTok}` } : {},
+          withCredentials: true,
           timeout: 6000,
         })
         const list = res.data?.snapshots
@@ -1656,7 +1657,11 @@ export default function AdminMonitorPage() {
               </div>
             </div>
             <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-              {filteredWaiting.slice(0, 10).map(w => (
+              {filteredWaiting.slice(0, 10).map(w => {
+                const wHt = String(w.hall_ticket_no || '').toUpperCase().trim()
+                const wSnap = camSnapshots[wHt]
+                const hasFace = Boolean(wSnap?.dataUrl?.startsWith('data:image/') && wSnap?.hasCamera !== false)
+                return (
                 <div
                   key={w.hall_ticket_no}
                   style={{
@@ -1666,6 +1671,13 @@ export default function AdminMonitorPage() {
                     fontSize: '0.76rem',
                   }}
                 >
+                  {hasFace && (
+                    <img
+                      src={wSnap!.dataUrl}
+                      alt={`Cam ${wHt}`}
+                      style={{ width: 34, height: 26, borderRadius: 5, objectFit: 'cover', border: '1px solid rgba(16,185,129,0.55)', flexShrink: 0 }}
+                    />
+                  )}
                   <span style={{ fontFamily: 'monospace', fontWeight: 800, color: '#38BDF8' }}>{w.hall_ticket_no}</span>
                   <span style={{ color: '#E2E8F0' }}>{w.student_name}</span>
                   <span style={{ color: '#C084FC', fontSize: '0.7rem', fontWeight: 700 }}>Sec {w.section || 'A'}</span>
@@ -1680,7 +1692,8 @@ export default function AdminMonitorPage() {
                     Release
                   </button>
                 </div>
-              ))}
+                )
+              })}
             </div>
           </GlowCard>
         )}
@@ -1710,7 +1723,19 @@ export default function AdminMonitorPage() {
             <GlowCard noPadding style={{ padding: 18 }}>
               <LiveCameraGrid
                 examCode={examCode}
-                candidates={filteredStudents.map((s) => ({ ...s, hallTicket: s.hallTicket || s.id }))}
+                candidates={[
+                  ...filteredStudents.map((s) => ({ ...s, hallTicket: s.hallTicket || s.id })),
+                  ...filteredWaiting
+                    .filter((w) => !filteredStudents.some((s) => String(s.hallTicket || s.id).toUpperCase() === String(w.hall_ticket_no || '').toUpperCase()))
+                    .map((w) => ({
+                      id: w.hall_ticket_no,
+                      hallTicket: w.hall_ticket_no,
+                      name: w.student_name,
+                      section: w.section,
+                      currentSection: 'Waiting Lobby',
+                      status: 'waiting',
+                    })),
+                ]}
                 camSnapshots={camSnapshots}
                 adminToken={localStorage.getItem('admin_token') || sessionStorage.getItem('admin_token') || localStorage.getItem('inspector_token') || sessionStorage.getItem('inspector_token') || ''}
                 onWarn={(c) => handleSendWarning(c as StudentTile)}
@@ -1781,12 +1806,31 @@ export default function AdminMonitorPage() {
                       </tr>
                     </thead>
                     <tbody>
-                      {filteredWaiting.map(w => (
+                      {filteredWaiting.map(w => {
+                        const wHt = String(w.hall_ticket_no || '').toUpperCase().trim()
+                        const wSnap = camSnapshots[wHt]
+                        const hasFace = Boolean(wSnap?.dataUrl?.startsWith('data:image/') && wSnap?.hasCamera !== false)
+                        return (
                         <tr key={w.hall_ticket_no}>
                           <td style={{ fontFamily: 'monospace', fontWeight: 800, color: '#38BDF8' }}>{w.hall_ticket_no}</td>
                           <td>
-                            <div style={{ fontWeight: 700, color: '#F8FAFC' }}>{w.student_name}</div>
-                            <div style={{ fontSize: '0.72rem', color: '#94A3B8' }}>{w.college_name || activeExamMeta?.college_name || 'Unassigned'}</div>
+                            <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+                              {hasFace ? (
+                                <img
+                                  src={wSnap!.dataUrl}
+                                  alt={`Live face ${wHt}`}
+                                  style={{ width: 46, height: 34, borderRadius: 6, objectFit: 'cover', border: '1px solid rgba(16,185,129,0.5)', flexShrink: 0 }}
+                                />
+                              ) : (
+                                <div style={{ width: 46, height: 34, borderRadius: 6, background: 'rgba(15,23,42,0.8)', border: '1px dashed rgba(148,163,184,0.35)', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: '0.6rem', color: '#94A3B8', flexShrink: 0 }}>
+                                  No Cam
+                                </div>
+                              )}
+                              <div>
+                                <div style={{ fontWeight: 700, color: '#F8FAFC' }}>{w.student_name}</div>
+                                <div style={{ fontSize: '0.72rem', color: '#94A3B8' }}>{w.college_name || activeExamMeta?.college_name || 'Unassigned'}</div>
+                              </div>
+                            </div>
                           </td>
                           <td>
                             <span style={{ fontSize: '0.76rem', color: '#FDE68A', fontWeight: 700 }}>
@@ -1831,7 +1875,8 @@ export default function AdminMonitorPage() {
                             </div>
                           </td>
                         </tr>
-                      ))}
+                        )
+                      })}
                     </tbody>
                   </table>
                 </div>
@@ -1946,6 +1991,39 @@ export default function AdminMonitorPage() {
                         ×
                       </button>
                     </div>
+
+                    {/* Live Candidate Camera Preview inside Inspector Drawer */}
+                    {(() => {
+                      const selHt = String(selectedStudent.hallTicket || selectedStudent.id || '').toUpperCase().trim()
+                      const selSnap = camSnapshots[selHt]
+                      const hasFace = Boolean(selSnap?.dataUrl?.startsWith('data:image/') && selSnap?.hasCamera !== false)
+                      const ageSec = selSnap?.updatedAt ? Math.max(0, Math.floor((Date.now() - Number(selSnap.updatedAt)) / 1000)) : null
+                      const isLive = Boolean(hasFace && ageSec !== null && ageSec <= 22)
+                      return (
+                        <div style={{ position: 'relative', width: '100%', height: 152, borderRadius: 10, overflow: 'hidden', background: '#050814', border: `1px solid ${isLive ? 'rgba(16,185,129,0.45)' : 'rgba(148,163,184,0.28)'}`, marginBottom: 12, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+                          {hasFace && selSnap?.dataUrl ? (
+                            <img
+                              src={selSnap.dataUrl}
+                              alt={`Live feed ${selHt}`}
+                              style={{ width: '100%', height: '100%', objectFit: 'cover', opacity: ageSec !== null && ageSec > 25 ? 0.68 : 1, display: 'block' }}
+                            />
+                          ) : (
+                            <div style={{ textAlign: 'center', padding: '0 12px', color: '#94A3B8', fontSize: '0.74rem' }}>
+                              <div style={{ fontWeight: 700, color: '#E2E8F0', marginBottom: 3 }}>Waiting for Live Camera Frame</div>
+                              <div>Appears automatically when candidate webcam is active</div>
+                            </div>
+                          )}
+                          <span style={{ position: 'absolute', top: 7, left: 7, padding: '2px 7px', borderRadius: 999, fontSize: '0.62rem', fontWeight: 800, background: 'rgba(5,8,20,0.85)', color: isLive ? '#34D399' : hasFace ? '#FBBF24' : '#94A3B8', border: `1px solid ${isLive ? 'rgba(16,185,129,0.5)' : 'rgba(148,163,184,0.35)'}` }}>
+                            {isLive ? '● LIVE CAM' : hasFace ? `STALE (${ageSec}s)` : 'NO CAM'}
+                          </span>
+                          {ageSec !== null && (
+                            <span style={{ position: 'absolute', bottom: 6, right: 8, padding: '1px 6px', borderRadius: 6, fontSize: '0.62rem', fontWeight: 700, background: 'rgba(5,8,20,0.8)', color: '#CBD5E1' }}>
+                              {ageSec < 60 ? `${ageSec}s ago` : `${Math.floor(ageSec / 60)}m ${ageSec % 60}s ago`}
+                            </span>
+                          )}
+                        </div>
+                      )
+                    })()}
 
                     <div style={{ display: 'flex', flexDirection: 'column', gap: 8, fontSize: '0.8rem', marginBottom: 14 }}>
                       <div style={{ display: 'flex', justifyContent: 'space-between' }}>

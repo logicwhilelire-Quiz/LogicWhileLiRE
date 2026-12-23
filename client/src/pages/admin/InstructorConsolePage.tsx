@@ -506,6 +506,7 @@ export default function InstructorConsolePage() {
           "";
         const res = await axios.get(`${BASE}/api/admin/exam-codes/${encodeURIComponent(currentCode)}/cam-snapshots`, {
           headers: staffTok ? { Authorization: `Bearer ${staffTok}` } : {},
+          withCredentials: true,
           timeout: 6000,
         });
         const list = res.data?.snapshots;
@@ -529,7 +530,7 @@ export default function InstructorConsolePage() {
     const camPollInterval = setInterval(() => {
       if (typeof document !== "undefined" && document.hidden) return;
       pullEphemeralCams();
-    }, 10000);
+    }, 5000);
 
     return () => {
       clearInterval(camPollInterval);
@@ -1597,7 +1598,11 @@ export default function InstructorConsolePage() {
                               </tr>
                             </thead>
                             <tbody>
-                              {filteredQueue.map((s, idx) => (
+                              {filteredQueue.map((s, idx) => {
+                                const qHt = String(s.hall_ticket_no || "").toUpperCase().trim();
+                                const qSnap = camSnapshots[qHt];
+                                const qHasFace = Boolean(qSnap?.dataUrl?.startsWith("data:image/") && qSnap?.hasCamera !== false);
+                                return (
                                 <tr key={`${s.hall_ticket_no}-${idx}`} style={{ borderBottom: "1px solid rgba(255,255,255,0.04)" }}>
                                   <td style={{ padding: "10px 14px", fontWeight: 700, color: "#E2E8F0" }}>
                                     {s.student_name || "Student"}
@@ -1614,10 +1619,18 @@ export default function InstructorConsolePage() {
                                     </span>
                                   </td>
                                   <td style={{ padding: "10px 14px", textAlign: "center" }}>
-                                    <span style={{ color: "#34D399", fontWeight: 700, fontSize: "0.70rem", background: "rgba(16,185,129,0.12)", border: "1px solid rgba(16,185,129,0.25)", padding: "2px 7px", borderRadius: 4, display: "inline-flex", alignItems: "center", gap: 4 }}>
-                                      <span style={{ width: 5, height: 5, borderRadius: "50%", background: "#10B981" }} />
-                                      Connected
-                                    </span>
+                                    {qHasFace && qSnap?.dataUrl ? (
+                                      <img
+                                        src={qSnap.dataUrl}
+                                        alt={`Cam ${qHt}`}
+                                        style={{ width: 52, height: 38, borderRadius: 6, objectFit: "cover", border: "1px solid rgba(16,185,129,0.5)", display: "inline-block", verticalAlign: "middle" }}
+                                      />
+                                    ) : (
+                                      <span style={{ color: "#34D399", fontWeight: 700, fontSize: "0.70rem", background: "rgba(16,185,129,0.12)", border: "1px solid rgba(16,185,129,0.25)", padding: "2px 7px", borderRadius: 4, display: "inline-flex", alignItems: "center", gap: 4 }}>
+                                        <span style={{ width: 5, height: 5, borderRadius: "50%", background: "#10B981" }} />
+                                        Connected
+                                      </span>
+                                    )}
                                   </td>
                                   <td style={{ padding: "10px 14px", textAlign: "center" }}>
                                     <span style={{ color: "#F59E0B", fontWeight: 700, fontSize: "0.72rem", background: "rgba(245,158,11,0.15)", padding: "2px 7px", borderRadius: 4, display: "inline-flex", alignItems: "center", gap: 4 }}>
@@ -1693,7 +1706,8 @@ export default function InstructorConsolePage() {
                                     </button>
                                   </td>
                                 </tr>
-                              ))}
+                                )
+                              })}
                             </tbody>
                           </table>
                         </div>
@@ -1835,6 +1849,10 @@ export default function InstructorConsolePage() {
                   <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(220px, 1fr))", gap: 14 }}>
                     {(filteredQueue.length > 0 ? filteredQueue : filteredEnrolled).map((s: any, i: number) => {
                       const roll = s.hall_ticket_no || s.roll_number || s.hall_ticket || "STUDENT";
+                      const rollKey = String(roll).toUpperCase().trim();
+                      const camSnap = camSnapshots[rollKey];
+                      const hasCamFace = Boolean(camSnap?.dataUrl?.startsWith("data:image/") && camSnap?.hasCamera !== false);
+                      const snapAgeSec = camSnap?.updatedAt ? Math.max(0, Math.floor((Date.now() - Number(camSnap.updatedAt)) / 1000)) : null;
                       const name = s.student_name || s.name || "Candidate";
                       const sec = s.section || "General";
                       const stuViolations = violationsList.filter(
@@ -1853,6 +1871,22 @@ export default function InstructorConsolePage() {
                             boxShadow: latestStrike >= 2 ? "0 0 16px rgba(239,68,68,0.15)" : "none",
                           }}
                         >
+                          <div style={{ position: "relative", width: "100%", height: 112, borderRadius: 8, overflow: "hidden", background: "#050814", border: `1px solid ${hasCamFace ? "rgba(16,185,129,0.4)" : "rgba(148,163,184,0.22)"}`, marginBottom: 10, display: "flex", alignItems: "center", justifyContent: "center" }}>
+                            {hasCamFace && camSnap?.dataUrl ? (
+                              <img
+                                src={camSnap.dataUrl}
+                                alt={`Live face ${rollKey}`}
+                                style={{ width: "100%", height: "100%", objectFit: "cover", opacity: snapAgeSec !== null && snapAgeSec > 25 ? 0.65 : 1, display: "block" }}
+                              />
+                            ) : (
+                              <span style={{ fontSize: "0.7rem", color: "#94A3B8", textAlign: "center", padding: "0 8px" }}>
+                                Waiting for live webcam frame...
+                              </span>
+                            )}
+                            <span style={{ position: "absolute", top: 6, left: 6, padding: "1px 6px", borderRadius: 999, fontSize: "0.6rem", fontWeight: 800, background: "rgba(5,8,20,0.85)", color: hasCamFace && snapAgeSec !== null && snapAgeSec <= 22 ? "#34D399" : hasCamFace ? "#FBBF24" : "#94A3B8" }}>
+                              {hasCamFace && snapAgeSec !== null && snapAgeSec <= 22 ? "LIVE CAM" : hasCamFace ? `STALE (${snapAgeSec}s)` : "NO CAM"}
+                            </span>
+                          </div>
                           <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 6 }}>
                             <span style={{ fontWeight: 700, fontSize: "0.85rem", color: "#FFFFFF" }}>{name}</span>
                             <span style={{ width: 8, height: 8, borderRadius: "50%", background: latestStrike >= 2 ? "#EF4444" : "#10B981" }} />

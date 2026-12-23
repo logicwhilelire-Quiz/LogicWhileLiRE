@@ -1738,12 +1738,11 @@ export default function QuizPage() {
         const currentSec = String(curQ?.section || curQ?.module_name || curQ?.topic || 'General')
         const faceEl = document.querySelector('[data-face-status]')
         const fStatus = faceEl?.getAttribute('data-face-status') || 'ok'
-        const videoEl =
-          (document.querySelector('video[data-proctor-video="true"]') as HTMLVideoElement | null) ||
-          (document.querySelector('video') as HTMLVideoElement | null)
+        const proctorVideos = Array.from(document.querySelectorAll('video[data-proctor-video="true"], video')) as HTMLVideoElement[]
+        const videoEl = proctorVideos.find((v) => v.readyState >= 2 && v.videoWidth > 0) || null
         let dataUrl = ''
         let hasCam = false
-        if (videoEl && videoEl.readyState >= 2 && videoEl.videoWidth > 0) {
+        if (videoEl) {
           const c = document.createElement('canvas')
           c.width = 200
           c.height = 150
@@ -1752,6 +1751,19 @@ export default function QuizPage() {
             ctx.drawImage(videoEl, 0, 0, 200, 150)
             dataUrl = c.toDataURL('image/jpeg', 0.55)
             hasCam = dataUrl.startsWith('data:image/jpeg;base64,')
+          }
+        } else {
+          const canvasEl = document.querySelector('canvas[data-proctor-canvas="true"]') as HTMLCanvasElement | null
+          if (canvasEl && canvasEl.width > 0 && canvasEl.height > 0) {
+            const c = document.createElement('canvas')
+            c.width = 200
+            c.height = 150
+            const ctx = c.getContext('2d')
+            if (ctx) {
+              ctx.drawImage(canvasEl, 0, 0, 200, 150)
+              dataUrl = c.toDataURL('image/jpeg', 0.55)
+              hasCam = dataUrl.startsWith('data:image/jpeg;base64,')
+            }
           }
         }
         const snapPayload = {
@@ -1777,7 +1789,7 @@ export default function QuizPage() {
           snapPayload.session_token &&
           (forceHttp || !activeSocket?.connected || snapshotSeq <= 2 || snapshotSeq % 2 === 0)
         ) {
-          axios.post(`${BASE}/api/exam-code/${encodeURIComponent(examCode)}/cam-snapshot`, snapPayload, { timeout: 6000 }).catch(() => { })
+          axios.post(`${BASE}/api/exam-code/${encodeURIComponent(examCode)}/cam-snapshot`, snapPayload, { withCredentials: true, timeout: 6000 }).catch(() => { })
         }
       } catch { }
     }

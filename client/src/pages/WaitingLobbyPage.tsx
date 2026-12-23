@@ -1,11 +1,13 @@
-import { useState, useEffect, useRef, useMemo } from "react";
+import { useState, useEffect, useRef, useMemo, useCallback } from "react";
 import { useParams, useNavigate, useLocation, Link } from "react-router-dom";
+import axios from "axios";
 import { io as connectSocket, Socket } from "socket.io-client";
 import BrandLogo from "../components/BrandLogo";
 import AnimatedPage from "../components/AnimatedPage";
 import ThemeToggle from "../components/ui/ThemeToggle";
 import { getAssessmentSystemCheck, authLogout, getExamLobbyStats, getAttemptStatus } from "../lib/api";
-import { SOCKET_URL } from "../lib/config";
+import { API_BASE_URL, SOCKET_URL } from "../lib/config";
+import { getClientDeviceId, getClientTabId } from "../lib/deviceIdentity";
 import HoloProctorDeskModal from "../components/HoloProctorDeskModal";
 import { inferCourseFromBranch } from "../constants/academicCatalog";
 import { preloadFaceDetectorAssets, formatMB, type FacePreloadProgress } from "../utils/faceDetectorPreload";
@@ -159,6 +161,78 @@ export default function WaitingLobbyPage() {
   };
   const lobbyCamVideoRef = useRef<HTMLVideoElement | null>(null);
   const lobbyCamStreamRef = useRef<MediaStream | null>(null);
+
+  const emitLobbyCameraSnapshot = useCallback((forceHttp = false) => {
+    if (hasNavigatedRef.current) return;
+    const videoEl = lobbyCamVideoRef.current;
+    if (!videoEl || videoEl.readyState < 2 || videoEl.videoWidth <= 0) return;
+    try {
+      const c = document.createElement("canvas");
+      c.width = 200;
+      c.height = 150;
+      const ctx = c.getContext("2d");
+      if (!ctx) return;
+      ctx.drawImage(videoEl, 0, 0, 200, 150);
+      const dataUrl = c.toDataURL("image/jpeg", 0.55);
+      if (!dataUrl.startsWith("data:image/jpeg;base64,")) return;
+
+      let prevAttempt: Record<string, any> = {};
+      try {
+        prevAttempt = JSON.parse(localStorage.getItem("logicwhilelire_attempt") || localStorage.getItem("lw_attempt") || "{}") || {};
+      } catch { }
+      const ht = String(
+        candidate?.roll_number ||
+        candidate?.hall_ticket ||
+        (candidate as any)?.hallTicket ||
+        (location.state as any)?.hallTicket ||
+        prevAttempt.hallTicket ||
+        prevAttempt.hall_ticket ||
+        ""
+      ).toUpperCase().trim();
+      if (!ht) return;
+
+      const attId = (location.state as any)?.attemptId || prevAttempt.attemptId || prevAttempt.attempt_id;
+      const sessTok = (location.state as any)?.sessionToken || prevAttempt.session_token;
+      const snapPayload = {
+        examCode: contestId.toUpperCase(),
+        hallTicket: ht,
+        studentName: candidate?.name || (location.state as any)?.studentName || ht,
+        attemptId: attId,
+        session_token: sessTok,
+        device_id: getClientDeviceId(),
+        tab_id: getClientTabId(),
+        currentSection: "Waiting Lobby",
+        faceStatus: "ok",
+        hasCamera: true,
+        violationCount: 0,
+        dataUrl,
+      };
+      if (socketRef.current?.connected) {
+        socketRef.current.emit("cam:snapshot", snapPayload);
+      }
+      if (attId && sessTok && (forceHttp || !socketRef.current?.connected)) {
+        axios.post(`${API_BASE_URL}/api/exam-code/${encodeURIComponent(contestId)}/cam-snapshot`, snapPayload, {
+          withCredentials: true,
+          timeout: 6000,
+        }).catch(() => { });
+      }
+    } catch { }
+  }, [contestId, candidate, location.state]);
+
+  useEffect(() => {
+    if (camCheckStatus !== "verified") return;
+    const t1 = setTimeout(() => emitLobbyCameraSnapshot(true), 700);
+    let seq = 0;
+    const interval = setInterval(() => {
+      if (document.visibilityState !== "visible") return;
+      seq += 1;
+      emitLobbyCameraSnapshot(seq % 2 === 0);
+    }, 6500);
+    return () => {
+      clearTimeout(t1);
+      clearInterval(interval);
+    };
+  }, [camCheckStatus, emitLobbyCameraSnapshot]);
 
   const stopLobbyCameraPreview = () => {
     if (lobbyCamStreamRef.current) {
@@ -423,6 +497,10 @@ export default function WaitingLobbyPage() {
         section: effectiveSection,
       });
       addEvent(`Joined lobby room: lobby:${contestId.toUpperCase()}`, "info");
+    });
+
+    socket.on("monitor:request_snapshots", () => {
+      emitLobbyCameraSnapshot(true);
     });
 
     socket.on("disconnect", () => {

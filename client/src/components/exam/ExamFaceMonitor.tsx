@@ -331,9 +331,10 @@ export default function ExamFaceMonitor({
             transition: 'border-color 0.25s ease, box-shadow 0.25s ease',
           }}
         >
-          <video ref={videoRef} data-proctor-video="true" style={{ display: 'none' }} muted playsInline />
+          <video ref={videoRef} data-proctor-video="true" style={{ position: 'absolute', width: 1, height: 1, opacity: 0, pointerEvents: 'none' }} muted playsInline />
           <canvas
             ref={canvasRef}
+            data-proctor-canvas="true"
             width={renderW}
             height={renderH}
             style={{ width: '100%', height: '100%', objectFit: 'contain', display: 'block', background: '#050814' }}
@@ -367,9 +368,10 @@ export default function ExamFaceMonitor({
           transition: 'border-color 0.3s ease, box-shadow 0.3s ease',
         }}
       >
-        <video ref={videoRef} data-proctor-video="true" style={{ display: 'none' }} muted playsInline />
+        <video ref={videoRef} data-proctor-video="true" style={{ position: 'absolute', width: 1, height: 1, opacity: 0, pointerEvents: 'none' }} muted playsInline />
         <canvas
           ref={canvasRef}
+          data-proctor-canvas="true"
           width={size}
           height={size}
           style={{ width: size, height: size, display: 'block' }}
