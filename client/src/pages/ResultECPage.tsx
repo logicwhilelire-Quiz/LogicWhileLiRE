@@ -1170,13 +1170,13 @@ export default function ResultECPage() {
             <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: 12, marginBottom: 16 }}>
               {activeResult.highlights.strongest_section && (
                 <div style={{ padding: '12px 14px', borderRadius: 10, background: 'rgba(16,185,129,0.1)', border: '1px solid rgba(16,185,129,0.3)' }}>
-                  <div style={{ fontSize: '0.7rem', color: '#6EE7B7', fontWeight: 800, textTransform: 'uppercase' }}>Strongest Section</div>
+                  <div style={{ fontSize: '0.7rem', color: 'var(--lw-emerald-text, #6EE7B7)', fontWeight: 800, textTransform: 'uppercase' }}>Strongest Section</div>
                   <div style={{ fontSize: '0.95rem', fontWeight: 800, marginTop: 4 }}>{activeResult.highlights.strongest_section}</div>
                 </div>
               )}
               {activeResult.highlights.weakest_section && (
                 <div style={{ padding: '12px 14px', borderRadius: 10, background: 'rgba(245,158,11,0.1)', border: '1px solid rgba(245,158,11,0.3)' }}>
-                  <div style={{ fontSize: '0.7rem', color: '#FDE047', fontWeight: 800, textTransform: 'uppercase' }}>Needs Focus</div>
+                  <div style={{ fontSize: '0.7rem', color: 'var(--lw-gold-text, #FDE047)', fontWeight: 800, textTransform: 'uppercase' }}>Needs Focus</div>
                   <div style={{ fontSize: '0.95rem', fontWeight: 800, marginTop: 4 }}>{activeResult.highlights.weakest_section}</div>
                 </div>
               )}
@@ -1193,7 +1193,7 @@ export default function ResultECPage() {
                 <div key={sec.section} style={{ background: 'var(--color-bg)', border: '1px solid var(--color-border)', borderRadius: 10, padding: '10px 12px' }}>
                   <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.8rem', fontWeight: 700, marginBottom: 6 }}>
                     <span>{sec.section}</span>
-                    <span style={{ color: '#FFB400' }}>{sec.max_score > 0 ? `${sec.score}/${sec.max_score}` : 'Essay / NA'}</span>
+                    <span style={{ color: 'var(--lw-gold-text, #FFB400)' }}>{sec.max_score > 0 ? `${sec.score}/${sec.max_score}` : 'Essay / NA'}</span>
                   </div>
                   <div style={{ height: 6, borderRadius: 999, background: 'rgba(148,163,184,0.2)', overflow: 'hidden', marginBottom: 6 }}>
                     <div style={{ width: `${Math.max(4, sec.accuracy_pct)}%`, height: '100%', background: sec.accuracy_pct >= 70 ? '#10B981' : sec.accuracy_pct >= 45 ? '#F59E0B' : '#EF4444' }} />
@@ -1267,9 +1267,9 @@ export default function ResultECPage() {
                         borderRadius: 999,
                         fontSize: '0.75rem',
                         fontWeight: 700,
-                        border: reviewFilter === tab ? '1.5px solid #FFB400' : '1px solid var(--color-border)',
+                        border: reviewFilter === tab ? '1.5px solid var(--lw-gold-text, #FFB400)' : '1px solid var(--color-border)',
                         background: reviewFilter === tab ? 'rgba(255,180,0,0.16)' : 'transparent',
-                        color: reviewFilter === tab ? '#FFB400' : 'var(--color-text-muted)',
+                        color: reviewFilter === tab ? 'var(--lw-gold-text, #FFB400)' : 'var(--color-text-muted)',
                         cursor: 'pointer',
                         textTransform: 'capitalize',
                       }}

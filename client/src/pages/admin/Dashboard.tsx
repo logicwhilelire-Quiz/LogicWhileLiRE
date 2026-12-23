@@ -642,7 +642,7 @@ export default function Dashboard() {
                   {exams.slice(0, 5).map((exam) => (
                     <tr key={exam.id} style={{ borderBottom: '1px solid rgba(255,255,255,0.04)' }}>
                       <td style={{ padding: '14px 18px' }}>
-                        <div style={{ fontWeight: 700, color: '#FFFFFF' }}>{exam.title}</div>
+                        <div style={{ fontWeight: 700, color: 'var(--color-text)' }}>{exam.title}</div>
                         <div style={{ fontSize: '0.74rem', color: 'var(--color-primary)', fontFamily: 'var(--font-mono)' }}>
                           ID: {exam.id.slice(0, 16)}...
                         </div>
