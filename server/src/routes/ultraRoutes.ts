@@ -2787,7 +2787,7 @@ router.get('/v1/exams/:examCode/lobby-stats', async (req: Request, res: Response
         enrolledCount = Math.max(enrolled.count ?? stats.enrolled, socketWaiting.length);
         durationSec = ((examRow.data as any)?.duration_minutes || 60) * 60;
 
-        // Build actual per-section exam format summary from exam questions
+        // Build actual per-section exam format summary from exam questions (sorted 01..N, Essay = 0 marks)
         const secMap = new Map<string, { section: string; questions: number; marks: number; mcqCount: number; codeCount: number }>();
         for (const q of questionMetaRows.data || []) {
           const label = String((q as any).section || (q as any).module_name || (q as any).topic || 'General Assessment').trim() || 'General Assessment';
@@ -2795,12 +2795,18 @@ router.get('/v1/exams/:examCode/lobby-stats', async (req: Request, res: Response
             secMap.set(label, { section: label, questions: 0, marks: 0, mcqCount: 0, codeCount: 0 });
           }
           const entry = secMap.get(label)!;
+          const qType = String((q as any).question_type || 'mcq').toLowerCase();
+          const isEssay = qType === 'essay' || qType === 'writing' || qType === 'subjective';
+          const isCode = qType === 'code' || qType === 'coding';
+          const qMarks = isEssay ? 0 : (Number((q as any).marks) > 0 ? Number((q as any).marks) : 1);
           entry.questions += 1;
-          entry.marks += Number((q as any).marks || 1);
-          if ((q as any).question_type === 'code') entry.codeCount += 1;
+          entry.marks += qMarks;
+          if (isCode) entry.codeCount += 1;
           else entry.mcqCount += 1;
         }
-        sectionBreakdown = Array.from(secMap.values());
+        sectionBreakdown = Array.from(secMap.values()).sort((a, b) =>
+          a.section.localeCompare(b.section, undefined, { numeric: true, sensitivity: 'base' })
+        );
 
         dbWaitingList = (waitingRows.data || []).map((w: any) => ({
           hall_ticket_no: String(w.hall_ticket_no || '').toUpperCase(),

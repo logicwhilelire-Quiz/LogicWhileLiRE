@@ -521,16 +521,13 @@ export default function StaffLoginPage({ defaultRole = 'admin' }: StaffLoginPage
             paddingTop: 14,
             borderTop: '1px solid rgba(255, 255, 255, 0.08)',
             display: 'flex',
-            justifyContent: 'space-between',
+            justifyContent: 'flex-end',
             alignItems: 'center',
             flexWrap: 'wrap',
             gap: 8,
             fontSize: '0.78rem',
           }}
         >
-          <Link to="/leaderboard" style={{ color: '#FFB400', fontWeight: 700, textDecoration: 'none' }}>
-            Live Leaderboard Portal →
-          </Link>
           <Link to="/login" style={{ color: '#94A3B8', fontWeight: 600, textDecoration: 'none' }}>
             Candidate Portal →
           </Link>
