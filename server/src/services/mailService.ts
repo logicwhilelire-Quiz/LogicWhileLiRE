@@ -1843,7 +1843,7 @@ export function renderAdminAlertTemplate(data: {
     contentHtml,
   });
 
-  const text = `[ADMIN ALERT] ${title}\n\n${message}\n\nDetails:\n${Object.entries(details).map(([k, v]) => `${k}: ${v}`).join('\n')}\nTimestamp: ${timestamp}\nReview: ${reviewUrl}\n\nLogicWhileLiRE`;
+  const text = `[ADMIN ALERT] ${title}\n\n${message}\n\nDetails:\n${Object.entries(details).map(([k, v]) => `${k}: ${v}`).join('\n')}\nTimestamp: ${timestamp}\nReview: ${reviewUrl}\n\nLogicWhile LiRE`;
   return { subject, html, text };
 }
 

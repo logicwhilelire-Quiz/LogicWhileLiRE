@@ -8,7 +8,7 @@ import { encryptTotpSecret, decryptTotpSecret } from './totpService';
 // ============================================================================
 // GOOGLE DRIVE BACKUP INTEGRATION (OAUTH 2.0 + SERVICE ACCOUNT)
 // ============================================================================
-// Server-only environment variables (NEVER expose in client/Netlify):
+// Server-only environment variables (NEVER expose in client/Cloudflare Pages):
 // - Personal Gmail / OAuth 2.0:
 //   - GOOGLE_OAUTH_CLIENT_ID
 //   - GOOGLE_OAUTH_CLIENT_SECRET

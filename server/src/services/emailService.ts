@@ -780,7 +780,7 @@ export async function sendEmailVerificationOtpEmail(options: {
     </p>
   `;
 
-  const text = `Hello ${recipientName},\n\nYour LogicWhile LiRE registration verification code is: ${otp}\n(Valid for ${expiresMinutes} minutes)\n\nOr click this link to verify directly:\n${link}\n\nSupport: ${SUPPORT_EMAIL}\nLogicWhileLiRE — Live • Rank • Engine.`;
+  const text = `Hello ${recipientName},\n\nYour LogicWhile LiRE registration verification code is: ${otp}\n(Valid for ${expiresMinutes} minutes)\n\nOr click this link to verify directly:\n${link}\n\nSupport: ${SUPPORT_EMAIL}\nLogicWhile LiRE — Live • Rank • Engine.`;
 
   return sendWithRetry({
     to: toEmail,
@@ -903,7 +903,7 @@ export async function sendPasswordResetEmail(
     </p>
   `;
 
-  const text = `Hello ${recipientName || 'User'},\n\nWe received a request to reset your password for LogicWhileLiRE.\nPlease use this link within 1 hour to set a new password:\n\n${resetLink}\n\nIf you did not request this, you can safely ignore this email.\nSupport: ${SUPPORT_EMAIL}`;
+  const text = `Hello ${recipientName || 'User'},\n\nWe received a request to reset your password for LogicWhile LiRE.\nPlease use this link within 1 hour to set a new password:\n\n${resetLink}\n\nIf you did not request this, you can safely ignore this email.\nSupport: ${SUPPORT_EMAIL}`;
 
   return sendWithRetry({
     to: toEmail,
@@ -982,7 +982,7 @@ export async function sendExamScheduledEmail(options: {
     </div>
   `;
 
-  const text = `Hello ${recipientName},\n\nYou are scheduled for "${examTitle}".\nHall Ticket: ${hallTicket}\nExam Code: ${examCode}\nDuration: ${durationMinutes} mins\nLobby URL: ${accessUrl}\n\nSupport: ${SUPPORT_EMAIL}\nLogicWhileLiRE — Live • Rank • Engine.`;
+  const text = `Hello ${recipientName},\n\nYou are scheduled for "${examTitle}".\nHall Ticket: ${hallTicket}\nExam Code: ${examCode}\nDuration: ${durationMinutes} mins\nLobby URL: ${accessUrl}\n\nSupport: ${SUPPORT_EMAIL}\nLogicWhile LiRE — Live • Rank • Engine.`;
 
   return sendWithRetry({
     to: toEmail,
@@ -1055,7 +1055,7 @@ export async function sendExamStartedReminderEmail(options: {
     </p>
   `;
 
-  const text = `URGENT: ${examTitle} has started!\n\nHello ${recipientName},\nYour inspector has officially started the exam (Code: ${examCode}).\nEnter the exam room immediately:\n${joinUrl}\n\nSupport: ${SUPPORT_EMAIL}\nLogicWhileLiRE — Live • Rank • Engine.`;
+  const text = `URGENT: ${examTitle} has started!\n\nHello ${recipientName},\nYour inspector has officially started the exam (Code: ${examCode}).\nEnter the exam room immediately:\n${joinUrl}\n\nSupport: ${SUPPORT_EMAIL}\nLogicWhile LiRE — Live • Rank • Engine.`;
 
   return sendWithRetry({
     to: toEmail,
@@ -1237,7 +1237,7 @@ export async function sendContactAutoReplyEmail(options: {
     </p>
   `;
 
-  const text = `Hello ${senderName},\n\nWe have received your message regarding "${subject}".\nReference ID: ${referenceId}\n\nOur team will review your inquiry and respond within 24 business hours.\n\nSupport: ${SUPPORT_EMAIL}\nLogicWhileLiRE — Live • Rank • Engine.`;
+  const text = `Hello ${senderName},\n\nWe have received your message regarding "${subject}".\nReference ID: ${referenceId}\n\nOur team will review your inquiry and respond within 24 business hours.\n\nSupport: ${SUPPORT_EMAIL}\nLogicWhile LiRE — Live • Rank • Engine.`;
 
   return sendWithRetry({
     to: toEmail,

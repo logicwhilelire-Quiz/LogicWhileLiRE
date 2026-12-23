@@ -251,10 +251,14 @@ export function parsePdfQuestions(buffer: Buffer): ParsedPdfQuestionRow[] {
   const keyLines = answerKeyStart >= 0 ? lines.slice(answerKeyStart + 1) : [];
 
   for (const kl of keyLines) {
-    const km = kl.match(/^Q(\d+)\s*(?:\[[^\]]*\])?\s*(?:→|->|:|=|!['’])\s*([A-E]|Subjective[^\s—-]*)(?:\s*[—-]\s*(.*))?$/i);
+    const km = kl.match(/^Q(\d+)\s*(?:\[[^\]]*\])?\s*(?:→|->|:|=|!['’])\s*(?:(?:option|choice|part)\s*)?\(?([A-E1-5]|Subjective[^\s—-]*)\)?(?:\s*[—.-]\s*(.*))?$/i);
     if (km) {
+      const rawToken = km[2].toUpperCase();
+      const mapped = /^[1-5]$/.test(rawToken)
+        ? ['A', 'B', 'C', 'D', 'E'][Number(rawToken) - 1]
+        : (/^[A-E]$/.test(rawToken) ? rawToken : 'A');
       keyMap.set(Number(km[1]), {
-        ans: /^[A-E]$/i.test(km[2]) ? km[2].toUpperCase() : 'A',
+        ans: mapped,
         explanation: (km[3] || '').trim(),
       });
     }

@@ -305,7 +305,6 @@ export default function ResultECPage() {
   const resolvedCorrect = activeResult.correctAnswers ?? activeResult.correct_count
   const resolvedWrong = activeResult.wrongAnswers ?? activeResult.wrong_count
   const resolvedTimeTaken = activeResult.timeTaken ?? activeResult.time_taken_seconds ?? 0
-  const resolvedTopicBreakdown = activeResult.topicBreakdown ?? activeResult.topic_breakdown ?? {}
 
   const resolvedRank = (activeResult.rank && activeResult.rank > 0)
     ? activeResult.rank
@@ -430,29 +429,6 @@ export default function ResultECPage() {
       </div>
     );
   }
-
-  const normalizedTopics: Record<string, number> = {};
-  if (resolvedTopicBreakdown && typeof resolvedTopicBreakdown === 'object') {
-    for (const [key, val] of Object.entries(resolvedTopicBreakdown)) {
-      if (typeof val === 'number') {
-        normalizedTopics[key] = Math.round(val);
-      } else if (val && typeof val === 'object') {
-        const item = val as { score?: number; maxScore?: number };
-        const maxSc = Number(item.maxScore) || 0;
-        const sc = Number(item.score) || 0;
-        const itemPct = maxSc > 0 ? Math.round((sc / maxSc) * 100) : 0;
-        normalizedTopics[key] = itemPct;
-      }
-    }
-  }
-
-  const TOPICS = Object.keys(normalizedTopics).length > 0 ? normalizedTopics : {
-    'Quantitative Aptitude': 0,
-    'Logical Reasoning': 0,
-    'Core Computer Science': 0,
-    'Data Structures & Algorithms': 0,
-    'Full-Stack & Systems': 0,
-  };
 
   return (
     <div className="print-scorecard-root" style={{ minHeight: '100vh', background: 'var(--color-bg)', position: 'relative', overflow: 'hidden' }}>
