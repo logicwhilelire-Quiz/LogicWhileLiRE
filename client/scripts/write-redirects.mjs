@@ -23,7 +23,6 @@ if (isProduction) {
   lines.push('# Staging / preview context: no production API proxy configured.');
 }
 
-lines.push('/assets/*  /404.html  404');
 lines.push('/*      /index.html  200');
 
 const distDir = path.resolve(process.cwd(), 'dist');

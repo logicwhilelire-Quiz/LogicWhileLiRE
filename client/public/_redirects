@@ -1,4 +1,2 @@
 # LogicWhile LiRE — SPA Fallback (context-specific /api/* proxy is written by scripts/write-redirects.mjs)
-# Never serve index.html with 200 OK for missing /assets/* files (prevents CDN MIME cache poisoning)
-/assets/*  /404.html  404
 /*      /index.html  200
