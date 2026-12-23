@@ -106,14 +106,16 @@ export default function ServerWakeupModal({
         setIsAwake(true);
         probeActiveRef.current = false;
         setIsProbing(false);
-        // Automatically trigger retry on success
+        // Automatically trigger retry on success and close the wakeup overlay
         setTimeout(async () => {
           try {
             await onRetry();
           } catch {
             // caller handles error
+          } finally {
+            onClose?.();
           }
-        }, 600);
+        }, 450);
         return true;
       }
     } catch {

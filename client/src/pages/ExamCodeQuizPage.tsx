@@ -200,6 +200,8 @@ export default function QuizPage() {
   const activeExamSocketRef = useRef<Socket | null>(null)
   const realtimeChannelRef = useRef<ReturnType<typeof supabase.channel> | null>(null)
   const serverClockOffsetRef = useRef<number>(0)
+  const studentExtendedSecondsRef = useRef<number>(0)
+  const lastExtensionEventAtRef = useRef<number>(0)
   const sessionStartedAtRef = useRef<number>(0)
   const debounceSyncTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   const currentQRef = useRef<number>(0)
@@ -556,6 +558,9 @@ export default function QuizPage() {
         violationAction: (exam?.violation_action || 'terminate') as 'terminate' | 'auto_submit' | 'warn',
       })
 
+      if (typeof data.time_extended_seconds === 'number') {
+        studentExtendedSecondsRef.current = Math.max(0, Number(data.time_extended_seconds))
+      }
       setTimeLeft(initialTimeLeft)
 
       // Initialize per-section timers strictly from server section_timers (fall back to exam section_summary)
@@ -1586,18 +1591,56 @@ export default function QuizPage() {
         }
       })
       .on('broadcast', { event: 'admin_extend_time' }, payload => {
-        const data = payload.payload as { hallTicket?: string; seconds?: number }
-        if (!data?.hallTicket || data.hallTicket === hallTicket) {
-          const addSecs = Math.max(0, Number(data?.seconds || 300))
-          setSession(prev => prev && prev.endTimeMs ? { ...prev, endTimeMs: prev.endTimeMs + addSecs * 1000 } : prev)
-          setTimeLeft(prev => prev + addSecs)
-          setTimeExtensionNotice(`⏱️ +${Math.round(addSecs / 60)} minutes extended by Exam Invigilator!`)
+        const data = payload.payload as { hallTicket?: string; seconds?: number; total_extended_seconds?: number; section_timers?: any }
+        const targetHt = String(data?.hallTicket || '').toUpperCase().trim()
+        const myHt = String(hallTicket || '').toUpperCase().trim()
+        if (!targetHt || !myHt || targetHt === myHt) {
+          const nowMs = Date.now()
+          if (nowMs - lastExtensionEventAtRef.current < 1500) return
+          lastExtensionEventAtRef.current = nowMs
+          const addSecs = Math.max(60, Number(data?.seconds || 300))
+          const prevExt = studentExtendedSecondsRef.current
+          const nextExt = typeof data?.total_extended_seconds === 'number'
+            ? Math.max(prevExt, Number(data.total_extended_seconds))
+            : prevExt + addSecs
+          const appliedDelta = Math.max(0, nextExt - prevExt) || addSecs
+          studentExtendedSecondsRef.current = nextExt
+
+          setSession(prev => prev && prev.endTimeMs ? { ...prev, endTimeMs: prev.endTimeMs + appliedDelta * 1000 } : prev)
+          setTimeLeft(prev => prev + appliedDelta)
+          if (data?.section_timers?.sections) {
+            const nextMap: Record<string, { remaining: number; total: number; expired: boolean; status?: 'pending' | 'active' | 'locked' | 'completed' }> = {}
+            for (const [sn, srv] of Object.entries(data.section_timers.sections) as Array<[string, any]>) {
+              const st = srv.status as 'pending' | 'active' | 'locked' | 'completed'
+              nextMap[sn] = {
+                remaining: Math.max(0, Number(srv.remaining_seconds ?? srv.duration_seconds)),
+                total: Number(srv.duration_seconds || 600),
+                expired: st === 'locked' || st === 'completed' || Number(srv.remaining_seconds) <= 0,
+                status: st,
+              }
+            }
+            sectionTimersRef.current = nextMap
+            setSectionTimers(nextMap)
+          } else {
+            const nextSecTimers = { ...sectionTimersRef.current }
+            const curSecKey = Object.keys(nextSecTimers).find(k => nextSecTimers[k]?.status === 'active' || !nextSecTimers[k]?.expired)
+            if (curSecKey && nextSecTimers[curSecKey]) {
+              nextSecTimers[curSecKey] = {
+                ...nextSecTimers[curSecKey],
+                remaining: nextSecTimers[curSecKey].remaining + appliedDelta,
+                total: nextSecTimers[curSecKey].total + appliedDelta,
+              }
+              sectionTimersRef.current = nextSecTimers
+              setSectionTimers(nextSecTimers)
+            }
+          }
+          setTimeExtensionNotice(`⏱️ +${Math.round(appliedDelta / 60)} minutes extended by Exam Invigilator!`)
           soundFx.playTimeExtensionChime()
           setProctorCommsLog(prev => [{
-            id: `ex-${Date.now()}`,
+            id: `ex-${nowMs}`,
             type: 'extension',
-            title: `Time Extension Granted (+${Math.round(addSecs / 60)} mins)`,
-            message: `The invigilator granted an extra ${Math.round(addSecs / 60)} minutes to your session.`,
+            title: `Time Extension Granted (+${Math.round(appliedDelta / 60)} mins)`,
+            message: `The invigilator granted an extra ${Math.round(appliedDelta / 60)} minutes to your session.`,
             timestamp: new Date().toISOString(),
           }, ...prev])
           setUnreadCommsCount(prev => prev + 1)
@@ -1680,6 +1723,10 @@ export default function QuizPage() {
           setIsExamPaused(srvPaused)
           isExamPausedRef.current = srvPaused
           if (srvPaused) soundFx.playSecurityAlertTone()
+        }
+
+        if (typeof ts.time_extended_seconds === 'number') {
+          studentExtendedSecondsRef.current = Math.max(0, Number(ts.time_extended_seconds))
         }
 
         if (typeof ts.remaining_seconds === 'number') {
@@ -1886,6 +1933,53 @@ export default function QuizPage() {
           latestHandleSubmitRef.current()
         }
       })
+      activeSocket.on('EXAM_TIME_EXTENDED', (evt: any) => {
+        const targetHt = String(evt?.hallTicket || '').toUpperCase().trim()
+        const myHt = String(hallTicket || '').toUpperCase().trim()
+        if (targetHt && myHt && targetHt !== myHt) return
+        const nowMs = Date.now()
+        if (nowMs - lastExtensionEventAtRef.current < 1500) return
+        lastExtensionEventAtRef.current = nowMs
+        const addSecs = Math.max(60, Number(evt?.added_seconds || 300))
+        const prevExt = studentExtendedSecondsRef.current
+        const nextExt = typeof evt?.total_extended_seconds === 'number'
+          ? Math.max(prevExt, Number(evt.total_extended_seconds))
+          : prevExt + addSecs
+        const appliedDelta = Math.max(0, nextExt - prevExt) || addSecs
+        studentExtendedSecondsRef.current = nextExt
+        setSession(prev => prev && prev.endTimeMs ? { ...prev, endTimeMs: prev.endTimeMs + appliedDelta * 1000 } : prev)
+        setTimeLeft(prev => prev + appliedDelta)
+        if (evt?.section_timers?.sections) {
+          const nextMap: Record<string, { remaining: number; total: number; expired: boolean; status?: 'pending' | 'active' | 'locked' | 'completed' }> = {}
+          for (const [sn, srv] of Object.entries(evt.section_timers.sections) as Array<[string, any]>) {
+            const st = srv.status as 'pending' | 'active' | 'locked' | 'completed'
+            nextMap[sn] = {
+              remaining: Math.max(0, Number(srv.remaining_seconds ?? srv.duration_seconds)),
+              total: Number(srv.duration_seconds || 600),
+              expired: st === 'locked' || st === 'completed' || Number(srv.remaining_seconds) <= 0,
+              status: st,
+            }
+          }
+          sectionTimersRef.current = nextMap
+          setSectionTimers(nextMap)
+        } else {
+          const nextSecTimers = { ...sectionTimersRef.current }
+          const curSecKey = Object.keys(nextSecTimers).find(k => nextSecTimers[k]?.status === 'active' || !nextSecTimers[k]?.expired)
+          if (curSecKey && nextSecTimers[curSecKey]) {
+            nextSecTimers[curSecKey] = {
+              ...nextSecTimers[curSecKey],
+              remaining: nextSecTimers[curSecKey].remaining + appliedDelta,
+              total: nextSecTimers[curSecKey].total + appliedDelta,
+            }
+            sectionTimersRef.current = nextSecTimers
+            setSectionTimers(nextSecTimers)
+          }
+        }
+        setTimeExtensionNotice(`⏱️ +${Math.round(appliedDelta / 60)} minutes extended by Exam Invigilator!`)
+        soundFx.playTimeExtensionChime()
+        setTimeout(() => setTimeExtensionNotice(''), 6000)
+        syncFromServerClock()
+      })
       activeSocket.on('timer:tick', (tick: any) => {
         if (typeof tick?.paused === 'boolean') {
           setIsExamPaused(tick.paused)
@@ -1897,10 +1991,10 @@ export default function QuizPage() {
           return
         }
         if (typeof tick?.remaining_seconds === 'number') {
-          const srvRem = Math.max(0, Number(tick.remaining_seconds))
+          const srvRem = Math.max(0, Number(tick.remaining_seconds) + studentExtendedSecondsRef.current)
           setTimeLeft((prev) => (Math.abs(prev - srvRem) >= 1 ? srvRem : prev))
           if (typeof tick?.adjusted_end_time_ms === 'number') {
-            setSession((prev) => (prev ? { ...prev, endTimeMs: tick.adjusted_end_time_ms } : prev))
+            setSession((prev) => (prev ? { ...prev, endTimeMs: tick.adjusted_end_time_ms + studentExtendedSecondsRef.current * 1000 } : prev))
           }
         }
       })

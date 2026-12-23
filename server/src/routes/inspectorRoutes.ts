@@ -144,6 +144,24 @@ router.post('/candidate-action', adminAuth, requireRole('super_admin', 'admin', 
     } else if (action === 'extend_time') {
       eventName = 'admin_extend_time';
       defaultMsg = `Inspector granted a +${Math.round(seconds / 60)} minute time extension.`;
+      // Persist authoritative time extension to Supabase + active section timers + Socket.IO room
+      try {
+        const { applyAttemptTimeExtension } = await import('../controllers/examCodeController');
+        const safeHt = targetHt.replace(/[,()"]/g, '').trim();
+        const { data: activeAtt } = await supabase
+          .from('exam_code_attempts')
+          .select('*')
+          .eq('exam_code', targetCode)
+          .or(`hall_ticket_no.ilike.${safeHt},hall_ticket.ilike.${safeHt}`)
+          .order('created_at', { ascending: false })
+          .limit(1)
+          .maybeSingle();
+        if (activeAtt) {
+          await applyAttemptTimeExtension(activeAtt, Number(seconds) || 300);
+        }
+      } catch (extErr) {
+        console.warn('[INSPECTOR] Persist extend_time notice:', extErr);
+      }
     } else if (action === 'terminate') {
       eventName = 'admin_terminate';
       defaultMsg = 'Your session has been terminated by the exam inspector for proctoring violations.';

@@ -130,6 +130,8 @@ export default function ExamCodesPage() {
     passout_year: string;
     section_ids: string[];
     proctoring_enabled: boolean;
+    fullscreen_lock: boolean;
+    tab_switch_detection: boolean;
     negative_marking: number;
     max_violations: number;
     watermark_opacity: number;
@@ -288,6 +290,8 @@ export default function ExamCodesPage() {
           section_ids: editingCode.section_ids,
           section_id: editingCode.section_ids[0] || null,
           proctoring_enabled: editingCode.proctoring_enabled,
+          fullscreen_lock: editingCode.fullscreen_lock !== false,
+          tab_switch_detection: editingCode.tab_switch_detection !== false,
           negative_marking: Number(editingCode.negative_marking || 0),
           max_violations: Number(editingCode.max_violations || 5),
           watermark_opacity: Number(editingCode.watermark_opacity || 0.08),
@@ -637,6 +641,8 @@ export default function ExamCodesPage() {
                             passout_year: ec.passout_year ? String(ec.passout_year) : '',
                             section_ids: allocatedSections,
                             proctoring_enabled: ec.proctoring_enabled !== false,
+                            fullscreen_lock: (ec as any).fullscreen_lock !== false,
+                            tab_switch_detection: (ec as any).tab_switch_detection !== false,
                             negative_marking: Number(ec.negative_marking || 0),
                             max_violations: Number(ec.max_violations || 5),
                             watermark_opacity: Number((ec as any).watermark_opacity || 0.08),
@@ -845,6 +851,8 @@ export default function ExamCodesPage() {
                             passout_year: ec.passout_year ? String(ec.passout_year) : '',
                             section_ids: Array.isArray(ec.section_ids) ? ec.section_ids : (ec.section_id ? [ec.section_id] : []),
                             proctoring_enabled: ec.proctoring_enabled !== false,
+                            fullscreen_lock: (ec as any).fullscreen_lock !== false,
+                            tab_switch_detection: (ec as any).tab_switch_detection !== false,
                             negative_marking: Number(ec.negative_marking || 0),
                             max_violations: Number(ec.max_violations || 5),
                             watermark_opacity: Number((ec as any).watermark_opacity || 0.08),
@@ -1332,15 +1340,44 @@ export default function ExamCodesPage() {
                   />
                 </div>
               </div>
-              <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: '0.84rem', color: '#E2E8F0', cursor: 'pointer', marginTop: 4 }}>
-                <input
-                  type="checkbox"
-                  checked={editingCode.watermark_show_exam_code !== false}
-                  onChange={e => setEditingCode({ ...editingCode, watermark_show_exam_code: e.target.checked })}
-                  style={{ width: 15, height: 15, accentColor: '#EAA812' }}
-                />
-                <span>Show Exam Code in diagonal watermark (Candidate Name + Hall Ticket always visible; Qs &amp; MCQ options swap automatically per student)</span>
-              </label>
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 6, marginTop: 4 }}>
+                <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: '0.84rem', color: '#E2E8F0', cursor: 'pointer' }}>
+                  <input
+                    type="checkbox"
+                    checked={editingCode.proctoring_enabled !== false}
+                    onChange={e => setEditingCode({ ...editingCode, proctoring_enabled: e.target.checked })}
+                    style={{ width: 15, height: 15, accentColor: '#EAA812' }}
+                  />
+                  <span>Camera Violations Enabled (No Person Detection, Multi-Face Detection &amp; Camera Off)</span>
+                </label>
+                <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: '0.84rem', color: '#E2E8F0', cursor: 'pointer' }}>
+                  <input
+                    type="checkbox"
+                    checked={editingCode.fullscreen_lock !== false}
+                    onChange={e => setEditingCode({ ...editingCode, fullscreen_lock: e.target.checked })}
+                    style={{ width: 15, height: 15, accentColor: '#EAA812' }}
+                  />
+                  <span>Out-of-Screen / Fullscreen Exit Violation Lock</span>
+                </label>
+                <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: '0.84rem', color: '#E2E8F0', cursor: 'pointer' }}>
+                  <input
+                    type="checkbox"
+                    checked={editingCode.tab_switch_detection !== false}
+                    onChange={e => setEditingCode({ ...editingCode, tab_switch_detection: e.target.checked })}
+                    style={{ width: 15, height: 15, accentColor: '#EAA812' }}
+                  />
+                  <span>Tab Switch / Window Minimize Violation Detection</span>
+                </label>
+                <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: '0.84rem', color: '#E2E8F0', cursor: 'pointer' }}>
+                  <input
+                    type="checkbox"
+                    checked={editingCode.watermark_show_exam_code !== false}
+                    onChange={e => setEditingCode({ ...editingCode, watermark_show_exam_code: e.target.checked })}
+                    style={{ width: 15, height: 15, accentColor: '#EAA812' }}
+                  />
+                  <span>Show Exam Code in diagonal watermark (Candidate Name + Hall Ticket always visible)</span>
+                </label>
+              </div>
               <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 10, marginTop: 8 }}>
                 <button type="button" className="btn btn-secondary" onClick={() => setEditingCode(null)} disabled={editSaving}>Cancel</button>
                 <button type="submit" className="btn btn-primary" disabled={editSaving}>{editSaving ? 'Saving...' : 'Save Changes'}</button>

@@ -3647,14 +3647,22 @@ export async function submitExamCodeAttempt(req: Request, res: Response): Promis
     let givenRaw = finalAnswers[q.id];
     if (dbType === 'coding' || dbType === 'essay') {
       const textAns = String((codeAnswers || {})[q.id] ?? givenRaw ?? '').trim();
+      const diagramTag = Array.isArray(q.tags) ? q.tags.find((t: any) => String(t).startsWith('diagram:')) : null;
+      const resolvedDiagUrl = q.diagram_url || q.image_url || (diagramTag ? String(diagramTag).slice('diagram:'.length) : null) || null;
       const reviewItem: any = {
         id: q.id,
         index: idx + 1,
         section: secName,
         question_type: semanticType,
         question_text: q.question_text || q.question || '',
+        starter_code: q.starter_code || null,
+        code_snippet: q.starter_code || null,
+        diagram_url: resolvedDiagUrl,
+        image_url: resolvedDiagUrl,
         marks: dbType === 'essay' ? 0 : (Number(q.marks) > 0 ? Number(q.marks) : 1),
+        earned_marks: 0,
         student_answer: textAns || null,
+        student_answer_text: textAns || null,
         status: textAns ? 'evaluated' : 'unanswered',
       };
       if (answerRevealEnabled && q.explanation) {
@@ -3693,14 +3701,23 @@ export async function submitExamCodeAttempt(req: Request, res: Response): Promis
     const status = isUnanswered ? 'unanswered' : isCorrect ? 'correct' : 'wrong';
     const optTextMap: Record<string, string> = { A: opts.a, B: opts.b, C: opts.c, D: opts.d };
 
+    const diagramTagMcq = Array.isArray(q.tags) ? q.tags.find((t: any) => String(t).startsWith('diagram:')) : null;
+    const resolvedDiagMcq = q.diagram_url || q.image_url || (diagramTagMcq ? String(diagramTagMcq).slice('diagram:'.length) : null) || null;
+    const qMarksMcq = Number(q.marks) > 0 ? Number(q.marks) : 1;
+    const qPenaltyMcq = Number(q.penalty ?? q.negative_marks ?? 0);
     const reviewItem: any = {
       id: q.id,
       index: idx + 1,
       section: secName,
       question_type: semanticType,
       question_text: q.question_text || q.question || '',
+      starter_code: q.starter_code || null,
+      code_snippet: q.starter_code || null,
+      diagram_url: resolvedDiagMcq,
+      image_url: resolvedDiagMcq,
       options: opts,
-      marks: Number(q.marks) > 0 ? Number(q.marks) : 1,
+      marks: qMarksMcq,
+      earned_marks: isCorrect ? qMarksMcq : (status === 'wrong' && qPenaltyMcq > 0 ? -qPenaltyMcq : 0),
       student_answer: isUnanswered
         ? null
         : isRawOptFallback
@@ -4599,6 +4616,7 @@ export async function getExamCodeResumeState(req: Request, res: Response): Promi
     server_clock: examClockResume,
     remaining_seconds: examClockResume.remaining_seconds,
     adjusted_end_time_ms: examClockResume.adjusted_end_time_ms,
+    time_extended_seconds: Math.max(0, Number(attempt?.time_extended_seconds || 0)),
     paused: examClockResume.paused,
     stopped: examClockResume.stopped,
     last_question_index: attempt.last_question_index ?? 0,
@@ -6611,13 +6629,72 @@ export async function confirmImportQuestions(req: Request, res: Response): Promi
 }
 
 /**
+ * Persists a time extension on both attempt.time_extended_seconds AND the active section inside attempt.section_timers,
+ * then broadcasts EXAM_TIME_EXTENDED to the candidate's live Socket.IO exam room.
+ */
+export async function applyAttemptTimeExtension(attempt: any, addedSecondsRaw: number): Promise<{
+  extendedSec: number;
+  addedSeconds: number;
+  updatedSectionTimers: any;
+}> {
+  const addedSeconds = Math.max(60, Math.round(Number(addedSecondsRaw) || 300));
+  const extendedSec = Math.max(0, Number(attempt?.time_extended_seconds || 0) + addedSeconds);
+  let updatedSectionTimers: any = attempt?.section_timers || null;
+
+  if (updatedSectionTimers && typeof updatedSectionTimers === 'object' && updatedSectionTimers.sections && typeof updatedSectionTimers.sections === 'object') {
+    const clonedSections: Record<string, any> = {};
+    for (const [k, v] of Object.entries(updatedSectionTimers.sections)) {
+      clonedSections[k] = v && typeof v === 'object' ? { ...(v as Record<string, any>) } : v;
+    }
+    const activeKey =
+      (updatedSectionTimers.active_section && clonedSections[updatedSectionTimers.active_section] ? updatedSectionTimers.active_section : null) ||
+      Object.keys(clonedSections).find((k) => clonedSections[k]?.status === 'active') ||
+      Object.keys(clonedSections)[0];
+    if (activeKey && clonedSections[activeKey]) {
+      clonedSections[activeKey].duration_seconds = Math.max(60, Number(clonedSections[activeKey].duration_seconds || 600) + addedSeconds);
+      clonedSections[activeKey].remaining_seconds = Math.max(0, Number(clonedSections[activeKey].remaining_seconds || 0) + addedSeconds);
+    }
+    updatedSectionTimers = {
+      ...updatedSectionTimers,
+      sections: clonedSections,
+    };
+  }
+
+  await supabase
+    .from('exam_code_attempts')
+    .update({
+      time_extended_seconds: extendedSec,
+      ...(updatedSectionTimers ? { section_timers: updatedSectionTimers } : {}),
+    })
+    .eq('id', attempt.id);
+
+  try {
+    const { io: extIo } = await import('../services/socketService');
+    if (extIo) {
+      const codeUpper = String(attempt.exam_code || '').toUpperCase().trim();
+      const htUpper = String(attempt.hall_ticket_no || '').toUpperCase().trim();
+      extIo.to(`exam:${codeUpper}`).emit('EXAM_TIME_EXTENDED', {
+        examCode: codeUpper,
+        hallTicket: htUpper,
+        attemptId: attempt.id,
+        added_seconds: addedSeconds,
+        total_extended_seconds: extendedSec,
+        section_timers: updatedSectionTimers || undefined,
+      });
+    }
+  } catch { }
+
+  return { extendedSec, addedSeconds, updatedSectionTimers };
+}
+
+/**
  * POST /api/admin/attempts/:id/extend-time
  * Phase 3 Live Monitor: Extends candidate time by X minutes
  */
 export async function extendAttemptTime(req: Request, res: Response): Promise<void> {
   const { id } = req.params;
   const { minutes } = req.body;
-  const mins = parseInt(String(minutes || '10'), 10);
+  const mins = Math.max(1, parseInt(String(minutes || '5'), 10) || 5);
 
   const { data: attempt, error } = await supabase
     .from('exam_code_attempts')
@@ -6630,26 +6707,7 @@ export async function extendAttemptTime(req: Request, res: Response): Promise<vo
     return;
   }
 
-  const extendedSec = Math.max(0, (attempt.time_extended_seconds || 0) + mins * 60);
-  await supabase
-    .from('exam_code_attempts')
-    .update({ time_extended_seconds: extendedSec })
-    .eq('id', id);
-
-  try {
-    const { io: extIo } = await import('../services/socketService');
-    if (extIo) {
-      const codeUpper = String(attempt.exam_code || '').toUpperCase().trim();
-      const htUpper = String(attempt.hall_ticket_no || '').toUpperCase().trim();
-      extIo.to(`exam:${codeUpper}`).emit('EXAM_TIME_EXTENDED', {
-        examCode: codeUpper,
-        hallTicket: htUpper,
-        attemptId: id,
-        added_seconds: mins * 60,
-        total_extended_seconds: extendedSec,
-      });
-    }
-  } catch { }
+  const { extendedSec } = await applyAttemptTimeExtension(attempt, mins * 60);
 
   res.json({
     success: true,

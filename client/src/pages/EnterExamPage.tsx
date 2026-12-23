@@ -140,6 +140,7 @@ export default function EnterExamPage() {
             device_id: getClientDeviceId(),
             tab_id: getClientTabId(),
           },
+          timeout: 15000,
           withCredentials: true,
           headers: {
             ...(entryToken ? { Authorization: `Bearer ${entryToken}` } : {}),

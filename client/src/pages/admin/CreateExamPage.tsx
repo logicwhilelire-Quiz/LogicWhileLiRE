@@ -118,6 +118,11 @@ export interface ExamMeta {
   end_time: string
   instructions: string
   is_proctored: boolean
+  fullscreen_lock: boolean
+  tab_switch_detection: boolean
+  detect_no_face: boolean
+  detect_multiple_faces: boolean
+  detect_camera_off: boolean
   is_randomized: boolean
   shuffle_options: boolean
   allow_reentry: boolean
@@ -2038,7 +2043,12 @@ function Step5QuestionPaper({
         </div>
         <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>
           {[
-            { key: 'is_proctored', label: 'AI Face & Camera Proctoring' },
+            { key: 'is_proctored', label: 'AI Face & Camera Proctoring Required' },
+            { key: 'detect_no_face', label: 'No Person Detection (Violation)' },
+            { key: 'detect_multiple_faces', label: 'Multi-Face Detection (Violation)' },
+            { key: 'detect_camera_off', label: 'Camera Off / Covered Detection' },
+            { key: 'fullscreen_lock', label: 'Out-of-Screen / Fullscreen Exit Lock' },
+            { key: 'tab_switch_detection', label: 'Tab / Window Switch Detection' },
             { key: 'is_randomized', label: 'Shuffle question order per student' },
             { key: 'shuffle_options', label: 'Shuffle answer options per student' },
             { key: 'allow_reentry', label: 'Allow Terminated Student Re-Entry' },
@@ -2349,6 +2359,11 @@ export default function CreateExamPage() {
     end_time: '',
     instructions: 'Read all questions carefully. Do not switch tabs or exit fullscreen during the assessment.',
     is_proctored: true,
+    fullscreen_lock: true,
+    tab_switch_detection: true,
+    detect_no_face: true,
+    detect_multiple_faces: true,
+    detect_camera_off: true,
     is_randomized: true,
     shuffle_options: true,
     allow_reentry: true,
@@ -2441,6 +2456,8 @@ export default function CreateExamPage() {
         allow_reentry: Boolean(form.allow_reentry),
         watermark_show_exam_code: Boolean(form.watermark_show_exam_code),
         watermark_opacity: Number(form.watermark_opacity || 0.1),
+        fullscreen_lock: Boolean(form.fullscreen_lock),
+        tab_switch_detection: Boolean(form.tab_switch_detection),
         section_meta: form.section_meta || [],
         questions: questions.filter(q => q.valid !== false),
       }

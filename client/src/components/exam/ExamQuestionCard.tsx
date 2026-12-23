@@ -289,57 +289,64 @@ function QuestionCodeSnippet({ code, language }: { code: string; language: strin
         </div>
       </div>
 
-      {/* Code Editor Body */}
+      {/* Code Editor Body: unified single scroll container with aligned row-by-row gutter + code */}
       <div
         style={{
-          display: 'flex',
           padding: '10px 0',
           fontFamily: 'ui-monospace, SFMono-Regular, "JetBrains Mono", Menlo, Consolas, monospace',
           fontSize: '0.88rem',
-          lineHeight: 1.55,
-          maxHeight: 205,
+          lineHeight: 1.65,
+          maxHeight: 340,
           overflowY: 'auto',
           overflowX: 'auto',
           borderRadius: '0 0 12px 12px',
         }}
       >
-        {/* Line Numbers Gutter */}
-        <div
-          style={{
-            userSelect: 'none',
-            padding: '0 14px 0 16px',
-            textAlign: 'right',
-            color: '#475569',
-            borderRight: '1px solid rgba(255, 255, 255, 0.06)',
-            flexShrink: 0,
-            fontSize: '0.82rem',
-            lineHeight: 1.65,
-          }}
-        >
-          {lines.map((_, i) => (
-            <div key={i}>{i + 1}</div>
+        <div style={{ minWidth: 'max-content', width: '100%' }}>
+          {lines.map((line, idx) => (
+            <div
+              key={idx}
+              style={{
+                display: 'flex',
+                alignItems: 'baseline',
+                minHeight: '1.45em',
+              }}
+            >
+              <span
+                style={{
+                  userSelect: 'none',
+                  width: 44,
+                  padding: '0 12px 0 10px',
+                  textAlign: 'right',
+                  color: '#64748B',
+                  borderRight: '1px solid rgba(255, 255, 255, 0.08)',
+                  flexShrink: 0,
+                  fontSize: '0.82rem',
+                  lineHeight: 1.65,
+                  boxSizing: 'border-box',
+                }}
+              >
+                {idx + 1}
+              </span>
+              <pre
+                className="lw-code-pre"
+                style={{
+                  margin: 0,
+                  padding: '0 18px',
+                  fontFamily: 'inherit',
+                  fontSize: 'inherit',
+                  lineHeight: 1.65,
+                  color: '#F1F5F9',
+                  whiteSpace: 'pre',
+                  tabSize: 4,
+                  flex: 1,
+                }}
+              >
+                {formatCodeLine(line) || ' '}
+              </pre>
+            </div>
           ))}
         </div>
-
-        {/* Code Content */}
-        <pre
-          style={{
-            margin: 0,
-            padding: '0 18px',
-            fontFamily: 'inherit',
-            fontSize: 'inherit',
-            lineHeight: 1.65,
-            color: '#F1F5F9',
-            whiteSpace: 'pre',
-            tabSize: 4,
-            flex: 1,
-            overflowX: 'auto',
-          }}
-        >
-          {lines.map((line, idx) => (
-            <div key={idx}>{formatCodeLine(line) || ' '}</div>
-          ))}
-        </pre>
       </div>
     </div>
   )

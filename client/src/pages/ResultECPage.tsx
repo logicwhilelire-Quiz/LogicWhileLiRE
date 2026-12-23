@@ -2,6 +2,7 @@ import { useState, useEffect, lazy, Suspense } from 'react'
 import { useParams, useLocation, useNavigate, Link } from 'react-router-dom'
 import { motion } from 'framer-motion'
 import axios from 'axios'
+import { ResponsiveContainer, PieChart, Pie, Cell, Tooltip, Legend, BarChart, Bar, XAxis, YAxis, CartesianGrid } from 'recharts'
 import { API_BASE_URL } from '../lib/config'
 import { getStaffSessionUser, hasStaffToken, getActivePortalToken } from '../lib/staffSession'
 import SiteHeader from '../components/SiteHeader'
@@ -83,6 +84,10 @@ interface ResultData {
     timestamp?: string | null
     is_false_positive?: boolean
   }>
+  violation_summary?: {
+    camera: { no_face: number; multiple_faces: number; camera_disabled: number; camera_covered: number; looking_away: number; total: number }
+    screen: { fullscreen_exit: number; tab_switch: number; window_minimize: number; restricted_shortcut: number; total: number }
+  }
   answer_reveal_enabled?: boolean
   highlights?: {
     caliber_band?: string
@@ -107,6 +112,10 @@ interface ResultData {
     section: string
     question_type: string
     question_text: string
+    starter_code?: string | null
+    code_snippet?: string | null
+    diagram_url?: string | null
+    image_url?: string | null
     options?: Record<string, string> | null
     marks: number
     earned_marks?: number
@@ -1034,6 +1043,34 @@ export default function ResultECPage() {
               </div>
             </div>
 
+            {/* Camera vs Screen Violation Categorization Summary */}
+            {activeResult.violation_summary && (
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: 12, marginTop: 14 }}>
+                <div style={{ background: 'var(--color-bg)', border: '1px solid var(--color-border)', borderRadius: 'var(--radius-sm)', padding: '12px 14px' }}>
+                  <div style={{ fontSize: '0.72rem', fontWeight: 800, color: '#F59E0B', textTransform: 'uppercase', letterSpacing: '0.04em', marginBottom: 6 }}>
+                    Camera Violations ({activeResult.violation_summary.camera.total})
+                  </div>
+                  <div style={{ fontSize: '0.76rem', color: 'var(--color-text-muted)', display: 'flex', flexDirection: 'column', gap: 3 }}>
+                    <div>No Person Detected: <strong style={{ color: 'var(--color-text)' }}>{activeResult.violation_summary.camera.no_face}</strong></div>
+                    <div>Multiple Faces Detected: <strong style={{ color: 'var(--color-text)' }}>{activeResult.violation_summary.camera.multiple_faces}</strong></div>
+                    <div>Camera Off / Covered: <strong style={{ color: 'var(--color-text)' }}>{activeResult.violation_summary.camera.camera_disabled + activeResult.violation_summary.camera.camera_covered}</strong></div>
+                    <div>Looking Away Advisories: <strong style={{ color: 'var(--color-text)' }}>{activeResult.violation_summary.camera.looking_away}</strong></div>
+                  </div>
+                </div>
+                <div style={{ background: 'var(--color-bg)', border: '1px solid var(--color-border)', borderRadius: 'var(--radius-sm)', padding: '12px 14px' }}>
+                  <div style={{ fontSize: '0.72rem', fontWeight: 800, color: '#38BDF8', textTransform: 'uppercase', letterSpacing: '0.04em', marginBottom: 6 }}>
+                    Screen &amp; Focus Violations ({activeResult.violation_summary.screen.total})
+                  </div>
+                  <div style={{ fontSize: '0.76rem', color: 'var(--color-text-muted)', display: 'flex', flexDirection: 'column', gap: 3 }}>
+                    <div>Out of Screen / Fullscreen Exit: <strong style={{ color: 'var(--color-text)' }}>{activeResult.violation_summary.screen.fullscreen_exit}</strong></div>
+                    <div>Tab / Window Switch: <strong style={{ color: 'var(--color-text)' }}>{activeResult.violation_summary.screen.tab_switch}</strong></div>
+                    <div>Window Minimized: <strong style={{ color: 'var(--color-text)' }}>{activeResult.violation_summary.screen.window_minimize}</strong></div>
+                    <div>Restricted Shortcuts: <strong style={{ color: 'var(--color-text)' }}>{activeResult.violation_summary.screen.restricted_shortcut}</strong></div>
+                  </div>
+                </div>
+              </div>
+            )}
+
             {Array.isArray(activeResult.violation_timeline) && activeResult.violation_timeline.length > 0 && (
               <div style={{
                 marginTop: 14,
@@ -1148,6 +1185,82 @@ export default function ResultECPage() {
             </div>
           </div>
         )}
+
+        {/* ─── INTERACTIVE PIE CHART & SECTION BAR GRAPH ANALYTICS ─── */}
+        {(() => {
+          const cVal = Number(resolvedCorrect ?? 0)
+          const wVal = Number(resolvedWrong ?? 0)
+          const uVal = Number(activeResult.unanswered ?? 0)
+          const pieData = [
+            { name: 'Correct', value: cVal, color: '#10B981' },
+            { name: 'Wrong', value: wVal, color: '#EF4444' },
+            { name: 'Skipped', value: uVal, color: '#F59E0B' },
+          ].filter(d => d.value > 0)
+          const barData = (!isResultsPendingPublish && Array.isArray(activeResult.highlights?.sections) ? activeResult.highlights!.sections : [])
+            .map((s) => ({
+              section: s.section.length > 16 ? `${s.section.slice(0, 15)}…` : s.section,
+              Score: Number(s.score || 0),
+              MaxMarks: Number(s.max_score || 0),
+              Accuracy: Number(s.accuracy_pct || 0),
+            }))
+          if (pieData.length === 0 && barData.length === 0) return null
+          return (
+            <div style={{
+              background: 'var(--color-surface)',
+              border: '1px solid var(--color-border)',
+              borderRadius: 'var(--radius-lg)',
+              padding: 24,
+              marginBottom: 32,
+              boxShadow: '0 1px 4px rgba(0,0,0,0.06)',
+            }}>
+              <h3 style={{ fontFamily: 'var(--font-display)', fontSize: '1.1rem', fontWeight: 700, marginBottom: 16 }}>
+                Visual Score Graphs &amp; Response Pie Chart
+              </h3>
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(290px, 1fr))', gap: 20 }}>
+                {pieData.length > 0 && (
+                  <div style={{ background: 'var(--color-bg)', border: '1px solid var(--color-border)', borderRadius: 12, padding: 14 }}>
+                    <div style={{ fontSize: '0.8rem', fontWeight: 700, color: 'var(--color-text-muted)', marginBottom: 8, textAlign: 'center' }}>
+                      Question Response Breakdown
+                    </div>
+                    <div style={{ width: '100%', height: 240 }}>
+                      <ResponsiveContainer width="100%" height={240}>
+                        <PieChart>
+                          <Pie data={pieData} dataKey="value" nameKey="name" cx="50%" cy="50%" innerRadius={48} outerRadius={82} paddingAngle={3}>
+                            {pieData.map((entry, idx) => (
+                              <Cell key={idx} fill={entry.color} />
+                            ))}
+                          </Pie>
+                          <Tooltip />
+                          <Legend />
+                        </PieChart>
+                      </ResponsiveContainer>
+                    </div>
+                  </div>
+                )}
+                {barData.length > 0 && (
+                  <div style={{ background: 'var(--color-bg)', border: '1px solid var(--color-border)', borderRadius: 12, padding: 14 }}>
+                    <div style={{ fontSize: '0.8rem', fontWeight: 700, color: 'var(--color-text-muted)', marginBottom: 8, textAlign: 'center' }}>
+                      Section Marks vs Max Marks
+                    </div>
+                    <div style={{ width: '100%', height: 240 }}>
+                      <ResponsiveContainer width="100%" height={240}>
+                        <BarChart data={barData} margin={{ top: 10, right: 16, left: 0, bottom: 10 }}>
+                          <CartesianGrid strokeDasharray="3 3" stroke="rgba(148,163,184,0.2)" />
+                          <XAxis dataKey="section" tick={{ fill: '#94A3B8', fontSize: 11 }} />
+                          <YAxis tick={{ fill: '#94A3B8', fontSize: 11 }} />
+                          <Tooltip />
+                          <Legend />
+                          <Bar dataKey="Score" fill="#FF7A00" radius={[4, 4, 0, 0]} />
+                          <Bar dataKey="MaxMarks" fill="#2563EB" radius={[4, 4, 0, 0]} />
+                        </BarChart>
+                      </ResponsiveContainer>
+                    </div>
+                  </div>
+                )}
+              </div>
+            </div>
+          )
+        })()}
 
         {/* ─── PERFORMANCE HIGHLIGHTS & CALIBER BREAKDOWN ─── */}
         {!isResultsPendingPublish && activeResult.highlights && Array.isArray(activeResult.highlights.sections) && activeResult.highlights.sections.length > 0 && (
@@ -1297,6 +1410,34 @@ export default function ResultECPage() {
                       <pre style={{ margin: '0 0 10px', whiteSpace: 'pre-wrap', fontFamily: 'inherit', fontSize: '0.9rem', fontWeight: 600, color: 'var(--color-text)' }}>
                         {qr.question_text}
                       </pre>
+                      {(qr.diagram_url || qr.image_url) && (
+                        <div style={{ margin: '0 0 12px', padding: 10, borderRadius: 10, background: '#FFFFFF', border: '1px solid rgba(56,189,248,0.35)', textAlign: 'center' }}>
+                          <img
+                            src={qr.diagram_url || qr.image_url || ''}
+                            alt={`Diagram for Question ${qr.index}`}
+                            style={{ maxWidth: '100%', maxHeight: 240, objectFit: 'contain', display: 'block', margin: '0 auto', borderRadius: 6 }}
+                          />
+                        </div>
+                      )}
+                      {(qr.starter_code || qr.code_snippet) && (
+                        <div style={{ margin: '0 0 12px', borderRadius: 10, background: '#070B14', border: '1px solid rgba(255,180,0,0.32)', overflow: 'hidden' }}>
+                          <div style={{ padding: '6px 12px', background: 'rgba(255,180,0,0.1)', borderBottom: '1px solid rgba(255,180,0,0.2)', fontSize: '0.7rem', fontWeight: 800, color: '#FFB400', letterSpacing: '0.05em', textTransform: 'uppercase' }}>
+                            {qr.question_type === 'code' ? 'Problem Code / Reference' : 'Pseudocode / Code Snippet'}
+                          </div>
+                          <div style={{ padding: '10px 0', overflowX: 'auto', maxHeight: 340, overflowY: 'auto' }}>
+                            {String(qr.starter_code || qr.code_snippet || '').split('\n').map((cLine, cIdx) => (
+                              <div key={cIdx} style={{ display: 'flex', alignItems: 'baseline', fontFamily: 'ui-monospace, SFMono-Regular, Menlo, Consolas, monospace', fontSize: '0.82rem', lineHeight: 1.6 }}>
+                                <span style={{ width: 38, paddingRight: 10, textAlign: 'right', color: '#64748B', borderRight: '1px solid rgba(255,255,255,0.08)', flexShrink: 0, userSelect: 'none' }}>
+                                  {cIdx + 1}
+                                </span>
+                                <pre className="lw-code-pre" style={{ margin: 0, padding: '0 14px', color: '#F1F5F9', whiteSpace: 'pre', fontFamily: 'inherit' }}>
+                                  {cLine || ' '}
+                                </pre>
+                              </div>
+                            ))}
+                          </div>
+                        </div>
+                      )}
                       {optEntries.length > 0 ? (
                         <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: 8, marginBottom: 8 }}>
                           {optEntries.map(([optKey, optText]) => {
@@ -1323,8 +1464,11 @@ export default function ResultECPage() {
                           })}
                         </div>
                       ) : (
-                        <div style={{ fontSize: '0.82rem', padding: '8px 10px', borderRadius: 8, background: 'rgba(255,255,255,0.03)', border: '1px solid var(--color-border)', marginBottom: 8 }}>
-                          <strong>Your Response:</strong> {qr.student_answer_text || qr.student_answer || 'No response submitted'}
+                        <div style={{ fontSize: '0.82rem', padding: '10px 12px', borderRadius: 8, background: 'rgba(255,255,255,0.03)', border: '1px solid var(--color-border)', marginBottom: 8 }}>
+                          <div style={{ fontWeight: 800, marginBottom: 6, color: '#38BDF8' }}>Your Submitted Code / Response:</div>
+                          <pre className="lw-code-pre" style={{ margin: 0, padding: '10px 12px', borderRadius: 8, background: '#070B14', color: '#F1F5F9', whiteSpace: 'pre-wrap', overflowX: 'auto', fontFamily: 'ui-monospace, SFMono-Regular, Menlo, Consolas, monospace', fontSize: '0.8rem', lineHeight: 1.55 }}>
+                            {qr.student_answer_text || qr.student_answer || 'No response submitted'}
+                          </pre>
                         </div>
                       )}
                       {qr.explanation && (

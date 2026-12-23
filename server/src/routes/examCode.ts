@@ -171,21 +171,32 @@ const handleExamCodeStart = async (req: any, res: any) => {
       return res.status(404).json({ success: false, error: 'Exam not found or unavailable', code: 'EXAM_NOT_FOUND' });
     }
 
-    // Enforce student targeting (returns 404 so untargeted students cannot tell exam exists)
-    const isEligible = await validateStudentEligibility(exam, hallTicket);
+    // Enforce student targeting, email verification, and preload exam questions in parallel for fast exam launch
+    const safeHt = sanitizePostgrestValue(hallTicket);
+    const effectiveCodePre = exam.exam_code || code;
+    const [isEligible, studentQueryRes, attemptQueryRes, preloadedQuestions] = await Promise.all([
+      validateStudentEligibility(exam, hallTicket),
+      supabase
+        .from('students')
+        .select('id, name, email, is_verified')
+        .or(`hall_ticket.eq.${safeHt},roll_number.eq.${safeHt}`)
+        .limit(10),
+      supabase
+        .from('exam_code_attempts')
+        .select('id, status, start_time, override_reason, session_token, section_timers, time_extended_seconds')
+        .eq('exam_code', effectiveCodePre)
+        .eq('hall_ticket_no', hallTicket)
+        .order('created_at', { ascending: false })
+        .limit(1)
+        .maybeSingle(),
+      getQuestionsForExamCached(effectiveCodePre),
+    ]);
+
     if (!isEligible) {
       return res.status(404).json({ success: false, error: 'Exam not found or unavailable for your section', code: 'EXAM_NOT_FOUND' });
     }
 
-    // Enforce student email verification (Item 9)
-    const safeHt = sanitizePostgrestValue(hallTicket);
-    const { data: studentRecords } = await supabase
-      .from('students')
-      .select('id, email, is_verified')
-      .or(`hall_ticket.eq.${safeHt},roll_number.eq.${safeHt}`)
-      .limit(10);
-
-    const studentRecord = studentRecords?.[0];
+    const studentRecord = studentQueryRes.data?.[0];
 
     if (studentRecord && studentRecord.is_verified === false) {
       return res.status(403).json({
@@ -197,7 +208,7 @@ const handleExamCodeStart = async (req: any, res: any) => {
 
     // Enforce inspector start (Item 3)
     const isDemoExam = false;
-    const effectiveCode = exam.exam_code || code;
+    const effectiveCode = effectiveCodePre;
     const isExamStarted = Boolean(
       exam.started_at ||
       exam.is_launched
@@ -225,21 +236,16 @@ const handleExamCodeStart = async (req: any, res: any) => {
     let existingAttemptToken: string | null = null;
     let existingAttemptOverride: string | null = null;
     let existingSectionTimers: any = null;
+    let existingExtendedSec = 0;
     if (!isDemoExam) {
-      const { data: attemptRecord } = await supabase
-        .from('exam_code_attempts')
-        .select('id, status, start_time, override_reason, session_token, section_timers')
-        .eq('exam_code', effectiveCode)
-        .eq('hall_ticket_no', hallTicket)
-        .order('created_at', { ascending: false })
-        .limit(1)
-        .maybeSingle();
+      const attemptRecord = attemptQueryRes.data;
 
       if (attemptRecord) {
         existingAttemptId = String(attemptRecord.id);
         existingAttemptToken = attemptRecord.session_token ? String(attemptRecord.session_token) : null;
         existingAttemptOverride = attemptRecord.override_reason ? String(attemptRecord.override_reason) : null;
         existingSectionTimers = attemptRecord.section_timers || null;
+        existingExtendedSec = Math.max(0, Number(attemptRecord.time_extended_seconds || 0));
         if (['completed', 'submitted', 'auto_submitted_expired'].includes(attemptRecord.status)) {
           return res.status(409).json({
             success: false,
@@ -289,8 +295,8 @@ const handleExamCodeStart = async (req: any, res: any) => {
       }
     }
 
-    let questions = await getQuestionsForExamCached(effectiveCode);
-    if (!questions || questions.length === 0 || (Number(exam.total_questions || 0) > questions.length)) {
+    let questions = preloadedQuestions;
+    if (!questions || questions.length === 0) {
       invalidateExamCaches(effectiveCode);
       questions = await getQuestionsForExamCached(effectiveCode);
     }
@@ -400,7 +406,7 @@ const handleExamCodeStart = async (req: any, res: any) => {
 
     const nowMs = Date.now();
     const durationMinutes = exam?.duration_minutes || exam?.duration || 60;
-    const durationSec = startedState?.duration_seconds || (durationMinutes * 60);
+    const durationSec = (startedState?.duration_seconds || (durationMinutes * 60)) + existingExtendedSec;
     const durationMs = durationSec * 1000;
 
     // Synchronize server-controlled per-section timers (zero time carry-forward; persisted across refresh)
@@ -528,6 +534,7 @@ const handleExamCodeStart = async (req: any, res: any) => {
       options_shuffled: shouldShuffleOptions,
       server_time: nowMs,
       time_left_seconds: timeLeftSeconds,
+      time_extended_seconds: existingExtendedSec,
       section_timers: syncedSectionTimers,
       active_section: syncedSectionTimers.active_section,
       attempt_id: activeAttemptId,

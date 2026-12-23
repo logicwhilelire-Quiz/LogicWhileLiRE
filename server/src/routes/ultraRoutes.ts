@@ -1545,7 +1545,7 @@ router.get('/exam-code/:code/result', async (req: Request, res: Response) => {
     } catch {
       const { data: fallbackQs } = await supabase
         .from('questions_ec')
-        .select('id, question, marks, topic, option_a, option_b, option_c, option_d, correct_answer, question_type')
+        .select('id, question, question_text, starter_code, diagram_url, image_url, tags, explanation, marks, topic, section, option_a, option_b, option_c, option_d, correct_answer, question_type')
         .eq('exam_code', String(code).toUpperCase());
       qList = fallbackQs || [];
     }
@@ -1711,6 +1711,8 @@ router.get('/exam-code/:code/result', async (req: Request, res: Response) => {
           const textAns = String(codeAns[q.id] ?? finalAnsMap[q.id] ?? '').trim();
           const stStatus = textAns ? 'evaluated' : 'unanswered';
           if (!textAns) secAgg.unanswered += 1;
+          const tagDiag = Array.isArray(q.tags) ? q.tags.find((t: any) => String(t).startsWith('diagram:')) : null;
+          const resolvedDiag = q.diagram_url || q.image_url || (tagDiag ? String(tagDiag).slice('diagram:'.length) : null) || null;
           if (canRevealAnswers) {
             questionReview.push({
               id: q.id,
@@ -1718,6 +1720,10 @@ router.get('/exam-code/:code/result', async (req: Request, res: Response) => {
               section: secName,
               question_type: isEssayQ ? 'essay' : 'code',
               question_text: q.question_text || q.question || '',
+              starter_code: q.starter_code || null,
+              code_snippet: q.starter_code || null,
+              diagram_url: resolvedDiag,
+              image_url: resolvedDiag,
               options: null,
               student_answer: textAns || null,
               student_answer_text: textAns || null,
@@ -1800,6 +1806,8 @@ router.get('/exam-code/:code/result', async (req: Request, res: Response) => {
           secAgg.unanswered += 1;
         }
 
+        const tagDiagMcq = Array.isArray(q.tags) ? q.tags.find((t: any) => String(t).startsWith('diagram:')) : null;
+        const resolvedDiagMcq = q.diagram_url || q.image_url || (tagDiagMcq ? String(tagDiagMcq).slice('diagram:'.length) : null) || null;
         if (canRevealAnswers) {
           questionReview.push({
             id: q.id,
@@ -1807,6 +1815,10 @@ router.get('/exam-code/:code/result', async (req: Request, res: Response) => {
             section: secName,
             question_type: qt || 'mcq',
             question_text: q.question_text || q.question || '',
+            starter_code: q.starter_code || null,
+            code_snippet: q.starter_code || null,
+            diagram_url: resolvedDiagMcq,
+            image_url: resolvedDiagMcq,
             options: optsObj,
             student_answer: hasGiven ? resolvedGiven : null,
             student_answer_text: hasGiven ? optsObj[resolvedGiven] : null,
@@ -1925,6 +1937,36 @@ router.get('/exam-code/:code/result', async (req: Request, res: Response) => {
       });
     }
 
+    const violationSummary = {
+      camera: {
+        no_face: 0,
+        multiple_faces: 0,
+        camera_disabled: 0,
+        camera_covered: 0,
+        looking_away: 0,
+        total: 0,
+      },
+      screen: {
+        fullscreen_exit: 0,
+        tab_switch: 0,
+        window_minimize: 0,
+        restricted_shortcut: 0,
+        total: 0,
+      },
+    };
+    for (const vItem of violationTimeline) {
+      const vt = String(vItem.type || '').toLowerCase();
+      if (vt.includes('no_face')) { violationSummary.camera.no_face += 1; violationSummary.camera.total += 1; }
+      else if (vt.includes('multiple')) { violationSummary.camera.multiple_faces += 1; violationSummary.camera.total += 1; }
+      else if (vt.includes('camera_off') || vt.includes('camera_disabled')) { violationSummary.camera.camera_disabled += 1; violationSummary.camera.total += 1; }
+      else if (vt.includes('camera_covered') || vt.includes('obstruction')) { violationSummary.camera.camera_covered += 1; violationSummary.camera.total += 1; }
+      else if (vt.includes('looking_away')) { violationSummary.camera.looking_away += 1; violationSummary.camera.total += 1; }
+      else if (vt.includes('fullscreen')) { violationSummary.screen.fullscreen_exit += 1; violationSummary.screen.total += 1; }
+      else if (vt.includes('minimize')) { violationSummary.screen.window_minimize += 1; violationSummary.screen.total += 1; }
+      else if (vt.includes('tab_switch') || vt.includes('blur') || vt.includes('visibility')) { violationSummary.screen.tab_switch += 1; violationSummary.screen.total += 1; }
+      else if (vt.includes('shortcut') || vt.includes('copy') || vt.includes('paste') || vt.includes('system_key') || vt.includes('unauthorized_key')) { violationSummary.screen.restricted_shortcut += 1; violationSummary.screen.total += 1; }
+    }
+
     res.json({
       success: true,
       data: {
@@ -1936,6 +1978,7 @@ router.get('/exam-code/:code/result', async (req: Request, res: Response) => {
         violation_count: realViolations,
         violations: realViolations,
         violation_timeline: violationTimeline,
+        violation_summary: violationSummary,
         is_terminated: isTerminated,
         termination_reason: isTerminated ? (attempt.termination_reason || attempt.override_reason || 'Proctoring security violation') : null,
         score: isTerminated ? 0 : mcqScore,
@@ -2003,6 +2046,8 @@ router.post(
       end_time,
       instructions = '',
       is_proctored = true,
+      fullscreen_lock = true,
+      tab_switch_detection = true,
       is_randomized = true,
       shuffle_questions,
       shuffle_options = true,
@@ -2209,6 +2254,8 @@ router.post(
 
         // Safely patch extended metadata columns in case remote DB still has older create_exam_with_questions RPC
         const extPatch: Record<string, any> = {
+          fullscreen_lock: Boolean(fullscreen_lock),
+          tab_switch_detection: Boolean(tab_switch_detection),
           shuffle_questions: resolvedShuffleQuestions,
           shuffle_options: resolvedShuffleOptions,
           allow_reentry: resolvedAllowReentry,
@@ -2568,17 +2615,13 @@ router.get(
 
       const { getAuthoritativeExamClock, touchActiveExamClient } = await import('../services/socketService');
       const fallbackDur = Math.max(60, Number(exam?.duration_minutes || 60) * 60);
-      const clock = getAuthoritativeExamClock(
-        code,
-        fallbackDur,
-        exam?.started_at ? new Date(exam.started_at).getTime() : null
-      );
+      let extraExtSec = 0;
 
       let syncedSections: any = null;
       let sessionEvicted = false;
       if (attemptId || hallTicket) {
         try {
-          let attQuery = supabase.from('exam_code_attempts').select('id, section_timers, hall_ticket_no, session_token, status').eq('exam_code', code);
+          let attQuery = supabase.from('exam_code_attempts').select('id, section_timers, hall_ticket_no, session_token, status, time_extended_seconds').eq('exam_code', code);
           if (attemptId) {
             attQuery = attQuery.eq('id', attemptId);
           } else if (hallTicket) {
@@ -2586,6 +2629,7 @@ router.get(
           }
           const { data: att } = await attQuery.order('created_at', { ascending: false }).limit(1).maybeSingle();
           if (att) {
+            extraExtSec = Math.max(0, Number(att.time_extended_seconds || 0));
             if (att.session_token && providedToken && String(att.session_token) !== providedToken) {
               sessionEvicted = true;
             } else {
@@ -2598,6 +2642,12 @@ router.get(
                 sessionToken: providedToken || undefined,
               });
             }
+            const clockPreview = getAuthoritativeExamClock(
+              code,
+              fallbackDur,
+              exam?.started_at ? new Date(exam.started_at).getTime() : null,
+              extraExtSec
+            );
             const qs = await getQuestionsForExamCached(code);
             if (qs && qs.length > 0) {
               const { syncServerSectionTimers } = await import('../utils/sectionShuffleAndTimers');
@@ -2610,9 +2660,9 @@ router.get(
                 Date.now(),
                 undefined,
                 {
-                  isPaused: clock.paused,
-                  pausedAtMs: clock.paused_at_ms,
-                  accumulatedPausedMs: clock.accumulated_paused_ms,
+                  isPaused: clockPreview.paused,
+                  pausedAtMs: clockPreview.paused_at_ms,
+                  accumulatedPausedMs: clockPreview.accumulated_paused_ms,
                 }
               );
             }
@@ -2620,9 +2670,17 @@ router.get(
         } catch { /* non-blocking section sync */ }
       }
 
+      const clock = getAuthoritativeExamClock(
+        code,
+        fallbackDur,
+        exam?.started_at ? new Date(exam.started_at).getTime() : null,
+        extraExtSec
+      );
+
       return res.json({
         success: true,
         ...clock,
+        time_extended_seconds: extraExtSec,
         ...(sessionEvicted ? { evicted: true, code: 'SESSION_EVICTED', message: 'Your exam session was opened on another device or browser tab.' } : {}),
         ...(syncedSections ? { section_timers: syncedSections, active_section: syncedSections.active_section } : {}),
       });

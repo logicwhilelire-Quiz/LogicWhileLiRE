@@ -2478,9 +2478,21 @@ export default function AdminMonitorPage() {
                     </div>
                   ) : (
                     events.map(ev => {
-                      const isFace = ev.event_type.includes('face')
-                      const isTab = ev.event_type === 'tab_switch'
+                      const et = String(ev.event_type || '').toLowerCase()
+                      const isFace = et.includes('face') || et.includes('camera')
+                      const isTab = et === 'tab_switch' || et.includes('fullscreen') || et.includes('minimize') || et.includes('blur')
                       const isDanger = isFace || isTab
+                      const catLabel = et.includes('no_face')
+                        ? 'CAMERA · NO PERSON'
+                        : et.includes('multiple')
+                        ? 'CAMERA · MULTI-FACE'
+                        : et.includes('camera')
+                        ? 'CAMERA · OFF/COVERED'
+                        : et.includes('fullscreen') || et.includes('minimize')
+                        ? 'SCREEN · OUT OF SCREEN'
+                        : isTab
+                        ? 'SCREEN · TAB SWITCH'
+                        : ev.event_type.replace(/_/g, ' ').toUpperCase()
 
                       return (
                         <motion.div
@@ -2501,7 +2513,7 @@ export default function AdminMonitorPage() {
                           <div style={{ display: 'flex', gap: 6, alignItems: 'center', marginBottom: 2 }}>
                             <span>{getEventIcon(ev.event_type)}</span>
                             <span style={{ fontWeight: 800, color: isDanger ? '#EF4444' : 'var(--color-text)' }}>
-                              {ev.event_type.replace(/_/g, ' ').toUpperCase()}
+                              {catLabel}
                             </span>
                           </div>
                           <div style={{ display: 'flex', justifyContent: 'space-between', color: 'var(--color-text-faint)', fontSize: '0.68rem' }}>

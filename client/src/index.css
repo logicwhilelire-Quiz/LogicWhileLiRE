@@ -2005,7 +2005,7 @@ html, body, #root {
   max-width: 100vw !important;
 }
 
-pre, code, .font-mono, [class*="mono"] {
+pre:not(.lw-code-pre), code, .font-mono, [class*="mono"] {
   word-break: break-all !important;
   overflow-wrap: anywhere !important;
   max-width: 100% !important;
