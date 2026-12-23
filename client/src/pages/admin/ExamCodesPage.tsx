@@ -4,7 +4,7 @@ import { motion, AnimatePresence } from 'framer-motion';
 import axios from 'axios';
 import AdminSidebar from '../../components/layout/AdminSidebar';
 import { API_BASE_URL } from '../../lib/config';
-import { getHierarchyOverview, validateAndPreviewQuestions, confirmImportQuestions, archiveExamById } from '../../lib/api';
+import { getHierarchyOverview, validateAndPreviewQuestions, confirmImportQuestions, archiveExamById, startExam } from '../../lib/api';
 import StudentPreviewModal from '../../components/exam/StudentPreviewModal';
 import LiveExamConfirmModal, { type AffectedLiveExamItem } from '../../components/admin/LiveExamConfirmModal';
 import PortalTableToolbar from '../../components/ui/PortalTableToolbar';
@@ -97,6 +97,7 @@ export default function ExamCodesPage() {
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
   const [success, setSuccess] = useState('');
+  const [startingCode, setStartingCode] = useState<string | null>(null);
 
   // QR modal state
   const [qrModal, setQrModal] = useState<{ code: ExamCode; qrUrl: string; entryUrl: string } | null>(null);
@@ -430,12 +431,27 @@ export default function ExamCodesPage() {
     return d.toLocaleString('en-IN', { dateStyle: 'short', timeStyle: 'short' });
   }
 
+  async function handleQuickStart(ec: ExamCode) {
+    setError('');
+    setSuccess('');
+    setStartingCode(ec.exam_code);
+    try {
+      await startExam(ec.exam_code, { allow_late_join: true });
+      setExamCodes(prev => prev.map(c => c.id === ec.id ? { ...c, is_launched: true } : c));
+      setSuccess(`Exam ${ec.exam_code} started! All waiting lobby candidates are now unlocked.`);
+    } catch (err: any) {
+      setError(err?.response?.data?.error || `Failed to start ${ec.exam_code}.`);
+    } finally {
+      setStartingCode(null);
+    }
+  }
+
   function getStatus(ec: ExamCode): { label: string; color: string } {
     const now = new Date();
     if (!ec.is_active) return { label: 'Inactive', color: '#64748b' };
-    if (now < new Date(ec.start_time)) return { label: 'Upcoming', color: '#FDCB6E' };
     if (now > new Date(ec.end_time)) return { label: 'Expired', color: '#ef4444' };
-    return { label: 'Live', color: '#00B894' };
+    if (ec.is_launched) return { label: 'Started (Live)', color: '#00B894' };
+    return { label: 'Waiting Lobby (Not Started)', color: '#F59E0B' };
   }
 
   const defaultStartTime = () => {
@@ -843,6 +859,19 @@ export default function ExamCodesPage() {
                             <IconFlash size={13} />
                             <span>Lobby</span>
                           </button>
+                          {ec.is_active && !ec.is_launched && !ec.is_archived && (
+                            <button
+                              id={`start-ec-${ec.id}`}
+                              className="btn btn-sm"
+                              disabled={startingCode === ec.exam_code}
+                              onClick={() => void handleQuickStart(ec)}
+                              title="Start exam and unlock Waiting Lobby candidates now"
+                              style={{ display: 'inline-flex', alignItems: 'center', gap: 4, background: '#10B981', color: '#052E16', fontWeight: 800, border: 'none' }}
+                            >
+                              <IconFlash size={13} />
+                              <span>{startingCode === ec.exam_code ? 'Starting...' : 'Start Exam'}</span>
+                            </button>
+                          )}
                           <button id={`preview-student-${ec.id}`} className="btn btn-outline btn-sm" onClick={() => setPreviewStudentExam({ code: ec.exam_code, name: ec.exam_name })} title="Preview as student" style={{ display: 'inline-flex', alignItems: 'center', gap: 4, borderColor: 'rgba(56, 189, 248, 0.4)', color: '#38BDF8' }}>
                             <IconEye size={13} color="#38BDF8" />
                             <span>Preview as student</span>

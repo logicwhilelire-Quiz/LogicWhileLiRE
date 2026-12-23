@@ -10,7 +10,7 @@ import FlightPathLines from '../../components/3d/FlightPathLines'
 import TypingDots from '../../components/3d/TypingDots'
 import AdminSidebar from '../../components/layout/AdminSidebar'
 import { API_BASE_URL } from '../../lib/config'
-import { getHierarchyOverview, validateAndPreviewQuestions } from '../../lib/api'
+import { getHierarchyOverview, validateAndPreviewQuestions, startExam } from '../../lib/api'
 import {
   COURSE_OPTIONS,
   getBranchesForCourse,
@@ -2308,6 +2308,8 @@ export default function CreateExamPage() {
   const navigate = useNavigate()
   const [step, setStep] = useState(1)
   const [submitting, setSubmitting] = useState(false)
+  const [startingNow, setStartingNow] = useState(false)
+  const [startedNotice, setStartedNotice] = useState('')
   const [success, setSuccess] = useState<{ code: string; examId: string; questionsCount: number } | null>(null)
   const [error, setError] = useState('')
 
@@ -2478,10 +2480,12 @@ export default function CreateExamPage() {
             <GlowCard glowColor="rgba(16,185,129,0.4)" style={{ textAlign: 'center', padding: 40 }}>
               <div style={{ display: 'inline-flex', padding: 18, borderRadius: '50%', background: 'rgba(16, 185, 129, 0.1)', marginBottom: 16 }}><IconRocket size={48} color="#10B981" /></div>
               <h2 style={{ fontFamily: 'var(--font-display, sans-serif)', fontSize: '1.8rem', fontWeight: 800, marginBottom: 6, color: '#f8fafc' }}>
-                Section Exam Launched!
+                {startedNotice ? 'Exam Started & Live!' : 'Exam Published to Waiting Lobby!'}
               </h2>
               <p style={{ color: 'var(--color-text-muted, #94a3b8)', marginBottom: 20, fontSize: '0.88rem' }}>
-                <strong>{form.exam_name}</strong> is live for Section(s) [{form.section_ids.join(', ')}] with {success.questionsCount} questions.
+                {startedNotice
+                  ? startedNotice
+                  : <><strong>{form.exam_name}</strong> is ready for Section(s) [{form.section_ids.join(', ')}] with {success.questionsCount} questions. Students can join the Waiting Lobby now; click <strong>Start Exam Now</strong> when ready to unlock timers.</>}
               </p>
 
               <div style={{
@@ -2500,6 +2504,26 @@ export default function CreateExamPage() {
               </div>
 
               <div style={{ display: 'flex', gap: 10, justifyContent: 'center', flexWrap: 'wrap' }}>
+                {!startedNotice && (
+                  <MagneticButton
+                    className="btn btn-success"
+                    disabled={startingNow}
+                    onClick={async () => {
+                      setStartingNow(true)
+                      setError('')
+                      try {
+                        await startExam(success.code, { allow_late_join: true })
+                        setStartedNotice(`Start signal dispatched for ${success.code}! All waiting candidates are unlocked.`)
+                      } catch (e: any) {
+                        setError(e?.response?.data?.error || 'Could not start exam right now. Open Monitor Live to start.')
+                      } finally {
+                        setStartingNow(false)
+                      }
+                    }}
+                  >
+                    {startingNow ? 'Starting...' : 'Start Exam Now'}
+                  </MagneticButton>
+                )}
                 <MagneticButton
                   className="btn btn-primary"
                   onClick={() => navigate(`/admin/monitor/${success.code}`)}

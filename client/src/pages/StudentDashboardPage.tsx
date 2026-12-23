@@ -123,6 +123,8 @@ export default function StudentDashboardPage() {
   // Quick Launch Exam Code State
   const [examCodeInput, setExamCodeInput] = useState('');
   const [launchError, setLaunchError] = useState('');
+  const [launchingCode, setLaunchingCode] = useState<string | null>(null);
+  const [dashboardError, setDashboardError] = useState('');
   const [refreshTrigger, setRefreshTrigger] = useState(0);
   const [diagRunning, setDiagRunning] = useState(false);
   const [diagResult, setDiagResult] = useState<{
@@ -203,6 +205,7 @@ export default function StudentDashboardPage() {
     async function loadDashboard() {
       try {
         setLoading(true);
+        setDashboardError('');
         const res = await getStudentDashboard();
         if (res.data?.success) {
           setStudent(res.data.student || localCandidate);
@@ -225,13 +228,12 @@ export default function StudentDashboardPage() {
           );
           setRank(res.data.rank || null);
         }
-      } catch {
-        // Fallback to local student if available rather than kicking to /login
-        if (localCandidate) {
-          setUpcomingExams([]);
-          setInProgressAttempts([]);
-          setPastResults([]);
-          setRank(null);
+      } catch (err: any) {
+        const st = err?.response?.status;
+        if (st === 401) {
+          setDashboardError('Your student session expired or was signed in on another tab. Please sign in again to load your exams and past results.');
+        } else {
+          setDashboardError(err?.response?.data?.error || 'Could not reach the server to load your exams and history. Please click Refresh Exams.');
         }
       } finally {
         setLoading(false);
@@ -306,6 +308,7 @@ export default function StudentDashboardPage() {
       return;
     }
     setLaunchError('');
+    setLaunchingCode(targetCode);
 
     let hallTicket = (student?.hall_ticket || student?.roll_number || '').toUpperCase().trim();
     if (!hallTicket) {
@@ -353,6 +356,7 @@ export default function StudentDashboardPage() {
               hallTicket,
               isReleased: true,
               attemptId: data.attempt_id,
+              sessionToken: data.session_token,
               serverStartTime: data.server_start_time,
               durationSeconds: data.examDetails?.duration_minutes ? data.examDetails.duration_minutes * 60 : 3600,
             },
@@ -364,6 +368,7 @@ export default function StudentDashboardPage() {
               hallTicket,
               studentName: student?.name || hallTicket,
               attemptId: data.attempt_id,
+              sessionToken: data.session_token,
               examCode: targetCode,
               isReleased: false,
             },
@@ -372,16 +377,20 @@ export default function StudentDashboardPage() {
         return;
       }
     } catch (err: any) {
-      const errCode = err.response?.data?.code;
-      const errMsg = err.response?.data?.error || err.response?.data?.message;
+      const errData = err.response?.data || {};
+      const errCode = errData.code;
+      const errMsg = errData.error || errData.message;
 
       // When the exam has been scheduled and section-verified but waiting for inspector start:
       if (errCode === 'EXAM_NOT_STARTED_BY_INSPECTOR' || errCode === 'EXAM_NOT_STARTED') {
+        if (errData.session_token) setStoredTabToken(targetCode, errData.session_token);
         const attemptData = JSON.stringify({
+          attemptId: errData.attempt_id || errData.attemptId,
           examCode: targetCode,
-          hallTicket: hallTicket,
-          studentName: student?.name || hallTicket,
-          examDetails: {
+          hallTicket: errData.hallTicket || hallTicket,
+          studentName: errData.studentName || student?.name || hallTicket,
+          session_token: errData.session_token,
+          examDetails: errData.examDetails || {
             exam_name: targetCode,
           },
         });
@@ -391,8 +400,12 @@ export default function StudentDashboardPage() {
         navigate(`/contest/${encodeURIComponent(targetCode)}/waiting-lobby`, {
           state: {
             candidate: student,
-            hallTicket,
+            hallTicket: errData.hallTicket || hallTicket,
+            studentName: errData.studentName || student?.name || hallTicket,
+            attemptId: errData.attempt_id || errData.attemptId,
+            sessionToken: errData.session_token,
             examCode: targetCode,
+            isReleased: false,
           },
         });
         return;
@@ -403,6 +416,8 @@ export default function StudentDashboardPage() {
           ? (errMsg || 'No exam available or exam code does not exist for your section.')
           : (errMsg || 'Failed to verify exam eligibility.')
       );
+    } finally {
+      setLaunchingCode(null);
     }
   };
 
@@ -597,7 +612,29 @@ export default function StudentDashboardPage() {
               </div>
             </div>
 
-            {upcomingExams.length === 0 ? (
+            {dashboardError && (
+              <div style={{ marginBottom: 14, padding: '10px 14px', borderRadius: 10, background: 'rgba(239, 68, 68, 0.14)', border: '1px solid rgba(239, 68, 68, 0.42)', color: '#FCA5A5', fontSize: '0.84rem', display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+                <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+                  <IconAlert size={14} color="#FCA5A5" /> {dashboardError}
+                </span>
+                <div style={{ display: 'flex', gap: 8 }}>
+                  <button type="button" className="btn btn-sm btn-outline" onClick={() => setRefreshTrigger((n) => n + 1)} style={{ padding: '4px 10px', fontSize: '0.74rem' }}>Retry</button>
+                  <button type="button" className="btn btn-sm btn-primary" onClick={handleLogout} style={{ padding: '4px 10px', fontSize: '0.74rem' }}>Sign In Again</button>
+                </div>
+              </div>
+            )}
+
+            {launchError && (
+              <div style={{ marginBottom: 14, padding: '10px 14px', borderRadius: 10, background: 'rgba(239, 68, 68, 0.14)', border: '1px solid rgba(239, 68, 68, 0.42)', color: '#FCA5A5', fontSize: '0.84rem', display: 'flex', alignItems: 'center', gap: 8 }}>
+                <IconAlert size={14} color="#FCA5A5" /> {launchError}
+              </div>
+            )}
+
+            {loading && upcomingExams.length === 0 ? (
+              <div style={{ padding: '24px 16px', textAlign: 'center', color: 'var(--color-text-muted)' }}>
+                Loading your assigned assessments...
+              </div>
+            ) : upcomingExams.length === 0 ? (
               <div
                 style={{
                   background: 'rgba(15, 23, 42, 0.55)',
@@ -676,11 +713,12 @@ export default function StudentDashboardPage() {
 
                       <button
                         type="button"
+                        disabled={launchingCode === String(exam.code || exam.exam_code || exam.id).toUpperCase()}
                         onClick={() => handleLaunchExam(exam.code || exam.exam_code || exam.id)}
                         className="btn btn-primary w-full text-xs"
-                        style={{ padding: '10px', fontWeight: 700, textAlign: 'center', background: 'linear-gradient(135deg, #FF7A00 0%, #EA580C 100%)', display: 'inline-flex', alignItems: 'center', justifyContent: 'center', gap: 6 }}
+                        style={{ padding: '10px', fontWeight: 700, textAlign: 'center', background: 'linear-gradient(135deg, #FF7A00 0%, #EA580C 100%)', display: 'inline-flex', alignItems: 'center', justifyContent: 'center', gap: 6, opacity: launchingCode === String(exam.code || exam.exam_code || exam.id).toUpperCase() ? 0.72 : 1 }}
                       >
-                        <IconLaunch size={14} /> Launch Assessment &rarr;
+                        <IconLaunch size={14} /> {launchingCode === String(exam.code || exam.exam_code || exam.id).toUpperCase() ? 'Entering Lobby...' : 'Launch Assessment →'}
                       </button>
                     </div>
                   ))}
@@ -1038,10 +1076,10 @@ export default function StudentDashboardPage() {
                   <IconCheck size={20} color="#16A34A" />
                 </div>
                 <div style={{ fontSize: '2rem', fontWeight: 900, color: '#16A34A' }}>
-                  {pastResults.length}
+                  {loading && pastResults.length === 0 ? '—' : pastResults.length}
                 </div>
                 <div style={{ fontSize: '0.78rem', color: 'var(--color-text-muted, #94a3b8)', marginTop: 4 }}>
-                  Official verified submissions
+                  {loading && pastResults.length === 0 ? 'Loading verified submissions...' : 'Official verified submissions'}
                 </div>
               </div>
             </div>
@@ -1124,11 +1162,25 @@ export default function StudentDashboardPage() {
                 Past Results &amp; Exam History
               </h2>
               <span className="text-muted text-xs">
-                {pastResults.length} completed attempt{pastResults.length !== 1 ? 's' : ''}
+                {loading && pastResults.length === 0 ? 'Loading history...' : `${pastResults.length} completed attempt${pastResults.length !== 1 ? 's' : ''}`}
               </span>
             </div>
 
-            {pastResults.length === 0 ? (
+            {loading && pastResults.length === 0 ? (
+              <div
+                style={{
+                  background: 'rgba(30, 41, 59, 0.3)',
+                  border: '1px dashed rgba(255, 255, 255, 0.15)',
+                  borderRadius: 12,
+                  padding: '28px 20px',
+                  textAlign: 'center',
+                }}
+              >
+                <p className="text-muted text-sm" style={{ margin: 0 }}>
+                  Loading your completed attempts and historical reports...
+                </p>
+              </div>
+            ) : pastResults.length === 0 ? (
               <div
                 style={{
                   background: 'rgba(30, 41, 59, 0.3)',
