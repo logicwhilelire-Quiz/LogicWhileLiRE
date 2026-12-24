@@ -3276,7 +3276,7 @@ export async function submitExamCodeAttempt(req: Request, res: Response): Promis
   };
 
   const vCount = Number(attempt.violation_count || 0);
-  const adminMaxViolations = Number((exam as any)?.max_violations) > 0 ? Number((exam as any).max_violations) : 5;
+  const adminMaxViolations = Number((exam as any)?.max_violations) > 0 ? Number((exam as any).max_violations) : 3;
   // Server-only termination determination: NEVER trust client req.body.is_terminated / auto_submit / force_submit flags.
   const isTerminatedViolation =
     attempt.status === 'terminated_cheating' ||
@@ -3918,8 +3918,8 @@ export async function submitExamCodeAttempt(req: Request, res: Response): Promis
         timeTaken: computedTimeTaken,
         time_taken_seconds: computedTimeTaken,
         section_times: sectionTimesSummary,
-        answer_reveal_enabled: answerRevealEnabled,
-        question_review: isExplicitlyHiddenOnSubmit ? [] : questionReview,
+        answer_reveal_enabled: false,
+        question_review: [],
         percentage: isExplicitlyHiddenOnSubmit ? null : pctValue,
         rank: isExplicitlyHiddenOnSubmit ? null : computedRank,
         totalCandidates: totalRankedCandidates,
@@ -4016,7 +4016,7 @@ async function logExamCodeViolationLocked(req: Request, res: Response, code: str
     .eq('exam_code', attempt.exam_code)
     .maybeSingle();
 
-  const maxViolations = Number(exam?.max_violations) > 0 ? Number(exam?.max_violations) : 5;
+  const maxViolations = Number(exam?.max_violations) > 0 ? Number(exam?.max_violations) : 3;
   const violationAction = String(exam?.violation_action || (exam?.auto_terminate === false ? 'warn' : 'terminate')).toLowerCase();
   const autoTerminate = violationAction !== 'warn' && exam?.auto_terminate !== false;
   const gracePeriodSec = Number(exam?.grace_period_seconds) || 0;
@@ -6251,7 +6251,7 @@ export async function getAdminStudentPreview(req: Request, res: Response): Promi
         duration_minutes: examMeta?.duration_minutes || 60,
         total_marks: examMeta?.total_marks || sanitizedQuestions.reduce((s, q) => s + (Number(q.marks) || 1), 0),
         total_questions: sanitizedQuestions.length,
-        max_violations: examMeta?.max_violations || 5,
+        max_violations: examMeta?.max_violations || 3,
         is_launched: Boolean(examMeta?.is_launched),
         instructions: examMeta?.instructions || '',
         section_summary: sectionSummary,
@@ -8172,7 +8172,7 @@ export async function getAdminMonitorSnapshot(req: Request, res: Response): Prom
             sections: targetSections,
             duration_minutes: examMeta.duration_minutes || 60,
             total_questions: examMeta.total_questions || 30,
-            max_violations: Number(examMeta.max_violations || 5),
+            max_violations: Number(examMeta.max_violations || 3),
             is_active: Boolean(examMeta.is_active),
             is_launched: Boolean(examMeta.is_launched || startedState),
             started_at: examMeta.started_at || (startedState && Number.isFinite(startedState.server_start_time) ? new Date(startedState.server_start_time).toISOString() : null),

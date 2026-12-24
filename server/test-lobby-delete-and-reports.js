@@ -590,7 +590,60 @@ async function main() {
     assert.ok(Number(startSyncRes.data.remaining_seconds) >= 1950, 'Extension (+300s) must be reflected on both /start and /timer-state');
     console.log('  ✅ [10] /start and /timer-state wall-clock consistency + extensions verified');
 
-    console.log('\n🎉 ALL 10 LOBBY, HALL TICKET, DELETE, REGISTRATION, LOGIN & TIMER TESTS PASSED!\n');
+    // 11. Camera-off proctoring metadata in /lobby-stats, default max_violations=3 & no question review on /submit
+    const camOffCode = 'GR-CAM-OFF1';
+    await supabase.from('exam_codes').insert({
+      id: 'ec-cam-off-1',
+      exam_code: camOffCode,
+      exam_name: 'Camera Optional Test',
+      college_id: 996,
+      duration_minutes: 20,
+      is_active: true,
+      is_launched: true,
+      proctoring_enabled: false,
+      results_published: true,
+      started_at: new Date().toISOString(),
+      start_time: new Date(Date.now() - 60000).toISOString(),
+      end_time: new Date(Date.now() + 3600000).toISOString(),
+    });
+    await supabase.from('questions_ec').insert({
+      id: 'q-camoff-1',
+      exam_code: camOffCode,
+      question_text: 'Hidden key check',
+      option_a: 'AnsA',
+      option_b: 'AnsB',
+      option_c: 'AnsC',
+      option_d: 'AnsD',
+      correct_answer: 'A',
+      marks: 1,
+      section: '01 Reasoning',
+      question_type: 'mcq',
+    });
+    await supabase.from('exam_code_attempts').insert({
+      id: 'att-camoff-1',
+      exam_code: camOffCode,
+      hall_ticket_no: '24ADM00001',
+      student_name: 'Admin Added Student',
+      status: 'in_progress',
+      start_time: new Date().toISOString(),
+    });
+    const camOffStats = await requestJson(baseUrl, 'GET', `/api/v1/exams/${camOffCode}/lobby-stats`);
+    assert.strictEqual(camOffStats.status, 200);
+    assert.strictEqual(camOffStats.data.proctoring_enabled, false, '/lobby-stats must expose proctoring_enabled=false');
+    assert.strictEqual(camOffStats.data.max_violations, 3, 'Default max_violations must be 3 (2 warnings, 3rd terminates)');
+
+    const subRes = await requestJson(
+      baseUrl,
+      'POST',
+      `/api/exam-code/${camOffCode}/submit`,
+      { attemptId: 'att-camoff-1', hallTicket: '24ADM00001', answers: { 'q-camoff-1': 'A' } }
+    );
+    assert.strictEqual(subRes.status, 200);
+    assert.strictEqual(subRes.data.result.answer_reveal_enabled, false);
+    assert.strictEqual(subRes.data.result.question_review.length, 0, 'Student /submit result must never leak questions or answer key');
+    console.log('  ✅ [11] Camera-off /lobby-stats flag, 3-strike default & student answer-key hiding verified');
+
+    console.log('\n🎉 ALL 11 LOBBY, HALL TICKET, DELETE, REGISTRATION, TIMER & PROCTORING TESTS PASSED!\n');
   } finally {
     await new Promise((resolve) => server.close(resolve));
     if (httpServer && httpServer.listening) {

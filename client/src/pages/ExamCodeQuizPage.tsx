@@ -3551,38 +3551,58 @@ export default function QuizPage() {
             </div>
           </motion.div>
 
-          {/* Clean full-frame camera preview + live status indicator */}
+          {/* Clean full-frame camera preview when proctoring is enabled; Camera-Off pill otherwise */}
           <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 3 }}>
-            <ExamFaceMonitor onStatusChange={handleFaceStatus} shape="card" width={142} height={64} active={!isTerminated && !submitting && !hasExitedExam} />
-            <span
-              style={{
-                fontSize: '0.6rem',
-                fontWeight: 800,
-                letterSpacing: '0.03em',
-                color:
-                  faceStatus === 'ok'
-                    ? '#34D399'
-                    : faceStatus === 'camera_disabled' || faceStatus === 'camera_covered' || faceStatus === 'multiple'
-                    ? '#FCA5A5'
-                    : '#FDE047',
-              }}
-            >
-              {faceStatus === 'ok'
-                ? 'CAMERA OK · 1 FACE'
-                : faceStatus === 'no_face'
-                ? 'WARNING: NOT VISIBLE'
-                : faceStatus === 'looking_away'
-                ? 'LOOK AT SCREEN'
-                : faceStatus === 'camera_movement'
-                ? 'MOVEMENT VIOLATION!'
-                : faceStatus === 'multiple'
-                ? 'MULTIPLE FACES!'
-                : faceStatus === 'camera_covered'
-                ? 'LENS COVERED!'
-                : faceStatus === 'camera_disabled'
-                ? 'CAMERA OFF!'
-                : 'CAMERA STARTING'}
-            </span>
+            {session?.proctoringEnabled !== false ? (
+              <>
+                <ExamFaceMonitor onStatusChange={handleFaceStatus} shape="card" width={142} height={64} active={!isTerminated && !submitting && !hasExitedExam} />
+                <span
+                  style={{
+                    fontSize: '0.6rem',
+                    fontWeight: 800,
+                    letterSpacing: '0.03em',
+                    color:
+                      faceStatus === 'ok'
+                        ? '#34D399'
+                        : faceStatus === 'camera_disabled' || faceStatus === 'camera_covered' || faceStatus === 'multiple'
+                        ? '#FCA5A5'
+                        : '#FDE047',
+                  }}
+                >
+                  {faceStatus === 'ok'
+                    ? 'CAMERA OK · 1 FACE'
+                    : faceStatus === 'no_face'
+                    ? 'WARNING: NOT VISIBLE'
+                    : faceStatus === 'looking_away'
+                    ? 'LOOK AT SCREEN'
+                    : faceStatus === 'camera_movement'
+                    ? 'MOVEMENT VIOLATION!'
+                    : faceStatus === 'multiple'
+                    ? 'MULTIPLE FACES!'
+                    : faceStatus === 'camera_covered'
+                    ? 'LENS COVERED!'
+                    : faceStatus === 'camera_disabled'
+                    ? 'CAMERA OFF!'
+                    : 'CAMERA STARTING'}
+                </span>
+              </>
+            ) : (
+              <div
+                data-testid="camera-off-mode-pill"
+                style={{
+                  padding: '6px 10px',
+                  borderRadius: 8,
+                  background: 'rgba(148, 163, 184, 0.12)',
+                  border: '1px solid rgba(148, 163, 184, 0.3)',
+                  color: '#CBD5E1',
+                  fontSize: '0.68rem',
+                  fontWeight: 700,
+                  whiteSpace: 'nowrap',
+                }}
+              >
+                CAMERA OFF (PER EXAM)
+              </div>
+            )}
           </div>
 
           {/* Unified Compact Status Box: Strikes + Auto-Save + Active Section Timer */}
@@ -3659,7 +3679,7 @@ export default function QuizPage() {
             })()}
           </div>
 
-          {(session?.proctoringMode === 'webcam' || (session as any)?.proctoringEnabled !== false) ? (
+          {session?.proctoringEnabled !== false ? (
             <div
               data-testid="live-camera-badge"
               style={{
@@ -3936,7 +3956,7 @@ export default function QuizPage() {
       )}
 
       {/* ─── CAMERA BLOCKING SHIELD (COVERED OR DISABLED) ─── */}
-      {(faceStatus === 'camera_covered' || faceStatus === 'camera_disabled') && !isTerminated && !submitting && (
+      {session?.proctoringEnabled !== false && (faceStatus === 'camera_covered' || faceStatus === 'camera_disabled') && !isTerminated && !submitting && (
         <div
           id="camera-block-overlay"
           style={{
@@ -3978,7 +3998,7 @@ export default function QuizPage() {
                 : 'Your camera is turned off or permission was revoked. Turning off the camera logs an integrity strike. Enable camera access in browser site permissions to continue.'}
             </p>
             <div style={{ fontSize: '0.76rem', color: '#FDE68A', fontWeight: 700, padding: '8px 12px', borderRadius: 8, background: 'rgba(245, 158, 11, 0.12)', border: '1px solid rgba(245, 158, 11, 0.35)', marginBottom: 14 }}>
-              Live Proctoring Active (Strikes: {violationCount}/{session?.violationThreshold || 5}) • Keep webcam ON to unlock answering.
+              Live Proctoring Active (Strikes: {violationCount}/{session?.violationThreshold || 3}) • Keep webcam ON to unlock answering.
             </div>
             <button
               type="button"
@@ -4010,7 +4030,7 @@ export default function QuizPage() {
 
       {/* ─── PROCTORING ALERT (WITH FACE MESSAGE + WARNING COUNTER) ─── */}
       <AnimatePresence>
-        {(showProctoringAlert || faceStatus === 'no_face' || faceStatus === 'multiple' || faceStatus === 'looking_away' || faceStatus === 'camera_movement') && !isTerminated && !submitting && !hasExitedExam && (
+        {(session?.proctoringEnabled !== false && (showProctoringAlert || faceStatus === 'no_face' || faceStatus === 'multiple' || faceStatus === 'looking_away' || faceStatus === 'camera_movement')) && !isTerminated && !submitting && !hasExitedExam && (
           <motion.div
             initial={{ opacity: 0, x: 24 }}
             animate={{ opacity: 1, x: 0 }}

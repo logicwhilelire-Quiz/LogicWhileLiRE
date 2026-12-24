@@ -1683,7 +1683,7 @@ router.get('/exam-code/:code/result', async (req: Request, res: Response) => {
       }
     } catch { }
 
-    const canRevealAnswers = Boolean(adminUser || (isFinishedAttempt && examResultsPublished));
+    const canRevealAnswers = Boolean(adminUser);
     const finalAnsMap: Record<string, any> = (attempt.answers && typeof attempt.answers === 'object' && Object.keys(attempt.answers).length > 0)
       ? attempt.answers
       : ((attempt.partial_answers && typeof attempt.partial_answers === 'object') ? attempt.partial_answers : {});
@@ -1997,8 +1997,8 @@ router.get('/exam-code/:code/result', async (req: Request, res: Response) => {
         unanswered: shouldRedactForStudent ? null : unansweredCnt,
         timeTaken: Number(attempt.time_taken || attempt.time_taken_seconds || 0),
         section_times: sectionTimes,
-        answer_reveal_enabled: canRevealAnswers,
-        question_review: shouldRedactForStudent ? [] : questionReview,
+        answer_reveal_enabled: Boolean(adminUser && canRevealAnswers),
+        question_review: adminUser ? questionReview : [],
         highlights: shouldRedactForStudent ? null : {
           caliber_band: caliberBand,
           accuracy_pct: overallAccuracyPct,
@@ -2062,7 +2062,7 @@ router.post(
       watermark_opacity = 0.1,
       watermark_show_exam_code = true,
       is_leaderboard_public = true,
-      max_violations = 5,
+      max_violations = 3,
       section_meta = [],
       questions = [],
     } = req.body;
@@ -2117,7 +2117,7 @@ router.post(
       start_time: start_time || new Date(Date.now() - 60000).toISOString(),
       end_time: end_time || new Date(Date.now() + 86400000 * 30).toISOString(),
       proctoring_enabled: Boolean(is_proctored),
-      max_violations: Number(max_violations) || 5,
+      max_violations: Number(max_violations) || 3,
       is_active: true,
       results_published: false,
       total_questions: Array.isArray(questions) ? questions.length : 0,
@@ -2860,7 +2860,7 @@ router.get('/v1/exams/:examCode/lobby-stats', async (req: Request, res: Response
             .eq('exam_code', code),
           supabase
             .from('exam_codes')
-            .select('id, college_id, exam_code, exam_name, subject, total_questions, total_marks, duration_minutes, start_time, is_active, is_launched, started_at, server_start_time, branch, passout_year, section_id, section_ids, passing_percentage')
+            .select('id, college_id, exam_code, exam_name, subject, total_questions, total_marks, duration_minutes, start_time, is_active, is_launched, started_at, server_start_time, branch, passout_year, section_id, section_ids, passing_percentage, proctoring_enabled, max_violations')
             .eq('exam_code', code)
             .maybeSingle(),
           supabase
@@ -3009,6 +3009,8 @@ router.get('/v1/exams/:examCode/lobby-stats', async (req: Request, res: Response
       total_questions: totalActualQ || (examRowData as any)?.total_questions || 0,
       total_marks: totalActualMarks || (examRowData as any)?.total_marks || 100,
       passing_percentage: (examRowData as any)?.passing_percentage || 40,
+      proctoring_enabled: (examRowData as any)?.proctoring_enabled !== false,
+      max_violations: Number((examRowData as any)?.max_violations) > 0 ? Number((examRowData as any).max_violations) : 3,
       branch: (examRowData as any)?.branch || 'CSE',
       passout_year: (examRowData as any)?.passout_year || 2026,
       sections: targetSections,

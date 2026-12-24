@@ -1299,26 +1299,14 @@ export default function StudentDashboardPage() {
                       </div>
 
                       {result.exam_code && (
-                        <>
-                          <Link
-                            to={`/result-ec/${encodeURIComponent(result.exam_code)}`}
-                            state={{ hallTicket: student.hall_ticket || student.roll_number }}
-                            className="btn btn-outline text-xs"
-                            style={{ padding: '6px 12px', borderColor: 'rgba(255,180,0,0.45)', color: '#FFB400' }}
-                          >
-                            View Result
-                          </Link>
-                          {result.results_published === true && (
-                            <Link
-                              to={`/result-ec/${encodeURIComponent(result.exam_code)}?tab=answers#answer-sheet`}
-                              state={{ hallTicket: student.hall_ticket || student.roll_number, openAnswerSheet: true }}
-                              className="btn btn-outline text-xs"
-                              style={{ padding: '6px 12px', borderColor: 'rgba(56,189,248,0.45)', color: '#38BDF8' }}
-                            >
-                              Answer Sheet
-                            </Link>
-                          )}
-                        </>
+                        <Link
+                          to={`/result-ec/${encodeURIComponent(result.exam_code)}`}
+                          state={{ hallTicket: student.hall_ticket || student.roll_number }}
+                          className="btn btn-outline text-xs"
+                          style={{ padding: '6px 12px', borderColor: 'rgba(255,180,0,0.45)', color: '#FFB400' }}
+                        >
+                          View Result
+                        </Link>
                       )}
                       {result.results_published === true && (
                         <Link

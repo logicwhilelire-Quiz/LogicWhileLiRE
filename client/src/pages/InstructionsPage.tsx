@@ -37,7 +37,8 @@ export default function InstructionsPage() {
   const serverStartTime = routerState.serverStartTime;
   const [countdown, setCountdown] = useState(2);
   const [canProceed, setCanProceed] = useState(false);
-  const [systemOk, setSystemOk] = useState(false);
+  const [systemOk, setSystemOk] = useState(examDetails?.proctoring_enabled === false);
+  const [proctoringRequired, setProctoringRequired] = useState(examDetails?.proctoring_enabled !== false);
   void systemOk;
   const [isStarting, setIsStarting] = useState(false);
   const [startError, setStartError] = useState('');
@@ -106,6 +107,11 @@ export default function InstructionsPage() {
     const poll = async () => {
       try {
         const res = await getExamLobbyStats(examCode);
+        if (res.data?.proctoring_enabled === false) {
+          setProctoringRequired(false);
+          setSystemOk(true);
+          setCameraBlockedMsg('');
+        }
         if (res.data?.exam_started?.server_start_time) {
           setExamLiveDispatched(true);
           setLiveServerStart(res.data.exam_started.server_start_time);
@@ -201,6 +207,11 @@ export default function InstructionsPage() {
         }
         setCanProceed(true);
         setCountdown(0);
+        if (lobbyRes.data?.proctoring_enabled === false) {
+          setProctoringRequired(false);
+          setSystemOk(true);
+          setCameraBlockedMsg('');
+        }
       } catch {
         setCanProceed(false);
       }
@@ -244,16 +255,21 @@ export default function InstructionsPage() {
   };
   useEffect(() => {
     let active = true;
+    if (!proctoringRequired) {
+      setSystemOk(true);
+      setCameraBlockedMsg('');
+      return () => { active = false; };
+    }
     checkCameraAccess().then((ok) => {
       if (!active) return;
       setSystemOk(ok);
     });
     return () => { active = false; };
-  }, []);
+  }, [proctoringRequired]);
 
   async function handleStart() {
     if (!canProceed || isStarting) return;
-    if (!systemOk) {
+    if (proctoringRequired && !systemOk) {
       const camOk = await checkCameraAccess();
       if (!camOk) {
         setStartError('Cannot start exam: camera is blocked or disconnected. Enable your webcam and try again.');

@@ -274,7 +274,7 @@ export default function ResultECPage() {
   }, [examCode, hallTicket, isResultsPendingPublish, result?.essay_eval_status, isStaffViewer]);
 
   useEffect(() => {
-    if (examCode && (!result || !Array.isArray(result.question_review) || result.question_review.length === 0)) {
+    if (examCode && !result) {
       if (!String(hallTicket || '').trim()) {
         setLoading(false)
       } else {
@@ -316,14 +316,7 @@ export default function ResultECPage() {
             });
         });
     }
-    // Auto-scroll smoothly when navigated specifically to Answer Sheet from Student Dashboard
-    const params = new URLSearchParams(location.search)
-    if (location.hash === '#answer-sheet' || params.get('tab') === 'answers' || rawState?.openAnswerSheet) {
-      setTimeout(() => {
-        document.getElementById('answer-sheet')?.scrollIntoView({ behavior: 'smooth', block: 'start' })
-      }, 280)
-    }
-  }, [examCode, hallTicket, result, isLeaderboardStaff, isStaffViewer, location.hash, location.search, rawState?.openAnswerSheet])
+  }, [examCode, hallTicket, result, isLeaderboardStaff, isStaffViewer])
 
   const handleCertMouseMove = (e: React.MouseEvent<HTMLDivElement>) => {
     const rect = e.currentTarget.getBoundingClientRect()
@@ -736,7 +729,7 @@ export default function ResultECPage() {
                               overflow: 'hidden',
                               textOverflow: 'ellipsis',
                             }}>
-                              {cq.title || cq.text || `Coding Problem ${idx + 1}`}
+                              {isStaffViewer ? (cq.title || cq.text || `Coding Problem ${idx + 1}`) : (Number(cq.marks) === 0 ? `Essay Writing Task ${idx + 1}` : `Coding Problem ${idx + 1}`)}
                             </div>
                             <div style={{ fontSize: '0.72rem', color: 'var(--color-text-faint)', marginTop: 2 }}>
                               {Number(cq.marks) === 0 ? 'Marks: NA • AI / Faculty Essay Rubric' : `Weight: ${cq.marks ?? 10} marks • Subjective Grade`}
@@ -1356,8 +1349,8 @@ export default function ResultECPage() {
           </div>
         )}
 
-        {/* ─── ANSWER SHEET & OFFICIAL EXAM KEY (Student Review After Publication) ─── */}
-        {!isResultsPendingPublish && Array.isArray(activeResult.question_review) && activeResult.question_review.length > 0 && (() => {
+        {/* ─── ANSWER SHEET & OFFICIAL EXAM KEY (Staff-Only Audit View; Hidden from Students) ─── */}
+        {isStaffViewer && !isResultsPendingPublish && Array.isArray(activeResult.question_review) && activeResult.question_review.length > 0 && (() => {
           const allQs = activeResult.question_review || []
           const availableSections = Array.from(new Set(allQs.map((q) => String(q.section || 'General'))))
             .sort((a, b) => a.localeCompare(b, undefined, { numeric: true, sensitivity: 'base' }))

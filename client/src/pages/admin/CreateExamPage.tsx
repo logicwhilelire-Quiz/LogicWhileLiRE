@@ -2192,8 +2192,8 @@ function Step5QuestionPaper({
                 type="number"
                 min={1}
                 max={20}
-                value={form.max_violations || 5}
-                onChange={e => setForm(p => ({ ...p, max_violations: Math.max(1, parseInt(e.target.value) || 5) }))}
+                value={form.max_violations || 3}
+                onChange={e => setForm(p => ({ ...p, max_violations: Math.max(1, parseInt(e.target.value) || 3) }))}
                 style={{
                   width: 82,
                   padding: '7px 10px',
@@ -2476,7 +2476,7 @@ export default function CreateExamPage() {
     watermark_show_exam_code: true,
     watermark_opacity: 0.1,
     is_leaderboard_public: false,
-    max_violations: 5,
+    max_violations: 3,
     section_meta: [],
   })
 

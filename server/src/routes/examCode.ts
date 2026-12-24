@@ -576,7 +576,7 @@ const handleExamCodeStart = async (req: any, res: any) => {
         server_start_time: officialStartTime,
         started_at: new Date(officialStartTime).toISOString(),
         end_time: endTimeIso,
-        max_violations: Number(exam?.max_violations) > 0 ? Number(exam.max_violations) : 5,
+        max_violations: Number(exam?.max_violations) > 0 ? Number(exam.max_violations) : 3,
         watermark_opacity: Number(exam?.watermark_opacity) > 0 ? Number(exam.watermark_opacity) : 0.08,
         violation_action: exam?.violation_action || 'terminate',
         camera_persistence_seconds: Number(exam?.camera_persistence_seconds) > 0 ? Number(exam.camera_persistence_seconds) : 4,
