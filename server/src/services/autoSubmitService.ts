@@ -1,6 +1,11 @@
 import { supabase } from '../db/supabase';
 import { resolveMasterLetterForStudentAnswer } from '../controllers/examCodeController';
 import { autoSubmitSession } from './sessionService';
+import {
+  runAiEvaluationHook,
+  enqueueEssayEvaluationJob,
+  type AiEssayEvaluationOutput,
+} from './essayEvaluationHook';
 
 /**
  * Find all in-progress sessions (standard exam_sessions and exam_code_attempts)
@@ -52,7 +57,7 @@ export async function autoSubmitExpiredExamCodeAttempts(now: string = new Date()
   // AND attempts whose parent exam_codes window has closed while attempt.end_time is still open/null).
   const { data: openAttempts, error } = await supabase
     .from('exam_code_attempts')
-    .select('id, exam_code, hall_ticket_no, hall_ticket, answers, partial_answers, option_orders, section_timers, end_time, created_at, violation_count')
+    .select('id, exam_code, hall_ticket_no, hall_ticket, answers, code_answers, partial_answers, option_orders, section_timers, end_time, created_at, violation_count')
     .eq('status', 'in_progress');
 
   if (error || !openAttempts || openAttempts.length === 0) return [];
@@ -100,13 +105,15 @@ export async function autoSubmitExpiredExamCodeAttempts(now: string = new Date()
       const canonicalCandidate = String(attempt.hall_ticket_no || attempt.hall_ticket || attempt.id || 'GUEST').toUpperCase().trim();
       const { data: questions } = await supabase
         .from('questions_ec')
-        .select('id, option_a, option_b, option_c, option_d, correct_answer, marks, penalty, negative_marks, topic, question_type')
+        .select('id, question, question_text, explanation, word_limit_min, word_limit_max, option_a, option_b, option_c, option_d, correct_answer, marks, penalty, negative_marks, topic, question_type')
         .eq('exam_code', effectiveCode);
 
       const mergedAnswers: Record<string, any> = {
         ...((attempt.answers && typeof attempt.answers === 'object') ? attempt.answers : {}),
         ...((attempt.partial_answers && typeof attempt.partial_answers === 'object') ? attempt.partial_answers : {}),
       };
+      const attemptCodeAnswers: Record<string, any> =
+        (attempt.code_answers && typeof attempt.code_answers === 'object') ? attempt.code_answers : {};
 
       const persistedOptionOrders: Record<string, Record<string, string>> =
         (attempt.option_orders && typeof attempt.option_orders === 'object' && Object.keys(attempt.option_orders).length > 0)
@@ -197,6 +204,66 @@ export async function autoSubmitExpiredExamCodeAttempts(now: string = new Date()
           .from('exam_code_attempts')
           .update(baseAutoUpdate)
           .eq('id', attempt.id);
+      }
+
+      const essayQs = (questions || []).filter((q: any) => {
+        const qt = String(q.question_type || '').toLowerCase();
+        return qt === 'essay' || qt === 'writing' || qt === 'subjective' || qt === 'descriptive';
+      });
+      if (essayQs.length > 0) {
+        const attemptIdStr = String(attempt.id);
+        const essayInputs = essayQs.map((eq: any) => {
+          const rawEssay = String(attemptCodeAnswers[eq.id] ?? mergedAnswers[eq.id] ?? '');
+          const wc = rawEssay.trim() ? rawEssay.trim().split(/\s+/).filter(Boolean).length : 0;
+          return {
+            attemptId: attemptIdStr,
+            examCode: effectiveCode,
+            questionId: String(eq.id),
+            prompt: String(eq.question_text || eq.question || ''),
+            responseText: rawEssay,
+            wordCount: wc,
+            maxMarks: 0,
+            wordLimitMin: eq.word_limit_min ?? 150,
+            wordLimitMax: eq.word_limit_max ?? 200,
+            rubricHint: eq.explanation || undefined,
+          };
+        });
+        enqueueEssayEvaluationJob(async () => {
+          const evaluatedEssays: Record<string, any> = {};
+          let anyRetry = false;
+          for (const inp of essayInputs) {
+            const ev = await runAiEvaluationHook(inp);
+            evaluatedEssays[inp.questionId] = ev;
+            if (ev.retryNeeded) anyRetry = true;
+          }
+          const primaryEv = Object.values(evaluatedEssays)[0] as AiEssayEvaluationOutput | undefined;
+          if (!primaryEv) return true;
+          const nextSummary = {
+            status: primaryEv.status,
+            rating: primaryEv.rating,
+            rubric_reasons: primaryEv.rubricReasons,
+            marks_display: 'NA',
+            provider: primaryEv.provider,
+            feedback: primaryEv.feedback,
+            per_question: evaluatedEssays,
+            evaluated_at: new Date().toISOString(),
+          };
+          const latestTb = { ...topicBreakdownWithCounts, __essay_ai: nextSummary };
+          const { error: qUpdErr } = await supabase
+            .from('exam_code_attempts')
+            .update({
+              topic_breakdown: latestTb,
+              essay_eval_status: primaryEv.status,
+              essay_rating: primaryEv.rating === 'Pending evaluation' ? null : primaryEv.rating,
+              essay_rubric_reasons: primaryEv.rubricReasons,
+              ai_evaluation_meta: nextSummary,
+            })
+            .eq('id', attemptIdStr);
+          if (qUpdErr && (String(qUpdErr.code || '') === '42703' || String(qUpdErr.code || '') === 'PGRST204')) {
+            await supabase.from('exam_code_attempts').update({ topic_breakdown: latestTb }).eq('id', attemptIdStr);
+          }
+          return !anyRetry;
+        }, 3);
       }
 
       results.push({

@@ -45,6 +45,7 @@ import {
   registerAiEssayEvaluator,
   runAiEvaluationHook,
   enqueueEssayEvaluationJob,
+  getEssayEvaluationQueueStats,
   normalizeEssayRating,
   ESSAY_RATING_LEVELS,
   type AiEssayEvaluationInput,
@@ -1670,6 +1671,7 @@ export async function createExamCode(req: Request, res: Response): Promise<void>
     start_time,
     end_time,
     is_active: true,
+    results_published: false,
     created_by_staff_id: (req as any).admin?.staff_id || (req as any).admin?.sub || null,
   };
 
@@ -3395,8 +3397,16 @@ export async function submitExamCodeAttempt(req: Request, res: Response): Promis
   if (essayQs.length > 0) {
     try {
       const hasLiveAiKey = Boolean(String(process.env.OPENAI_API_KEY || '').trim() || String(process.env.GEMINI_API_KEY || '').trim());
+      const storedCodeAnswers = (attempt.code_answers && typeof attempt.code_answers === 'object' ? attempt.code_answers : {}) as Record<string, string>;
+      const storedPartialAnswers = (attempt.partial_answers && typeof attempt.partial_answers === 'object' ? attempt.partial_answers : {}) as Record<string, string>;
       const essayInputs = essayQs.map((eq: any) => {
-        const rawEssay = String((codeAnswers && codeAnswers[eq.id]) || finalAnswers[eq.id] || '');
+        const rawEssay = String(
+          (codeAnswers && codeAnswers[eq.id]) ||
+          finalAnswers[eq.id] ||
+          storedCodeAnswers[eq.id] ||
+          storedPartialAnswers[eq.id] ||
+          ''
+        );
         const wc = rawEssay.trim() ? rawEssay.trim().split(/\s+/).filter(Boolean).length : 0;
         return {
           attemptId: String(attempt.id),
@@ -3412,11 +3422,37 @@ export async function submitExamCodeAttempt(req: Request, res: Response): Promis
         };
       });
 
-      if (!hasLiveAiKey) {
-        // Offline / unconfigured key: compute synchronous rubric placeholder (<1ms, non-blocking)
-        const evaluatedEssays: Record<string, any> = {};
-        for (const inp of essayInputs) {
-          evaluatedEssays[inp.questionId] = await runAiEvaluationHook(inp);
+      const queueStats = getEssayEvaluationQueueStats();
+      const canTryFastInline = hasLiveAiKey && essayInputs.length <= 2 && queueStats.activeWorkers < 3 && queueStats.queued === 0;
+      let inlineEvaluatedEssays: Record<string, AiEssayEvaluationOutput> | null = null;
+
+      if (canTryFastInline) {
+        const timeoutToken = Symbol('ESSAY_INLINE_TIMEOUT');
+        const raceRes = await Promise.race([
+          (async () => {
+            const outMap: Record<string, AiEssayEvaluationOutput> = {};
+            for (const inp of essayInputs) {
+              outMap[inp.questionId] = await runAiEvaluationHook(inp);
+            }
+            return outMap;
+          })(),
+          new Promise<typeof timeoutToken>((resolve) => setTimeout(() => resolve(timeoutToken), 4500)),
+        ]);
+        if (raceRes !== timeoutToken) {
+          const allDone = Object.values(raceRes).every((v) => !v.retryNeeded);
+          if (allDone) {
+            inlineEvaluatedEssays = raceRes;
+          }
+        }
+      }
+
+      if (!hasLiveAiKey || inlineEvaluatedEssays) {
+        // Synchronous completion (<1.5s live or offline empty-validator)
+        const evaluatedEssays: Record<string, any> = inlineEvaluatedEssays || {};
+        if (!inlineEvaluatedEssays) {
+          for (const inp of essayInputs) {
+            evaluatedEssays[inp.questionId] = await runAiEvaluationHook(inp);
+          }
         }
         const primaryEv = Object.values(evaluatedEssays)[0] as AiEssayEvaluationOutput | undefined;
         if (primaryEv) {
@@ -3446,7 +3482,7 @@ export async function submitExamCodeAttempt(req: Request, res: Response): Promis
           }
         }
       } else {
-        // Live AI key configured: save immediate 'pending' state on /submit and drain through throttled queue (prevents 1,000-student submit RPM spikes)
+        // Live AI key under burst or slow response: save 'pending' immediately and drain via throttled queue + automatic retries
         essayEvaluationSummary = {
           status: 'pending',
           rating: 'Pending evaluation',
@@ -3735,7 +3771,8 @@ export async function submitExamCodeAttempt(req: Request, res: Response): Promis
   });
   releaseActiveExamClient(effectiveCode, canonicalCandidate, false);
 
-  // Queue non-blocking result scorecard + leaderboard + attempted/unattempted question summary email
+  // Queue non-blocking result scorecard email ONLY when results are already published by Admin
+  if (resultsPublished) {
   setImmediate(async () => {
     try {
       let recipientEmail = String((attempt as any)?.email || '').trim().toLowerCase();
@@ -3816,44 +3853,48 @@ export async function submitExamCodeAttempt(req: Request, res: Response): Promis
       console.warn('[SubmitResultMail] Non-blocking dispatch warning:', mailErr);
     }
   });
+  }
+
+  const isExplicitlyHiddenOnSubmit = (exam as any)?.results_published === false;
 
   return {
     statusCode: 200,
     body: {
       success: true,
       result: {
-        score: totalScore,
+        results_published: resultsPublished,
+        score: isExplicitlyHiddenOnSubmit ? null : totalScore,
         totalMarks: maxScore,
         max_score: maxScore,
-        correctAnswers: correctCount,
-        correct_count: correctCount,
-        wrongAnswers: wrongCount,
-        wrong_count: wrongCount,
-        unanswered: unansweredCount,
+        correctAnswers: isExplicitlyHiddenOnSubmit ? null : correctCount,
+        correct_count: isExplicitlyHiddenOnSubmit ? null : correctCount,
+        wrongAnswers: isExplicitlyHiddenOnSubmit ? null : wrongCount,
+        wrong_count: isExplicitlyHiddenOnSubmit ? null : wrongCount,
+        unanswered: isExplicitlyHiddenOnSubmit ? null : unansweredCount,
         timeTaken: computedTimeTaken,
         time_taken_seconds: computedTimeTaken,
         section_times: sectionTimesSummary,
         answer_reveal_enabled: answerRevealEnabled,
-        question_review: questionReview,
-        percentage: pctValue,
-        rank: computedRank,
+        question_review: isExplicitlyHiddenOnSubmit ? [] : questionReview,
+        percentage: isExplicitlyHiddenOnSubmit ? null : pctValue,
+        rank: isExplicitlyHiddenOnSubmit ? null : computedRank,
         totalCandidates: totalRankedCandidates,
         passing_percentage: Number((exam as any).passing_percentage) || 40,
-        topicBreakdown,
-        topic_breakdown: topicBreakdown,
+        topicBreakdown: isExplicitlyHiddenOnSubmit ? {} : topicBreakdown,
+        topic_breakdown: isExplicitlyHiddenOnSubmit ? {} : topicBreakdown,
         status: finalStatus,
         violation_count: vCount,
         violations: vCount,
         is_terminated: isTerminatedViolation,
         termination_reason: terminationReason,
         expired_grace: isGraceExpired,
-        code_answers: codeAnswers || {},
-        mcq_score: mcqScore,
+        code_answers: isExplicitlyHiddenOnSubmit ? {} : (codeAnswers || {}),
+        mcq_score: isExplicitlyHiddenOnSubmit ? null : mcqScore,
         mcq_max_score: mcqMaxScore > 0 ? mcqMaxScore : maxScore,
-        mcq_percentage: mcqMaxScore > 0 ? Math.round((mcqScore / mcqMaxScore) * 100) : pctValue,
+        mcq_percentage: isExplicitlyHiddenOnSubmit ? null : (mcqMaxScore > 0 ? Math.round((mcqScore / mcqMaxScore) * 100) : pctValue),
         coding_questions: codingQuestionsList,
         has_coding_questions: codingQuestionsList.length > 0,
-        essay_evaluation: essayEvaluationSummary,
+        essay_evaluation: isExplicitlyHiddenOnSubmit ? null : essayEvaluationSummary,
         essay_marks: essayQs.length > 0 ? 'NA' : undefined,
       },
     },
@@ -8641,11 +8682,12 @@ export async function retryAttemptEssayAiEvaluation(req: Request, res: Response)
   }
 
   const codeAnswers = (attempt.code_answers && typeof attempt.code_answers === 'object' ? attempt.code_answers : {}) as Record<string, string>;
+  const answersMap = (attempt.answers && typeof attempt.answers === 'object' ? attempt.answers : {}) as Record<string, string>;
   const partialAnswers = (attempt.partial_answers && typeof attempt.partial_answers === 'object' ? attempt.partial_answers : {}) as Record<string, string>;
   const perQuestion: Record<string, any> = {};
 
   for (const eq of essayQs) {
-    const rawResp = String(codeAnswers[eq.id] ?? partialAnswers[eq.id] ?? '');
+    const rawResp = String(codeAnswers[eq.id] ?? answersMap[eq.id] ?? partialAnswers[eq.id] ?? '');
     const wc = rawResp.trim() ? rawResp.trim().split(/\s+/).filter(Boolean).length : 0;
     perQuestion[String(eq.id)] = await runAiEvaluationHook({
       attemptId,
@@ -8726,8 +8768,9 @@ export async function aiEvaluateAttemptPreview(req: Request, res: Response): Pro
   }
 
   const codeAnswers = (attempt.code_answers && typeof attempt.code_answers === 'object' ? attempt.code_answers : {}) as Record<string, string>;
+  const answersMap = (attempt.answers && typeof attempt.answers === 'object' ? attempt.answers : {}) as Record<string, string>;
   const partialAnswers = (attempt.partial_answers && typeof attempt.partial_answers === 'object' ? attempt.partial_answers : {}) as Record<string, string>;
-  const responseText = String(codeAnswers[qRow.id] ?? partialAnswers[qRow.id] ?? '');
+  const responseText = String(codeAnswers[qRow.id] ?? answersMap[qRow.id] ?? partialAnswers[qRow.id] ?? '');
   const wordCount = responseText.trim() ? responseText.trim().split(/\s+/).filter(Boolean).length : 0;
   const qTags: string[] = Array.isArray(qRow.tags) ? qRow.tags.map(String) : [];
   const wlTag = qTags.find((t) => t.startsWith('word_limit:'));

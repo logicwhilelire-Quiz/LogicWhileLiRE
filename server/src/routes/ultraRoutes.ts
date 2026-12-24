@@ -1669,7 +1669,8 @@ router.get('/exam-code/:code/result', async (req: Request, res: Response) => {
         };
       });
     }
-    let examResultsPublished = true;
+    let examResultsPublished = false;
+    let examResultsExplicitFlag: any = undefined;
     try {
       const { data: exMetaRow } = await supabase
         .from('exam_codes')
@@ -1677,7 +1678,8 @@ router.get('/exam-code/:code/result', async (req: Request, res: Response) => {
         .eq('exam_code', code)
         .maybeSingle();
       if (exMetaRow && exMetaRow.results_published !== undefined && exMetaRow.results_published !== null) {
-        examResultsPublished = Boolean(exMetaRow.results_published);
+        examResultsExplicitFlag = exMetaRow.results_published;
+        examResultsPublished = Boolean(exMetaRow.results_published === true);
       }
     } catch { }
 
@@ -1967,33 +1969,37 @@ router.get('/exam-code/:code/result', async (req: Request, res: Response) => {
       else if (vt.includes('shortcut') || vt.includes('copy') || vt.includes('paste') || vt.includes('system_key') || vt.includes('unauthorized_key')) { violationSummary.screen.restricted_shortcut += 1; violationSummary.screen.total += 1; }
     }
 
+    const shouldRedactForStudent = Boolean(!adminUser && !examResultsPublished && examResultsExplicitFlag === false);
+    const parsedEssayReasons = (attempt as any).essay_rubric_reasons || (attempt.topic_breakdown as any)?.__essay_ai?.rubricReasons || null;
+    const parsedEssayRating = (attempt as any).essay_rating || (attempt.topic_breakdown as any)?.__essay_ai?.rating || null;
+
     res.json({
       success: true,
       data: {
         status: attempt.status,
         results_published: examResultsPublished,
-        essay_rating: (attempt as any).essay_rating || (attempt.topic_breakdown as any)?.__essay_ai?.rating || null,
-        essay_eval_status: (attempt as any).essay_eval_status || ((attempt as any).essay_rating ? 'completed' : null),
-        essay_rubric_reasons: (attempt as any).essay_rubric_reasons || (attempt.topic_breakdown as any)?.__essay_ai?.rubricReasons || null,
+        essay_rating: shouldRedactForStudent ? null : parsedEssayRating,
+        essay_eval_status: shouldRedactForStudent ? null : ((attempt as any).essay_eval_status || ((attempt as any).essay_rating ? 'completed' : null)),
+        essay_rubric_reasons: shouldRedactForStudent ? null : parsedEssayReasons,
         violation_count: realViolations,
         violations: realViolations,
         violation_timeline: violationTimeline,
         violation_summary: violationSummary,
         is_terminated: isTerminated,
         termination_reason: isTerminated ? (attempt.termination_reason || attempt.override_reason || 'Proctoring security violation') : null,
-        score: isTerminated ? 0 : mcqScore,
+        score: shouldRedactForStudent ? null : (isTerminated ? 0 : mcqScore),
         totalMarks: totalMax,
-        percentage: isTerminated ? 0 : overallPct,
-        correctAnswers: correctCnt,
-        correct_count: correctCnt,
-        wrongAnswers: wrongCnt,
-        wrong_count: wrongCnt,
-        unanswered: unansweredCnt,
+        percentage: shouldRedactForStudent ? null : (isTerminated ? 0 : overallPct),
+        correctAnswers: shouldRedactForStudent ? null : correctCnt,
+        correct_count: shouldRedactForStudent ? null : correctCnt,
+        wrongAnswers: shouldRedactForStudent ? null : wrongCnt,
+        wrong_count: shouldRedactForStudent ? null : wrongCnt,
+        unanswered: shouldRedactForStudent ? null : unansweredCnt,
         timeTaken: Number(attempt.time_taken || attempt.time_taken_seconds || 0),
         section_times: sectionTimes,
         answer_reveal_enabled: canRevealAnswers,
-        question_review: questionReview,
-        highlights: {
+        question_review: shouldRedactForStudent ? [] : questionReview,
+        highlights: shouldRedactForStudent ? null : {
           caliber_band: caliberBand,
           accuracy_pct: overallAccuracyPct,
           attempted_count: totalAttemptedQs,
@@ -2002,7 +2008,7 @@ router.get('/exam-code/:code/result', async (req: Request, res: Response) => {
           sections: sectionHighlights,
         },
         history: examHistory,
-        rank: rankNum,
+        rank: shouldRedactForStudent ? null : rankNum,
         totalCandidates: totalCands,
         topicBreakdown: (needsRecompute && Object.keys(recomputed.topicBreakdown).length > 0) ? recomputed.topicBreakdown : (attempt.topic_breakdown || {}),
         qrToken: attempt.qr_token || `token_${code}_${attempt.hall_ticket_no || attempt.hall_ticket}`,
@@ -2104,6 +2110,7 @@ router.post(
       proctoring_enabled: Boolean(is_proctored),
       max_violations: Number(max_violations) || 5,
       is_active: true,
+      results_published: false,
       total_questions: Array.isArray(questions) ? questions.length : 0,
       shuffle_questions: resolvedShuffleQuestions,
       shuffle_options: resolvedShuffleOptions,

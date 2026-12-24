@@ -760,7 +760,7 @@ async function runTests() {
 
     // Advance clock/unlock section for negative-marking grading verification
     const { supabase: supabaseDb } = require('./dist/db/supabase');
-    await supabaseDb.from('exam_codes').update({ strict_section_lock: false }).eq('exam_code', testExamCode);
+    await supabaseDb.from('exam_codes').update({ strict_section_lock: false, results_published: true }).eq('exam_code', testExamCode);
     const { invalidateExamCaches } = require('./dist/controllers/examCodeController');
     invalidateExamCaches(testExamCode);
 
