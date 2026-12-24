@@ -989,24 +989,35 @@ export default function QuizPage() {
         candidateEmail,
         hallTicket,
         session_token: sessionTokenRef.current,
-        score: responseData?.score || 0,
+        score: responseData?.results_published === true ? (responseData?.score ?? 0) : null,
         totalMarks: responseData?.totalMarks || 100,
         questionsAttempted: Object.keys(answers).length + Object.keys(codeAnswers).length,
       }).catch(() => { })
 
       soundFx.playExamSubmittedFanfare()
       const codingQState = (session?.questions || [])
-        .filter(q => q.type === 'code')
+        .filter(q => q.type === 'code' || q.type === 'essay')
         .map(q => ({
           id: q.id,
           title: q.text,
-          marks: q.marks,
+          marks: q.type === 'essay' ? 0 : q.marks,
           submitted: Boolean(codeAnswers[q.id] && codeAnswers[q.id].trim().length > 0),
         }))
 
+      const submitResultObj = responseData?.result || responseData
+      const essayEvalObj = submitResultObj?.essay_evaluation
+      const enrichedResult = submitResultObj && typeof submitResultObj === 'object'
+        ? {
+            ...submitResultObj,
+            essay_rating: submitResultObj.essay_rating ?? (essayEvalObj?.rating && essayEvalObj.rating !== 'Pending evaluation' ? essayEvalObj.rating : null),
+            essay_eval_status: submitResultObj.essay_eval_status ?? essayEvalObj?.status ?? null,
+            essay_rubric_reasons: submitResultObj.essay_rubric_reasons ?? essayEvalObj?.rubric_reasons ?? null,
+          }
+        : responseData
+
       navigate(`/result-ec/${examCode}`, {
         state: {
-          result: responseData,
+          result: enrichedResult,
           hallTicket,
           codeAnswers,
           codingQuestions: codingQState,
@@ -2130,6 +2141,7 @@ export default function QuizPage() {
                     session_token: sessionTokenRef.current,
                     fromSection: curSec,
                     answers,
+                    codeAnswers,
                   }, { timeout: 4000 })
                   if (advData?.section_timers?.sections) {
                     const syncedMap: Record<string, { remaining: number; total: number; expired: boolean; status?: 'pending' | 'active' | 'locked' | 'completed' }> = {}

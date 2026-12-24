@@ -579,6 +579,7 @@ const ExamQuestionCardInner = function ExamQuestionCard({
             {question.type === 'essay' ? (
               (() => {
                 const words = essayValue.trim() ? essayValue.trim().split(/\s+/).filter(Boolean).length : 0;
+                const paragraphs = essayValue.trim() ? essayValue.trim().split(/\n\s*\n/).filter(Boolean).length : 0;
                 const minW = question.word_limit_min ?? 150;
                 const maxW = question.word_limit_max ?? 200;
                 const inRange = words >= minW && (maxW <= 0 || words <= maxW);
@@ -609,7 +610,19 @@ const ExamQuestionCardInner = function ExamQuestionCard({
                 };
 
                 return (
-                  <div style={{ marginTop: 8, display: 'flex', flexDirection: 'column', gap: 10 }}>
+                  <div
+                    style={{
+                      marginTop: 8,
+                      display: 'flex',
+                      flexDirection: 'column',
+                      gap: 10,
+                      padding: 14,
+                      borderRadius: 14,
+                      background: 'rgba(15, 23, 42, 0.58)',
+                      border: '1px solid rgba(255, 255, 255, 0.12)',
+                      backdropFilter: 'blur(14px)',
+                    }}
+                  >
                     <div
                       style={{
                         display: 'flex',
@@ -617,22 +630,37 @@ const ExamQuestionCardInner = function ExamQuestionCard({
                         alignItems: 'center',
                         flexWrap: 'wrap',
                         gap: 8,
-                        padding: '8px 12px',
-                        borderRadius: 8,
+                        padding: '9px 12px',
+                        borderRadius: 10,
                         background: belowMin
                           ? 'rgba(245, 158, 11, 0.12)'
                           : atMax
                           ? 'rgba(239, 68, 68, 0.12)'
                           : inRange
                           ? 'rgba(16, 185, 129, 0.12)'
-                          : 'rgba(245, 158, 11, 0.1)',
-                        border: `1px solid ${belowMin ? 'rgba(245, 158, 11, 0.4)' : atMax ? 'rgba(239, 68, 68, 0.45)' : inRange ? 'rgba(16, 185, 129, 0.45)' : 'rgba(245, 158, 11, 0.32)'}`,
+                          : 'rgba(255, 180, 0, 0.1)',
+                        border: `1px solid ${belowMin ? 'rgba(245, 158, 11, 0.4)' : atMax ? 'rgba(239, 68, 68, 0.45)' : inRange ? 'rgba(16, 185, 129, 0.45)' : 'rgba(255, 180, 0, 0.32)'}`,
                         fontSize: '0.78rem',
                       }}
                     >
-                      <span style={{ color: '#FDE68A', fontWeight: 700 }}>
-                        English Writing Response {minW > 0 && maxW > 0 ? `(Min: ${minW} · Max: ${maxW} words enforced)` : ''}
-                      </span>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                        <span style={{ color: '#FFB400', fontWeight: 800 }}>
+                          Essay Writing {minW > 0 && maxW > 0 ? `(${minW}–${maxW} words)` : ''}
+                        </span>
+                        <span
+                          style={{
+                            fontSize: '0.68rem',
+                            fontWeight: 700,
+                            padding: '2px 8px',
+                            borderRadius: 999,
+                            background: 'rgba(255, 122, 0, 0.16)',
+                            border: '1px solid rgba(255, 122, 0, 0.35)',
+                            color: '#FFBA69',
+                          }}
+                        >
+                          AI Rubric Evaluated · Marks NA
+                        </span>
+                      </div>
                       <span
                         data-testid="essay-word-counter"
                         style={{
@@ -641,7 +669,7 @@ const ExamQuestionCardInner = function ExamQuestionCard({
                           color: atMax ? '#F87171' : inRange ? '#34D399' : '#38BDF8',
                         }}
                       >
-                        {words}/{maxW > 0 ? maxW : '∞'} words · {essayValue.length} chars
+                        {words}/{maxW > 0 ? maxW : '∞'} words · {paragraphs} {paragraphs === 1 ? 'para' : 'paras'} · {essayValue.length} chars
                       </span>
                     </div>
                     {maxW > 0 && (
@@ -656,16 +684,26 @@ const ExamQuestionCardInner = function ExamQuestionCard({
                         />
                       </div>
                     )}
-                    {belowMin && (
-                      <div style={{ fontSize: '0.73rem', color: '#FBBF24', fontWeight: 600 }}>
-                        Minimum requirement: write at least {minW - words} more word{minW - words === 1 ? '' : 's'} ({words}/{minW}).
-                      </div>
-                    )}
-                    {atMax && (
-                      <div style={{ fontSize: '0.73rem', color: '#FCA5A5', fontWeight: 600 }}>
-                        Maximum limit of {maxW} words reached (additional words are automatically prevented).
-                      </div>
-                    )}
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 6, fontSize: '0.73rem' }}>
+                      <span style={{ color: '#94A3B8' }}>
+                        Evaluated on: Relevance, Structure, Grammar, Vocabulary &amp; Word Count
+                      </span>
+                      {belowMin && (
+                        <span style={{ color: '#FBBF24', fontWeight: 700 }}>
+                          Write at least {minW - words} more word{minW - words === 1 ? '' : 's'} ({words}/{minW})
+                        </span>
+                      )}
+                      {inRange && (
+                        <span style={{ color: '#34D399', fontWeight: 700 }}>
+                          Optimal length reached ({words} words)
+                        </span>
+                      )}
+                      {atMax && (
+                        <span style={{ color: '#FCA5A5', fontWeight: 700 }}>
+                          Maximum limit of {maxW} words reached
+                        </span>
+                      )}
+                    </div>
                     {essayBlockNotice && (
                       <div
                         data-testid="essay-paste-blocked-warning"

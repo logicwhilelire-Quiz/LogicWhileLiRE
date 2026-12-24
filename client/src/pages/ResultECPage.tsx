@@ -234,8 +234,44 @@ export default function ResultECPage() {
   const leaderboardRoute = examCode ? `/leaderboard/${examCode}` : '/leaderboard'
   const showLeaderboardBtn = Boolean(examCode && isLeaderboardStaff)
   const isStaffViewer = hasStaffToken()
-  const isResultsPendingPublish = result?.results_published === false && !isStaffViewer
+  const isResultsPendingPublish = Boolean(result && result.results_published !== true && !isStaffViewer)
   void lbPublished
+
+  // Auto-poll briefly when essay AI evaluation is still queued ('pending')
+  useEffect(() => {
+    if (!examCode || !String(hallTicket || '').trim()) return;
+    if (isResultsPendingPublish) return;
+    if (result?.essay_eval_status !== 'pending') return;
+
+    let cancelled = false;
+    let attempts = 0;
+    const poll = async () => {
+      if (cancelled || attempts >= 6) return;
+      attempts += 1;
+      try {
+        const tabSessionToken = sessionStorage.getItem(`lw_tab_token_${examCode.toUpperCase()}`) || undefined;
+        const authTok = getActivePortalToken(isStaffViewer);
+        const r = await axios.get(`${BASE}/api/exam-code/${examCode}/result`, {
+          params: { hallTicket, ...(tabSessionToken ? { session_token: tabSessionToken } : {}) },
+          withCredentials: true,
+          headers: authTok ? { Authorization: `Bearer ${authTok}` } : undefined,
+        });
+        const apiData = r.data?.data || r.data?.result || null;
+        if (!cancelled && apiData && apiData.essay_eval_status && apiData.essay_eval_status !== 'pending') {
+          setResult((prev) => (prev ? { ...prev, ...apiData } : apiData));
+          return;
+        }
+      } catch { }
+      if (!cancelled && attempts < 6) {
+        setTimeout(poll, 2500);
+      }
+    };
+    const tId = setTimeout(poll, 2200);
+    return () => {
+      cancelled = true;
+      clearTimeout(tId);
+    };
+  }, [examCode, hallTicket, isResultsPendingPublish, result?.essay_eval_status, isStaffViewer]);
 
   useEffect(() => {
     if (examCode && (!result || !Array.isArray(result.question_review) || result.question_review.length === 0)) {
@@ -1643,21 +1679,84 @@ export default function ResultECPage() {
             </MagneticButton>
           </Link>
         </motion.div>
-        {!isResultsPendingPublish && activeResult.essay_rubric_reasons && typeof activeResult.essay_rubric_reasons === 'object' && (
-          <div style={{ maxWidth: 820, margin: '0 auto 32px', padding: '18px 22px', background: 'var(--color-surface)', border: '1px solid var(--color-border)', borderRadius: 12 }}>
-            <div style={{ fontWeight: 800, fontSize: '0.9rem', marginBottom: 8 }}>
-              Essay Evaluation Breakdown ({activeResult.essay_rating || 'Pending evaluation'} &bull; Marks: NA)
-            </div>
-            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: 10, fontSize: '0.8rem', color: 'var(--color-text-muted)' }}>
-              {Object.entries(activeResult.essay_rubric_reasons).map(([k, v]) => (
-                <div key={k} style={{ padding: '8px 10px', borderRadius: 8, background: 'rgba(255,255,255,0.03)', border: '1px solid var(--color-border)' }}>
-                  <div style={{ fontWeight: 700, textTransform: 'capitalize', color: 'var(--color-text)', marginBottom: 2 }}>{k}</div>
-                  <div>{String(v)}</div>
+        {!isResultsPendingPublish && (activeResult.essay_rating || activeResult.essay_eval_status === 'pending' || (activeResult.essay_rubric_reasons && typeof activeResult.essay_rubric_reasons === 'object')) && (() => {
+          const ratingStr = String(activeResult.essay_rating || (activeResult.essay_eval_status === 'pending' ? 'Pending evaluation' : 'Evaluated'))
+          const ratingLower = ratingStr.toLowerCase()
+          const ratingColor = ratingLower === 'excellent'
+            ? '#10B981'
+            : ratingLower === 'very good'
+              ? '#38BDF8'
+              : ratingLower === 'good'
+                ? '#FFB400'
+                : ratingLower === 'average'
+                  ? '#FF7A00'
+                  : ratingLower === 'poor'
+                    ? '#EF4444'
+                    : '#94A3B8'
+          const rubricObj = (activeResult.essay_rubric_reasons && typeof activeResult.essay_rubric_reasons === 'object')
+            ? activeResult.essay_rubric_reasons
+            : null
+          const essayPromptFeedback = (activeResult as any).essay_evaluation?.feedback || null
+
+          return (
+            <div
+              data-testid="ai-essay-scorecard"
+              style={{
+                maxWidth: 920,
+                margin: '0 auto 32px',
+                padding: '22px 24px',
+                background: 'var(--color-surface)',
+                border: `1.5px solid ${ratingColor}55`,
+                borderRadius: 16,
+                backdropFilter: 'blur(14px)',
+                boxShadow: '0 8px 28px rgba(0,0,0,0.18)',
+              }}
+            >
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 12, marginBottom: 14 }}>
+                <div>
+                  <div style={{ fontSize: '0.72rem', fontWeight: 800, textTransform: 'uppercase', letterSpacing: '0.07em', color: '#FFB400' }}>
+                    AI Essay Rubric Evaluation
+                  </div>
+                  <h3 style={{ margin: '2px 0 0', fontSize: '1.12rem', fontWeight: 800, color: 'var(--color-text)' }}>
+                    Writing Assessment Breakdown &bull; Marks: NA
+                  </h3>
                 </div>
-              ))}
+                <span
+                  style={{
+                    padding: '6px 14px',
+                    borderRadius: 999,
+                    fontSize: '0.84rem',
+                    fontWeight: 800,
+                    background: `${ratingColor}20`,
+                    border: `1.5px solid ${ratingColor}66`,
+                    color: ratingColor,
+                  }}
+                >
+                  {ratingStr}
+                </span>
+              </div>
+
+              {essayPromptFeedback && (
+                <p style={{ margin: '0 0 14px', fontSize: '0.84rem', lineHeight: 1.55, color: 'var(--color-text-muted)' }}>
+                  {essayPromptFeedback}
+                </p>
+              )}
+
+              {rubricObj && (
+                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(210px, 1fr))', gap: 10, fontSize: '0.8rem', color: 'var(--color-text-muted)' }}>
+                  {Object.entries(rubricObj).map(([k, v]) => (
+                    <div key={k} style={{ padding: '10px 12px', borderRadius: 10, background: 'rgba(255,255,255,0.03)', border: '1px solid var(--color-border)' }}>
+                      <div style={{ fontWeight: 800, fontSize: '0.72rem', textTransform: 'uppercase', letterSpacing: '0.05em', color: '#38BDF8', marginBottom: 4 }}>
+                        {k.replace(/_/g, ' ')}
+                      </div>
+                      <div style={{ lineHeight: 1.45, color: 'var(--color-text)' }}>{String(v)}</div>
+                    </div>
+                  ))}
+                </div>
+              )}
             </div>
-          </div>
-        )}
+          )
+        })()}
         </>
         )}
       </div>

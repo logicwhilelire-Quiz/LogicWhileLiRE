@@ -1,12 +1,13 @@
 import { useState, useEffect, useCallback, useMemo } from 'react';
 import { useNavigate } from 'react-router-dom';
-import axios from 'axios';
+import api, { extractErrorMessage } from '../../lib/api';
+const axios = api;
 import AnimatedPage from '../../components/AnimatedPage';
 import AdminSidebar from '../../components/layout/AdminSidebar';
 import PortalTableToolbar from '../../components/ui/PortalTableToolbar';
 import PaginationBar from '../../components/ui/PaginationBar';
 import { API_BASE_URL } from '../../lib/config';
-import { extractErrorMessage } from '../../lib/api';
+import { getActivePortalToken } from '../../lib/staffSession';
 import {
   COURSE_OPTIONS,
   getBranchesForCourse,
@@ -163,9 +164,8 @@ export default function ResultControl() {
   ) => {
     setExportingResults(true);
     try {
-      const token = localStorage.getItem('admin_token') || sessionStorage.getItem('admin_token') || localStorage.getItem('inspector_token') || localStorage.getItem('faculty_token') || '';
-      const res = await axios.get(`${API_BASE_URL}/api/admin/results/export`, {
-        headers: { Authorization: `Bearer ${token}` },
+      const res = await api.get(`${API_BASE_URL}/api/admin/results/export`, {
+        headers: getAuthHeaders(),
         params: {
           examCode: selectedExam || 'ALL',
           college_id: collegeFilter,
@@ -214,9 +214,8 @@ export default function ResultControl() {
     setAnswerSheetLoading(true);
     setAnswerSheetData(null);
     try {
-      const token = localStorage.getItem('admin_token') || sessionStorage.getItem('admin_token') || localStorage.getItem('inspector_token') || '';
-      const res = await axios.get(`${API_BASE_URL}/api/admin/results/${encodeURIComponent(attemptId)}/answer-sheet`, {
-        headers: { Authorization: `Bearer ${token}` },
+      const res = await api.get(`${API_BASE_URL}/api/admin/results/${encodeURIComponent(attemptId)}/answer-sheet`, {
+        headers: getAuthHeaders(),
       });
       if (res.data?.success) {
         setAnswerSheetData({ attempt: res.data.attempt, items: res.data.items || [] });
@@ -230,7 +229,7 @@ export default function ResultControl() {
   };
 
   const getAuthHeaders = () => {
-    const token = localStorage.getItem('admin_token') || localStorage.getItem('inspector_token');
+    const token = getActivePortalToken(true);
     return token ? { Authorization: `Bearer ${token}` } : {};
   };
 
@@ -244,9 +243,10 @@ export default function ResultControl() {
       if (collegeFilter !== 'ALL') params.college_id = collegeFilter;
       if (branchFilter !== 'ALL') params.branch = branchFilter;
       if (sectionFilter !== 'ALL') params.section = sectionFilter;
-      const res = await axios.get(`${API_BASE_URL}/api/admin/results`, {
+      const res = await api.get(`${API_BASE_URL}/api/admin/results`, {
         params,
         headers: getAuthHeaders(),
+        withCredentials: true,
       });
 
       if (res.data?.success) {
@@ -277,7 +277,7 @@ export default function ResultControl() {
 
   useEffect(() => {
     fetchResults();
-    axios.get(`${API_BASE_URL}/api/colleges`, { headers: getAuthHeaders() })
+    api.get(`${API_BASE_URL}/api/colleges`, { headers: getAuthHeaders(), withCredentials: true })
       .then((res) => { if (Array.isArray(res.data?.colleges)) setColleges(res.data.colleges); })
       .catch(() => {});
   }, []);
@@ -297,7 +297,7 @@ export default function ResultControl() {
     setActionMsg('');
     try {
       const nextState = !answerRevealEnabled;
-      const res = await axios.patch(
+      const res = await api.patch(
         `${API_BASE_URL}/api/admin/exam-codes/${encodeURIComponent(selectedExam)}/settings`,
         { show_answers_in_review: nextState },
         { headers: getAuthHeaders(), withCredentials: true }
@@ -322,7 +322,7 @@ export default function ResultControl() {
     setActionMsg('');
     try {
       const nextState = !leaderboardPublished;
-      const res = await axios.patch(
+      const res = await api.patch(
         `${API_BASE_URL}/api/admin/exam-codes/${encodeURIComponent(selectedExam)}/leaderboard-publish`,
         { publish: nextState },
         { headers: getAuthHeaders(), withCredentials: true }
@@ -347,13 +347,17 @@ export default function ResultControl() {
     setActionMsg('');
     try {
       const nextState = !resultsPublished;
-      const res = await axios.post(
+      const res = await api.post(
         `${API_BASE_URL}/api/admin/results/toggle-publish`,
         { examCode: selectedExam, publish: nextState },
-        { headers: getAuthHeaders() }
+        { headers: getAuthHeaders(), withCredentials: true }
       );
       if (res.data?.success) {
-        setResultsPublished(res.data.results_published);
+        const confirmedPublished = Boolean(res.data.results_published);
+        setResultsPublished(confirmedPublished);
+        setExams((prev) => prev.map((ex) => (
+          ex.exam_code === selectedExam ? { ...ex, results_published: confirmedPublished } : ex
+        )));
         showResultFeedback(res.data.message, 'success');
       }
     } catch (err: any) {
@@ -371,10 +375,10 @@ export default function ResultControl() {
     setRecalculating(true);
     setActionMsg('');
     try {
-      const res = await axios.post(
+      const res = await api.post(
         `${API_BASE_URL}/api/admin/results/recalculate`,
         { examCode: selectedExam },
-        { headers: getAuthHeaders() }
+        { headers: getAuthHeaders(), withCredentials: true }
       );
       if (res.data?.success) {
         showResultFeedback(res.data.message, 'success');
@@ -391,10 +395,10 @@ export default function ResultControl() {
     setActionMsg('');
     try {
       const nextGrace = item.grace_marks + amount;
-      const res = await axios.post(
+      const res = await api.post(
         `${API_BASE_URL}/api/admin/results/${item.id}/override`,
         { grace_marks: nextGrace },
-        { headers: getAuthHeaders() }
+        { headers: getAuthHeaders(), withCredentials: true }
       );
       if (res.data?.success) {
         showResultFeedback(`Granted +${amount} grace marks to ${item.name} (${item.hall_ticket}).`, 'success');
@@ -425,10 +429,10 @@ export default function ResultControl() {
     const reason = prompt('Enter audit reason for this score override (optional):', 'Administrative review');
 
     try {
-      const res = await axios.post(
+      const res = await api.post(
         `${API_BASE_URL}/api/admin/results/${item.id}/override`,
         { score_override: num, reason },
-        { headers: getAuthHeaders() }
+        { headers: getAuthHeaders(), withCredentials: true }
       );
       if (res.data?.success) {
         setActionMsg(`Score overridden to ${num} for ${item.name}.`);

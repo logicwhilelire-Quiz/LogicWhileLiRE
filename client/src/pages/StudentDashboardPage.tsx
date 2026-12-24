@@ -1001,12 +1001,12 @@ export default function StudentDashboardPage() {
                   <IconTrophy size={20} color="#D97706" />
                 </div>
                 <div style={{ fontSize: '2rem', fontWeight: 900, color: '#D97706' }}>
-                  {pastResults.some((r) => r.results_published !== false) && rank?.college_rank
+                  {pastResults.some((r) => r.results_published === true) && rank?.college_rank
                     ? `#${rank.college_rank}${rank.college_total_students ? ` / ${rank.college_total_students}` : ''}`
                     : '—'}
                 </div>
                 <div style={{ fontSize: '0.78rem', color: 'var(--color-text-muted, #94a3b8)', marginTop: 4 }}>
-                  {pastResults.some((r) => r.results_published !== false)
+                  {pastResults.some((r) => r.results_published === true)
                     ? `Rank in ${student.college_name || 'your institution'}`
                     : pastResults.length > 0
                       ? 'Pending result publication'
@@ -1030,10 +1030,10 @@ export default function StudentDashboardPage() {
                   <IconRadio size={20} color="#2563EB" />
                 </div>
                 <div style={{ fontSize: '2rem', fontWeight: 900, color: '#2563EB' }}>
-                  {pastResults.some((r) => r.results_published !== false) && rank?.overall_rank ? `#${rank.overall_rank}` : '—'}
+                  {pastResults.some((r) => r.results_published === true) && rank?.overall_rank ? `#${rank.overall_rank}` : '—'}
                 </div>
                 <div style={{ fontSize: '0.78rem', color: 'var(--color-text-muted, #94a3b8)', marginTop: 4 }}>
-                  {pastResults.some((r) => r.results_published !== false) && rank?.percentile
+                  {pastResults.some((r) => r.results_published === true) && rank?.percentile
                     ? `Top ${100 - rank.percentile}% across all cohorts`
                     : pastResults.length > 0
                       ? 'Pending result publication'
@@ -1057,10 +1057,10 @@ export default function StudentDashboardPage() {
                   <IconAnalytics size={20} color="#7C3AED" />
                 </div>
                 <div style={{ fontSize: '2rem', fontWeight: 900, color: '#7C3AED' }}>
-                  {pastResults.some((r) => r.results_published !== false) && rank?.average_score !== undefined && rank?.average_score !== null ? `${rank.average_score}%` : '—'}
+                  {pastResults.some((r) => r.results_published === true) && rank?.average_score !== undefined && rank?.average_score !== null ? `${rank.average_score}%` : '—'}
                 </div>
                 <div style={{ fontSize: '0.78rem', color: 'var(--color-text-muted, #94a3b8)', marginTop: 4 }}>
-                  {pastResults.some((r) => r.results_published !== false)
+                  {pastResults.some((r) => r.results_published === true)
                     ? 'Normalized accuracy metric'
                     : pastResults.length > 0
                       ? 'Pending result publication'
@@ -1252,7 +1252,7 @@ export default function StudentDashboardPage() {
                       </div>
                       <div style={{ fontSize: '0.8rem', color: '#94a3b8', display: 'flex', gap: 12, flexWrap: 'wrap' }}>
                         <span>{result.graded_at ? `Updated ${new Date(result.graded_at).toLocaleDateString()}` : 'Recorded'}</span>
-                        {result.results_published !== false ? (
+                        {result.results_published === true ? (
                           <>
                             <span>•</span>
                             <span>Correct: <strong style={{ color: '#4ade80' }}>{result.correct_count}</strong></span>
@@ -1282,7 +1282,7 @@ export default function StudentDashboardPage() {
 
                     <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
                       <div style={{ textAlign: 'right' }}>
-                        {result.results_published !== false ? (
+                        {result.results_published === true ? (
                           <>
                             <div style={{ fontSize: '1.25rem', fontWeight: 800, color: result.percentage >= 70 ? '#4ade80' : result.percentage >= 50 ? '#facc15' : '#f87171' }}>
                               {result.percentage}%
@@ -1308,23 +1308,27 @@ export default function StudentDashboardPage() {
                           >
                             View Result
                           </Link>
-                          <Link
-                            to={`/result-ec/${encodeURIComponent(result.exam_code)}?tab=answers#answer-sheet`}
-                            state={{ hallTicket: student.hall_ticket || student.roll_number, openAnswerSheet: true }}
-                            className="btn btn-outline text-xs"
-                            style={{ padding: '6px 12px', borderColor: 'rgba(56,189,248,0.45)', color: '#38BDF8' }}
-                          >
-                            Answer Sheet
-                          </Link>
+                          {result.results_published === true && (
+                            <Link
+                              to={`/result-ec/${encodeURIComponent(result.exam_code)}?tab=answers#answer-sheet`}
+                              state={{ hallTicket: student.hall_ticket || student.roll_number, openAnswerSheet: true }}
+                              className="btn btn-outline text-xs"
+                              style={{ padding: '6px 12px', borderColor: 'rgba(56,189,248,0.45)', color: '#38BDF8' }}
+                            >
+                              Answer Sheet
+                            </Link>
+                          )}
                         </>
                       )}
-                      <Link
-                        to={`/reports/student/${encodeURIComponent(student.roll_number)}${result.exam_code ? `?examCode=${encodeURIComponent(result.exam_code)}` : ''}`}
-                        className="btn btn-outline text-xs"
-                        style={{ padding: '6px 12px', borderColor: 'rgba(16,185,129,0.45)', color: '#34D399' }}
-                      >
-                        Report
-                      </Link>
+                      {result.results_published === true && (
+                        <Link
+                          to={`/reports/student/${encodeURIComponent(student.roll_number)}${result.exam_code ? `?examCode=${encodeURIComponent(result.exam_code)}` : ''}`}
+                          className="btn btn-outline text-xs"
+                          style={{ padding: '6px 12px', borderColor: 'rgba(16,185,129,0.45)', color: '#34D399' }}
+                        >
+                          Report
+                        </Link>
+                      )}
                     </div>
                   </div>
                 ))}
