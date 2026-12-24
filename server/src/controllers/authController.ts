@@ -955,16 +955,39 @@ export async function getStudentDashboard(req: Request, res: Response): Promise<
     student = await hydrateStudentTargeting(student, supabase);
   }
 
-  // 1. Fetch upcoming exams matching student targeting (Zero exposure for untargeted students)
-  const { data: allExamCodes } = await supabase
-    .from('exam_codes')
-    .select('*, college:college_id(college_name, college_code)')
-    .eq('is_active', true);
+  // Prepare candidate identifiers upfront so all 4 independent dashboard queries run concurrently
+  const rollNumber = sanitizePostgrestValue((student.roll_number || student.hall_ticket || '').toUpperCase());
+  const safeStudentEmail = sanitizePostgrestValue(student.email);
+  const safeStudentId = sanitizePostgrestValue(student.id);
+  const htOrFilter = [
+    rollNumber ? `hall_ticket_no.ilike.${rollNumber}` : null,
+    rollNumber ? `hall_ticket.ilike.${rollNumber}` : null,
+    safeStudentId ? `student_id.eq.${safeStudentId}` : null,
+  ].filter(Boolean).join(',') || `hall_ticket_no.ilike.${rollNumber}`;
 
-  const { data: allExams } = await supabase
-    .from('exams')
-    .select('id, title, exam_code, branch, passout_year, section_id, section_ids, batch_id, duration_minutes, start_time, end_time, college_id, is_active, is_launched, is_leaderboard_public')
-    .eq('is_active', true);
+  const [
+    { data: allExamCodes },
+    { data: allExams },
+    { data: allParticipants },
+    ecQueryRes,
+  ] = await Promise.all([
+    supabase
+      .from('exam_codes')
+      .select('*, college:college_id(college_name, college_code)')
+      .eq('is_active', true),
+    supabase
+      .from('exams')
+      .select('id, title, exam_code, branch, passout_year, section_id, section_ids, batch_id, duration_minutes, start_time, end_time, college_id, is_active, is_launched, is_leaderboard_public')
+      .eq('is_active', true),
+    supabase
+      .from('participants')
+      .select('id, exam_id, hall_ticket, email')
+      .or(`email.eq.${safeStudentEmail},hall_ticket.eq.${rollNumber}`),
+    supabase
+      .from('exam_code_attempts')
+      .select('id, exam_code, hall_ticket_no, hall_ticket, student_id, score, max_score, correct_count, wrong_count, unanswered_count, violation_count, answers, partial_answers, code_answers, option_orders, section_timers, topic_breakdown, status, essay_rating, essay_eval_status, start_time, created_at, submitted_at, end_time, time_taken_seconds, exam_codes:exam_code(exam_code, exam_name, subject, duration_minutes, end_time, is_active, is_launched, results_published)')
+      .or(htOrFilter),
+  ]);
 
   const { getExamStartedState } = await import('../services/socketService');
 
@@ -1036,17 +1059,10 @@ export async function getStudentDashboard(req: Request, res: Response): Promise<
       if (Number.isFinite(aTime) && Number.isFinite(bTime) && aTime !== bTime) {
         return aTime - bTime;
       }
-      return String(a.title || '').localeCompare(String(b.title || ''));
+      return String(a.title || '').localeCompare(String(a.title || ''));
     });
 
   // 2. Fetch past results (from both participants & exam_code_attempts)
-  const rollNumber = sanitizePostgrestValue((student.roll_number || student.hall_ticket || '').toUpperCase());
-  const safeStudentEmail = sanitizePostgrestValue(student.email);
-  const { data: allParticipants } = await supabase
-    .from('participants')
-    .select('id, exam_id, hall_ticket, email')
-    .or(`email.eq.${safeStudentEmail},hall_ticket.eq.${rollNumber}`);
-
   const participantIds = (allParticipants || []).map((p: any) => p.id);
 
   let pastResults: any[] = [];
@@ -1069,21 +1085,7 @@ export async function getStudentDashboard(req: Request, res: Response): Promise<
     });
   }
 
-  // 2b. Also fetch ALL exam_code_attempts (unfinished + submitted + terminated)
-  // Note: production `exam_code_attempts` uses `start_time` / `created_at` (no `started_at` column).
-  const safeStudentId = sanitizePostgrestValue(student.id);
-  const htOrFilter = [
-    rollNumber ? `hall_ticket_no.ilike.${rollNumber}` : null,
-    rollNumber ? `hall_ticket.ilike.${rollNumber}` : null,
-    safeStudentId ? `student_id.eq.${safeStudentId}` : null,
-  ].filter(Boolean).join(',') || `hall_ticket_no.ilike.${rollNumber}`;
-
   let ecAttempts: any[] | null = null;
-  const ecQueryRes = await supabase
-    .from('exam_code_attempts')
-    .select('id, exam_code, hall_ticket_no, hall_ticket, student_id, score, max_score, correct_count, wrong_count, unanswered_count, violation_count, answers, partial_answers, code_answers, option_orders, section_timers, topic_breakdown, status, essay_rating, essay_eval_status, start_time, created_at, submitted_at, end_time, time_taken_seconds, exam_codes:exam_code(exam_code, exam_name, subject, duration_minutes, end_time, is_active, is_launched, results_published)')
-    .or(htOrFilter);
-
   if (ecQueryRes.error) {
     console.warn('[getStudentDashboard] primary exam_code_attempts query warning, falling back to select(*):', ecQueryRes.error.message);
     const fallbackRes = await supabase

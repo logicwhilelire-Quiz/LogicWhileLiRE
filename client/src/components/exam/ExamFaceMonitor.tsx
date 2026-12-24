@@ -56,6 +56,7 @@ export default function ExamFaceMonitor({
   const frameRef = useRef(0)
   const lastSampleTimeRef = useRef(0)
   const darkFramesRef = useRef(0)
+  const noFaceFramesRef = useRef(0)
   const sampleCanvasRef = useRef<HTMLCanvasElement | null>(null)
   const prevLumaBytesRef = useRef<Float32Array | null>(null)
   const prevFacePosRef = useRef<{ cx: number; cy: number; t: number } | null>(null)
@@ -250,7 +251,18 @@ export default function ExamFaceMonitor({
                     const result = mpDetector.detectForVideo(videoRef.current, performance.now())
                     const detections = result?.detections || []
                     const count = detections.length
-                    let newStatus: FaceStatus = count === 0 ? 'no_face' : count === 1 ? 'ok' : 'multiple'
+                    let newStatus: FaceStatus = 'ok'
+                    if (count === 0) {
+                      noFaceFramesRef.current += 1
+                      if (noFaceFramesRef.current < 3) {
+                        newStatus = status === 'loading' ? 'loading' : 'ok'
+                      } else {
+                        newStatus = 'no_face'
+                      }
+                    } else {
+                      noFaceFramesRef.current = 0
+                      newStatus = count === 1 ? 'ok' : 'multiple'
+                    }
 
                     if (count === 1) {
                       const d = detections[0]

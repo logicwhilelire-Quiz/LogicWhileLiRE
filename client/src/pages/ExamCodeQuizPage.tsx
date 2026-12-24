@@ -2440,8 +2440,9 @@ export default function QuizPage() {
         logViolation('camera_disabled', 'Camera turned off or disconnected (Violation #1) — enable camera to continue')
         setShowProctoringAlert(true)
       } else if (status === 'camera_movement') {
-        logViolation('camera_movement', 'Excessive camera or head movement detected — keep camera steady and face centered')
+        logViolation('camera_movement', 'Excessive camera or head movement detected — keep camera steady and face centered', { countAsStrike: false })
         setShowProctoringAlert(true)
+        setTimeout(() => setShowProctoringAlert(false), 3500)
       } else if (status === 'multiple') {
         logViolation('multiple_faces', 'Multiple people detected in camera frame')
         setShowProctoringAlert(true)
@@ -4176,7 +4177,7 @@ export default function QuizPage() {
           <div className={`exam-main-grid ${isCode ? 'exam-main-grid--code' : ''}`}>
 
             {/* ── Left Column: Question & Answer Viewport (Occupies maximum space) ── */}
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 10, minHeight: 0, height: '100%', overflowY: 'auto', paddingRight: 4, paddingBottom: 10 }}>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 10, minHeight: 0, minWidth: 0, maxWidth: '100%', height: '100%', overflowY: 'auto', paddingRight: 4, paddingBottom: 10 }}>
               <ExamQuestionCard
                 key={currentQuestion.id}
                 question={currentQuestion}
