@@ -412,37 +412,44 @@ const handleExamCodeStart = async (req: any, res: any) => {
 
     const nowMs = Date.now();
     const durationMinutes = exam?.duration_minutes || exam?.duration || 60;
-    const durationSec = (startedState?.duration_seconds || (durationMinutes * 60)) + existingExtendedSec;
-    const durationMs = durationSec * 1000;
+    const baseDurationSec = startedState?.duration_seconds || (durationMinutes * 60);
+    const { getAuthoritativeExamClock } = await import('../services/socketService');
 
-    // Synchronize server-controlled per-section timers (zero time carry-forward; persisted across refresh)
+    // Never use scheduled window opening `exam.start_time` as the candidate's live attempt timer start.
+    // Prefer live inspector dispatch time, recent exam.started_at, or active attempt start_time.
+    let officialStartTime = nowMs;
+    const examStartedAtMs = exam?.started_at ? new Date(exam.started_at).getTime() : 0;
+    const totalWindowMs = (baseDurationSec + existingExtendedSec) * 1000;
+
+    if (startedState?.server_start_time && (nowMs - startedState.server_start_time) < totalWindowMs) {
+      officialStartTime = startedState.server_start_time;
+    } else if (examStartedAtMs > 0 && (nowMs - examStartedAtMs) >= 0 && (nowMs - examStartedAtMs) < totalWindowMs) {
+      officialStartTime = examStartedAtMs;
+    } else if (existingAttemptStartMs && (nowMs - existingAttemptStartMs) >= 0 && (nowMs - existingAttemptStartMs) < totalWindowMs) {
+      officialStartTime = existingAttemptStartMs;
+    }
+
+    const startClock = getAuthoritativeExamClock(effectiveCode, baseDurationSec, officialStartTime, existingExtendedSec);
     const syncedSectionTimers = syncServerSectionTimers(
       existingSectionTimers,
       formattedQuestions,
       sectionSummary,
-      durationSec,
-      nowMs
+      baseDurationSec,
+      nowMs,
+      undefined,
+      {
+        isPaused: startClock.paused,
+        pausedAtMs: startClock.paused_at_ms,
+        accumulatedPausedMs: startClock.accumulated_paused_ms,
+      }
     );
     syncedSectionTimers.__meta = {
       question_order: formattedQuestions.map((fq: any) => String(fq.id)),
       option_orders: optionOrdersMap,
     };
 
-    // Never use scheduled window opening `exam.start_time` as the candidate's live attempt timer start.
-    // Prefer live inspector dispatch time, recent exam.started_at, or active attempt start_time.
-    let officialStartTime = nowMs;
-    const examStartedAtMs = exam?.started_at ? new Date(exam.started_at).getTime() : 0;
-
-    if (startedState?.server_start_time && (nowMs - startedState.server_start_time) < durationMs) {
-      officialStartTime = startedState.server_start_time;
-    } else if (examStartedAtMs > 0 && (nowMs - examStartedAtMs) >= 0 && (nowMs - examStartedAtMs) < durationMs) {
-      officialStartTime = examStartedAtMs;
-    } else if (existingAttemptStartMs && (nowMs - existingAttemptStartMs) >= 0 && (nowMs - existingAttemptStartMs) < durationMs) {
-      officialStartTime = existingAttemptStartMs;
-    }
-
-    const timeLeftSeconds = Math.max(1, Math.floor((officialStartTime + durationMs - nowMs) / 1000));
-    const endTimeIso = new Date(officialStartTime + durationMs).toISOString();
+    const timeLeftSeconds = Math.max(1, startClock.remaining_seconds);
+    const endTimeIso = new Date(startClock.adjusted_end_time_ms || (officialStartTime + totalWindowMs)).toISOString();
 
     // Record active attempt in exam_code_attempts & enforce strict single-device execution
     const providedToken = String(req.query.session_token || req.body?.session_token || '').trim();
@@ -538,8 +545,13 @@ const handleExamCodeStart = async (req: any, res: any) => {
       server_shuffled: shouldShuffleQuestions || shouldShuffleOptions,
       questions_shuffled: shouldShuffleQuestions,
       options_shuffled: shouldShuffleOptions,
-      server_time: nowMs,
+      server_time: startClock.server_now_ms,
       time_left_seconds: timeLeftSeconds,
+      remaining_seconds: startClock.remaining_seconds,
+      adjusted_end_time_ms: startClock.adjusted_end_time_ms,
+      paused: startClock.paused,
+      stopped: startClock.stopped,
+      server_clock: startClock,
       time_extended_seconds: existingExtendedSec,
       section_timers: syncedSectionTimers,
       active_section: syncedSectionTimers.active_section,
@@ -558,7 +570,7 @@ const handleExamCodeStart = async (req: any, res: any) => {
         college_name: exam?.college_name || exam?.college?.college_name || '',
         total_marks: Number(exam?.total_marks) > 0 ? Number(exam?.total_marks) : computedTotalMarks,
         duration_minutes: durationMinutes,
-        duration_seconds: durationSec,
+        duration_seconds: startClock.duration_seconds,
         time_left_seconds: timeLeftSeconds,
         total_questions: formattedQuestions.length,
         server_start_time: officialStartTime,

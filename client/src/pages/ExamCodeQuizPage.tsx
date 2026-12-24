@@ -166,9 +166,15 @@ export default function QuizPage() {
   const [questionElapsedSec, setQuestionElapsedSec] = useState(0)
   const hasManualNavRef = useRef(false)
   const [answers, setAnswers] = useState<Record<string, number | string>>({})
+  const answersRef = useRef<Record<string, number | string>>(answers)
+  answersRef.current = answers
   const [codeAnswers, setCodeAnswers] = useState<Record<string, string>>({})
+  const codeAnswersRef = useRef<Record<string, string>>(codeAnswers)
+  codeAnswersRef.current = codeAnswers
   const [flagged, setFlagged] = useState<Set<string>>(new Set())
   const [timeLeft, setTimeLeft] = useState(0)
+  const timeLeftRef = useRef(0)
+  timeLeftRef.current = timeLeft
   const [submitting, setSubmitting] = useState(false)
   const [showSubmitModal, setShowSubmitModal] = useState(false)
   const [violationCount, setViolationCount] = useState(0)
@@ -203,6 +209,9 @@ export default function QuizPage() {
   const activeExamSocketRef = useRef<Socket | null>(null)
   const realtimeChannelRef = useRef<ReturnType<typeof supabase.channel> | null>(null)
   const serverClockOffsetRef = useRef<number>(0)
+  const endTimeMsRef = useRef<number>(0)
+  const sectionDeadlineMsRef = useRef<Record<string, number>>({})
+  const lastPauseAnchorMsRef = useRef<number | null>(null)
   const studentExtendedSecondsRef = useRef<number>(0)
   const lastExtensionEventAtRef = useRef<number>(0)
   const sessionStartedAtRef = useRef<number>(0)
@@ -516,7 +525,11 @@ export default function QuizPage() {
       } catch { }
 
       sessionStartedAtRef.current = Date.now()
-      const computedEndTimeMs = nowSynced + (initialTimeLeft * 1000)
+      const computedEndTimeMs =
+        typeof (data as any).adjusted_end_time_ms === 'number' && Number((data as any).adjusted_end_time_ms) > 0
+          ? Number((data as any).adjusted_end_time_ms)
+          : nowSynced + (initialTimeLeft * 1000)
+      endTimeMsRef.current = computedEndTimeMs
 
       const portalRules = (() => {
         try {
@@ -569,9 +582,12 @@ export default function QuizPage() {
         studentExtendedSecondsRef.current = Math.max(0, Number(data.time_extended_seconds))
       }
       setTimeLeft(initialTimeLeft)
+      timeLeftRef.current = initialTimeLeft
 
       // Initialize per-section timers strictly from server section_timers (fall back to exam section_summary)
       const builtTimers: Record<string, { remaining: number; total: number; expired: boolean; status?: 'pending' | 'active' | 'locked' | 'completed' }> = {}
+      const initNowSynced = Date.now() + serverClockOffsetRef.current
+      const nextDeadlinesInit: Record<string, number> = {}
       try {
         const serverSecMap = data.section_timers?.sections
         const secGroupsInit = new Map<string, number>()
@@ -595,12 +611,14 @@ export default function QuizPage() {
           if (srv && typeof srv.duration_seconds === 'number') {
             const st = srv.status as 'pending' | 'active' | 'locked' | 'completed'
             const exp = st === 'locked' || st === 'completed' || Number(srv.remaining_seconds) <= 0
+            const remSecs = Math.max(0, Number(srv.remaining_seconds ?? srv.duration_seconds))
             builtTimers[secName] = {
-              remaining: Math.max(0, Number(srv.remaining_seconds ?? srv.duration_seconds)),
+              remaining: remSecs,
               total: Number(srv.duration_seconds),
               expired: exp,
               status: st,
             }
+            if (!exp && st === 'active') nextDeadlinesInit[secName] = initNowSynced + remSecs * 1000
           } else {
             const explicitSecs = metaDurMap.get(secName.toLowerCase())
             const allocSecs = explicitSecs || (secEntriesInit.length === 1
@@ -612,9 +630,11 @@ export default function QuizPage() {
               expired: false,
               status: secIdx === 0 ? 'active' : 'pending',
             }
+            if (secIdx === 0) nextDeadlinesInit[secName] = initNowSynced + allocSecs * 1000
           }
         })
         sectionTimersRef.current = builtTimers
+        sectionDeadlineMsRef.current = nextDeadlinesInit
         setSectionTimers(builtTimers)
         const serverActiveSec = String(data.section_timers?.active_section || data.active_section || '').trim().toLowerCase()
         const firstActiveIdx = randomizedQuestions.findIndex((q) => {
@@ -679,17 +699,22 @@ export default function QuizPage() {
           }
           if (resumeData?.section_timers?.sections) {
             const resumedMap: Record<string, { remaining: number; total: number; expired: boolean; status?: 'pending' | 'active' | 'locked' | 'completed' }> = {}
+            const resumeSyncedNow = Date.now() + serverClockOffsetRef.current
+            const nextResumeDeadlines: Record<string, number> = {}
             for (const [secName, srv] of Object.entries(resumeData.section_timers.sections) as Array<[string, any]>) {
               const st = srv.status as 'pending' | 'active' | 'locked' | 'completed'
               const exp = st === 'locked' || st === 'completed' || Number(srv.remaining_seconds) <= 0
+              const remSecs = Math.max(0, Number(srv.remaining_seconds ?? srv.duration_seconds))
               resumedMap[secName] = {
-                remaining: Math.max(0, Number(srv.remaining_seconds ?? srv.duration_seconds)),
+                remaining: remSecs,
                 total: Number(srv.duration_seconds || 600),
                 expired: exp,
                 status: st,
               }
+              if (!exp && st === 'active') nextResumeDeadlines[secName] = resumeSyncedNow + remSecs * 1000
             }
             sectionTimersRef.current = resumedMap
+            sectionDeadlineMsRef.current = nextResumeDeadlines
             setSectionTimers(resumedMap)
           }
           if (typeof resumeData?.last_question_index === 'number' && Number.isInteger(resumeData.last_question_index)) {
@@ -904,14 +929,16 @@ export default function QuizPage() {
         await syncPendingAnswers()
       } catch { }
 
+      const curAnswers = answersRef.current || {}
+      const curCodeAnswers = codeAnswersRef.current || {}
       const payload = {
         sessionId: sessionIdRef.current,
         attemptId: attemptIdRef.current,
         session_token: sessionTokenRef.current,
         examCode,
         hallTicket,
-        answers: { ...answers },
-        codeAnswers: { ...codeAnswers },
+        answers: { ...curAnswers },
+        codeAnswers: { ...curCodeAnswers },
         timeTakenSeconds: sessionStartedAtRef.current > 0
           ? Math.max(1, Math.round((Date.now() - sessionStartedAtRef.current) / 1000))
           : 1,
@@ -983,6 +1010,9 @@ export default function QuizPage() {
         sessionStorage.getItem('name') ||
         hallTicket
 
+      const curAnswersSubmit = answersRef.current || {}
+      const curCodeSubmit = codeAnswersRef.current || {}
+      const curSessionSubmit = sessionRef.current
       axios.post(`${BASE}/api/v1/inspector/send-receipt`, {
         examCode,
         candidateName,
@@ -991,17 +1021,17 @@ export default function QuizPage() {
         session_token: sessionTokenRef.current,
         score: responseData?.results_published === true ? (responseData?.score ?? 0) : null,
         totalMarks: responseData?.totalMarks || 100,
-        questionsAttempted: Object.keys(answers).length + Object.keys(codeAnswers).length,
+        questionsAttempted: Object.keys(curAnswersSubmit).length + Object.keys(curCodeSubmit).length,
       }).catch(() => { })
 
       soundFx.playExamSubmittedFanfare()
-      const codingQState = (session?.questions || [])
+      const codingQState = (curSessionSubmit?.questions || [])
         .filter(q => q.type === 'code' || q.type === 'essay')
         .map(q => ({
           id: q.id,
           title: q.text,
           marks: q.type === 'essay' ? 0 : q.marks,
-          submitted: Boolean(codeAnswers[q.id] && codeAnswers[q.id].trim().length > 0),
+          submitted: Boolean(curCodeSubmit[q.id] && curCodeSubmit[q.id].trim().length > 0),
         }))
 
       const submitResultObj = responseData?.result || responseData
@@ -1019,7 +1049,7 @@ export default function QuizPage() {
         state: {
           result: enrichedResult,
           hallTicket,
-          codeAnswers,
+          codeAnswers: curCodeSubmit,
           codingQuestions: codingQState,
         },
       })
@@ -1027,7 +1057,7 @@ export default function QuizPage() {
       isSubmittingRef.current = false
       navigate(`/result-ec/${examCode}`, { state: { hallTicket, error: true } })
     }
-  }, [submitting, isRetryingSubmit, examCode, hallTicket, answers, codeAnswers, session, navigate, syncPendingAnswers])
+  }, [submitting, isRetryingSubmit, examCode, hallTicket, navigate, syncPendingAnswers])
 
   /* ── Strict Integrity Auto-Termination Handler ── */
   const handleForceTermination = useCallback(async (reason: string) => {
@@ -1706,6 +1736,7 @@ export default function QuizPage() {
       try {
         const devId = getClientDeviceId()
         const tabId = getClientTabId()
+        const reqStartMs = Date.now()
         const { data: ts } = await axios.get(`${BASE}/api/exam-code/${encodeURIComponent(examCode)}/timer-state`, {
           params: {
             attemptId: attemptIdRef.current || undefined,
@@ -1717,6 +1748,8 @@ export default function QuizPage() {
           headers: { 'x-device-id': devId, 'x-tab-id': tabId },
           timeout: 6000,
         })
+        const reqEndMs = Date.now()
+        const rttMs = Math.max(0, reqEndMs - reqStartMs)
         if (!ts?.success) return
 
         if (ts.evicted || ts.code === 'SESSION_EVICTED' || ts.code === 'CONCURRENT_DEVICE_ACTIVE') {
@@ -1744,21 +1777,34 @@ export default function QuizPage() {
         if (srvPaused !== isExamPausedRef.current) {
           setIsExamPaused(srvPaused)
           isExamPausedRef.current = srvPaused
-          if (srvPaused) soundFx.playSecurityAlertTone()
+          if (srvPaused) {
+            lastPauseAnchorMsRef.current = reqEndMs
+            soundFx.playSecurityAlertTone()
+          } else {
+            lastPauseAnchorMsRef.current = null
+          }
         }
 
         if (typeof ts.time_extended_seconds === 'number') {
           studentExtendedSecondsRef.current = Math.max(0, Number(ts.time_extended_seconds))
         }
 
+        if (typeof ts.server_now_ms === 'number' && rttMs <= 4000) {
+          serverClockOffsetRef.current = ts.server_now_ms + Math.round(rttMs / 2) - reqEndMs
+        }
+        const nowSynced = reqEndMs + serverClockOffsetRef.current
+
         if (typeof ts.remaining_seconds === 'number') {
           const srvRem = Math.max(0, Number(ts.remaining_seconds))
-          if (typeof ts.server_now_ms === 'number') {
-            serverClockOffsetRef.current = ts.server_now_ms - Date.now()
+          const prevDisplayed = timeLeftRef.current
+          if (typeof ts.adjusted_end_time_ms === 'number' && Number(ts.adjusted_end_time_ms) > 0) {
+            endTimeMsRef.current = Number(ts.adjusted_end_time_ms)
+          } else {
+            endTimeMsRef.current = nowSynced + srvRem * 1000
           }
-          setTimeLeft(srvRem)
-          if (typeof ts.adjusted_end_time_ms === 'number') {
-            setSession((prev) => (prev ? { ...prev, endTimeMs: ts.adjusted_end_time_ms } : prev))
+          if (!prevDisplayed || srvPaused || srvRem === 0 || Math.abs(prevDisplayed - srvRem) >= 2) {
+            setTimeLeft(srvRem)
+            timeLeftRef.current = srvRem
           }
           if (srvRem === 0 && !srvPaused && !hasTerminatedRef.current && !submitting) {
             latestHandleSubmitRef.current()
@@ -1767,17 +1813,37 @@ export default function QuizPage() {
 
         if (ts.section_timers?.sections) {
           const nextMap: Record<string, { remaining: number; total: number; expired: boolean; status?: 'pending' | 'active' | 'locked' | 'completed' }> = {}
+          const nextDeadlines: Record<string, number> = { ...sectionDeadlineMsRef.current }
+          let sectionChanged = false
           for (const [sn, srv] of Object.entries(ts.section_timers.sections) as Array<[string, any]>) {
             const st = srv.status as 'pending' | 'active' | 'locked' | 'completed'
-            nextMap[sn] = {
-              remaining: Math.max(0, Number(srv.remaining_seconds ?? srv.duration_seconds)),
-              total: Number(srv.duration_seconds || 600),
-              expired: st === 'locked' || st === 'completed' || Number(srv.remaining_seconds) <= 0,
-              status: st,
+            const exp = st === 'locked' || st === 'completed' || Number(srv.remaining_seconds) <= 0
+            const srvSecRem = Math.max(0, Number(srv.remaining_seconds ?? srv.duration_seconds))
+            const prevSec = sectionTimersRef.current[sn]
+            const statusChanged = !prevSec || prevSec.status !== st || prevSec.expired !== exp
+            const driftSecs = prevSec ? Math.abs(prevSec.remaining - srvSecRem) : 99
+            if (statusChanged || driftSecs >= 2 || srvPaused || srvSecRem === 0) {
+              sectionChanged = true
+              nextMap[sn] = {
+                remaining: srvSecRem,
+                total: Number(srv.duration_seconds || 600),
+                expired: exp,
+                status: st,
+              }
+              if (!exp && st === 'active') {
+                nextDeadlines[sn] = nowSynced + srvSecRem * 1000
+              } else {
+                delete nextDeadlines[sn]
+              }
+            } else {
+              nextMap[sn] = prevSec
             }
           }
-          sectionTimersRef.current = nextMap
-          setSectionTimers(nextMap)
+          sectionDeadlineMsRef.current = nextDeadlines
+          if (sectionChanged) {
+            sectionTimersRef.current = nextMap
+            setSectionTimers(nextMap)
+          }
         }
       } catch {
         // Offline / transient error: local interval holds display while offline queue buffers answers
@@ -1969,30 +2035,43 @@ export default function QuizPage() {
           : prevExt + addSecs
         const appliedDelta = Math.max(0, nextExt - prevExt) || addSecs
         studentExtendedSecondsRef.current = nextExt
-        setSession(prev => prev && prev.endTimeMs ? { ...prev, endTimeMs: prev.endTimeMs + appliedDelta * 1000 } : prev)
-        setTimeLeft(prev => prev + appliedDelta)
+        const nextExtEndMs = endTimeMsRef.current > 0 ? endTimeMsRef.current + appliedDelta * 1000 : 0
+        if (nextExtEndMs > 0) endTimeMsRef.current = nextExtEndMs
+        setTimeLeft(prev => {
+          const nextVal = prev + appliedDelta
+          timeLeftRef.current = nextVal
+          return nextVal
+        })
         if (evt?.section_timers?.sections) {
+          const nowExtSynced = Date.now() + serverClockOffsetRef.current
           const nextMap: Record<string, { remaining: number; total: number; expired: boolean; status?: 'pending' | 'active' | 'locked' | 'completed' }> = {}
+          const nextDeadlines: Record<string, number> = {}
           for (const [sn, srv] of Object.entries(evt.section_timers.sections) as Array<[string, any]>) {
             const st = srv.status as 'pending' | 'active' | 'locked' | 'completed'
+            const remSecs = Math.max(0, Number(srv.remaining_seconds ?? srv.duration_seconds))
+            const exp = st === 'locked' || st === 'completed' || Number(srv.remaining_seconds) <= 0
             nextMap[sn] = {
-              remaining: Math.max(0, Number(srv.remaining_seconds ?? srv.duration_seconds)),
+              remaining: remSecs,
               total: Number(srv.duration_seconds || 600),
-              expired: st === 'locked' || st === 'completed' || Number(srv.remaining_seconds) <= 0,
+              expired: exp,
               status: st,
             }
+            if (!exp && st === 'active') nextDeadlines[sn] = nowExtSynced + remSecs * 1000
           }
           sectionTimersRef.current = nextMap
+          sectionDeadlineMsRef.current = nextDeadlines
           setSectionTimers(nextMap)
         } else {
           const nextSecTimers = { ...sectionTimersRef.current }
           const curSecKey = Object.keys(nextSecTimers).find(k => nextSecTimers[k]?.status === 'active' || !nextSecTimers[k]?.expired)
           if (curSecKey && nextSecTimers[curSecKey]) {
+            const updatedRem = nextSecTimers[curSecKey].remaining + appliedDelta
             nextSecTimers[curSecKey] = {
               ...nextSecTimers[curSecKey],
-              remaining: nextSecTimers[curSecKey].remaining + appliedDelta,
+              remaining: updatedRem,
               total: nextSecTimers[curSecKey].total + appliedDelta,
             }
+            sectionDeadlineMsRef.current[curSecKey] = Date.now() + serverClockOffsetRef.current + updatedRem * 1000
             sectionTimersRef.current = nextSecTimers
             setSectionTimers(nextSecTimers)
           }
@@ -2014,10 +2093,16 @@ export default function QuizPage() {
         }
         if (typeof tick?.remaining_seconds === 'number') {
           const srvRem = Math.max(0, Number(tick.remaining_seconds) + studentExtendedSecondsRef.current)
-          setTimeLeft((prev) => (Math.abs(prev - srvRem) >= 1 ? srvRem : prev))
-          if (typeof tick?.adjusted_end_time_ms === 'number') {
-            setSession((prev) => (prev ? { ...prev, endTimeMs: tick.adjusted_end_time_ms + studentExtendedSecondsRef.current * 1000 } : prev))
+          if (typeof tick?.adjusted_end_time_ms === 'number' && Number(tick.adjusted_end_time_ms) > 0) {
+            endTimeMsRef.current = Number(tick.adjusted_end_time_ms) + studentExtendedSecondsRef.current * 1000
           }
+          setTimeLeft((prev) => {
+            if (Math.abs(prev - srvRem) >= 2 || srvRem === 0 || Boolean(tick?.paused)) {
+              timeLeftRef.current = srvRem
+              return srvRem
+            }
+            return prev
+          })
         }
       })
     } catch { }
@@ -2074,37 +2159,66 @@ export default function QuizPage() {
     }
   }, [currentQ, session?.questions])
 
-  /* ── Timer (Server-authoritative global + active per-section countdown & auto-lock) ── */
+  /* ── Timer (Wall-clock anchored global + active per-section countdown — never tears down on clicks/syncs) ── */
+  const hasActiveSession = Boolean(session)
   useEffect(() => {
-    if (!session || isInWaitingList) return
+    if (!hasActiveSession || isInWaitingList) return
+    let lastTickWholeSec = Math.floor(Date.now() / 1000)
     timerRef.current = setInterval(() => {
-      if (isExamPausedRef.current) return // Timer freezes while exam is paused by inspector!
-      setQuestionElapsedSec(prev => prev + 1)
-      setTimeLeft(prev => {
-        let rem: number
-        const nowSynced = Date.now() + serverClockOffsetRef.current
-        if (session.endTimeMs) {
-          rem = Math.max(0, Math.floor((session.endTimeMs - nowSynced) / 1000))
-        } else {
-          rem = Math.max(0, prev - 1)
+      const nowClientMs = Date.now()
+      if (isExamPausedRef.current) {
+        if (!lastPauseAnchorMsRef.current) lastPauseAnchorMsRef.current = nowClientMs
+        return // Timer freezes while exam is paused by inspector!
+      }
+      if (lastPauseAnchorMsRef.current) {
+        const pausedDeltaMs = Math.max(0, nowClientMs - lastPauseAnchorMsRef.current)
+        lastPauseAnchorMsRef.current = null
+        if (endTimeMsRef.current > 0) endTimeMsRef.current += pausedDeltaMs
+        for (const k of Object.keys(sectionDeadlineMsRef.current)) {
+          sectionDeadlineMsRef.current[k] += pausedDeltaMs
         }
+      }
 
-        if (rem <= 0) {
-          handleSubmit()
-          return 0
-        }
-        return rem
-      })
+      const wholeSec = Math.floor(nowClientMs / 1000)
+      if (wholeSec !== lastTickWholeSec) {
+        lastTickWholeSec = wholeSec
+        setQuestionElapsedSec(prev => prev + 1)
+      }
 
-      // Tick ONLY the currently active section's countdown & lock on server at 0
+      const nowSynced = nowClientMs + serverClockOffsetRef.current
+      const activeEndMs = endTimeMsRef.current || sessionRef.current?.endTimeMs || 0
+      const computedRem = activeEndMs > 0
+        ? Math.max(0, Math.ceil((activeEndMs - nowSynced) / 1000))
+        : Math.max(0, timeLeftRef.current)
+
+      if (computedRem !== timeLeftRef.current) {
+        timeLeftRef.current = computedRem
+        setTimeLeft(computedRem)
+      }
+
+      if (computedRem <= 0) {
+        latestHandleSubmitRef.current()
+        return
+      }
+
+      // Tick active section from wall-clock deadline & lock on server when 00:00 is reached
+      const curSess = sessionRef.current
       const activeIdxNow = currentQRef.current
-      const currQObj = session.questions[activeIdxNow]
-      if (currQObj) {
+      const currQObj = curSess?.questions?.[activeIdxNow]
+      if (curSess && currQObj) {
         const curSec = (currQObj.section || currQObj.module_name || currQObj.topic || 'General').trim() || 'General'
         const prevMap = sectionTimersRef.current
         const curEntry = prevMap[curSec]
         if (curEntry) {
-          const nextRem = curEntry.expired ? 0 : Math.max(0, curEntry.remaining - 1)
+          if (!curEntry.expired && !sectionDeadlineMsRef.current[curSec]) {
+            sectionDeadlineMsRef.current[curSec] = nowSynced + curEntry.remaining * 1000
+          }
+          const deadlineMs = sectionDeadlineMsRef.current[curSec]
+          const nextRem = curEntry.expired
+            ? 0
+            : deadlineMs
+            ? Math.max(0, Math.ceil((deadlineMs - nowSynced) / 1000))
+            : Math.max(0, curEntry.remaining)
           const nowExpired = nextRem <= 0
           const updatedMap = curEntry.expired
             ? prevMap
@@ -2117,7 +2231,7 @@ export default function QuizPage() {
                   status: (nowExpired ? 'locked' : 'active') as 'pending' | 'active' | 'locked' | 'completed',
                 },
               }
-          if (!curEntry.expired) {
+          if (!curEntry.expired && nextRem !== curEntry.remaining) {
             sectionTimersRef.current = updatedMap
             setSectionTimers(updatedMap)
           }
@@ -2129,6 +2243,7 @@ export default function QuizPage() {
             setTimeout(() => setSectionLockNotice(''), 6000)
 
               ; (async () => {
+                const latestSess = sessionRef.current || curSess
                 try {
                   // Bound answer flush to 1.2s so slow/flaky sync NEVER stalls next-section loading (50s–2m bug)
                   await Promise.race([
@@ -2140,37 +2255,43 @@ export default function QuizPage() {
                     candidateId: hallTicket,
                     session_token: sessionTokenRef.current,
                     fromSection: curSec,
-                    answers,
-                    codeAnswers,
+                    answers: answersRef.current,
+                    codeAnswers: codeAnswersRef.current,
                   }, { timeout: 4000 })
                   if (advData?.section_timers?.sections) {
+                    const advNowSynced = Date.now() + serverClockOffsetRef.current
                     const syncedMap: Record<string, { remaining: number; total: number; expired: boolean; status?: 'pending' | 'active' | 'locked' | 'completed' }> = {}
+                    const nextAdvDeadlines: Record<string, number> = {}
                     for (const [sn, srv] of Object.entries(advData.section_timers.sections) as Array<[string, any]>) {
                       const st = srv.status as 'pending' | 'active' | 'locked' | 'completed'
+                      const remSecs = Math.max(0, Number(srv.remaining_seconds ?? srv.duration_seconds))
+                      const exp = st === 'locked' || st === 'completed' || Number(srv.remaining_seconds) <= 0
                       syncedMap[sn] = {
-                        remaining: Math.max(0, Number(srv.remaining_seconds ?? srv.duration_seconds)),
+                        remaining: remSecs,
                         total: Number(srv.duration_seconds || 600),
-                        expired: st === 'locked' || st === 'completed' || Number(srv.remaining_seconds) <= 0,
+                        expired: exp,
                         status: st,
                       }
+                      if (!exp && st === 'active') nextAdvDeadlines[sn] = advNowSynced + remSecs * 1000
                     }
                     sectionTimersRef.current = syncedMap
+                    sectionDeadlineMsRef.current = nextAdvDeadlines
                     setSectionTimers(syncedMap)
                     if (advData.all_expired) {
-                      handleSubmit()
+                      latestHandleSubmitRef.current()
                       return
                     }
                     const targetActive = String(advData.active_section || '').trim().toLowerCase()
                     if (targetActive && targetActive !== curSec.toLowerCase()) {
-                      const nextIdx = session.questions.findIndex((q) => {
+                      const nextIdx = latestSess.questions.findIndex((q) => {
                         const sl = ((q.section || q.module_name || q.topic || 'General').trim() || 'General').toLowerCase()
                         return sl === targetActive
                       })
                       if (nextIdx >= 0) {
                         currentQRef.current = nextIdx
                         setCurrentQ(nextIdx)
-                        const nextSm = (session.sectionSummary || []).find((m) => String(m?.name || m?.title || '').trim().toLowerCase() === targetActive)
-                        const nextSecQs = session.questions.filter((q) => ((q.section || q.module_name || q.topic || 'General').trim() || 'General').toLowerCase() === targetActive)
+                        const nextSm = (latestSess.sectionSummary || []).find((m) => String(m?.name || m?.title || '').trim().toLowerCase() === targetActive)
+                        const nextSecQs = latestSess.questions.filter((q) => ((q.section || q.module_name || q.topic || 'General').trim() || 'General').toLowerCase() === targetActive)
                         const nextSecMarksFallback = nextSecQs.reduce((sum, q: any) => {
                           const qt = String(q?.question_type || q?.type || '').toLowerCase()
                           if (qt === 'essay' || qt === 'subjective') return sum
@@ -2190,17 +2311,19 @@ export default function QuizPage() {
                   }
                 } catch { /* fallback to local advance so student is never stuck at 00:00 */ }
 
-                const nextIdx = session.questions.findIndex((q) => {
+                const nextIdx = latestSess.questions.findIndex((q) => {
                   const sl = (q.section || q.module_name || q.topic || 'General').trim() || 'General'
                   return sl !== curSec && !updatedMap[sl]?.expired
                 })
                 if (nextIdx >= 0) {
-                  const nextQ = session.questions[nextIdx]
+                  const nextQ = latestSess.questions[nextIdx]
                   const nextSecName = (nextQ.section || nextQ.module_name || nextQ.topic || 'General').trim() || 'General'
-                  const nextSm = (session.sectionSummary || []).find((m) => String(m?.name || m?.title || '').trim().toLowerCase() === nextSecName.toLowerCase())
+                  const nextSm = (latestSess.sectionSummary || []).find((m) => String(m?.name || m?.title || '').trim().toLowerCase() === nextSecName.toLowerCase())
+                  const remFallback = updatedMap[nextSecName]?.remaining || 600
+                  sectionDeadlineMsRef.current[nextSecName] = Date.now() + serverClockOffsetRef.current + remFallback * 1000
                   currentQRef.current = nextIdx
                   setCurrentQ(nextIdx)
-                  const nextSecQs = session.questions.filter((q) => ((q.section || q.module_name || q.topic || 'General').trim() || 'General').toLowerCase() === nextSecName.toLowerCase())
+                  const nextSecQs = latestSess.questions.filter((q) => ((q.section || q.module_name || q.topic || 'General').trim() || 'General').toLowerCase() === nextSecName.toLowerCase())
                   const nextSecMarksFallback = nextSecQs.reduce((sum, q: any) => {
                     const qt = String(q?.question_type || q?.type || '').toLowerCase()
                     if (qt === 'essay' || qt === 'subjective') return sum
@@ -2215,7 +2338,7 @@ export default function QuizPage() {
                     durationMinutes: nextSm?.duration_minutes,
                   })
                 } else {
-                  handleSubmit()
+                  latestHandleSubmitRef.current()
                 }
               })().finally(() => {
                 sectionAdvancingRef.current = false
@@ -2223,9 +2346,9 @@ export default function QuizPage() {
           }
         }
       }
-    }, 1000)
+    }, 500)
     return () => clearInterval(timerRef.current)
-  }, [session, isInWaitingList, handleSubmit, examCode, hallTicket])
+  }, [hasActiveSession, isInWaitingList, examCode, hallTicket])
 
   /* ── Essay & Code 10-Second Continuous Autosave Interval ── */
   useEffect(() => {
@@ -2561,17 +2684,23 @@ export default function QuizPage() {
         codeAnswers,
       })
       if (advData?.section_timers?.sections) {
+        const manAdvNow = Date.now() + serverClockOffsetRef.current
         const syncedMap: Record<string, { remaining: number; total: number; expired: boolean; status?: 'pending' | 'active' | 'locked' | 'completed' }> = {}
+        const nextManDeadlines: Record<string, number> = {}
         for (const [sn, srv] of Object.entries(advData.section_timers.sections) as Array<[string, any]>) {
           const st = srv.status as 'pending' | 'active' | 'locked' | 'completed'
+          const remSecs = Math.max(0, Number(srv.remaining_seconds ?? srv.duration_seconds))
+          const exp = st === 'locked' || st === 'completed' || Number(srv.remaining_seconds) <= 0
           syncedMap[sn] = {
-            remaining: Math.max(0, Number(srv.remaining_seconds ?? srv.duration_seconds)),
+            remaining: remSecs,
             total: Number(srv.duration_seconds || 600),
-            expired: st === 'locked' || st === 'completed' || Number(srv.remaining_seconds) <= 0,
+            expired: exp,
             status: st,
           }
+          if (!exp && st === 'active') nextManDeadlines[sn] = manAdvNow + remSecs * 1000
         }
         sectionTimersRef.current = syncedMap
+        sectionDeadlineMsRef.current = nextManDeadlines
         setSectionTimers(syncedMap)
         if (advData.all_expired) {
           setShowSubmitModal(true)

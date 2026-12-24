@@ -7348,16 +7348,22 @@ export async function releaseStudentForExam(req: Request, res: Response): Promis
     // 1. Ensure exam itself is marked launched & broadcast EXAM_STARTED so WaitingLobbyPage -> InstructionsPage redirects cleanly
     const { data: examMeta } = await supabase
       .from('exam_codes')
-      .select('exam_code, duration_minutes, is_active, is_launched')
+      .select('exam_code, duration_minutes, is_active, is_launched, started_at')
       .eq('exam_code', code)
       .maybeSingle();
     const durationSeconds = ((examMeta?.duration_minutes && Number(examMeta.duration_minutes) > 0) ? Number(examMeta.duration_minutes) : 60) * 60;
     const nowIso = new Date().toISOString();
-    if (examMeta && !examMeta.is_launched) {
-      await supabase
+    if (examMeta && (!examMeta.is_launched || !examMeta.started_at)) {
+      const updExam = await supabase
         .from('exam_codes')
-        .update({ is_active: true, is_launched: true, start_time: nowIso })
+        .update({ is_active: true, is_launched: true, start_time: nowIso, ...(examMeta.started_at ? {} : { started_at: nowIso }) })
         .eq('exam_code', code);
+      if (updExam.error) {
+        await supabase
+          .from('exam_codes')
+          .update({ is_active: true, is_launched: true, start_time: nowIso })
+          .eq('exam_code', code);
+      }
       invalidateExamCaches(code);
     }
 

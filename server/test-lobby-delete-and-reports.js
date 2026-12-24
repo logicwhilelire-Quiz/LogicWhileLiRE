@@ -538,7 +538,59 @@ async function main() {
     assert.strictEqual(selfLoginRes.status, 200, `Self-registered student must log in without archived row shadowing (got ${JSON.stringify(selfLoginRes.data)})`);
     console.log('  ✅ [9] Admin Add Candidate FK fix, immediate login & self-registration verified');
 
-    console.log('\n🎉 ALL 9 LOBBY, HALL TICKET, DELETE, REGISTRATION & LOGIN TESTS PASSED!\n');
+    // 10. Server timer accuracy: /start and /timer-state report identical wall-clock remaining_seconds (including extensions)
+    const timerCode = 'GR-TIM-SYNC1';
+    const startTsIso = new Date(Date.now() - 120000).toISOString();
+    await supabase.from('exam_codes').insert({
+      id: 'ec-tim-sync-1',
+      exam_code: timerCode,
+      exam_name: 'Timer Sync Exam',
+      college_id: 996,
+      duration_minutes: 30,
+      is_active: true,
+      is_launched: true,
+      started_at: startTsIso,
+      start_time: new Date(Date.now() - 3600000).toISOString(),
+      end_time: new Date(Date.now() + 3600000).toISOString(),
+    });
+    await supabase.from('questions_ec').insert({
+      id: 'q-tim-1',
+      exam_code: timerCode,
+      question_text: 'Timer check?',
+      option_a: 'A',
+      option_b: 'B',
+      option_c: 'C',
+      option_d: 'D',
+      correct_answer: 'A',
+      marks: 1,
+      section: '01 Reasoning',
+      question_type: 'mcq',
+    });
+    await supabase.from('exam_code_attempts').insert({
+      id: 'att-tim-1',
+      exam_code: timerCode,
+      hall_ticket_no: '24ADM00001',
+      student_name: 'Admin Added Student',
+      status: 'in_progress',
+      override_reason: 'status:released',
+      start_time: startTsIso,
+      time_extended_seconds: 300,
+    });
+
+    const startSyncRes = await requestJson(baseUrl, 'GET', `/api/exam-code/${timerCode}/start?hallTicket=24ADM00001`);
+    assert.strictEqual(startSyncRes.status, 200);
+    const stateSyncRes = await requestJson(
+      baseUrl,
+      'GET',
+      `/api/exam-code/${timerCode}/timer-state?attemptId=att-tim-1&hallTicket=24ADM00001&session_token=${encodeURIComponent(startSyncRes.data.session_token || '')}`
+    );
+    assert.strictEqual(stateSyncRes.status, 200);
+    const diffSec = Math.abs(Number(startSyncRes.data.remaining_seconds) - Number(stateSyncRes.data.remaining_seconds));
+    assert.ok(diffSec <= 2, `/start (${startSyncRes.data.remaining_seconds}s) and /timer-state (${stateSyncRes.data.remaining_seconds}s) must match within 2s`);
+    assert.ok(Number(startSyncRes.data.remaining_seconds) >= 1950, 'Extension (+300s) must be reflected on both /start and /timer-state');
+    console.log('  ✅ [10] /start and /timer-state wall-clock consistency + extensions verified');
+
+    console.log('\n🎉 ALL 10 LOBBY, HALL TICKET, DELETE, REGISTRATION, LOGIN & TIMER TESTS PASSED!\n');
   } finally {
     await new Promise((resolve) => server.close(resolve));
     if (httpServer && httpServer.listening) {

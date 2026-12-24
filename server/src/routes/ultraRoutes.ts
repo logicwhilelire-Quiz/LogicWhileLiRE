@@ -2632,12 +2632,13 @@ router.get(
       const { getAuthoritativeExamClock, touchActiveExamClient } = await import('../services/socketService');
       const fallbackDur = Math.max(60, Number(exam?.duration_minutes || 60) * 60);
       let extraExtSec = 0;
+      let attemptStartMs: number | null = null;
 
       let syncedSections: any = null;
       let sessionEvicted = false;
       if (attemptId || hallTicket) {
         try {
-          let attQuery = supabase.from('exam_code_attempts').select('id, section_timers, hall_ticket_no, session_token, status, time_extended_seconds').eq('exam_code', code);
+          let attQuery = supabase.from('exam_code_attempts').select('id, section_timers, hall_ticket_no, session_token, status, time_extended_seconds, start_time').eq('exam_code', code);
           if (attemptId) {
             attQuery = attQuery.eq('id', attemptId);
           } else if (hallTicket) {
@@ -2646,6 +2647,10 @@ router.get(
           const { data: att } = await attQuery.order('created_at', { ascending: false }).limit(1).maybeSingle();
           if (att) {
             extraExtSec = Math.max(0, Number(att.time_extended_seconds || 0));
+            if (att.start_time) {
+              const parsedAttStart = new Date(att.start_time).getTime();
+              if (Number.isFinite(parsedAttStart)) attemptStartMs = parsedAttStart;
+            }
             if (att.session_token && providedToken && String(att.session_token) !== providedToken) {
               sessionEvicted = true;
             } else {
@@ -2658,10 +2663,13 @@ router.get(
                 sessionToken: providedToken || undefined,
               });
             }
+            const fallbackStartClockMs = exam?.started_at
+              ? new Date(exam.started_at).getTime()
+              : attemptStartMs;
             const clockPreview = getAuthoritativeExamClock(
               code,
               fallbackDur,
-              exam?.started_at ? new Date(exam.started_at).getTime() : null,
+              fallbackStartClockMs,
               extraExtSec
             );
             const qs = await getQuestionsForExamCached(code);
@@ -2686,10 +2694,13 @@ router.get(
         } catch { /* non-blocking section sync */ }
       }
 
+      const finalFallbackStartMs = exam?.started_at
+        ? new Date(exam.started_at).getTime()
+        : attemptStartMs;
       const clock = getAuthoritativeExamClock(
         code,
         fallbackDur,
-        exam?.started_at ? new Date(exam.started_at).getTime() : null,
+        finalFallbackStartMs,
         extraExtSec
       );
 
