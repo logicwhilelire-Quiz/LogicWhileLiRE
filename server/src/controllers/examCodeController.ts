@@ -4012,10 +4012,17 @@ async function logExamCodeViolationLocked(req: Request, res: Response, code: str
   // 2. Fetch exam settings for configurable proctoring rules
   const { data: exam } = await supabase
     .from('exam_codes')
-    .select('max_violations, auto_terminate, grace_period_seconds, violation_action, camera_persistence_seconds')
+    .select('max_violations, auto_terminate, grace_period_seconds, violation_action, camera_persistence_seconds, proctoring_enabled, detect_no_face, detect_multiple_faces')
     .eq('exam_code', attempt.exam_code)
     .maybeSingle();
 
+  const CAMERA_VIOLATION_TYPES = new Set(['no_face', 'multiple_faces', 'camera_disabled', 'camera_covered', 'camera_movement', 'looking_away']);
+  const isCameraViolationDisabled =
+    (CAMERA_VIOLATION_TYPES.has(violationType) && (exam as any)?.proctoring_enabled === false) ||
+    (violationType === 'no_face' && (exam as any)?.detect_no_face === false) ||
+    (violationType === 'multiple_faces' && (exam as any)?.detect_multiple_faces === false);
+
+  const effectiveCountAsStrike = countAsStrike && !isCameraViolationDisabled;
   const maxViolations = Number(exam?.max_violations) > 0 ? Number(exam?.max_violations) : 3;
   const violationAction = String(exam?.violation_action || (exam?.auto_terminate === false ? 'warn' : 'terminate')).toLowerCase();
   const autoTerminate = violationAction !== 'warn' && exam?.auto_terminate !== false;
@@ -4043,7 +4050,7 @@ async function logExamCodeViolationLocked(req: Request, res: Response, code: str
     return;
   }
   const currentCount = Number(attempt.violation_count) || 0;
-  const newCount = isGrace || !countAsStrike ? currentCount : currentCount + 1;
+  const newCount = isGrace || !effectiveCountAsStrike ? currentCount : currentCount + 1;
 
   const vItem = {
     id: crypto.randomUUID(),
@@ -4056,8 +4063,8 @@ async function logExamCodeViolationLocked(req: Request, res: Response, code: str
     duration_seconds: req.body.duration_seconds || req.body.duration || null,
     exit_number: req.body.exitCount || req.body.exit_count || null,
     peak_db: req.body.peak_db || req.body.peakDb || null,
-    severity: countAsStrike ? 'high' : 'low',
-    count_as_strike: countAsStrike,
+    severity: effectiveCountAsStrike ? 'high' : 'low',
+    count_as_strike: effectiveCountAsStrike,
     in_grace_period: isGrace,
     is_false_positive: false,
     reviewed_by: null,
@@ -4065,7 +4072,7 @@ async function logExamCodeViolationLocked(req: Request, res: Response, code: str
   };
 
   const isForceBreach = violationType === 'EXAM_FORCE_TERMINATED_BREACH' || req.body.is_terminated === true;
-  const thresholdReached = countAsStrike && newCount >= maxViolations;
+  const thresholdReached = effectiveCountAsStrike && newCount >= maxViolations;
   const shouldTerminate = (autoTerminate && violationAction === 'terminate' && thresholdReached) || isForceBreach;
   const shouldAutoSubmit = !shouldTerminate && violationAction === 'auto_submit' && thresholdReached;
   const terminationReason = isForceBreach

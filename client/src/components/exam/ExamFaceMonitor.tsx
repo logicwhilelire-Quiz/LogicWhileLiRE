@@ -166,7 +166,7 @@ export default function ExamFaceMonitor({
         const mean = sumLuma / totalPx
         const variance = Math.max(0, sumSqLuma / totalPx - mean * mean)
         // Blocked / lens-capped / covered frame has very low brightness and flat uniform pixels
-        const isOccluded = (mean < 12 && variance < 18) || variance < 2.5
+        const isOccluded = (mean < 8 && variance < 6) || variance < 1.2
         return { isOccluded, motionDelta }
       } catch {
         return { isOccluded: false, motionDelta: 0 }
@@ -241,7 +241,7 @@ export default function ExamFaceMonitor({
               const { isOccluded, motionDelta } = analyzeFrameLightAndMotion(videoRef.current)
               if (isOccluded) {
                 darkFramesRef.current += 1
-                if (darkFramesRef.current >= 2) {
+                if (darkFramesRef.current >= 4) {
                   setStatus('camera_covered')
                 }
               } else {

@@ -990,11 +990,21 @@ export async function getStudentDashboard(req: Request, res: Response): Promise<
   ]);
 
   const { getExamStartedState } = await import('../services/socketService');
+  const nowWindowMs = Date.now();
+  const isInsideScheduledWindow = (item: any, liveStarted: boolean): boolean => {
+    const startMs = item?.start_time ? new Date(item.start_time).getTime() : NaN;
+    const endMs = item?.end_time ? new Date(item.end_time).getTime() : NaN;
+    if (Number.isFinite(endMs) && nowWindowMs > endMs) return false;
+    if (Number.isFinite(startMs) && nowWindowMs < startMs && !liveStarted) return false;
+    return true;
+  };
 
   const eligibleCodes = (allExamCodes || [])
     .filter((ec: any) => {
-      // Must be eligible for student's section & cohort
-      return isStudentEligibleForExam(student, ec);
+      if (!isStudentEligibleForExam(student, ec)) return false;
+      const ecCode = String(ec.exam_code || '').trim().toUpperCase();
+      const liveStarted = Boolean(ec.is_launched || getExamStartedState(ecCode));
+      return isInsideScheduledWindow(ec, liveStarted);
     })
     .map((ec: any) => {
       const ecCode = String(ec.exam_code || '').trim().toUpperCase();
@@ -1019,7 +1029,12 @@ export async function getStudentDashboard(req: Request, res: Response): Promise<
   const studentCollegeId = String(student.college_id || '');
   const eligibleExams = (allExams || [])
     .filter((exam: any) => {
-      return isStudentEligibleForExam(student, exam) && (!exam.college_id || String(exam.college_id) === studentCollegeId);
+      if (!(isStudentEligibleForExam(student, exam) && (!exam.college_id || String(exam.college_id) === studentCollegeId))) {
+        return false;
+      }
+      const derivedCode = (exam.exam_code || `LW-${String(exam.id || '').slice(0, 6)}`).trim().toUpperCase();
+      const liveStarted = Boolean(exam.is_launched || getExamStartedState(derivedCode));
+      return isInsideScheduledWindow(exam, liveStarted);
     })
     .map((exam: any) => {
       const derivedCode = (exam.exam_code || `LW-${String(exam.id || '').slice(0, 6)}`).trim().toUpperCase();

@@ -509,7 +509,88 @@ export default function ResultECPage() {
             </button>
           </div>
         )}
-        {!isResultsPendingPublish && (
+        {!isResultsPendingPublish && !isStaffViewer && (
+          <div style={{ maxWidth: 640, margin: '36px auto 56px', padding: '0 16px' }}>
+            {isTerminated && (
+              <div
+                style={{
+                  marginBottom: 20,
+                  padding: '14px 18px',
+                  background: 'rgba(239, 68, 68, 0.12)',
+                  border: '1.5px solid #EF4444',
+                  borderRadius: 12,
+                  color: '#FCA5A5',
+                  fontSize: '0.9rem',
+                  textAlign: 'center',
+                }}
+              >
+                <strong>Attempt Terminated &amp; Disqualified</strong> — {activeResult.termination_reason || 'Maximum proctoring violations reached'}
+              </div>
+            )}
+            <div
+              data-testid="student-score-only-card"
+              style={{
+                background: 'var(--color-surface)',
+                border: '1.5px solid var(--color-border)',
+                borderRadius: 18,
+                padding: '32px 28px',
+                textAlign: 'center',
+                boxShadow: '0 12px 32px rgba(0,0,0,0.18)',
+              }}
+            >
+              <div style={{ fontSize: '0.78rem', fontWeight: 800, letterSpacing: '0.08em', textTransform: 'uppercase', color: '#FFB400', marginBottom: 6 }}>
+                Official Assessment Score · {examCode}
+              </div>
+              <h1 style={{ fontFamily: 'var(--font-display)', fontSize: 'clamp(2.4rem, 5vw, 3.6rem)', fontWeight: 900, color: scoreColor, margin: '8px 0 4px' }}>
+                {animatedPct.toFixed(1)}%
+              </h1>
+              <p style={{ fontSize: '1.05rem', fontWeight: 700, color: isTerminated ? '#EF4444' : passed ? 'var(--color-success)' : 'var(--color-danger)', margin: '0 0 24px' }}>
+                {isTerminated ? 'Disqualified' : passed ? 'Assessment Qualified' : 'Assessment Completed'}
+              </p>
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, minmax(0, 1fr))', gap: 12, marginBottom: 26 }}>
+                <div style={{ background: 'var(--color-bg)', border: '1px solid var(--color-border)', borderRadius: 12, padding: '14px 10px' }}>
+                  <div style={{ fontSize: '0.72rem', color: 'var(--color-text-muted)', fontWeight: 700, textTransform: 'uppercase', marginBottom: 4 }}>
+                    Total Marks
+                  </div>
+                  <div style={{ fontSize: '1.35rem', fontWeight: 800, color: 'var(--color-text)' }}>
+                    {Math.round(animatedScore)} / {resolvedTotalMarks}
+                  </div>
+                </div>
+                <div style={{ background: 'var(--color-bg)', border: '1px solid var(--color-border)', borderRadius: 12, padding: '14px 10px' }}>
+                  <div style={{ fontSize: '0.72rem', color: 'var(--color-text-muted)', fontWeight: 700, textTransform: 'uppercase', marginBottom: 4 }}>
+                    Correct Answers
+                  </div>
+                  <div style={{ fontSize: '1.35rem', fontWeight: 800, color: '#10B981' }}>
+                    {resolvedCorrect !== undefined ? Math.round(animatedCorrect) : 0}
+                  </div>
+                </div>
+                <div style={{ background: 'var(--color-bg)', border: '1px solid var(--color-border)', borderRadius: 12, padding: '14px 10px' }}>
+                  <div style={{ fontSize: '0.72rem', color: 'var(--color-text-muted)', fontWeight: 700, textTransform: 'uppercase', marginBottom: 4 }}>
+                    Percentage
+                  </div>
+                  <div style={{ fontSize: '1.35rem', fontWeight: 800, color: scoreColor }}>
+                    {animatedPct.toFixed(1)}%
+                  </div>
+                </div>
+              </div>
+              <Link to="/student/dashboard" style={{ textDecoration: 'none' }}>
+                <MagneticButton
+                  className="btn btn-primary btn-lg"
+                  style={{
+                    background: 'linear-gradient(135deg, #2563EB 0%, #1B5FB5 100%)',
+                    color: '#ffffff',
+                    fontWeight: 700,
+                    borderRadius: 12,
+                    padding: '12px 26px',
+                  }}
+                >
+                  Back to Student Dashboard
+                </MagneticButton>
+              </Link>
+            </div>
+          </div>
+        )}
+        {!isResultsPendingPublish && isStaffViewer && (
         <>
 
         {/* ─── SECURITY TERMINATION ALERT BANNER ─── */}
@@ -1672,7 +1753,88 @@ export default function ResultECPage() {
             </MagneticButton>
           </Link>
         </motion.div>
-        {!isResultsPendingPublish && (activeResult.essay_rating || activeResult.essay_eval_status === 'pending' || (activeResult.essay_rubric_reasons && typeof activeResult.essay_rubric_reasons === 'object')) && (() => {
+        {!isResultsPendingPublish && !isStaffViewer && (
+          <div style={{ maxWidth: 640, margin: '36px auto 56px', padding: '0 16px' }}>
+            {isTerminated && (
+              <div
+                style={{
+                  marginBottom: 20,
+                  padding: '14px 18px',
+                  background: 'rgba(239, 68, 68, 0.12)',
+                  border: '1.5px solid #EF4444',
+                  borderRadius: 12,
+                  color: '#FCA5A5',
+                  fontSize: '0.9rem',
+                  textAlign: 'center',
+                }}
+              >
+                <strong>Attempt Terminated &amp; Disqualified</strong> — {activeResult.termination_reason || 'Maximum proctoring violations reached'}
+              </div>
+            )}
+            <div
+              data-testid="student-score-only-card"
+              style={{
+                background: 'var(--color-surface)',
+                border: '1.5px solid var(--color-border)',
+                borderRadius: 18,
+                padding: '32px 28px',
+                textAlign: 'center',
+                boxShadow: '0 12px 32px rgba(0,0,0,0.18)',
+              }}
+            >
+              <div style={{ fontSize: '0.78rem', fontWeight: 800, letterSpacing: '0.08em', textTransform: 'uppercase', color: '#FFB400', marginBottom: 6 }}>
+                Official Assessment Score · {examCode}
+              </div>
+              <h1 style={{ fontFamily: 'var(--font-display)', fontSize: 'clamp(2.4rem, 5vw, 3.6rem)', fontWeight: 900, color: scoreColor, margin: '8px 0 4px' }}>
+                {animatedPct.toFixed(1)}%
+              </h1>
+              <p style={{ fontSize: '1.05rem', fontWeight: 700, color: isTerminated ? '#EF4444' : passed ? 'var(--color-success)' : 'var(--color-danger)', margin: '0 0 24px' }}>
+                {isTerminated ? 'Disqualified' : passed ? 'Assessment Qualified' : 'Assessment Completed'}
+              </p>
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, minmax(0, 1fr))', gap: 12, marginBottom: 26 }}>
+                <div style={{ background: 'var(--color-bg)', border: '1px solid var(--color-border)', borderRadius: 12, padding: '14px 10px' }}>
+                  <div style={{ fontSize: '0.72rem', color: 'var(--color-text-muted)', fontWeight: 700, textTransform: 'uppercase', marginBottom: 4 }}>
+                    Total Marks
+                  </div>
+                  <div style={{ fontSize: '1.35rem', fontWeight: 800, color: 'var(--color-text)' }}>
+                    {Math.round(animatedScore)} / {resolvedTotalMarks}
+                  </div>
+                </div>
+                <div style={{ background: 'var(--color-bg)', border: '1px solid var(--color-border)', borderRadius: 12, padding: '14px 10px' }}>
+                  <div style={{ fontSize: '0.72rem', color: 'var(--color-text-muted)', fontWeight: 700, textTransform: 'uppercase', marginBottom: 4 }}>
+                    Correct Answers
+                  </div>
+                  <div style={{ fontSize: '1.35rem', fontWeight: 800, color: '#10B981' }}>
+                    {resolvedCorrect !== undefined ? Math.round(animatedCorrect) : 0}
+                  </div>
+                </div>
+                <div style={{ background: 'var(--color-bg)', border: '1px solid var(--color-border)', borderRadius: 12, padding: '14px 10px' }}>
+                  <div style={{ fontSize: '0.72rem', color: 'var(--color-text-muted)', fontWeight: 700, textTransform: 'uppercase', marginBottom: 4 }}>
+                    Percentage
+                  </div>
+                  <div style={{ fontSize: '1.35rem', fontWeight: 800, color: scoreColor }}>
+                    {animatedPct.toFixed(1)}%
+                  </div>
+                </div>
+              </div>
+              <Link to="/student/dashboard" style={{ textDecoration: 'none' }}>
+                <MagneticButton
+                  className="btn btn-primary btn-lg"
+                  style={{
+                    background: 'linear-gradient(135deg, #2563EB 0%, #1B5FB5 100%)',
+                    color: '#ffffff',
+                    fontWeight: 700,
+                    borderRadius: 12,
+                    padding: '12px 26px',
+                  }}
+                >
+                  Back to Student Dashboard
+                </MagneticButton>
+              </Link>
+            </div>
+          </div>
+        )}
+        {!isResultsPendingPublish && isStaffViewer && (activeResult.essay_rating || activeResult.essay_eval_status === 'pending' || (activeResult.essay_rubric_reasons && typeof activeResult.essay_rubric_reasons === 'object')) && (() => {
           const ratingStr = String(activeResult.essay_rating || (activeResult.essay_eval_status === 'pending' ? 'Pending evaluation' : 'Evaluated'))
           const ratingLower = ratingStr.toLowerCase()
           const ratingColor = ratingLower === 'excellent'

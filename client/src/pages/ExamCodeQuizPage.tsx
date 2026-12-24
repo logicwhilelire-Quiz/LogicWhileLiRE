@@ -1248,8 +1248,9 @@ export default function QuizPage() {
     }
 
     // Non-terminal strike warning confirmed by server
-    setSecurityBlockNotice(`INTEGRITY REMINDER (Warning ${serverCount} of ${maxStrikes}): ${msg}`)
-    setViolationMsg(`Warning ${serverCount} of ${maxStrikes}: ${msg}. Attention: Reaching ${maxStrikes} violations will immediately auto-terminate your exam and log you out.`)
+    const warningTotal = Math.max(1, maxStrikes - 1)
+    setSecurityBlockNotice(`INTEGRITY WARNING ${serverCount} of ${warningTotal}: ${msg}`)
+    setViolationMsg(`Warning ${serverCount} of ${warningTotal}: ${msg}. Attention: Reaching ${maxStrikes} violations will immediately close and terminate your exam.`)
     setShowViolationModal(true)
     soundFx.playSecurityAlertTone()
     setTimeout(() => setShowViolationModal(false), 5000)
@@ -1428,10 +1429,10 @@ export default function QuizPage() {
       // If user is focused on a valid code/text input: standard typing allowed
       if (isInput) return
 
-      // In MCQ mode: only allowed navigation keys permitted. Any other non-mouse key is a violation.
+      // In MCQ mode: only allowed navigation keys permitted. Any stray non-mouse key triggers an advisory reminder without burning a strike.
       if (!ALLOWED_MCQ_KEYS.has(e.key)) {
         e.preventDefault()
-        logViolation('unauthorized_key', `Non-mouse key (${e.key}) pressed outside answer input. Only mouse navigation is permitted.`)
+        logViolation('unauthorized_key', `Use mouse/navigation controls (${e.key} ignored).`, { countAsStrike: false })
         return
       }
     }

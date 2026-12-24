@@ -12,7 +12,6 @@ import { sound } from '../lib/soundService';
 import {
   IconLaunch,
   IconBuilding,
-  IconFileText,
   IconTrophy,
   IconAnalytics,
   IconRadio,
@@ -658,13 +657,6 @@ export default function StudentDashboardPage() {
               </div>
 
               <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-                <Link
-                  to={`/reports/student/${encodeURIComponent(student.roll_number)}`}
-                  className="btn btn-outline text-xs"
-                  style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 6, padding: '8px 12px', width: '100%' }}
-                >
-                  <IconFileText size={14} /> View Official Performance Report
-                </Link>
                 <Link
                   to="/forgot-password"
                   className="btn btn-ghost text-xs"
@@ -1343,15 +1335,6 @@ export default function StudentDashboardPage() {
                           style={{ padding: '6px 12px', borderColor: 'rgba(217,119,6,0.55)', color: '#D97706' }}
                         >
                           View Result
-                        </Link>
-                      )}
-                      {result.results_published === true && (
-                        <Link
-                          to={`/reports/student/${encodeURIComponent(student.roll_number)}${result.exam_code ? `?examCode=${encodeURIComponent(result.exam_code)}` : ''}`}
-                          className="btn btn-outline text-xs"
-                          style={{ padding: '6px 12px', borderColor: 'rgba(5,150,105,0.5)', color: '#059669' }}
-                        >
-                          Report
                         </Link>
                       )}
                     </div>

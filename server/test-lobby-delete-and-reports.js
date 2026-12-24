@@ -619,8 +619,9 @@ async function main() {
       section: '01 Reasoning',
       question_type: 'mcq',
     });
+    const camOffAttemptId = '00000000-0000-4000-8000-000000000011';
     await supabase.from('exam_code_attempts').insert({
-      id: 'att-camoff-1',
+      id: camOffAttemptId,
       exam_code: camOffCode,
       hall_ticket_no: '24ADM00001',
       student_name: 'Admin Added Student',
@@ -632,18 +633,89 @@ async function main() {
     assert.strictEqual(camOffStats.data.proctoring_enabled, false, '/lobby-stats must expose proctoring_enabled=false');
     assert.strictEqual(camOffStats.data.max_violations, 3, 'Default max_violations must be 3 (2 warnings, 3rd terminates)');
 
+    const camOffViol = await requestJson(
+      baseUrl,
+      'POST',
+      `/api/exam-code/${camOffCode}/violation`,
+      { attemptId: camOffAttemptId, violationType: 'no_face', notes: 'Camera off test' }
+    );
+    assert.strictEqual(camOffViol.status, 200);
+    assert.strictEqual(camOffViol.data.violation_count, 0, 'Camera violation must not increment strikes when proctoring_enabled=false');
+
     const subRes = await requestJson(
       baseUrl,
       'POST',
       `/api/exam-code/${camOffCode}/submit`,
-      { attemptId: 'att-camoff-1', hallTicket: '24ADM00001', answers: { 'q-camoff-1': 'A' } }
+      { attemptId: camOffAttemptId, hallTicket: '24ADM00001', answers: { 'q-camoff-1': 'A' } }
     );
     assert.strictEqual(subRes.status, 200);
     assert.strictEqual(subRes.data.result.answer_reveal_enabled, false);
     assert.strictEqual(subRes.data.result.question_review.length, 0, 'Student /submit result must never leak questions or answer key');
-    console.log('  ✅ [11] Camera-off /lobby-stats flag, 3-strike default & student answer-key hiding verified');
+    console.log('  ✅ [11] Camera-off /lobby-stats flag, violation guard, 3-strike default & answer-key hiding verified');
 
-    console.log('\n🎉 ALL 11 LOBBY, HALL TICKET, DELETE, REGISTRATION, TIMER & PROCTORING TESTS PASSED!\n');
+    // 12. Scheduled-window visibility on student dashboard & 2-warning / 3rd-strike termination enforcement
+    await supabase.from('exam_codes').insert([
+      {
+        id: 'ec-future-1',
+        exam_code: 'GR-FUT-001',
+        exam_name: 'Future Locked Exam',
+        college_id: 996,
+        duration_minutes: 30,
+        is_active: true,
+        is_launched: false,
+        proctoring_enabled: true,
+        start_time: new Date(Date.now() + 3600000).toISOString(),
+        end_time: new Date(Date.now() + 7200000).toISOString(),
+      },
+      {
+        id: 'ec-open-1',
+        exam_code: 'GR-STRIKE-3',
+        exam_name: 'Open Proctored Strike Exam',
+        college_id: 996,
+        duration_minutes: 30,
+        max_violations: 3,
+        is_active: true,
+        is_launched: true,
+        proctoring_enabled: true,
+        started_at: new Date().toISOString(),
+        start_time: new Date(Date.now() - 60000).toISOString(),
+        end_time: new Date(Date.now() + 3600000).toISOString(),
+      },
+    ]);
+    const studentToken = selfLoginRes.data.token;
+    const dashRes = await requestJson(
+      baseUrl,
+      'GET',
+      '/api/student/dashboard',
+      null,
+      { Authorization: `Bearer ${studentToken}` }
+    );
+    assert.strictEqual(dashRes.status, 200, `Student dashboard must return 200 (got ${JSON.stringify(dashRes.data)})`);
+    const listedCodes = (dashRes.data.upcoming_exams || []).map((e) => e.exam_code || e.code);
+    assert.ok(!listedCodes.includes('GR-FUT-001'), 'Unlaunched exam before start_time must NOT appear on student dashboard');
+    assert.ok(listedCodes.includes('GR-STRIKE-3'), 'Open scheduled exam must appear on student dashboard');
+
+    const strikeAttemptId = '00000000-0000-4000-8000-000000000012';
+    await supabase.from('exam_code_attempts').insert({
+      id: strikeAttemptId,
+      exam_code: 'GR-STRIKE-3',
+      hall_ticket_no: '24REG00002',
+      student_name: 'Self Registered',
+      status: 'in_progress',
+      start_time: new Date().toISOString(),
+    });
+    const w1 = await requestJson(baseUrl, 'POST', '/api/exam-code/GR-STRIKE-3/violation', { attemptId: strikeAttemptId, violationType: 'no_face' });
+    assert.strictEqual(w1.data.violation_count, 1);
+    assert.strictEqual(w1.data.terminated, false, '1st violation must only warn');
+    const w2 = await requestJson(baseUrl, 'POST', '/api/exam-code/GR-STRIKE-3/violation', { attemptId: strikeAttemptId, violationType: 'multiple_faces' });
+    assert.strictEqual(w2.data.violation_count, 2);
+    assert.strictEqual(w2.data.terminated, false, '2nd violation must only warn');
+    const w3 = await requestJson(baseUrl, 'POST', '/api/exam-code/GR-STRIKE-3/violation', { attemptId: strikeAttemptId, violationType: 'no_face' });
+    assert.strictEqual(w3.data.violation_count, 3);
+    assert.strictEqual(w3.data.terminated, true, '3rd violation must terminate exam automatically');
+    console.log('  ✅ [12] Scheduled-time visibility gating & 2-warning / 3rd-strike auto-termination verified');
+
+    console.log('\n🎉 ALL 12 LOBBY, HALL TICKET, DELETE, REGISTRATION, TIMER & PROCTORING TESTS PASSED!\n');
   } finally {
     await new Promise((resolve) => server.close(resolve));
     if (httpServer && httpServer.listening) {
