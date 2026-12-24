@@ -35,7 +35,7 @@ export default function InstructionsPage() {
   const examDetails = stored.examDetails || routerState.examDetails || {};
   void examDetails;
   const serverStartTime = routerState.serverStartTime;
-  const [countdown, setCountdown] = useState(5);
+  const [countdown, setCountdown] = useState(2);
   const [canProceed, setCanProceed] = useState(false);
   const [systemOk, setSystemOk] = useState(false);
   void systemOk;
@@ -142,12 +142,15 @@ export default function InstructionsPage() {
         ]);
         const serverStartedAt =
           lobbyRes.data?.exam_started?.server_start_time ||
-          (attRes.data?.exam_started && attRes.data?.server_start_time ? attRes.data.server_start_time : null);
+          (attRes.data?.exam_started && attRes.data?.server_start_time ? attRes.data.server_start_time : null) ||
+          (attRes.data?.is_released
+            ? (attRes.data?.server_start_time ||
+                (attRes.data?.start_time ? new Date(attRes.data.start_time).getTime() : Date.now()))
+            : null);
         if (!serverStartedAt) {
           // Avoid ping-pong loop when /lobby-stats returns a brief cached null right after EXAM_STARTED.
-          // If the student arrived with a valid serverStartTime from EXAM_STARTED, re-check once after 2.5s before redirecting.
           if (routerState.serverStartTime || liveServerStart) {
-            await new Promise((r) => setTimeout(r, 2500));
+            await new Promise((r) => setTimeout(r, 900));
             const retryRes = await getExamLobbyStats(examCode).catch(() => null);
             const retryStart = retryRes?.data?.exam_started?.server_start_time;
             if (retryStart) {

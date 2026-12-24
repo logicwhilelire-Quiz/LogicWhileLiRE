@@ -555,33 +555,40 @@ export default function WaitingLobbyPage() {
             });
             return;
           }
-          // Check immediately with server whether exam start is active (avoids waiting for next poll)
+          // Check immediately with server whether exam start or individual release is active
           try {
             const lobbyRes = await getExamLobbyStats(contestId);
             const s = lobbyRes.data?.exam_started;
-            if (s?.server_start_time || data.server_start_time) {
-              const sStart = Number(s?.server_start_time || data.server_start_time);
-              const dSec = Number(s?.duration_seconds || data.duration_seconds || examDurationSeconds);
-              examStartedRef.current = true;
-              startPayloadRef.current = {
-                event: "EXAM_STARTED",
-                exam_id: contestId.toUpperCase(),
-                server_start_time: sStart,
-                duration_seconds: dSec,
-                allow_late_join: true,
-              };
-              setExamStarted(true);
-              setStartPayload(startPayloadRef.current);
-              addEvent("Release granted & exam active! Proceeding to instructions...", "success");
-              navigateToInstructions({
-                attemptId: data.attemptId || effectiveAttemptId,
-                serverStartTime: sStart,
-                durationSeconds: dSec,
-              });
-              return;
-            }
-          } catch {}
-          addEvent("Approved by supervisor! Waiting in lobby for the exam start signal...", "success");
+            const sStart = Number(s?.server_start_time || data.server_start_time || Date.now());
+            const dSec = Number(s?.duration_seconds || data.duration_seconds || examDurationSeconds);
+            const payloadObj: ExamStartedPayload = {
+              event: "EXAM_STARTED",
+              exam_id: contestId.toUpperCase(),
+              server_start_time: sStart,
+              duration_seconds: dSec,
+              allow_late_join: true,
+            };
+            examStartedRef.current = true;
+            startPayloadRef.current = payloadObj;
+            setExamStarted(true);
+            setStartPayload(payloadObj);
+            addEvent("Release granted by supervisor! Proceeding to assessment station...", "success");
+            navigateToInstructions({
+              attemptId: data.attemptId || effectiveAttemptId,
+              serverStartTime: sStart,
+              durationSeconds: dSec,
+            });
+            return;
+          } catch {
+            const sStart = Number(data.server_start_time || Date.now());
+            const dSec = Number(data.duration_seconds || examDurationSeconds);
+            navigateToInstructions({
+              attemptId: data.attemptId || effectiveAttemptId,
+              serverStartTime: sStart,
+              durationSeconds: dSec,
+            });
+            return;
+          }
         }
       }
     });
@@ -672,13 +679,16 @@ export default function WaitingLobbyPage() {
               serverStartTime: startedByPayload.server_start_time,
               durationSeconds: startedByPayload.duration_seconds,
             });
-          } else if (res.data?.exam_started && res.data?.server_start_time) {
+          } else {
             const dSec = Number(res.data.duration_seconds || examDurationSeconds);
-            const sStart = Number(res.data.server_start_time);
+            const sStart = Number(
+              res.data.server_start_time ||
+                (res.data.start_time ? new Date(res.data.start_time).getTime() : Date.now())
+            );
             const payloadObj: ExamStartedPayload = {
               event: "EXAM_STARTED",
               exam_id: contestId.toUpperCase(),
-              server_start_time: sStart,
+              server_start_time: Number.isFinite(sStart) ? sStart : Date.now(),
               duration_seconds: dSec,
               allow_late_join: true,
             };
@@ -688,7 +698,7 @@ export default function WaitingLobbyPage() {
             setStartPayload(payloadObj);
             navigateToInstructions({
               attemptId: res.data.attempt_id,
-              serverStartTime: sStart,
+              serverStartTime: payloadObj.server_start_time,
               durationSeconds: dSec,
             });
           }

@@ -7,10 +7,23 @@ export type FaceStatus =
   | 'no_face'
   | 'multiple'
   | 'looking_away'
+  | 'camera_movement'
   | 'camera_covered'
   | 'camera_disabled'
   | 'detector_error'
   | 'loading'
+
+// Module-level cached WASM resolver so MediaPipe initializes rapidly without re-downloading WASM
+let cachedVisionPromise: ReturnType<typeof FilesetResolver.forVisionTasks> | null = null
+function getVisionWasm() {
+  if (!cachedVisionPromise) {
+    cachedVisionPromise = FilesetResolver.forVisionTasks('/mediapipe/wasm').catch((err) => {
+      cachedVisionPromise = null
+      throw err
+    })
+  }
+  return cachedVisionPromise
+}
 
 interface ExamFaceMonitorProps {
   onStatusChange?: (status: FaceStatus) => void
@@ -44,6 +57,9 @@ export default function ExamFaceMonitor({
   const lastSampleTimeRef = useRef(0)
   const darkFramesRef = useRef(0)
   const sampleCanvasRef = useRef<HTMLCanvasElement | null>(null)
+  const prevLumaBytesRef = useRef<Float32Array | null>(null)
+  const prevFacePosRef = useRef<{ cx: number; cy: number; t: number } | null>(null)
+  const movementScoreRef = useRef(0)
 
   const renderW = width ?? size
   const renderH = height ?? size
@@ -59,6 +75,8 @@ export default function ExamFaceMonitor({
         return { color: '#EF4444', label: 'Multiple Faces', glow: 'rgba(239,68,68,0.45)' }
       case 'looking_away':
         return { color: '#F97316', label: 'Look at Screen', glow: 'rgba(249,115,22,0.35)' }
+      case 'camera_movement':
+        return { color: '#EF4444', label: 'Camera / Head Movement!', glow: 'rgba(239,68,68,0.5)' }
       case 'camera_covered':
         return { color: '#EF4444', label: 'Camera Covered!', glow: 'rgba(239,68,68,0.55)' }
       case 'camera_disabled':
@@ -117,7 +135,7 @@ export default function ExamFaceMonitor({
       return
     }
 
-    const checkFrameOcclusion = (video: HTMLVideoElement): boolean => {
+    const analyzeFrameLightAndMotion = (video: HTMLVideoElement): { isOccluded: boolean; motionDelta: number } => {
       try {
         if (!sampleCanvasRef.current) {
           const c = document.createElement('canvas')
@@ -126,23 +144,31 @@ export default function ExamFaceMonitor({
           sampleCanvasRef.current = c
         }
         const ctx = sampleCanvasRef.current.getContext('2d', { willReadFrequently: true })
-        if (!ctx) return false
+        if (!ctx) return { isOccluded: false, motionDelta: 0 }
         ctx.drawImage(video, 0, 0, 32, 24)
         const pixels = ctx.getImageData(0, 0, 32, 24).data
         let sumLuma = 0
         let sumSqLuma = 0
         const totalPx = 32 * 24
-        for (let i = 0; i < pixels.length; i += 4) {
+        const currLuma = new Float32Array(totalPx)
+        const prevLuma = prevLumaBytesRef.current
+        let diffSum = 0
+        for (let i = 0, p = 0; i < pixels.length; i += 4, p++) {
           const luma = 0.299 * pixels[i] + 0.587 * pixels[i + 1] + 0.114 * pixels[i + 2]
+          currLuma[p] = luma
           sumLuma += luma
           sumSqLuma += luma * luma
+          if (prevLuma) diffSum += Math.abs(luma - prevLuma[p])
         }
+        const motionDelta = prevLuma ? diffSum / totalPx : 0
+        prevLumaBytesRef.current = currLuma
         const mean = sumLuma / totalPx
         const variance = Math.max(0, sumSqLuma / totalPx - mean * mean)
         // Blocked / lens-capped / covered frame has very low brightness and flat uniform pixels
-        return (mean < 12 && variance < 18) || variance < 2.5
+        const isOccluded = (mean < 12 && variance < 18) || variance < 2.5
+        return { isOccluded, motionDelta }
       } catch {
-        return false
+        return { isOccluded: false, motionDelta: 0 }
       }
     }
 
@@ -178,7 +204,7 @@ export default function ExamFaceMonitor({
         }
 
         try {
-          const vision = await FilesetResolver.forVisionTasks('/mediapipe/wasm')
+          const vision = await getVisionWasm()
           mpDetector = await MpFaceDetector.createFromOptions(vision, {
             baseOptions: {
               modelAssetPath: '/mediapipe/models/blaze_face_short_range.tflite',
@@ -204,14 +230,14 @@ export default function ExamFaceMonitor({
           frameRef.current++
           const now = Date.now()
 
-          if (now - lastSampleTimeRef.current >= 900) {
+          if (now - lastSampleTimeRef.current >= 450) {
             lastSampleTimeRef.current = now
 
             const currentTrack = streamRef.current?.getVideoTracks()[0]
             if (!currentTrack || currentTrack.readyState !== 'live' || !currentTrack.enabled || currentTrack.muted) {
               setStatus('camera_disabled')
             } else if (videoRef.current && videoRef.current.readyState >= 2) {
-              const isOccluded = checkFrameOcclusion(videoRef.current)
+              const { isOccluded, motionDelta } = analyzeFrameLightAndMotion(videoRef.current)
               if (isOccluded) {
                 darkFramesRef.current += 1
                 if (darkFramesRef.current >= 2) {
@@ -230,6 +256,7 @@ export default function ExamFaceMonitor({
                       const d = detections[0]
                       const box = d?.boundingBox
                       const vw = videoRef.current.videoWidth || 320
+                      const vh = videoRef.current.videoHeight || 240
                       // Keypoint yaw check: MediaPipe keypoints = [rightEye, leftEye, noseTip, mouth, rightEar, leftEar]
                       const kps = d?.keypoints || []
                       let yawAway = false
@@ -239,16 +266,41 @@ export default function ExamFaceMonitor({
                         const nose = kps[2]
                         const eyeDist = Math.abs((leftEye.x ?? 0) - (rightEye.x ?? 0))
                         const eyeMidX = ((rightEye.x ?? 0) + (leftEye.x ?? 0)) / 2
-                        if (eyeDist > 0.02 && Math.abs((nose.x ?? eyeMidX) - eyeMidX) > eyeDist * 0.42) {
+                        if (eyeDist > 0.02 && Math.abs((nose.x ?? eyeMidX) - eyeMidX) > eyeDist * 0.36) {
                           yawAway = true
                         }
                       }
                       const boxAway = Boolean(
-                        box && Math.abs((box.originX + box.width / 2) - vw / 2) > vw * 0.30
+                        box && Math.abs((box.originX + box.width / 2) - vw / 2) > vw * 0.27
                       )
-                      if (yawAway || boxAway) {
+                      // Track rapid or large camera / head movement across frames
+                      let rapidMovement = motionDelta > 30
+                      if (box) {
+                        const cx = box.originX + box.width / 2
+                        const cy = box.originY + box.height / 2
+                        const prevPos = prevFacePosRef.current
+                        if (prevPos && now - prevPos.t < 1200) {
+                          const dxFrac = Math.abs(cx - prevPos.cx) / vw
+                          const dyFrac = Math.abs(cy - prevPos.cy) / vh
+                          if (dxFrac > 0.16 || dyFrac > 0.14) {
+                            rapidMovement = true
+                          }
+                        }
+                        prevFacePosRef.current = { cx, cy, t: now }
+                      }
+                      if (rapidMovement) {
+                        movementScoreRef.current = Math.min(4, movementScoreRef.current + 1)
+                      } else {
+                        movementScoreRef.current = Math.max(0, movementScoreRef.current - 0.5)
+                      }
+
+                      if (movementScoreRef.current >= 2 || motionDelta > 38) {
+                        newStatus = 'camera_movement'
+                      } else if (yawAway || boxAway) {
                         newStatus = 'looking_away'
                       }
+                    } else if (motionDelta > 34) {
+                      newStatus = 'camera_movement'
                     }
 
                     setStatus((prev) => (prev !== newStatus ? newStatus : prev))

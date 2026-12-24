@@ -105,7 +105,7 @@ interface ExamSession {
   violationAction?: 'terminate' | 'auto_submit' | 'warn'
 }
 
-type FaceStatus = 'ok' | 'no_face' | 'multiple' | 'looking_away' | 'camera_covered' | 'camera_disabled' | 'detector_error' | 'loading'
+type FaceStatus = 'ok' | 'no_face' | 'multiple' | 'looking_away' | 'camera_movement' | 'camera_covered' | 'camera_disabled' | 'detector_error' | 'loading'
 
 const BASE = API_BASE_URL
 
@@ -2022,10 +2022,10 @@ export default function QuizPage() {
       })
     } catch { }
 
-      // Periodic ephemeral camera snapshot (200x150 JPEG at 0.8s, 2.5s warm-up & every 6s — zero recording stored anywhere)
-      const initialSnapTimer = setTimeout(() => emitCameraSnapshot(true), 800)
-      const warmupSnapTimer = setTimeout(() => emitCameraSnapshot(true), 2500)
-      const camSnapTimer = setInterval(() => emitCameraSnapshot(false), 6000)
+      // Periodic ephemeral camera snapshot (200x150 JPEG at 0.35s, 1.5s warm-up & every 4s — zero recording stored anywhere)
+      const initialSnapTimer = setTimeout(() => emitCameraSnapshot(true), 350)
+      const warmupSnapTimer = setTimeout(() => emitCameraSnapshot(true), 1500)
+      const camSnapTimer = setInterval(() => emitCameraSnapshot(false), 4000)
 
     return () => {
       clearInterval(interval)
@@ -2272,22 +2272,31 @@ export default function QuizPage() {
       //   looking_away:    advisory Focus Notice ONLY (NO strike)
       const persistMs =
         status === 'camera_disabled'
-          ? (cameraWasVerifiedRef.current ? 0 : 1500)
+          ? (cameraWasVerifiedRef.current ? 0 : 1200)
           : status === 'camera_covered'
-          ? 3000
+          ? 2200
+          : status === 'camera_movement'
+          ? 1800
           : status === 'multiple'
-          ? 4000
+          ? 2500
           : status === 'no_face'
-          ? 8000
+          ? 5000
           : status === 'looking_away'
+          ? 5000
+          : 5000
+      const cooldownMs =
+        status === 'looking_away'
+          ? 20000
+          : status === 'camera_movement'
+          ? 10000
+          : status === 'camera_covered' || status === 'camera_disabled'
           ? 12000
-          : 8000
-      const cooldownMs = status === 'looking_away' ? 30000 : status === 'camera_covered' || status === 'camera_disabled' ? 12000 : 15000
+          : 15000
       const prev = faceAnomalyStartRef.current
       if (!prev || prev.status !== status) {
         faceAnomalyStartRef.current = { status, startedAt: now, lastLoggedAt: 0 }
-        // Immediate non-punitive warning banner when person is not visible / multiple faces / looking away
-        if (status === 'multiple' || status === 'no_face' || status === 'looking_away') {
+        // Immediate non-punitive warning banner when person is not visible / multiple faces / camera movement / looking away
+        if (status === 'multiple' || status === 'no_face' || status === 'looking_away' || status === 'camera_movement') {
           setShowProctoringAlert(true)
         }
         if (persistMs > 0) return
@@ -2307,11 +2316,14 @@ export default function QuizPage() {
       } else if (status === 'camera_disabled') {
         logViolation('camera_disabled', 'Camera turned off or disconnected (Violation #1) — enable camera to continue')
         setShowProctoringAlert(true)
+      } else if (status === 'camera_movement') {
+        logViolation('camera_movement', 'Excessive camera or head movement detected — keep camera steady and face centered')
+        setShowProctoringAlert(true)
       } else if (status === 'multiple') {
         logViolation('multiple_faces', 'Multiple people detected in camera frame')
         setShowProctoringAlert(true)
       } else if (status === 'no_face') {
-        logViolation('no_face', 'Person not visible in camera frame continuously for >=8s')
+        logViolation('no_face', 'Person not visible in camera frame continuously for >=5s')
         setShowProctoringAlert(true)
       } else if (status === 'looking_away') {
         logViolation('looking_away', 'Looking away from exam screen continuously (advisory warning only)', { countAsStrike: false })
@@ -3432,6 +3444,8 @@ export default function QuizPage() {
                 ? 'WARNING: NOT VISIBLE'
                 : faceStatus === 'looking_away'
                 ? 'LOOK AT SCREEN'
+                : faceStatus === 'camera_movement'
+                ? 'MOVEMENT VIOLATION!'
                 : faceStatus === 'multiple'
                 ? 'MULTIPLE FACES!'
                 : faceStatus === 'camera_covered'
@@ -3867,14 +3881,14 @@ export default function QuizPage() {
 
       {/* ─── PROCTORING ALERT (WITH FACE MESSAGE + WARNING COUNTER) ─── */}
       <AnimatePresence>
-        {(showProctoringAlert || faceStatus === 'no_face' || faceStatus === 'multiple' || faceStatus === 'looking_away') && !isTerminated && !submitting && !hasExitedExam && (
+        {(showProctoringAlert || faceStatus === 'no_face' || faceStatus === 'multiple' || faceStatus === 'looking_away' || faceStatus === 'camera_movement') && !isTerminated && !submitting && !hasExitedExam && (
           <motion.div
             initial={{ opacity: 0, x: 24 }}
             animate={{ opacity: 1, x: 0 }}
             exit={{ opacity: 0, x: 24 }}
             style={{
               position: 'fixed', bottom: 20, right: 24, zIndex: 200,
-              background: faceStatus === 'multiple' ? 'rgba(239,68,68,0.94)' : 'rgba(245,158,11,0.95)',
+              background: faceStatus === 'multiple' || faceStatus === 'camera_movement' ? 'rgba(239,68,68,0.94)' : 'rgba(245,158,11,0.95)',
               borderRadius: 'var(--radius-md)', padding: '12px 18px',
               fontSize: '0.86rem', fontWeight: 700, color: '#fff',
               boxShadow: '0 6px 24px rgba(239,68,68,0.34)',
@@ -3888,9 +3902,11 @@ export default function QuizPage() {
             <span>
               {faceStatus === 'multiple'
                 ? `Multiple faces detected in frame (Strike ${violationCount}/${session?.violationThreshold || 5})`
-                : faceStatus === 'no_face'
-                  ? `Warning: Person not visible in camera! Keep your face centered inside the webcam box (Strikes: ${violationCount}/${session?.violationThreshold || 5})`
-                  : `Focus Reminder: Please look at the exam screen (Advisory warning — no strike)`}
+                : faceStatus === 'camera_movement'
+                  ? `Excessive camera/head movement detected! Keep camera steady (Strikes: ${violationCount}/${session?.violationThreshold || 5})`
+                  : faceStatus === 'no_face'
+                    ? `Warning: Person not visible in camera! Keep your face centered inside the webcam box (Strikes: ${violationCount}/${session?.violationThreshold || 5})`
+                    : `Focus Reminder: Please look at the exam screen (Advisory warning — no strike)`}
             </span>
           </motion.div>
         )}

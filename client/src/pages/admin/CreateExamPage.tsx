@@ -112,6 +112,7 @@ export interface ExamMeta {
   code: string
   subject: string
   duration_minutes: number
+  duration_type?: 'section_timers' | 'overall_timer'
   total_marks: number
   passing_marks: number
   start_time: string
@@ -801,6 +802,7 @@ function Step5QuestionPaper({
 }) {
   const [dragging, setDragging] = useState(false)
   const [uploadMode, setUploadMode] = useState<'replace' | 'append'>('replace')
+  const [previewFilter, setPreviewFilter] = useState<'all' | 'flagged'>('all')
   const [parsingFile, setParsingFile] = useState(false)
   const [uploadError, setUploadError] = useState('')
   const [savedPapers, setSavedPapers] = useState<Array<{ id: string; title: string; total_questions: number; total_marks: number; department?: string }>>([])
@@ -1016,13 +1018,20 @@ function Step5QuestionPaper({
                 : rawType === 'diagram'
                 ? 'diagram'
                 : 'mcq';
+            const canonicalCorrect = String(row.correct_answer || '').trim().toUpperCase();
+            const isChoiceType = canonicalType !== 'coding' && canonicalType !== 'essay';
+            const extraChoiceErrors: string[] = [];
+            if (isChoiceType && !['A', 'B', 'C', 'D'].includes(canonicalCorrect)) {
+              extraChoiceErrors.push(`Correct Answer must be A, B, C, or D (got "${row.correct_answer || 'empty'}")`);
+            }
+            const combinedErrors = Array.from(new Set([...(Array.isArray(row.errors) ? row.errors : []), ...extraChoiceErrors]));
             return {
               question_text: row.question || '',
               option_a: row.option_a || '',
               option_b: row.option_b || '',
               option_c: row.option_c || '',
               option_d: row.option_d || '',
-              correct_answer: row.correct_answer || 'A',
+              correct_answer: canonicalCorrect || 'A',
               marks: canonicalType === 'essay' ? 0 : Number(row.marks || 1),
               difficulty: canonicalDiff,
               topic: row.topic || form.subject || 'General',
@@ -1035,11 +1044,24 @@ function Step5QuestionPaper({
               diagram_url: row.diagram_url || undefined,
               test_cases: row.test_cases || undefined,
               row_number: row.row_number,
-              valid: row.valid,
+              valid: row.valid !== false && combinedErrors.length === 0,
               duplicate: row.duplicate,
-              errors: row.errors || [],
+              errors: combinedErrors,
             };
           })
+          const inferSecMins = (secLabel: string, qCount: number): number => {
+            const lowerSec = secLabel.toLowerCase();
+            if (lowerSec.includes('reasoning')) return 25;
+            if (lowerSec.includes('technical')) return 35;
+            if (lowerSec.includes('verbal')) return 20;
+            if (lowerSec.includes('pseudocode')) return 10;
+            if (lowerSec.includes('numerical') || lowerSec.includes('puzzle')) return 10;
+            if (lowerSec.includes('grammar')) return 10;
+            if (lowerSec.includes('essay') || lowerSec.includes('writing')) return 10;
+            if (lowerSec.includes('coding')) return 30;
+            return Math.max(5, qCount || 10);
+          };
+
           if (Array.isArray(res.data.section_durations) && res.data.section_durations.length > 0) {
             setForm((p) => {
               const map = new Map<string, ExamSectionMeta>()
@@ -1052,25 +1074,26 @@ function Step5QuestionPaper({
                 const key = String(sd.section || '').toLowerCase()
                 if (!key) continue
                 const prev = map.get(key)
-                const secDur = sd.duration_minutes ? Number(sd.duration_minutes) : undefined
+                const secDur = sd.duration_minutes ? Number(sd.duration_minutes) : inferSecMins(String(sd.section || ''), Number(sd.question_count || 10))
                 const secQTimer = (sd.question_timer_seconds || sd.avg_question_seconds) ? Number(sd.question_timer_seconds || sd.avg_question_seconds) : undefined
                 if (!prev) {
                   map.set(key, {
                     name: sd.section,
                     type: key.includes('coding') ? 'coding' : key.includes('writing') || key.includes('essay') ? 'essay' : 'mcq',
                     marks: Number(sd.total_marks ?? (key.includes('writing') || key.includes('essay') ? 0 : 10)),
-                    ...(secDur ? { duration_minutes: secDur } : {}),
+                    duration_minutes: secDur,
                     ...(secQTimer ? { question_timer_seconds: secQTimer } : {}),
                     instructions: `${sd.section} (${sd.question_count} questions)`,
                   })
-                  if (secDur) totalDur += secDur
+                  totalDur += secDur
                 } else {
                   if (secDur) prev.duration_minutes = secDur
                   if (secQTimer) prev.question_timer_seconds = secQTimer
                 }
               }
               const nextQuestions = uploadMode === 'replace' ? mapped : [...questions, ...mapped]
-              const calcTotalMarks = nextQuestions.reduce((sum, q) => sum + (q.question_type === 'essay' ? 0 : Number(q.marks || 0)), 0)
+              const validNext = nextQuestions.filter((q) => q.valid !== false)
+              const calcTotalMarks = validNext.reduce((sum, q) => sum + (q.question_type === 'essay' ? 0 : Number(q.marks || 0)), 0)
               return {
                 ...p,
                 section_meta: Array.from(map.values()),
@@ -1079,7 +1102,7 @@ function Step5QuestionPaper({
               }
             })
           } else if (uploadMode === 'replace') {
-            const calcTotalMarks = mapped.reduce((sum, q) => sum + (q.question_type === 'essay' ? 0 : Number(q.marks || 0)), 0)
+            const calcTotalMarks = mapped.filter((q) => q.valid !== false).reduce((sum, q) => sum + (q.question_type === 'essay' ? 0 : Number(q.marks || 0)), 0)
             if (calcTotalMarks > 0) {
               setForm((p) => ({ ...p, total_marks: calcTotalMarks, passing_marks: Math.round(calcTotalMarks * 0.4) }))
             }
@@ -1187,14 +1210,55 @@ function Step5QuestionPaper({
           </div>
 
           <div>
-            <label className="form-label">Duration (Minutes)</label>
+            <label className="form-label">Duration Type</label>
+            <select
+              className="form-input"
+              value={form.duration_type || 'section_timers'}
+              onChange={(e) => {
+                const nextType = e.target.value as 'section_timers' | 'overall_timer';
+                setForm((p) => {
+                  if (nextType === 'section_timers' && (p.section_meta || []).length > 0) {
+                    const secSum = (p.section_meta || []).reduce((acc, s) => acc + Math.max(1, Number(s.duration_minutes || 10)), 0);
+                    return { ...p, duration_type: nextType, duration_minutes: secSum };
+                  }
+                  return { ...p, duration_type: nextType };
+                });
+              }}
+            >
+              <option value="section_timers">Section-Wise Timers (Auto-Advance)</option>
+              <option value="overall_timer">Overall Duration (Single Exam Timer)</option>
+            </select>
+          </div>
+
+          <div>
+            <label className="form-label">Total Duration (Minutes)</label>
             <input
               type="number"
               className="form-input"
               value={form.duration_minutes}
-              onChange={e => setForm(p => ({ ...p, duration_minutes: Number(e.target.value) }))}
-              min={10}
+              onChange={e => setForm(p => ({ ...p, duration_minutes: Math.max(1, Number(e.target.value) || 1) }))}
+              min={1}
               max={360}
+            />
+          </div>
+
+          <div>
+            <label className="form-label">Schedule Start Time (Past / Immediate Allowed)</label>
+            <input
+              type="datetime-local"
+              className="form-input"
+              value={form.start_time}
+              onChange={(e) => setForm((p) => ({ ...p, start_time: e.target.value }))}
+            />
+          </div>
+
+          <div>
+            <label className="form-label">Window Closes (End Time)</label>
+            <input
+              type="datetime-local"
+              className="form-input"
+              value={form.end_time}
+              onChange={(e) => setForm((p) => ({ ...p, end_time: e.target.value }))}
             />
           </div>
 
@@ -1219,7 +1283,7 @@ function Step5QuestionPaper({
           </div>
 
           <div style={{ gridColumn: '1 / -1', padding: '10px 12px', borderRadius: 10, background: 'rgba(56,189,248,0.1)', border: '1px solid rgba(56,189,248,0.28)', fontSize: '0.78rem', color: '#BAE6FD' }}>
-            <strong>Scheduling &amp; Live Control:</strong> Any scheduling date/window is a formality for records — the live exam starts and stops only when an Administrator or Inspector clicks Start / Stop.
+            <strong>Scheduling &amp; Live Control:</strong> Leave Start Time empty (or set it in the past) to open the waiting lobby immediately — the live exam starts and stops only when an Administrator or Inspector clicks Start / Stop.
           </div>
         </div>
       </div>
@@ -1955,28 +2019,62 @@ function Step5QuestionPaper({
           </div>
         )}
         {questions.length > 0 && (
-          <div style={{ marginTop: 14, padding: 14, borderRadius: 10, background: 'rgba(15, 23, 42, 0.75)', border: '1px solid rgba(56, 189, 248, 0.25)', maxHeight: 340, overflowY: 'auto' }}>
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 10, fontSize: '0.82rem' }}>
+          <div style={{ marginTop: 14, padding: 14, borderRadius: 10, background: 'rgba(15, 23, 42, 0.75)', border: '1px solid rgba(56, 189, 248, 0.25)', maxHeight: 380, overflowY: 'auto' }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 10, fontSize: '0.82rem', flexWrap: 'wrap', gap: 8 }}>
               <strong style={{ color: '#e2e8f0' }}>
                 Parsed Question Preview ({questions.filter(q => q.valid !== false).length} valid / {questions.filter(q => q.valid === false).length} flagged)
               </strong>
-              <button
-                type="button"
-                onClick={() => setQuestions(prev => prev.filter(q => q.valid !== false))}
-                className="btn btn-outline btn-sm"
-                style={{ fontSize: '0.72rem', padding: '3px 8px' }}
-              >
-                Remove All Flagged
-              </button>
+              <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                {questions.some(q => q.valid === false) && (
+                  <button
+                    type="button"
+                    onClick={() => setPreviewFilter((f) => (f === 'flagged' ? 'all' : 'flagged'))}
+                    className="btn btn-outline btn-sm"
+                    style={{ fontSize: '0.72rem', padding: '3px 8px', borderColor: 'rgba(248,113,113,0.5)', color: previewFilter === 'flagged' ? '#FBBF24' : '#FCA5A5' }}
+                  >
+                    {previewFilter === 'flagged' ? 'Show All Questions' : `Show Flagged Only (${questions.filter(q => q.valid === false).length})`}
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => {
+                    const nextQs = questions.filter(q => q.valid !== false);
+                    setQuestions(nextQs);
+                    const nextMarks = nextQs.reduce((s, q) => s + (q.question_type === 'essay' ? 0 : Number(q.marks || 0)), 0);
+                    setForm((p) => ({ ...p, total_marks: nextMarks, passing_marks: Math.round(nextMarks * 0.4) }));
+                  }}
+                  className="btn btn-outline btn-sm"
+                  style={{ fontSize: '0.72rem', padding: '3px 8px' }}
+                >
+                  Remove All Flagged
+                </button>
+              </div>
             </div>
             <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-              {questions.map((q, idx) => (
-                <div key={idx} style={{ padding: 10, borderRadius: 8, background: q.valid === false ? 'rgba(239,68,68,0.08)' : 'rgba(34,197,94,0.05)', border: `1px solid ${q.valid === false ? 'rgba(239,68,68,0.35)' : 'rgba(34,197,94,0.25)'}` }}>
+              {questions
+                .map((q, idx) => ({ q, idx }))
+                .filter(({ q }) => previewFilter === 'all' || q.valid === false)
+                .map(({ q, idx }) => {
+                  const ansUpper = String(q.correct_answer || '').trim().toUpperCase();
+                  const isChoice = q.question_type !== 'coding' && q.question_type !== 'essay';
+                  const hasBadKey = isChoice && !['A', 'B', 'C', 'D'].includes(ansUpper);
+                  const isFlagged = q.valid === false || hasBadKey;
+                  return (
+                <div key={idx} style={{ padding: 10, borderRadius: 8, background: isFlagged ? 'rgba(239,68,68,0.09)' : 'rgba(34,197,94,0.05)', border: `1px solid ${isFlagged ? 'rgba(239,68,68,0.45)' : 'rgba(34,197,94,0.25)'}` }}>
                   <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 4 }}>
-                    <span style={{ fontSize: '0.72rem', fontWeight: 800, color: q.valid === false ? '#fca5a5' : '#4ade80' }}>
-                      {q.row_number ? `Row #${q.row_number}` : `Q#${idx + 1}`} &bull; {q.question_type.toUpperCase()} &bull; {q.marks}m &bull; {q.section || q.topic} &bull; {q.valid === false ? (q.duplicate ? 'DUPLICATE' : 'INVALID') : 'VALID'}
+                    <span style={{ fontSize: '0.72rem', fontWeight: 800, color: isFlagged ? '#fca5a5' : '#4ade80' }}>
+                      Q#{idx + 1}{q.row_number ? ` (Row #${q.row_number})` : ''} &bull; {q.question_type.toUpperCase()} &bull; {q.marks}m &bull; {q.section || q.topic} &bull; {isFlagged ? (q.duplicate ? 'DUPLICATE' : 'INVALID KEY / FLAGGED') : 'VALID'}
                     </span>
-                    <button type="button" onClick={() => setQuestions(prev => prev.filter((_, i) => i !== idx))} style={{ background: 'none', border: 'none', color: '#f87171', fontSize: '0.72rem', fontWeight: 700, cursor: 'pointer' }}>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const nextQs = questions.filter((_, i) => i !== idx);
+                        setQuestions(nextQs);
+                        const nextMarks = nextQs.filter(item => item.valid !== false).reduce((s, item) => s + (item.question_type === 'essay' ? 0 : Number(item.marks || 0)), 0);
+                        setForm((p) => ({ ...p, total_marks: nextMarks, passing_marks: Math.round(nextMarks * 0.4) }));
+                      }}
+                      style={{ background: 'none', border: 'none', color: '#f87171', fontSize: '0.72rem', fontWeight: 700, cursor: 'pointer' }}
+                    >
                       Remove
                     </button>
                   </div>
@@ -1989,19 +2087,19 @@ function Step5QuestionPaper({
                   )}
                   <div style={{ fontSize: '0.74rem', color: '#cbd5e1', display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 8 }}>
                     <span>A: {q.option_a || '-'} | B: {q.option_b || '-'} | C: {q.option_c || '-'} | D: {q.option_d || '-'}</span>
-                    {q.valid === false && q.question_type !== 'coding' && q.question_type !== 'essay' ? (
+                    {isFlagged && isChoice ? (
                       <label style={{ display: 'inline-flex', alignItems: 'center', gap: 4, color: '#fde047', fontWeight: 700 }}>
                         <span>Set Key:</span>
                         <select
-                          aria-label={`Set correct answer for row ${q.row_number || idx + 1}`}
-                          value={['A', 'B', 'C', 'D'].includes(String(q.correct_answer || '').toUpperCase()) ? String(q.correct_answer).toUpperCase() : ''}
+                          aria-label={`Set correct answer for Q#${idx + 1}`}
+                          value={['A', 'B', 'C', 'D'].includes(ansUpper) ? ansUpper : ''}
                           onChange={(e) => {
                             const nextAns = e.target.value;
                             if (!nextAns) return;
                             setQuestions((prev) =>
                               prev.map((item, i) => {
                                 if (i !== idx) return item;
-                                const remainingErrors = (item.errors || []).filter((err) => !/correct answer|5 options/i.test(err));
+                                const remainingErrors = (item.errors || []).filter((err) => !/correct answer|5 options|must be A, B, C, or D/i.test(err));
                                 return {
                                   ...item,
                                   correct_answer: nextAns,
@@ -2013,7 +2111,7 @@ function Step5QuestionPaper({
                           }}
                           style={{ background: '#0f172a', color: '#fde047', border: '1px solid rgba(250,204,21,0.5)', borderRadius: 4, padding: '1px 6px', fontSize: '0.72rem', fontWeight: 700 }}
                         >
-                          <option value="">Pick A–D</option>
+                          <option value="">Pick A–D (got {q.correct_answer || '?'})</option>
                           <option value="A">A</option>
                           <option value="B">B</option>
                           <option value="C">C</option>
@@ -2024,13 +2122,17 @@ function Step5QuestionPaper({
                       <strong style={{ color: '#4ade80' }}>&bull; Ans: {q.correct_answer}</strong>
                     )}
                   </div>
-                  {q.errors && q.errors.length > 0 && (
+                  {(q.errors && q.errors.length > 0) || hasBadKey ? (
                     <div style={{ marginTop: 4, fontSize: '0.72rem', color: '#fecaca', fontFamily: 'monospace' }}>
-                      {q.errors.map((e, ei) => <div key={ei}>&bull; {e}</div>)}
+                      {q.errors?.map((e, ei) => <div key={ei}>&bull; {e}</div>)}
+                      {hasBadKey && !(q.errors || []).some(e => /must be A, B, C, or D|5 options/i.test(e)) && (
+                        <div>&bull; Correct Answer must be A, B, C, or D (got "{q.correct_answer}"). Select A–D above or Remove this question.</div>
+                      )}
                     </div>
-                  )}
+                  ) : null}
                 </div>
-              ))}
+                  );
+                })}
             </div>
           </div>
         )}
@@ -2353,9 +2455,13 @@ export default function CreateExamPage() {
     code: '',
     subject: '',
     duration_minutes: 60,
+    duration_type: 'section_timers',
     total_marks: 0,
     passing_marks: 0,
-    start_time: '',
+    start_time: (() => {
+      const d = new Date(Date.now() - 5 * 60000);
+      return new Date(d.getTime() - d.getTimezoneOffset() * 60000).toISOString().slice(0, 16);
+    })(),
     end_time: '',
     instructions: 'Read all questions carefully. Do not switch tabs or exit fullscreen during the assessment.',
     is_proctored: true,
@@ -2435,13 +2541,31 @@ export default function CreateExamPage() {
       setError('Exam title and code are required')
       return
     }
+    const launchQuestions = questions.filter((q) => {
+      if (q.valid === false) return false
+      const isChoice = q.question_type !== 'coding' && q.question_type !== 'essay'
+      return !isChoice || ['A', 'B', 'C', 'D'].includes(String(q.correct_answer || '').trim().toUpperCase())
+    })
+    const invalidActive = questions.filter((q) => {
+      const isChoice = q.question_type !== 'coding' && q.question_type !== 'essay'
+      return q.valid !== false && isChoice && !['A', 'B', 'C', 'D'].includes(String(q.correct_answer || '').trim().toUpperCase())
+    })
+    if (invalidActive.length > 0) {
+      const firstBadIdx = questions.indexOf(invalidActive[0]) + 1
+      setError(`Question #${firstBadIdx}${invalidActive[0].row_number ? ` (Row #${invalidActive[0].row_number})` : ''} has invalid answer key "${invalidActive[0].correct_answer}". Return to Step 5 and pick A–D or remove it.`)
+      return
+    }
     setSubmitting(true)
     setError('')
 
     try {
       const token = localStorage.getItem('admin_token') || sessionStorage.getItem('admin_token') || ''
+      const resolvedStartIso = form.start_time ? new Date(form.start_time).toISOString() : new Date(Date.now() - 60000).toISOString()
+      const resolvedEndIso = form.end_time ? new Date(form.end_time).toISOString() : new Date(Date.now() + 86400000 * 30).toISOString()
       const payload = {
         ...form,
+        start_time: resolvedStartIso,
+        end_time: resolvedEndIso,
         code: form.code.toUpperCase(),
         college_id: Number(form.college_id),
         branch: form.branch.toUpperCase(),
@@ -2459,7 +2583,7 @@ export default function CreateExamPage() {
         fullscreen_lock: Boolean(form.fullscreen_lock),
         tab_switch_detection: Boolean(form.tab_switch_detection),
         section_meta: form.section_meta || [],
-        questions: questions.filter(q => q.valid !== false),
+        questions: launchQuestions,
       }
 
       // Submit to unified create-exam-wizard route
