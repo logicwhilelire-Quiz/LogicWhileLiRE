@@ -533,7 +533,7 @@ export default function StudentDashboardPage() {
                   border: '1px solid rgba(255, 180, 0, 0.35)',
                 }}
               >
-                Candidate portal
+                {student?.name ? `${student.name} · Dashboard` : 'Candidate Dashboard'}
               </span>
             </div>
 
@@ -1300,12 +1300,6 @@ export default function StudentDashboardPage() {
                             <span style={{ color: '#D97706', fontWeight: 600 }}>Awaiting Admin Result Publication</span>
                           </>
                         )}
-                        {result.time_taken_seconds > 0 && (
-                          <>
-                            <span>•</span>
-                            <span>Time: {Math.floor(result.time_taken_seconds / 60)}m {result.time_taken_seconds % 60}s</span>
-                          </>
-                        )}
                       </div>
                     </div>
 
@@ -1335,6 +1329,15 @@ export default function StudentDashboardPage() {
                           style={{ padding: '6px 12px', borderColor: 'rgba(217,119,6,0.55)', color: '#D97706' }}
                         >
                           View Result
+                        </Link>
+                      )}
+                      {result.results_published === true && (
+                        <Link
+                          to={`/reports/student/${encodeURIComponent(student.roll_number)}${result.exam_code ? `?examCode=${encodeURIComponent(result.exam_code)}` : ''}`}
+                          className="btn btn-outline text-xs"
+                          style={{ padding: '6px 12px', borderColor: 'rgba(5,150,105,0.5)', color: '#059669' }}
+                        >
+                          View Report
                         </Link>
                       )}
                     </div>

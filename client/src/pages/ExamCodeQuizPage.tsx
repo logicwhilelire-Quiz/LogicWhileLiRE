@@ -178,6 +178,8 @@ export default function QuizPage() {
   const [submitting, setSubmitting] = useState(false)
   const [showSubmitModal, setShowSubmitModal] = useState(false)
   const [violationCount, setViolationCount] = useState(0)
+  const [cameraWarningCount, setCameraWarningCount] = useState(0)
+  const cameraWarningCountRef = useRef(0)
   const [showViolationModal, setShowViolationModal] = useState(false)
   const [violationMsg, setViolationMsg] = useState('')
   const [faceStatus, setFaceStatus] = useState<FaceStatus>('loading')
@@ -288,6 +290,7 @@ export default function QuizPage() {
   const [paletteScope, setPaletteScope] = useState<'section' | 'all'>('section')
   const [sectionTimers, setSectionTimers] = useState<Record<string, { remaining: number; total: number; expired: boolean; status?: 'pending' | 'active' | 'locked' | 'completed' }>>({})
   const sectionTimersRef = useRef<Record<string, { remaining: number; total: number; expired: boolean; status?: 'pending' | 'active' | 'locked' | 'completed' }>>({})
+  const sectionEpochRef = useRef(0)
   const [sectionLockNotice, setSectionLockNotice] = useState('')
   const [sectionGuideModal, setSectionGuideModal] = useState<{ sectionName: string; instructions?: string; questionsCount?: number; marks?: number; durationMinutes?: number } | null>(null)
   const [pendingAdvanceSection, setPendingAdvanceSection] = useState<string | null>(null)
@@ -1738,6 +1741,7 @@ export default function QuizPage() {
         const devId = getClientDeviceId()
         const tabId = getClientTabId()
         const reqStartMs = Date.now()
+        const reqSectionEpoch = sectionEpochRef.current
         const { data: ts } = await axios.get(`${BASE}/api/exam-code/${encodeURIComponent(examCode)}/timer-state`, {
           params: {
             attemptId: attemptIdRef.current || undefined,
@@ -1812,7 +1816,7 @@ export default function QuizPage() {
           }
         }
 
-        if (ts.section_timers?.sections) {
+        if (ts.section_timers?.sections && !sectionAdvancingRef.current && reqSectionEpoch === sectionEpochRef.current) {
           const nextMap: Record<string, { remaining: number; total: number; expired: boolean; status?: 'pending' | 'active' | 'locked' | 'completed' }> = {}
           const nextDeadlines: Record<string, number> = { ...sectionDeadlineMsRef.current }
           let sectionChanged = false
@@ -2092,7 +2096,7 @@ export default function QuizPage() {
           latestHandleSubmitRef.current()
           return
         }
-        if (typeof tick?.remaining_seconds === 'number') {
+        if (typeof tick?.remaining_seconds === 'number' && !attemptIdRef.current && endTimeMsRef.current <= 0) {
           const srvRem = Math.max(0, Number(tick.remaining_seconds) + studentExtendedSecondsRef.current)
           if (typeof tick?.adjusted_end_time_ms === 'number' && Number(tick.adjusted_end_time_ms) > 0) {
             endTimeMsRef.current = Number(tick.adjusted_end_time_ms) + studentExtendedSecondsRef.current * 1000
@@ -2240,6 +2244,7 @@ export default function QuizPage() {
           // Auto-advance whenever timer reaches 00:00 (and retry if still stuck on an expired section)
           if (nowExpired && !sectionAdvancingRef.current) {
             sectionAdvancingRef.current = true
+            sectionEpochRef.current += 1
             setSectionLockNotice(`Time for section "${curSec}" ended. Answers saved and advancing...`)
             setTimeout(() => setSectionLockNotice(''), 6000)
 
@@ -2434,22 +2439,34 @@ export default function QuizPage() {
       }
       faceAnomalyStartRef.current = { ...anchor, lastLoggedAt: now }
 
+      const triggerCameraWarningOrStrike = (vType: string, labelMsg: string) => {
+        const nextWarnTotal = cameraWarningCountRef.current + 1
+        cameraWarningCountRef.current = nextWarnTotal
+        setCameraWarningCount(nextWarnTotal)
+        const inCycle = ((nextWarnTotal - 1) % 5) + 1
+        const isFifthStrike = inCycle === 5
+        logViolation(
+          vType,
+          isFifthStrike
+            ? `Camera Warning 5/5 reached (${labelMsg}) — counted as 1 Violation`
+            : `Camera Warning ${inCycle}/5 (${labelMsg}) — 5 warnings = 1 Violation`,
+          { countAsStrike: isFifthStrike }
+        )
+        setShowProctoringAlert(true)
+      }
+
       if (status === 'camera_covered') {
-        logViolation('camera_covered', 'Webcam lens covered/obstructed — exam paused until camera view is clear')
-        setShowProctoringAlert(true)
+        triggerCameraWarningOrStrike('camera_covered', 'Camera blocked or covered')
       } else if (status === 'camera_disabled') {
-        logViolation('camera_disabled', 'Camera turned off or disconnected (Violation #1) — enable camera to continue')
-        setShowProctoringAlert(true)
+        triggerCameraWarningOrStrike('camera_disabled', 'Camera turned off or disconnected')
       } else if (status === 'camera_movement') {
         logViolation('camera_movement', 'Excessive camera or head movement detected — keep camera steady and face centered', { countAsStrike: false })
         setShowProctoringAlert(true)
         setTimeout(() => setShowProctoringAlert(false), 3500)
       } else if (status === 'multiple') {
-        logViolation('multiple_faces', 'Multiple people detected in camera frame')
-        setShowProctoringAlert(true)
+        triggerCameraWarningOrStrike('multiple_faces', 'Multi-face / double face detected')
       } else if (status === 'no_face') {
-        logViolation('no_face', 'Person not visible in camera frame continuously for >=5s')
-        setShowProctoringAlert(true)
+        triggerCameraWarningOrStrike('no_face', 'No person detected in camera frame')
       } else if (status === 'looking_away') {
         logViolation('looking_away', 'Looking away from exam screen continuously (advisory warning only)', { countAsStrike: false })
         setShowProctoringAlert(true)
@@ -2463,11 +2480,17 @@ export default function QuizPage() {
     if (!session || isInWaitingList || isTerminated || submitting) return
     if (faceStatus !== 'camera_covered' && faceStatus !== 'camera_disabled') return
     const watchdog = setInterval(() => {
+      const nextWarnTotal = cameraWarningCountRef.current + 1
+      cameraWarningCountRef.current = nextWarnTotal
+      setCameraWarningCount(nextWarnTotal)
+      const inCycle = ((nextWarnTotal - 1) % 5) + 1
+      const isFifthStrike = inCycle === 5
       logViolation(
         faceStatus,
         faceStatus === 'camera_covered'
-          ? 'Camera obstruction persisted for >12 seconds'
-          : 'Webcam remained disabled for >12 seconds'
+          ? `Camera Warning ${inCycle}/5 (Camera obstruction persisted) — 5 warnings = 1 Violation`
+          : `Camera Warning ${inCycle}/5 (Webcam disabled) — 5 warnings = 1 Violation`,
+        { countAsStrike: isFifthStrike }
       )
     }, 12000)
     return () => clearInterval(watchdog)
@@ -2675,6 +2698,7 @@ export default function QuizPage() {
     const curSec = pendingAdvanceSection
     setPendingAdvanceSection(null)
     sectionAdvancingRef.current = true
+    sectionEpochRef.current += 1
     try {
       await syncPendingAnswers().catch(() => { })
       const { data: advData } = await axios.post(`${BASE}/api/exam-code/${examCode}/section-advance`, {
@@ -3631,10 +3655,10 @@ export default function QuizPage() {
                 color: violationCount > 0 ? '#FCA5A5' : '#7DD3FC',
                 fontFamily: 'monospace',
               }}
-              title="Proctor violation strikes"
+              title="Camera warnings (5 = 1 violation) & Violation count (max 3)"
             >
               {violationCount > 0 ? <IconAlert size={11} color="#F87171" /> : <IconShield size={11} color="#38BDF8" />}
-              <span>{violationCount}/{session?.violationThreshold || 3}</span>
+              <span>{cameraWarningCount > 0 ? `W${cameraWarningCount % 5 || 5}/5 · ` : ''}V {violationCount}/{session?.violationThreshold || 3}</span>
             </span>
 
             <span style={{ color: 'rgba(148, 163, 184, 0.35)', fontSize: '0.7rem' }}>|</span>

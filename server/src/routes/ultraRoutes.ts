@@ -2663,9 +2663,19 @@ router.get(
                 sessionToken: providedToken || undefined,
               });
             }
-            const fallbackStartClockMs = exam?.started_at
-              ? new Date(exam.started_at).getTime()
-              : attemptStartMs;
+            const nowClockMs = Date.now();
+            const examStartedMs = exam?.started_at ? new Date(exam.started_at).getTime() : NaN;
+            const maxWindowMs = (fallbackDur + extraExtSec) * 1000;
+            const validExamStartMs = Number.isFinite(examStartedMs) && (nowClockMs - examStartedMs) >= 0 && (nowClockMs - examStartedMs) < maxWindowMs
+              ? examStartedMs
+              : null;
+            const validAttemptStartMs = attemptStartMs && (nowClockMs - attemptStartMs) >= 0 && (nowClockMs - attemptStartMs) < maxWindowMs
+              ? attemptStartMs
+              : null;
+            const fallbackStartClockMs =
+              (validAttemptStartMs && (!validExamStartMs || validAttemptStartMs > validExamStartMs))
+                ? validAttemptStartMs
+                : (validExamStartMs ?? attemptStartMs);
             const clockPreview = getAuthoritativeExamClock(
               code,
               fallbackDur,
@@ -2694,9 +2704,19 @@ router.get(
         } catch { /* non-blocking section sync */ }
       }
 
-      const finalFallbackStartMs = exam?.started_at
-        ? new Date(exam.started_at).getTime()
-        : attemptStartMs;
+      const nowFinalMs = Date.now();
+      const examFinalStartedMs = exam?.started_at ? new Date(exam.started_at).getTime() : NaN;
+      const finalWindowMs = (fallbackDur + extraExtSec) * 1000;
+      const validFinalExamMs = Number.isFinite(examFinalStartedMs) && (nowFinalMs - examFinalStartedMs) >= 0 && (nowFinalMs - examFinalStartedMs) < finalWindowMs
+        ? examFinalStartedMs
+        : null;
+      const validFinalAttemptMs = attemptStartMs && (nowFinalMs - attemptStartMs) >= 0 && (nowFinalMs - attemptStartMs) < finalWindowMs
+        ? attemptStartMs
+        : null;
+      const finalFallbackStartMs =
+        (validFinalAttemptMs && (!validFinalExamMs || validFinalAttemptMs > validFinalExamMs))
+          ? validFinalAttemptMs
+          : (validFinalExamMs ?? attemptStartMs);
       const clock = getAuthoritativeExamClock(
         code,
         fallbackDur,
