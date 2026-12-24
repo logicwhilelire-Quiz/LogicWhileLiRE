@@ -402,7 +402,73 @@ async function main() {
     assert.strictEqual(prevRes.data.preview[0].valid, false, 'Aptitude row with answer "E" must be flagged valid=false');
     console.log('  ✅ [7] Past start_time + section_timers sync + Aptitude "E" preview flagging verified');
 
-    console.log('\n🎉 ALL 7 LOBBY, HALL TICKET, DELETE, TIMING & AUTO-REPORT TESTS PASSED!\n');
+    // 8. Complete student purge removes results/attempts, hierarchy delete removes unused/forced nodes, & exam delete works safely
+    await supabase.from('students').insert({
+      id: 'stu-purge-test-1',
+      name: 'Purge Me',
+      email: 'purgeme@college.edu',
+      roll_number: '24PRG00001',
+      hall_ticket: '24PRG00001',
+      college_id: '1',
+      section: 'A',
+      branch_code: 'CSE',
+      year_of_passing: 2028,
+      is_verified: true,
+      is_active: true,
+    });
+    await supabase.from('exam_code_attempts').insert({
+      id: 'att-purge-1',
+      exam_code: 'GR-PRG-01',
+      hall_ticket_no: '24PRG00001',
+      student_name: 'Purge Me',
+      status: 'completed',
+      score: 5,
+      max_score: 10,
+    });
+    await supabase.from('results').insert({
+      id: 'res-purge-1',
+      student_id: '24PRG00001',
+      attempt_id: 'att-purge-1',
+      score: 5,
+      total_marks: 10,
+    });
+    const purgeRes = await requestJson(baseUrl, 'DELETE', '/api/admin/students/stu-purge-test-1?force=true&confirm_live_exam=true', null, authAdmin);
+    assert.strictEqual(purgeRes.status, 200);
+    assert.strictEqual(purgeRes.data.success, true);
+    const { data: remAtt } = await supabase.from('exam_code_attempts').select('id').eq('hall_ticket_no', '24PRG00001');
+    const { data: remRes } = await supabase.from('results').select('id').eq('student_id', '24PRG00001');
+    assert.strictEqual((remAtt || []).length, 0, 'Complete student delete must purge exam_code_attempts');
+    assert.strictEqual((remRes || []).length, 0, 'Complete student delete must purge results');
+
+    // Hierarchy structure delete (AcademicYear, Cohort, Section, Batch)
+    await supabase.from('academic_years').insert({ id: 'ay-del-1', college_id: '1', year_name: '2029-30', is_active: true });
+    await supabase.from('cohorts').insert({ id: 'coh-del-1', college_id: '1', academic_year_id: 'ay-del-1', cohort_name: 'Test Cohort', branch: 'CSE', yop: 2029 });
+    await supabase.from('sections').insert({ id: 'sec-del-1', college_id: '1', academic_year_id: 'ay-del-1', cohort_id: 'coh-del-1', section_name: 'Z' });
+    await supabase.from('batches').insert({ id: 'bat-del-1', college_id: '1', academic_year_id: 'ay-del-1', cohort_id: 'coh-del-1', section_id: 'sec-del-1', batch_name: 'B1' });
+
+    const delBatchRes = await requestJson(baseUrl, 'DELETE', '/api/admin/batches/bat-del-1?confirm_live_exam=true', null, authAdmin);
+    assert.strictEqual(delBatchRes.status, 200);
+    const delSecRes = await requestJson(baseUrl, 'DELETE', '/api/admin/sections/sec-del-1?confirm_live_exam=true', null, authAdmin);
+    assert.strictEqual(delSecRes.status, 200);
+    const delCohRes = await requestJson(baseUrl, 'DELETE', '/api/admin/cohorts/coh-del-1?confirm_live_exam=true', null, authAdmin);
+    assert.strictEqual(delCohRes.status, 200);
+    const delAyRes = await requestJson(baseUrl, 'DELETE', '/api/admin/academic-years/ay-del-1?confirm_live_exam=true', null, authAdmin);
+    assert.strictEqual(delAyRes.status, 200);
+
+    // Exam delete: unused deletes cleanly, linked exam warns 409 HAS_LINKED_RECORDS, force=true purges exam + attempts + questions
+    const delCleanEx = await requestJson(baseUrl, 'DELETE', '/api/admin/exam-codes/GR-WIZ-TIME1?confirm_live_exam=true', null, authAdmin);
+    assert.strictEqual(delCleanEx.status, 200, `Unused exam delete must succeed (got ${JSON.stringify(delCleanEx.data)})`);
+
+    const delWarnEx = await requestJson(baseUrl, 'DELETE', `/api/admin/exam-codes/${lobbyCode}?confirm_live_exam=true`, null, authAdmin);
+    assert.strictEqual(delWarnEx.status, 409);
+    assert.strictEqual(delWarnEx.data.code, 'HAS_LINKED_RECORDS');
+
+    const delForceEx = await requestJson(baseUrl, 'DELETE', `/api/admin/exam-codes/${lobbyCode}?force=true&confirm_live_exam=true`, null, authAdmin);
+    assert.strictEqual(delForceEx.status, 200);
+    assert.strictEqual(delForceEx.data.success, true);
+    console.log('  ✅ [8] Complete student purge, hierarchy node deletes & exam delete verified');
+
+    console.log('\n🎉 ALL 8 LOBBY, HALL TICKET, DELETE, TIMING & AUTO-REPORT TESTS PASSED!\n');
   } finally {
     await new Promise((resolve) => server.close(resolve));
     if (httpServer && httpServer.listening) {

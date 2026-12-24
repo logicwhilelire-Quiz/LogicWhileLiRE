@@ -4,7 +4,7 @@ import { motion, AnimatePresence } from 'framer-motion';
 import axios from 'axios';
 import AdminSidebar from '../../components/layout/AdminSidebar';
 import { API_BASE_URL } from '../../lib/config';
-import { getAdminCatalog, saveAdminCatalog, deleteAdminCollege, type AcademicCatalogPayload } from '../../lib/api';
+import { getAdminCatalog, saveAdminCatalog, deleteAdminCollege, deleteAdminStudent, type AcademicCatalogPayload } from '../../lib/api';
 import { updateAdminStudent } from '../../lib/api';
 import {
   COURSE_OPTIONS,
@@ -32,6 +32,7 @@ import {
   IconStop,
   IconAlert,
   IconLayers,
+  IconTrash,
 } from '../../components/icons/HumanIcons';
 import LiveExamConfirmModal, { type AffectedLiveExamItem } from '../../components/admin/LiveExamConfirmModal';
 import PortalTableToolbar from '../../components/ui/PortalTableToolbar';
@@ -164,6 +165,12 @@ export default function CollegesPage() {
   const [liveConfirmLoading, setLiveConfirmLoading] = useState(false);
   const [deleteCollegeTarget, setDeleteCollegeTarget] = useState<College | null>(null);
   const [deletingCollege, setDeletingCollege] = useState(false);
+  const [deleteRosterStudent, setDeleteRosterStudent] = useState<{
+    student: EnrichedStudent;
+    warning?: string;
+    hasLinkedRecords?: boolean;
+  } | null>(null);
+  const [deletingRosterStudent, setDeletingRosterStudent] = useState(false);
 
   // Search & Filter for main college table
   const [collegeSearch, setCollegeSearch] = useState('');
@@ -706,6 +713,53 @@ export default function CollegesPage() {
       setDeleteCollegeTarget(null);
     } finally {
       setDeletingCollege(false);
+    }
+  }
+
+  async function handleConfirmDeleteRosterStudent(force = false, confirmLiveExam = false) {
+    if (!deleteRosterStudent) return;
+    const target = deleteRosterStudent.student;
+    setDeletingRosterStudent(true);
+    setError('');
+    setSuccess('');
+    try {
+      const res = await deleteAdminStudent(target.id, force, confirmLiveExam);
+      if (inspectCollege && inspectCollege.students) {
+        const nextStudents = inspectCollege.students.filter((s) => s.id !== target.id);
+        const updatedCollege = {
+          ...inspectCollege,
+          students: nextStudents,
+          total_students: Math.max(0, (inspectCollege.total_students || nextStudents.length + 1) - 1),
+        };
+        setInspectCollege(updatedCollege);
+        setColleges((prev) => prev.map((c) => (c.id === updatedCollege.id ? updatedCollege : c)));
+      }
+      setDeleteRosterStudent(null);
+      setSuccess(res.data?.message || `Student "${target.name}" (${target.roll_number}) deleted permanently.`);
+    } catch (err: any) {
+      const data = err?.response?.data;
+      if (err?.response?.status === 409 && data?.code === 'HAS_LINKED_RECORDS' && !force) {
+        setDeleteRosterStudent({
+          student: target,
+          warning: data.error,
+          hasLinkedRecords: true,
+        });
+      } else if (err?.response?.status === 409 && data?.code === 'LIVE_EXAM_CONFIRMATION_REQUIRED' && !confirmLiveExam) {
+        setDeleteRosterStudent(null);
+        setLiveConfirm({
+          actionTitle: `Delete Student ${target.name} (${target.roll_number})`,
+          actionDescription: 'Removing this student affects a currently live exam scope. Confirm only to remove all access and records for this student.',
+          affectedExams: data.affected_live_exams || [],
+          onProceed: async () => {
+            await handleConfirmDeleteRosterStudent(force, true);
+          },
+        });
+      } else {
+        setError(data?.error || 'Could not delete student.');
+        setDeleteRosterStudent(null);
+      }
+    } finally {
+      setDeletingRosterStudent(false);
     }
   }
 
@@ -2424,6 +2478,23 @@ export default function CollegesPage() {
                                     >
                                       {s.is_blocked ? 'Unblock' : <><IconStop size={10} color="#F87171" /> Block</>}
                                     </button>
+                                    <button
+                                      type="button"
+                                      className="btn btn-ghost btn-sm"
+                                      onClick={() => setDeleteRosterStudent({ student: s })}
+                                      style={{
+                                        fontSize: '0.72rem',
+                                        padding: '3px 8px',
+                                        color: '#F87171',
+                                        border: '1px solid rgba(239, 68, 68, 0.35)',
+                                        display: 'inline-flex',
+                                        alignItems: 'center',
+                                        gap: 3
+                                      }}
+                                      title="Permanently remove unwanted student and all linked records"
+                                    >
+                                      <IconTrash size={10} color="#F87171" /> Delete
+                                    </button>
                                   </div>
                                 </td>
                               </tr>
@@ -2970,6 +3041,48 @@ export default function CollegesPage() {
                 </button>
               </div>
             </form>
+          </div>
+        </div>
+      )}
+
+      {deleteRosterStudent && (
+        <div
+          style={{ position: 'fixed', inset: 0, zIndex: 10002, background: 'rgba(2, 6, 23, 0.86)', display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 16 }}
+          onClick={() => !deletingRosterStudent && setDeleteRosterStudent(null)}
+        >
+          <div
+            className="card"
+            data-testid="delete-college-student-confirm-modal"
+            style={{ width: '100%', maxWidth: 460, background: '#0B1226', border: '1.5px solid rgba(239, 68, 68, 0.5)', borderRadius: 16, padding: 24, color: '#F8FAFC' }}
+            onClick={(e) => e.stopPropagation()}
+          >
+            <h3 style={{ margin: '0 0 8px', fontSize: '1.12rem', fontWeight: 800, color: '#FCA5A5' }}>
+              {deleteRosterStudent.hasLinkedRecords ? 'Student Has Exam Records' : 'Delete Unwanted Student'}
+            </h3>
+            <p style={{ margin: '0 0 16px', fontSize: '0.88rem', color: '#CBD5E1', lineHeight: 1.5 }}>
+              {deleteRosterStudent.warning ||
+                `Permanently remove "${deleteRosterStudent.student.name}" (${deleteRosterStudent.student.roll_number}) so zero connection remains with this college? This cannot be undone.`}
+            </p>
+            <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 10 }}>
+              <button
+                type="button"
+                className="btn btn-secondary btn-sm"
+                onClick={() => setDeleteRosterStudent(null)}
+                disabled={deletingRosterStudent}
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                data-testid="confirm-delete-college-student-btn"
+                className="btn btn-sm"
+                style={{ background: '#DC2626', color: '#FFFFFF', border: 'none', fontWeight: 700 }}
+                onClick={() => void handleConfirmDeleteRosterStudent(Boolean(deleteRosterStudent.hasLinkedRecords))}
+                disabled={deletingRosterStudent}
+              >
+                {deletingRosterStudent ? 'Deleting...' : deleteRosterStudent.hasLinkedRecords ? 'Delete Student & All Data' : 'Delete Permanently'}
+              </button>
+            </div>
           </div>
         </div>
       )}

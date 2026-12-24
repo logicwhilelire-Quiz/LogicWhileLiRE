@@ -250,8 +250,22 @@ export const activateExam = (id: string, is_active: boolean, extra?: { confirm_l
   api.patch(`/api/admin/exams/${id}/activate`, { is_active, ...(extra || {}) });
 export const updateExamSettings = (id: string, data: Record<string, any>) =>
   api.patch(`/api/admin/exams/${encodeURIComponent(id)}/settings`, data);
-export const deleteExamById = (id: string) =>
-  api.delete(`/api/admin/exams/${encodeURIComponent(id)}`);
+function buildDeleteQuery(force = false, confirmLiveExam = false): string {
+  const qs = new URLSearchParams();
+  if (force) qs.set('force', 'true');
+  if (confirmLiveExam) qs.set('confirm_live_exam', 'true');
+  const q = qs.toString();
+  return q ? `?${q}` : '';
+}
+
+export const deleteExamById = (id: string, force = false, confirmLiveExam = false) =>
+  api.delete<{ success: boolean; deleted_id?: string; message?: string }>(
+    `/api/admin/exams/${encodeURIComponent(id)}${buildDeleteQuery(force, confirmLiveExam)}`
+  );
+export const deleteExamCodeById = (id: string | number, force = false, confirmLiveExam = false) =>
+  api.delete<{ success: boolean; deleted_id?: string; message?: string }>(
+    `/api/admin/exam-codes/${encodeURIComponent(String(id))}${buildDeleteQuery(force, confirmLiveExam)}`
+  );
 export const archiveExamById = (id: string, archived = true, extra?: { confirm_live_exam?: boolean }) =>
   api.post(`/api/admin/exams/${encodeURIComponent(id)}/archive`, { archived, ...(extra || {}) });
 export const getLiveExamImpact = (params: Record<string, string | number | undefined>) =>
@@ -460,8 +474,10 @@ export const updateAcademicYear = (id: string | number, data: Partial<AcademicYe
 export const archiveAcademicYear = (id: string | number, archived = true, extra?: { confirm_live_exam?: boolean }) =>
   api.post<{ success: boolean; archived: boolean; academic_year: AcademicYear; message: string }>(`/api/admin/academic-years/${id}/archive`, { archived, ...(extra || {}) });
 
-export const deleteAcademicYear = (id: string | number) =>
-  api.delete<{ success: boolean }>(`/api/admin/academic-years/${id}`);
+export const deleteAcademicYear = (id: string | number, force = false, confirmLiveExam = false) =>
+  api.delete<{ success: boolean; deleted_id?: string; message?: string }>(
+    `/api/admin/academic-years/${id}${buildDeleteQuery(force, confirmLiveExam)}`
+  );
 
 export const listCohorts = (params?: { college_id?: string | number; academic_year_id?: string | number }) =>
   api.get<{ success: boolean; cohorts: Cohort[] }>('/api/admin/cohorts', { params });
@@ -475,8 +491,10 @@ export const updateCohort = (id: string | number, data: Partial<Cohort> & { conf
 export const archiveCohort = (id: string | number, archived = true, extra?: { confirm_live_exam?: boolean }) =>
   api.post<{ success: boolean; archived: boolean; cohort: Cohort; message: string }>(`/api/admin/cohorts/${id}/archive`, { archived, ...(extra || {}) });
 
-export const deleteCohort = (id: string | number) =>
-  api.delete<{ success: boolean }>(`/api/admin/cohorts/${id}`);
+export const deleteCohort = (id: string | number, force = false, confirmLiveExam = false) =>
+  api.delete<{ success: boolean; deleted_id?: string; message?: string }>(
+    `/api/admin/cohorts/${id}${buildDeleteQuery(force, confirmLiveExam)}`
+  );
 
 export const listSections = (cohortId?: string | number) =>
   api.get<{ success: boolean; sections: Section[] }>('/api/admin/sections', { params: { cohort_id: cohortId } });
@@ -490,8 +508,10 @@ export const updateSection = (id: string | number, data: Partial<Section> & { co
 export const archiveSection = (id: string | number, archived = true, extra?: { confirm_live_exam?: boolean }) =>
   api.post<{ success: boolean; archived: boolean; section: Section; message: string }>(`/api/admin/sections/${id}/archive`, { archived, ...(extra || {}) });
 
-export const deleteSection = (id: string | number) =>
-  api.delete<{ success: boolean }>(`/api/admin/sections/${id}`);
+export const deleteSection = (id: string | number, force = false, confirmLiveExam = false) =>
+  api.delete<{ success: boolean; deleted_id?: string; message?: string }>(
+    `/api/admin/sections/${id}${buildDeleteQuery(force, confirmLiveExam)}`
+  );
 
 export const listBatches = (sectionId?: string | number) =>
   api.get<{ success: boolean; batches: Batch[] }>('/api/admin/batches', { params: { section_id: sectionId } });
@@ -505,8 +525,10 @@ export const updateBatch = (id: string | number, data: Partial<Batch> & { confir
 export const archiveBatch = (id: string | number, archived = true, extra?: { confirm_live_exam?: boolean }) =>
   api.post<{ success: boolean; archived: boolean; batch: Batch; message: string }>(`/api/admin/batches/${id}/archive`, { archived, ...(extra || {}) });
 
-export const deleteBatch = (id: string | number) =>
-  api.delete<{ success: boolean }>(`/api/admin/batches/${id}`);
+export const deleteBatch = (id: string | number, force = false, confirmLiveExam = false) =>
+  api.delete<{ success: boolean; deleted_id?: string; message?: string }>(
+    `/api/admin/batches/${id}${buildDeleteQuery(force, confirmLiveExam)}`
+  );
 
 export const updateAdminStudent = (id: string, data: Record<string, any>) =>
   api.patch<{ success: boolean; student: any; message: string }>(`/api/admin/students/${id}`, data);

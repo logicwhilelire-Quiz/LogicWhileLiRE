@@ -3184,7 +3184,7 @@ export default function StudentControl() {
                 </h3>
                 <p style={{ margin: '0 0 16px', fontSize: '0.88rem', color: '#CBD5E1', lineHeight: 1.5 }}>
                   {deleteStudentConfirm.warning ||
-                    `Remove "${deleteStudentConfirm.student.name}" (${deleteStudentConfirm.student.hall_ticket}) permanently from the student roster? This cannot be undone.`}
+                    `Remove "${deleteStudentConfirm.student.name}" (${deleteStudentConfirm.student.hall_ticket}) permanently from the student roster and wipe any linked login access? This cannot be undone.`}
                 </p>
                 <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 10, flexWrap: 'wrap' }}>
                   <button
@@ -3218,7 +3218,7 @@ export default function StudentControl() {
                     onClick={() => void handleConfirmDeleteStudent(Boolean(deleteStudentConfirm.hasLinkedRecords))}
                     disabled={deletingStudent}
                   >
-                    {deletingStudent ? 'Deleting...' : deleteStudentConfirm.hasLinkedRecords ? 'Delete Profile Anyway' : 'Delete Permanently'}
+                    {deletingStudent ? 'Deleting...' : deleteStudentConfirm.hasLinkedRecords ? 'Delete Student & All Data' : 'Delete Permanently'}
                   </button>
                 </div>
               </div>

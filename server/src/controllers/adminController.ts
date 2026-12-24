@@ -3008,10 +3008,14 @@ export async function archiveExam(req: Request, res: Response): Promise<void> {
 
 /**
  * DELETE /api/admin/exams/:id
- * Blocks hard/cascading deletion across all exams & exam codes.
+ * Safely deletes an exam and its paired exam_code record.
+ * Refuses hard delete when student attempts/results exist unless ?force=true is confirmed,
+ * and requires confirm_live_exam=true if active in-progress attempts exist.
  */
 export async function deleteExam(req: Request, res: Response): Promise<void> {
-  const id = String(req.params.id);
+  const id = String(req.params.id || '').trim();
+  const forceDelete = req.query.force === 'true' || req.body?.force === true;
+  const { invalidateExamCaches } = await import('./examCodeController');
   const { existingExam, existingEc } = await findExamAndCodeRecord(id);
 
   if (!existingExam && !existingEc) {
@@ -3019,11 +3023,136 @@ export async function deleteExam(req: Request, res: Response): Promise<void> {
     return;
   }
 
-  res.status(409).json({
-    success: false,
-    code: 'HARD_DELETE_DISABLED',
-    can_archive: true,
-    error: 'Hard and cascading deletes are disabled. Archive this exam instead to preserve questions, attempts, and student results.',
+  const examCode = String(existingEc?.exam_code || existingExam?.exam_code || '').trim().toUpperCase();
+  const title = String(existingEc?.exam_name || existingExam?.title || examCode || id);
+
+  const allowed = await enforceLiveExamConfirmation(
+    req,
+    res,
+    { examId: existingExam?.id || existingEc?.id, examCode },
+    `permanently delete exam "${title}"`
+  );
+  if (!allowed) return;
+
+  // Gather linked attempt, session, result, and question records across both tables
+  const ecOrFilter = existingEc
+    ? (examCode
+        ? `exam_code_id.eq.${sanitizePostgrestValue(String(existingEc.id))},exam_code.eq.${sanitizePostgrestValue(examCode)}`
+        : `exam_code_id.eq.${sanitizePostgrestValue(String(existingEc.id))}`)
+    : '';
+  const [ecAttemptsRes, ecQuestionsRes, legacySessRes, legacyPartRes, legacyQRes, legacyResTbl] = await Promise.all([
+    existingEc
+      ? supabase.from('exam_code_attempts').select('id, status').or(ecOrFilter)
+      : Promise.resolve({ data: [] as any[] }),
+    existingEc
+      ? supabase.from('questions_ec').select('id', { count: 'exact', head: true }).or(ecOrFilter)
+      : Promise.resolve({ count: 0 }),
+    existingExam
+      ? supabase.from('exam_sessions').select('id, status').eq('exam_id', existingExam.id)
+      : Promise.resolve({ data: [] as any[] }),
+    existingExam
+      ? supabase.from('participants').select('id').eq('exam_id', existingExam.id)
+      : Promise.resolve({ data: [] as any[] }),
+    existingExam
+      ? supabase.from('questions').select('id', { count: 'exact', head: true }).eq('exam_id', existingExam.id)
+      : Promise.resolve({ count: 0 }),
+    existingExam
+      ? supabase.from('results').select('id').eq('exam_id', existingExam.id)
+      : Promise.resolve({ data: [] as any[] }),
+  ]);
+
+  const ecAttempts = ecAttemptsRes.data || [];
+  const legacySessions = legacySessRes.data || [];
+  const legacyParticipants = legacyPartRes.data || [];
+  const legacyResults = legacyResTbl.data || [];
+
+  const activeCount =
+    ecAttempts.filter((a: any) => ['in_progress', 'active'].includes(String(a.status || '').toLowerCase())).length +
+    legacySessions.filter((s: any) => ['in_progress', 'active'].includes(String(s.status || '').toLowerCase())).length;
+
+  if (activeCount > 0 && req.query.confirm_live_exam !== 'true' && req.body?.confirm_live_exam !== true) {
+    res.status(409).json({
+      success: false,
+      code: 'ATTEMPT_ACTIVE',
+      error: `Cannot delete "${title}" while ${activeCount} student attempt(s) are active in progress.`,
+    });
+    return;
+  }
+
+  const counts = {
+    attempts: ecAttempts.length + legacySessions.length,
+    results: legacyResults.length,
+    questions: (ecQuestionsRes.count ?? 0) + (legacyQRes.count ?? 0),
+  };
+
+  if ((counts.attempts + counts.results) > 0 && !forceDelete) {
+    res.status(409).json({
+      success: false,
+      code: 'HAS_LINKED_RECORDS',
+      can_archive: true,
+      counts,
+      error: `Exam "${title}" has ${counts.attempts} attempt(s) and ${counts.results} result(s). Archive instead to keep analytics, or confirm permanent delete.`,
+    });
+    return;
+  }
+
+  const safeDel = async (table: string, applyFilter: (q: any) => any) => {
+    try {
+      await applyFilter(supabase.from(table).delete());
+    } catch { /* non-fatal cleanup */ }
+  };
+
+  if (existingEc) {
+    const attemptIds = ecAttempts.map((a: any) => a.id).filter(Boolean);
+    if (attemptIds.length > 0) {
+      await safeDel('violations', (q) => q.in('attempt_id', attemptIds));
+      await safeDel('proctor_logs', (q) => q.in('attempt_id', attemptIds));
+      await safeDel('results', (q) => q.in('attempt_id', attemptIds));
+    }
+    await safeDel('exam_code_attempts', (q) => q.eq('exam_code_id', existingEc.id));
+    await safeDel('questions_ec', (q) => q.eq('exam_code_id', existingEc.id));
+    if (examCode) {
+      await safeDel('results', (q) => q.eq('exam_code', examCode));
+      await safeDel('exam_code_attempts', (q) => q.eq('exam_code', examCode));
+      await safeDel('questions_ec', (q) => q.eq('exam_code', examCode));
+    }
+    const { error: delEcErr } = await supabase.from('exam_codes').delete().eq('id', existingEc.id);
+    if (delEcErr) {
+      res.status(409).json({ success: false, can_archive: true, error: `Could not delete exam code: ${delEcErr.message}` });
+      return;
+    }
+  }
+
+  if (existingExam) {
+    const sessionIds = legacySessions.map((s: any) => s.id).filter(Boolean);
+    const partIds = legacyParticipants.map((p: any) => p.id).filter(Boolean);
+    if (sessionIds.length > 0) {
+      await safeDel('proctor_logs', (q) => q.in('session_id', sessionIds));
+      await safeDel('violations', (q) => q.in('session_id', sessionIds));
+      await safeDel('session_answers', (q) => q.in('session_id', sessionIds));
+      await safeDel('results', (q) => q.in('session_id', sessionIds));
+    }
+    await safeDel('results', (q) => q.eq('exam_id', existingExam.id));
+    await safeDel('exam_sessions', (q) => q.eq('exam_id', existingExam.id));
+    if (partIds.length > 0) {
+      await safeDel('violations', (q) => q.in('participant_id', partIds));
+    }
+    await safeDel('participants', (q) => q.eq('exam_id', existingExam.id));
+    await safeDel('questions', (q) => q.eq('exam_id', existingExam.id));
+    const { error: delExErr } = await supabase.from('exams').delete().eq('id', existingExam.id);
+    if (delExErr && !existingEc) {
+      res.status(409).json({ success: false, can_archive: true, error: `Could not delete exam: ${delExErr.message}` });
+      return;
+    }
+  }
+
+  if (examCode) invalidateExamCaches(examCode);
+
+  res.json({
+    success: true,
+    deleted_id: id,
+    exam_code: examCode || null,
+    message: `Exam "${title}" permanently deleted.`,
   });
 }
 

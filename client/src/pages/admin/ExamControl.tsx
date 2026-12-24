@@ -1,7 +1,7 @@
 import { useState, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
 import axios from 'axios';
-import { listExams, activateExam, createExam, startExam, updateExamSettings, archiveExamById, extractErrorMessage } from '../../lib/api';
+import { listExams, activateExam, createExam, startExam, updateExamSettings, archiveExamById, deleteExamById, extractErrorMessage } from '../../lib/api';
 import { API_BASE_URL } from '../../lib/config';
 import AnimatedPage from '../../components/AnimatedPage';
 import AdminSidebar from '../../components/layout/AdminSidebar';
@@ -39,6 +39,7 @@ import {
   IconLaunch,
   IconClock,
   IconEye,
+  IconTrash,
 } from '../../components/icons/HumanIcons';
 import StudentPreviewModal from '../../components/exam/StudentPreviewModal';
 import PortalTableToolbar from '../../components/ui/PortalTableToolbar';
@@ -94,6 +95,12 @@ export default function ExamControl() {
     onProceed: () => Promise<void>;
   } | null>(null);
   const [liveConfirmLoading, setLiveConfirmLoading] = useState(false);
+  const [deleteExamTarget, setDeleteExamTarget] = useState<{
+    exam: ExamItem;
+    warning?: string;
+    hasLinkedRecords?: boolean;
+  } | null>(null);
+  const [deletingExam, setDeletingExam] = useState(false);
 
   // Master Exam Command State
   const [selectedControlCode, setSelectedControlCode] = useState<string>('');
@@ -544,6 +551,45 @@ export default function ExamControl() {
       } else {
         showFeedback(extractErrorMessage(err, 'Could not update archive status. Refresh the exam list and try again.'), 'error');
       }
+    }
+  };
+
+  const handleConfirmDeleteExam = async (force = false, confirmLiveExam = false) => {
+    if (!deleteExamTarget) return;
+    const exam = deleteExamTarget.exam;
+    setDeletingExam(true);
+    setCommandFeedback(null);
+    try {
+      const targetId = exam.exam_code || exam.id;
+      const res = await deleteExamById(targetId, force, confirmLiveExam);
+      setExams((prev) => prev.filter((e) => e.id !== exam.id));
+      setDeleteExamTarget(null);
+      showFeedback(res.data?.message || `Exam "${exam.title}" deleted permanently.`, 'success');
+    } catch (err: any) {
+      const data = err?.response?.data;
+      if (err?.response?.status === 409 && data?.code === 'HAS_LINKED_RECORDS' && !force) {
+        setDeleteExamTarget({
+          exam,
+          warning: data.error,
+          hasLinkedRecords: true,
+        });
+      } else if (err?.response?.status === 409 && data?.code === 'LIVE_EXAM_CONFIRMATION_REQUIRED' && !confirmLiveExam) {
+        setDeleteExamTarget(null);
+        setLiveConfirm({
+          actionTitle: `Delete Live Exam (${exam.exam_code || exam.title})`,
+          actionDescription: 'Permanently deleting this live exam will remove the exam and its linked attempts/questions.',
+          affectedExams: data.affected_live_exams || [],
+          onProceed: async () => {
+            setDeleteExamTarget({ exam, hasLinkedRecords: force });
+            await handleConfirmDeleteExam(force, true);
+          },
+        });
+      } else {
+        setDeleteExamTarget(null);
+        showFeedback(extractErrorMessage(err, 'Could not delete exam. Please refresh and try again.'), 'error');
+      }
+    } finally {
+      setDeletingExam(false);
     }
   };
 
@@ -1391,6 +1437,22 @@ export default function ExamControl() {
                           >
                             {exam.is_archived ? 'Restore' : 'Archive'}
                           </button>
+
+                          <button
+                            onClick={() => setDeleteExamTarget({ exam })}
+                            className="btn btn-ghost btn-sm"
+                            style={{
+                              color: '#F87171',
+                              border: '1px solid rgba(239, 68, 68, 0.4)',
+                              display: 'inline-flex',
+                              alignItems: 'center',
+                              gap: 4,
+                            }}
+                            title="Delete exam permanently"
+                          >
+                            <IconTrash size={12} />
+                            <span>Delete</span>
+                          </button>
                         </>
                       ) : (
                         <>
@@ -1703,6 +1765,63 @@ export default function ExamControl() {
             <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8 }}>
               <button type="button" className="btn btn-secondary btn-sm" onClick={() => { const ex = viewingExam; setViewingExam(null); handleOpenEditModal(ex); }}><IconEdit size={13} /> Edit Options</button>
               <button type="button" className="btn btn-primary btn-sm" onClick={() => setViewingExam(null)}>Close</button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {deleteExamTarget && (
+        <div
+          style={{ position: 'fixed', inset: 0, zIndex: 10002, background: 'rgba(2, 6, 23, 0.86)', display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 16 }}
+          onClick={() => !deletingExam && setDeleteExamTarget(null)}
+        >
+          <div
+            className="card"
+            data-testid="delete-exam-confirm-modal"
+            style={{ width: '100%', maxWidth: 460, background: '#0B1226', border: '1.5px solid rgba(239, 68, 68, 0.5)', borderRadius: 16, padding: 24, color: '#F8FAFC' }}
+            onClick={(e) => e.stopPropagation()}
+          >
+            <h3 style={{ margin: '0 0 8px', fontSize: '1.12rem', fontWeight: 800, color: '#FCA5A5' }}>
+              {deleteExamTarget.hasLinkedRecords ? 'Exam Has Attempts or Results' : 'Delete Exam Permanently?'}
+            </h3>
+            <p style={{ margin: '0 0 16px', fontSize: '0.88rem', color: '#CBD5E1', lineHeight: 1.5 }}>
+              {deleteExamTarget.warning ||
+                `Delete "${deleteExamTarget.exam.title}"${deleteExamTarget.exam.exam_code ? ` (${deleteExamTarget.exam.exam_code})` : ''} permanently? This cannot be undone.`}
+            </p>
+            <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 10, flexWrap: 'wrap' }}>
+              <button
+                type="button"
+                className="btn btn-secondary btn-sm"
+                onClick={() => setDeleteExamTarget(null)}
+                disabled={deletingExam}
+              >
+                Cancel
+              </button>
+              {deleteExamTarget.hasLinkedRecords && (
+                <button
+                  type="button"
+                  className="btn btn-secondary btn-sm"
+                  style={{ borderColor: 'rgba(249, 115, 22, 0.5)', color: '#FDBA74' }}
+                  onClick={async () => {
+                    const ex = deleteExamTarget.exam;
+                    setDeleteExamTarget(null);
+                    await handleArchiveExam(ex, true);
+                  }}
+                  disabled={deletingExam}
+                >
+                  Archive Instead (Recommended)
+                </button>
+              )}
+              <button
+                type="button"
+                data-testid="confirm-delete-exam-btn"
+                className="btn btn-sm"
+                style={{ background: '#DC2626', color: '#FFFFFF', border: 'none', fontWeight: 700 }}
+                onClick={() => void handleConfirmDeleteExam(Boolean(deleteExamTarget.hasLinkedRecords))}
+                disabled={deletingExam}
+              >
+                {deletingExam ? 'Deleting...' : deleteExamTarget.hasLinkedRecords ? 'Delete Exam & All Data' : 'Delete Permanently'}
+              </button>
             </div>
           </div>
         </div>

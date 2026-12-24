@@ -245,12 +245,77 @@ export async function archiveAcademicYear(req: Request, res: Response): Promise<
   });
 }
 
-export async function deleteAcademicYear(_req: Request, res: Response): Promise<void> {
-  res.status(409).json({
-    success: false,
-    code: 'HARD_DELETE_DISABLED',
-    can_archive: true,
-    error: 'Hard and cascading deletes are disabled. Archive the academic year instead.',
+async function safeDeleteWhere(table: string, applyFilter: (q: any) => any): Promise<void> {
+  try {
+    await applyFilter(supabase.from(table).delete());
+  } catch { /* non-fatal cleanup when optional table or column is absent */ }
+}
+
+export async function deleteAcademicYear(req: Request, res: Response): Promise<void> {
+  const id = String(req.params.id || '').trim();
+  const forceDelete = req.query.force === 'true' || req.body?.force === true;
+
+  const { data: existing } = await supabase.from('academic_years').select('*').eq('id', id).maybeSingle();
+  if (!existing) {
+    res.status(404).json({ success: false, error: 'Academic year not found' });
+    return;
+  }
+
+  const allowed = await enforceLiveExamConfirmation(
+    req,
+    res,
+    { collegeId: existing.college_id },
+    `delete academic year "${existing.year || existing.year_name || id}"`
+  );
+  if (!allowed) return;
+
+  const [cohRes, secRes, stuRes] = await Promise.all([
+    supabase.from('cohorts').select('id', { count: 'exact', head: true }).eq('academic_year_id', id),
+    supabase.from('sections').select('id', { count: 'exact', head: true }).eq('academic_year_id', id),
+    supabase.from('students').select('id', { count: 'exact', head: true }).eq('academic_year_id', id),
+  ]);
+
+  const counts = {
+    cohorts: cohRes.count ?? 0,
+    sections: secRes.count ?? 0,
+    students: stuRes.count ?? 0,
+  };
+  const totalLinked = counts.cohorts + counts.sections + counts.students;
+
+  if (totalLinked > 0 && !forceDelete) {
+    res.status(409).json({
+      success: false,
+      code: 'HAS_LINKED_RECORDS',
+      can_archive: true,
+      counts,
+      error: `Academic year "${existing.year || existing.year_name}" has ${counts.cohorts} department(s)/cohort(s), ${counts.sections} section(s), and ${counts.students} student(s). Archive instead to keep structure, or confirm permanent delete.`,
+    });
+    return;
+  }
+
+  if (forceDelete) {
+    try {
+      await supabase.from('students').update({ academic_year_id: null, cohort_id: null, section_id: null, batch_id: null }).eq('academic_year_id', id);
+    } catch {}
+    try {
+      await supabase.from('student_roster').update({ academic_year_id: null, cohort_id: null, section_id: null, batch_id: null }).eq('academic_year_id', id);
+    } catch {}
+    await safeDeleteWhere('batches', (q) => q.eq('academic_year_id', id));
+    await safeDeleteWhere('sections', (q) => q.eq('academic_year_id', id));
+    await safeDeleteWhere('cohorts', (q) => q.eq('academic_year_id', id));
+  }
+
+  const { error } = await supabase.from('academic_years').delete().eq('id', id);
+  if (error) {
+    res.status(409).json({ success: false, can_archive: true, error: error.message });
+    return;
+  }
+
+  invalidateHierarchyOverviewCache();
+  res.json({
+    success: true,
+    deleted_id: id,
+    message: `Academic year "${existing.year || existing.year_name || id}" deleted permanently.`,
   });
 }
 
@@ -432,12 +497,74 @@ export async function archiveCohort(req: Request, res: Response): Promise<void> 
   });
 }
 
-export async function deleteCohort(_req: Request, res: Response): Promise<void> {
-  res.status(409).json({
-    success: false,
-    code: 'HARD_DELETE_DISABLED',
-    can_archive: true,
-    error: 'Hard and cascading deletes are disabled. Archive the department / cohort instead.',
+export async function deleteCohort(req: Request, res: Response): Promise<void> {
+  const id = String(req.params.id || '').trim();
+  const forceDelete = req.query.force === 'true' || req.body?.force === true;
+
+  const { data: existing } = await supabase.from('cohorts').select('*').eq('id', id).maybeSingle();
+  if (!existing) {
+    res.status(404).json({ success: false, error: 'Department / cohort not found' });
+    return;
+  }
+
+  const allowed = await enforceLiveExamConfirmation(
+    req,
+    res,
+    {
+      collegeId: existing.college_id,
+      branch: existing.branch,
+      passoutYear: existing.yop,
+    },
+    `delete department / cohort "${existing.name || existing.cohort_name || id}"`
+  );
+  if (!allowed) return;
+
+  const [secRes, batchRes, stuRes] = await Promise.all([
+    supabase.from('sections').select('id', { count: 'exact', head: true }).eq('cohort_id', id),
+    supabase.from('batches').select('id', { count: 'exact', head: true }).eq('cohort_id', id),
+    supabase.from('students').select('id', { count: 'exact', head: true }).eq('cohort_id', id),
+  ]);
+
+  const counts = {
+    sections: secRes.count ?? 0,
+    batches: batchRes.count ?? 0,
+    students: stuRes.count ?? 0,
+  };
+  const totalLinked = counts.sections + counts.batches + counts.students;
+
+  if (totalLinked > 0 && !forceDelete) {
+    res.status(409).json({
+      success: false,
+      code: 'HAS_LINKED_RECORDS',
+      can_archive: true,
+      counts,
+      error: `Department "${existing.name || existing.cohort_name}" has ${counts.sections} section(s), ${counts.batches} batch(es), and ${counts.students} student(s). Archive instead, or confirm permanent delete.`,
+    });
+    return;
+  }
+
+  if (forceDelete) {
+    try {
+      await supabase.from('students').update({ cohort_id: null, section_id: null, batch_id: null }).eq('cohort_id', id);
+    } catch {}
+    try {
+      await supabase.from('student_roster').update({ cohort_id: null, section_id: null, batch_id: null }).eq('cohort_id', id);
+    } catch {}
+    await safeDeleteWhere('batches', (q) => q.eq('cohort_id', id));
+    await safeDeleteWhere('sections', (q) => q.eq('cohort_id', id));
+  }
+
+  const { error } = await supabase.from('cohorts').delete().eq('id', id);
+  if (error) {
+    res.status(409).json({ success: false, can_archive: true, error: error.message });
+    return;
+  }
+
+  invalidateHierarchyOverviewCache();
+  res.json({
+    success: true,
+    deleted_id: id,
+    message: `Department / cohort "${existing.name || existing.cohort_name || id}" deleted permanently.`,
   });
 }
 
@@ -618,12 +745,77 @@ export async function archiveSection(req: Request, res: Response): Promise<void>
   });
 }
 
-export async function deleteSection(_req: Request, res: Response): Promise<void> {
-  res.status(409).json({
-    success: false,
-    code: 'HARD_DELETE_DISABLED',
-    can_archive: true,
-    error: 'Hard and cascading deletes are disabled. Archive the section instead.',
+export async function deleteSection(req: Request, res: Response): Promise<void> {
+  const id = String(req.params.id || '').trim();
+  const forceDelete = req.query.force === 'true' || req.body?.force === true;
+
+  const { data: existing } = await supabase.from('sections').select('*').eq('id', id).maybeSingle();
+  if (!existing) {
+    res.status(404).json({ success: false, error: 'Section not found' });
+    return;
+  }
+
+  const secName = existing.name || existing.section_name || id;
+  const allowed = await enforceLiveExamConfirmation(
+    req,
+    res,
+    {
+      collegeId: existing.college_id,
+      sectionId: id,
+      section: secName,
+    },
+    `delete section "${secName}"`
+  );
+  if (!allowed) return;
+
+  const [batchRes, stuRes, ecRes] = await Promise.all([
+    supabase.from('batches').select('id', { count: 'exact', head: true }).eq('section_id', id),
+    supabase.from('students').select('id', { count: 'exact', head: true }).eq('section_id', id),
+    supabase.from('exam_codes').select('id', { count: 'exact', head: true }).eq('section_id', id),
+  ]);
+
+  const counts = {
+    batches: batchRes.count ?? 0,
+    students: stuRes.count ?? 0,
+    exams: ecRes.count ?? 0,
+  };
+  const totalLinked = counts.batches + counts.students + counts.exams;
+
+  if (totalLinked > 0 && !forceDelete) {
+    res.status(409).json({
+      success: false,
+      code: 'HAS_LINKED_RECORDS',
+      can_archive: true,
+      counts,
+      error: `Section "${secName}" has ${counts.batches} batch(es), ${counts.students} student(s), and ${counts.exams} exam(s). Archive instead, or confirm permanent delete.`,
+    });
+    return;
+  }
+
+  if (forceDelete) {
+    try {
+      await supabase.from('students').update({ section_id: null, batch_id: null }).eq('section_id', id);
+    } catch {}
+    try {
+      await supabase.from('student_roster').update({ section_id: null, batch_id: null }).eq('section_id', id);
+    } catch {}
+    try {
+      await supabase.from('exam_codes').update({ section_id: null }).eq('section_id', id);
+    } catch {}
+    await safeDeleteWhere('batches', (q) => q.eq('section_id', id));
+  }
+
+  const { error } = await supabase.from('sections').delete().eq('id', id);
+  if (error) {
+    res.status(409).json({ success: false, can_archive: true, error: error.message });
+    return;
+  }
+
+  invalidateHierarchyOverviewCache();
+  res.json({
+    success: true,
+    deleted_id: id,
+    message: `Section "${secName}" deleted permanently.`,
   });
 }
 
@@ -792,12 +984,68 @@ export async function archiveBatch(req: Request, res: Response): Promise<void> {
   });
 }
 
-export async function deleteBatch(_req: Request, res: Response): Promise<void> {
-  res.status(409).json({
-    success: false,
-    code: 'HARD_DELETE_DISABLED',
-    can_archive: true,
-    error: 'Hard and cascading deletes are disabled. Archive the batch instead.',
+export async function deleteBatch(req: Request, res: Response): Promise<void> {
+  const id = String(req.params.id || '').trim();
+  const forceDelete = req.query.force === 'true' || req.body?.force === true;
+
+  const { data: existing } = await supabase.from('batches').select('*').eq('id', id).maybeSingle();
+  if (!existing) {
+    res.status(404).json({ success: false, error: 'Batch not found' });
+    return;
+  }
+
+  const batchName = existing.name || existing.batch_name || id;
+  const allowed = await enforceLiveExamConfirmation(
+    req,
+    res,
+    {
+      collegeId: existing.college_id,
+      sectionId: existing.section_id,
+    },
+    `delete batch "${batchName}"`
+  );
+  if (!allowed) return;
+
+  const [stuRes, rosterRes] = await Promise.all([
+    supabase.from('students').select('id', { count: 'exact', head: true }).eq('batch_id', id),
+    supabase.from('student_roster').select('id', { count: 'exact', head: true }).eq('batch_id', id),
+  ]);
+
+  const counts = {
+    students: (stuRes.count ?? 0) + (rosterRes.count ?? 0),
+  };
+
+  if (counts.students > 0 && !forceDelete) {
+    res.status(409).json({
+      success: false,
+      code: 'HAS_LINKED_RECORDS',
+      can_archive: true,
+      counts,
+      error: `Batch "${batchName}" has ${counts.students} linked student record(s). Archive instead, or confirm to unlink them and delete the batch.`,
+    });
+    return;
+  }
+
+  if (forceDelete) {
+    try {
+      await supabase.from('students').update({ batch_id: null, batch: null }).eq('batch_id', id);
+    } catch {}
+    try {
+      await supabase.from('student_roster').update({ batch_id: null }).eq('batch_id', id);
+    } catch {}
+  }
+
+  const { error } = await supabase.from('batches').delete().eq('id', id);
+  if (error) {
+    res.status(409).json({ success: false, can_archive: true, error: error.message });
+    return;
+  }
+
+  invalidateHierarchyOverviewCache();
+  res.json({
+    success: true,
+    deleted_id: id,
+    message: `Batch "${batchName}" deleted permanently.`,
   });
 }
 
@@ -3231,19 +3479,60 @@ export async function deleteStudent(req: Request, res: Response): Promise<void> 
     return;
   }
 
-  // Unlink participants FK cleanly so ON DELETE RESTRICT never fails while preserving historical results
-  if (counts.participants > 0) {
+  // When forceDelete is confirmed, purge all linked attempts, results, answers, violations, and sessions
+  // so no connection or orphan record remains for this unwanted student.
+  let purgedRecords = 0;
+  if (forceDelete) {
+    const partIds = (partRes.data || []).map((p: any) => p.id).filter(Boolean);
+    const attemptIds = attempts.map((a: any) => a.id).filter(Boolean);
+    const affectedCodes = Array.from(new Set(attempts.map((a: any) => String(a.exam_code || '').trim().toUpperCase()).filter(Boolean)));
+
+    let sessionIds: string[] = [];
+    if (partIds.length > 0) {
+      try {
+        const { data: sessRows } = await supabase.from('exam_sessions').select('id').in('participant_id', partIds);
+        sessionIds = (sessRows || []).map((s: any) => s.id).filter(Boolean);
+      } catch {}
+    }
+
+    if (sessionIds.length > 0) {
+      await safeDeleteWhere('proctor_logs', (q) => q.in('session_id', sessionIds));
+      await safeDeleteWhere('violations', (q) => q.in('session_id', sessionIds));
+      await safeDeleteWhere('session_answers', (q) => q.in('session_id', sessionIds));
+      await safeDeleteWhere('results', (q) => q.in('session_id', sessionIds));
+    }
+    if (partIds.length > 0) {
+      await safeDeleteWhere('violations', (q) => q.in('participant_id', partIds));
+      await safeDeleteWhere('results', (q) => q.in('participant_id', partIds));
+      await safeDeleteWhere('exam_sessions', (q) => q.in('participant_id', partIds));
+      await safeDeleteWhere('participants', (q) => q.in('id', partIds));
+    }
+    if (attemptIds.length > 0) {
+      await safeDeleteWhere('violations', (q) => q.in('attempt_id', attemptIds));
+      await safeDeleteWhere('proctor_logs', (q) => q.in('attempt_id', attemptIds));
+    }
+    if (ht) {
+      await safeDeleteWhere('results', (q) => q.eq('student_id', ht));
+      await safeDeleteWhere('exam_code_attempts', (q) => q.eq('hall_ticket_no', ht));
+    }
+    await safeDeleteWhere('results', (q) => q.eq('student_id', id));
+    purgedRecords = totalRecords;
+
+    if (affectedCodes.length > 0) {
+      try {
+        const { invalidateExamCaches } = await import('./examCodeController');
+        affectedCodes.forEach((c) => invalidateExamCaches(c));
+      } catch {}
+    }
+  } else if (counts.participants > 0) {
     await supabase.from('participants').update({ student_id: null }).eq('student_id', id);
   }
 
-  if (ht && student.college_id) {
-    try {
-      await supabase
-        .from('student_roster')
-        .delete()
-        .eq('college_id', String(student.college_id))
-        .ilike('roll_number', ht);
-    } catch { /* non-fatal roster cleanup */ }
+  if (ht) {
+    if (student.college_id) {
+      await safeDeleteWhere('student_roster', (q) => q.eq('college_id', String(student.college_id)).ilike('roll_number', ht));
+    }
+    await safeDeleteWhere('student_roster', (q) => q.ilike('roll_number', ht));
   }
 
   const { error: delErr } = await supabase.from('students').delete().eq('id', id);
@@ -3256,7 +3545,10 @@ export async function deleteStudent(req: Request, res: Response): Promise<void> 
     success: true,
     deleted_id: id,
     hall_ticket: ht,
-    message: `Student "${student.name || ht}" (${ht}) permanently deleted.`,
+    purged_records: purgedRecords,
+    message: purgedRecords > 0
+      ? `Student "${student.name || ht}" (${ht}) and all ${purgedRecords} linked exam record(s) permanently deleted.`
+      : `Student "${student.name || ht}" (${ht}) permanently deleted.`,
   });
 }
 

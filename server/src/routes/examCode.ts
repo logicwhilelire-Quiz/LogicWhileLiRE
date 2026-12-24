@@ -1,4 +1,5 @@
 import { Router } from 'express';
+import { deleteExam } from '../controllers/adminController';
 import {
   exportExamCodePaperXlsx,
   saveExamCodeToPaperLibrary,
@@ -638,6 +639,7 @@ router.post('/admin/colleges/import', adminAuth, requireRole('super_admin'), upl
 router.get('/admin/exam-codes', adminAuth, listExamCodes);
 router.post('/admin/exam-codes', adminAuth, requireRole('super_admin'), auditLog('CREATE_EXAM_CODE', 'exam_codes'), createExamCode);
 router.patch('/admin/exam-codes/:id/toggle', adminAuth, requireRole('super_admin', 'inspector'), auditLog('TOGGLE_EXAM_CODE', 'exam_codes'), toggleExamCode);
+router.delete('/admin/exam-codes/:id', adminAuth, requireRole('super_admin', 'inspector'), auditLog('DELETE_EXAM', 'exam_codes'), deleteExam);
 router.patch('/admin/exam-codes/:code/settings', adminAuth, requireRole('super_admin', 'inspector'), auditLog('UPDATE_EXAM_SETTINGS', 'exam_codes'), updateExamCodeSettings);
 router.patch('/admin/exam-codes/:code/leaderboard-publish', adminAuth, requireRole('super_admin', 'admin', 'inspector'), auditLog('TOGGLE_LEADERBOARD_PUBLISH', 'exam_codes'), toggleExamLeaderboardPublish);
 router.post('/admin/exam-codes/:code/leaderboard-publish', adminAuth, requireRole('super_admin', 'admin', 'inspector'), auditLog('TOGGLE_LEADERBOARD_PUBLISH', 'exam_codes'), toggleExamLeaderboardPublish);
