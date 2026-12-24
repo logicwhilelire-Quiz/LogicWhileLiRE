@@ -1443,22 +1443,72 @@ export async function archiveCollege(req: Request, res: Response): Promise<void>
 
 /**
  * DELETE /api/admin/colleges/:id
- * Strictly blocks deletion if any exams, students, or hierarchy records are linked.
- * Even for an empty college, requires typed confirmation matching the exact college_name.
+ * Safely deletes an unwanted/unused college only when zero students or exams are linked.
+ * Refuses cascade deletion of live data and recommends archiving if linked records exist.
  */
 export async function deleteCollege(req: Request, res: Response): Promise<void> {
   const { id } = req.params;
-  const { data: college } = await supabase.from('colleges').select('id, college_name').eq('id', id).maybeSingle();
+  const { data: college } = await supabase.from('colleges').select('*').eq('id', id).maybeSingle();
   if (!college) {
     res.status(404).json({ success: false, error: 'College not found' });
     return;
   }
 
-  res.status(409).json({
-    success: false,
-    code: 'HARD_DELETE_DISABLED',
-    can_archive: true,
-    error: `Hard and cascading deletes are disabled. Archive "${college.college_name}" instead to preserve all exams, questions, students, and results.`,
+  const colIdStr = String(college.id);
+  const colNum = Number(college.id);
+  const idMatchOr = Number.isFinite(colNum)
+    ? `college_id.eq.${colNum},college_id.eq.${sanitizePostgrestValue(colIdStr)}`
+    : `college_id.eq.${sanitizePostgrestValue(colIdStr)}`;
+
+  const [stuRes, rosterRes, ecRes, exRes] = await Promise.all([
+    supabase.from('students').select('id', { count: 'exact', head: true }).or(idMatchOr),
+    supabase.from('student_roster').select('id', { count: 'exact', head: true }).eq('college_id', colIdStr),
+    supabase.from('exam_codes').select('id', { count: 'exact', head: true }).eq('college_id', college.id),
+    supabase.from('exams').select('id', { count: 'exact', head: true }).eq('college_id', college.id),
+  ]);
+
+  const counts = {
+    students: stuRes.count ?? 0,
+    roster: rosterRes.count ?? 0,
+    exam_codes: ecRes.count ?? 0,
+    exams: exRes.count ?? 0,
+  };
+  const blockingTotal = counts.students + counts.roster + counts.exam_codes + counts.exams;
+
+  if (blockingTotal > 0) {
+    res.status(409).json({
+      success: false,
+      code: 'COLLEGE_HAS_LINKED_DATA',
+      can_archive: true,
+      counts,
+      error: `Cannot delete "${college.college_name}" while it has ${counts.students} student(s), ${counts.roster} roster entry(s), and ${counts.exam_codes + counts.exams} exam(s). Archive the college instead or remove those records first.`,
+    });
+    return;
+  }
+
+  // Clean up empty structural metadata scoped solely to this unused college so FK/trigger allows removal
+  for (const tbl of ['batches', 'sections', 'cohorts', 'academic_years']) {
+    try {
+      await supabase.from(tbl).delete().eq('college_id', colIdStr);
+    } catch { /* ignore if table/row absent */ }
+  }
+
+  const { error: delErr } = await supabase.from('colleges').delete().eq('id', college.id);
+  if (delErr) {
+    res.status(409).json({
+      success: false,
+      can_archive: true,
+      error: `Cannot delete "${college.college_name}": ${delErr.message}. Archive it instead.`,
+    });
+    return;
+  }
+
+  invalidateCache('colleges_breakdown');
+  invalidateCache('colleges_list');
+  res.json({
+    success: true,
+    deleted_id: college.id,
+    message: `College "${college.college_name}" deleted permanently.`,
   });
 }
 
@@ -7125,16 +7175,29 @@ export async function getAttemptStatus(req: Request, res: Response): Promise<voi
 
   // Released if marked released OR if the whole exam has already started (memory OR DB fallback)
   let dbExamLaunched = false;
-  if (!startedState && !memoryReleased && attempt.status !== 'blocked' && attempt.status !== 'rejected') {
+  let dbServerStartMs: number | null = null;
+  let dbDurationSec = 3600;
+  if (attempt.status !== 'blocked' && attempt.status !== 'rejected') {
     const { data: ecRow } = await supabase
       .from('exam_codes')
-      .select('is_active, is_launched, started_at, server_start_time')
+      .select('is_active, is_launched, started_at, start_time, server_start_time, duration_minutes')
       .eq('exam_code', code)
       .maybeSingle();
-    dbExamLaunched = Boolean(
-      ecRow?.is_active && (ecRow?.is_launched || ecRow?.started_at || (ecRow as any)?.server_start_time)
-    );
+    if (ecRow) {
+      dbDurationSec = (Number(ecRow.duration_minutes) > 0 ? Number(ecRow.duration_minutes) : 60) * 60;
+      dbExamLaunched = Boolean(
+        ecRow.is_active && (ecRow.is_launched || ecRow.started_at || (ecRow as any).server_start_time)
+      );
+      if (dbExamLaunched) {
+        const rawStart = (ecRow as any).server_start_time || ecRow.started_at || ecRow.start_time;
+        const parsedMs = rawStart ? new Date(rawStart).getTime() : NaN;
+        if (Number.isFinite(parsedMs)) dbServerStartMs = parsedMs;
+      }
+    }
   }
+  const examStartedActive = Boolean(startedState?.server_start_time || dbExamLaunched);
+  const effectiveServerStartMs = startedState?.server_start_time || dbServerStartMs || (examStartedActive ? Date.now() : null);
+  const effectiveDurationSec = startedState?.duration_seconds || dbDurationSec;
   const isReleased = Boolean(
     startedState ||
     dbExamLaunched ||
@@ -7150,6 +7213,9 @@ export async function getAttemptStatus(req: Request, res: Response): Promise<voi
     attempt_id: attempt.id,
     status: attempt.status,
     is_released: isReleased,
+    exam_started: examStartedActive,
+    server_start_time: effectiveServerStartMs,
+    duration_seconds: effectiveDurationSec,
     start_time: attempt.start_time,
     hall_ticket: attempt.hall_ticket_no,
     student_name: attempt.student_name,
@@ -7270,12 +7336,28 @@ export async function startStudentAttempt(req: Request, res: Response): Promise<
 export async function releaseStudentForExam(req: Request, res: Response): Promise<void> {
   const code = String(req.params.code || req.params.id || '').toUpperCase();
   const { hallTicket, attemptId, all } = req.body;
-  const { getWaitingStudents } = await import('../services/socketService');
+  const { getWaitingStudents, getExamStartedState, broadcastExamStarted } = await import('../services/socketService');
 
   if (all) {
     let updatedAttempts: Array<{ id: string; hall_ticket_no: string }> = [];
 
-    // 1. Update any existing waiting attempts and reset start_time to release timestamp
+    // 1. Ensure exam itself is marked launched & broadcast EXAM_STARTED so WaitingLobbyPage -> InstructionsPage redirects cleanly
+    const { data: examMeta } = await supabase
+      .from('exam_codes')
+      .select('exam_code, duration_minutes, is_active, is_launched')
+      .eq('exam_code', code)
+      .maybeSingle();
+    const durationSeconds = ((examMeta?.duration_minutes && Number(examMeta.duration_minutes) > 0) ? Number(examMeta.duration_minutes) : 60) * 60;
+    const nowIso = new Date().toISOString();
+    if (examMeta && !examMeta.is_launched) {
+      await supabase
+        .from('exam_codes')
+        .update({ is_active: true, is_launched: true, start_time: nowIso })
+        .eq('exam_code', code);
+      invalidateExamCaches(code);
+    }
+
+    // 2. Update any existing waiting attempts and reset start_time to release timestamp
     const releaseIso = new Date().toISOString();
     let { data: updated, error } = await supabase
       .from('exam_code_attempts')
@@ -7360,12 +7442,21 @@ export async function releaseStudentForExam(req: Request, res: Response): Promis
     for (const u of updatedAttempts) {
       broadcastStudentReleased({ examCode: code, hallTicket: u.hall_ticket_no, attemptId: u.id });
     }
+    const existingStart = getExamStartedState(code);
+    const { payload: startBroadcast } = await broadcastExamStarted({
+      examCode: code,
+      durationSeconds: existingStart?.duration_seconds || durationSeconds,
+      allowLateJoin: true,
+      serverStartTime: existingStart?.server_start_time || Date.now(),
+    });
 
     res.json({
       success: true,
-      message: `Released ${updatedAttempts.length} student(s) for exam`,
+      message: `Released ${updatedAttempts.length} student(s) and started exam ${code}`,
       count: updatedAttempts.length,
       attempts: updatedAttempts,
+      server_start_time: startBroadcast.server_start_time,
+      duration_seconds: startBroadcast.duration_seconds,
     });
     return;
   }

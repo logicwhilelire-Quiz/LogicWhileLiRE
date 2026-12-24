@@ -2919,6 +2919,10 @@ export async function inspectorEndExam(req: Request, res: Response): Promise<voi
   resetExamStartedState(examCode);
   stopLeaderboardStream(examCode);
 
+  import('../services/autoSubmitService')
+    .then(({ autoSubmitExpiredExamCodeAttempts }) => autoSubmitExpiredExamCodeAttempts(now))
+    .catch(() => {});
+
   res.json({
     success: true,
     message: `Exam "${exam.title}" has been concluded by inspector.`,
@@ -3158,13 +3162,101 @@ export async function archiveStudent(req: Request, res: Response): Promise<void>
 
 /**
  * DELETE /api/admin/students/:id
+ * Safely deletes an unwanted student after confirmation. Preserves historical results by
+ * refusing active-attempt deletes and warning before removing any student with prior records.
  */
-export async function deleteStudent(_req: Request, res: Response): Promise<void> {
-  res.status(409).json({
-    success: false,
-    code: 'HARD_DELETE_DISABLED',
-    can_archive: true,
-    error: 'Hard and cascading deletes are disabled. Archive the student instead to preserve exam records.',
+export async function deleteStudent(req: Request, res: Response): Promise<void> {
+  const id = String(req.params.id || '').trim();
+  const forceDelete = req.query.force === 'true' || req.body?.force === true;
+
+  const { data: student } = await supabase.from('students').select('*').eq('id', id).maybeSingle();
+  if (!student) {
+    res.status(404).json({ success: false, error: 'Student not found' });
+    return;
+  }
+
+  const ht = String(student.hall_ticket || student.roll_number || '').trim().toUpperCase();
+  const allowed = await enforceLiveExamConfirmation(
+    req,
+    res,
+    {
+      collegeId: student.college_id,
+      hallTicket: ht,
+      section: student.section,
+      sectionId: student.section_id,
+      branch: student.branch_code || student.branch,
+      passoutYear: student.year_of_passing || student.passout_year,
+    },
+    `delete student "${student.name || ht}"`
+  );
+  if (!allowed) return;
+
+  // Check for linked exam records
+  const [ecRes, resTblRes, partRes] = await Promise.all([
+    ht
+      ? supabase.from('exam_code_attempts').select('id, status').eq('hall_ticket_no', ht)
+      : Promise.resolve({ data: [] as any[] }),
+    ht
+      ? supabase.from('results').select('id').or(`student_id.eq.${sanitizePostgrestValue(ht)},student_id.eq.${sanitizePostgrestValue(id)}`)
+      : Promise.resolve({ data: [] as any[] }),
+    supabase.from('participants').select('id').eq('student_id', id),
+  ]);
+
+  const attempts = ecRes.data || [];
+  const activeAttempts = attempts.filter((a: any) => ['in_progress', 'active'].includes(String(a.status || '').toLowerCase()));
+  if (activeAttempts.length > 0) {
+    res.status(409).json({
+      success: false,
+      code: 'ATTEMPT_ACTIVE',
+      error: `Cannot delete "${student.name || ht}" while they have an active exam in progress.`,
+    });
+    return;
+  }
+
+  const counts = {
+    attempts: attempts.length,
+    results: (resTblRes.data || []).length,
+    participants: (partRes.data || []).length,
+  };
+  const totalRecords = counts.attempts + counts.results + counts.participants;
+
+  if (totalRecords > 0 && !forceDelete) {
+    res.status(409).json({
+      success: false,
+      code: 'HAS_LINKED_RECORDS',
+      can_archive: true,
+      counts,
+      error: `Student "${student.name || ht}" has ${counts.attempts} exam attempt(s) and ${counts.results} result(s). Archive instead to keep records, or confirm permanent delete.`,
+    });
+    return;
+  }
+
+  // Unlink participants FK cleanly so ON DELETE RESTRICT never fails while preserving historical results
+  if (counts.participants > 0) {
+    await supabase.from('participants').update({ student_id: null }).eq('student_id', id);
+  }
+
+  if (ht && student.college_id) {
+    try {
+      await supabase
+        .from('student_roster')
+        .delete()
+        .eq('college_id', String(student.college_id))
+        .ilike('roll_number', ht);
+    } catch { /* non-fatal roster cleanup */ }
+  }
+
+  const { error: delErr } = await supabase.from('students').delete().eq('id', id);
+  if (delErr) {
+    res.status(500).json({ success: false, error: delErr.message });
+    return;
+  }
+
+  res.json({
+    success: true,
+    deleted_id: id,
+    hall_ticket: ht,
+    message: `Student "${student.name || ht}" (${ht}) permanently deleted.`,
   });
 }
 

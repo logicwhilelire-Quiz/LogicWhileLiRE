@@ -1,0 +1,259 @@
+process.env.NODE_ENV = 'test';
+process.env.TEST_MOCK_ONLY = 'true';
+process.env.JWT_SECRET = process.env.JWT_SECRET || 'test-secret-mock-jwt-key-2026-xyz';
+process.env.ADMIN_JWT_SECRET = process.env.ADMIN_JWT_SECRET || 'test-admin-jwt-key-2026-abc';
+
+const assert = require('assert');
+const http = require('http');
+const jwt = require('jsonwebtoken');
+
+const { app, httpServer } = require('./dist/index.js');
+const { supabase } = require('./dist/db/supabase');
+const { getAdminJwtSecret } = require('./dist/middleware/adminAuth');
+const { candidateRegisterSchema } = require('./dist/middleware/validate');
+const { autoSubmitExpiredExamCodeAttempts } = require('./dist/services/autoSubmitService');
+
+function requestJson(baseUrl, method, pathUrl, body = null, headers = {}) {
+  return new Promise((resolve, reject) => {
+    const urlObj = new URL(`${baseUrl}${pathUrl}`);
+    const payload = body !== null ? JSON.stringify(body) : null;
+    const req = http.request(
+      {
+        hostname: urlObj.hostname,
+        port: urlObj.port,
+        path: `${urlObj.pathname}${urlObj.search}`,
+        method,
+        headers: {
+          ...(payload ? { 'Content-Type': 'application/json', 'Content-Length': Buffer.byteLength(payload) } : {}),
+          ...headers,
+        },
+      },
+      (res) => {
+        const chunks = [];
+        res.on('data', (c) => chunks.push(c));
+        res.on('end', () => {
+          const raw = Buffer.concat(chunks).toString('utf8');
+          let data = {};
+          try { data = JSON.parse(raw); } catch { data = { raw }; }
+          resolve({ status: res.statusCode, headers: res.headers, data });
+        });
+      }
+    );
+    req.on('error', reject);
+    if (payload) req.write(payload);
+    req.end();
+  });
+}
+
+async function main() {
+  console.log('================================================================');
+  console.log('🧪 LOBBY REDIRECT, 10-CHAR HALL TICKET, SAFE DELETE & AUTO-REPORT TESTS');
+  console.log('================================================================\n');
+
+  const server = http.createServer(app);
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const { port } = server.address();
+  const baseUrl = `http://127.0.0.1:${port}`;
+
+  const adminToken = jwt.sign(
+    { id: 'adm-ldr-1', sub: 'admin', email: 'admin@logicwhilelire.com', role: 'super_admin' },
+    getAdminJwtSecret(),
+    { expiresIn: '1h' }
+  );
+  const authAdmin = { Authorization: `Bearer ${adminToken}` };
+
+  try {
+    // 1. Hall ticket validation strictly enforces 10 alphanumeric chars on registration
+    const baseReg = {
+      first_name: 'Krishna',
+      last_name: 'Redrowthu',
+      college_id: '1',
+      year_of_passing: 2028,
+      branch_code: 'CSE',
+      section: 'A',
+      contact_number: '9876543210',
+      email: 'krishna10@college.edu',
+      password: 'Password@123',
+      confirm_password: 'Password@123',
+    };
+    assert.strictEqual(candidateRegisterSchema.safeParse({ ...baseReg, roll_number: '24HU1A05F9' }).success, true);
+    assert.strictEqual(candidateRegisterSchema.safeParse({ ...baseReg, roll_number: '24HU1A05F' }).success, false);
+    assert.strictEqual(candidateRegisterSchema.safeParse({ ...baseReg, roll_number: '24HU1A05F99' }).success, false);
+    assert.strictEqual(candidateRegisterSchema.safeParse({ ...baseReg, roll_number: '24HU-A05F9' }).success, false);
+    console.log('  ✅ [1] 10-character alphanumeric hall ticket validation verified');
+
+    // 2. Safe Student Delete (direct delete when 0 attempts, warning on linked attempts, force delete succeeds)
+    const cleanStuId = 'stu-del-clean-1';
+    const linkedStuId = 'stu-del-linked-2';
+    await supabase.from('students').insert([
+      {
+        id: cleanStuId,
+        name: 'Unwanted Student',
+        email: 'unwanted@college.edu',
+        roll_number: '24UNW00001',
+        hall_ticket: '24UNW00001',
+        college_id: '1',
+        section: 'A',
+        branch_code: 'CSE',
+        year_of_passing: 2028,
+        is_verified: true,
+        is_active: true,
+      },
+      {
+        id: linkedStuId,
+        name: 'Tested Student',
+        email: 'tested@college.edu',
+        roll_number: '24TST00002',
+        hall_ticket: '24TST00002',
+        college_id: '1',
+        section: 'A',
+        branch_code: 'CSE',
+        year_of_passing: 2028,
+        is_verified: true,
+        is_active: true,
+      },
+    ]);
+    await supabase.from('exam_code_attempts').insert({
+      id: 'att-del-link-1',
+      exam_code: 'GR-DEL-01',
+      hall_ticket_no: '24TST00002',
+      student_name: 'Tested Student',
+      status: 'completed',
+      score: 8,
+      max_score: 10,
+    });
+
+    const delClean = await requestJson(baseUrl, 'DELETE', `/api/admin/students/${cleanStuId}?confirm_live_exam=true`, null, authAdmin);
+    assert.strictEqual(delClean.status, 200);
+    assert.strictEqual(delClean.data.success, true);
+
+    const delLinkedWarn = await requestJson(baseUrl, 'DELETE', `/api/admin/students/${linkedStuId}?confirm_live_exam=true`, null, authAdmin);
+    assert.strictEqual(delLinkedWarn.status, 409);
+    assert.strictEqual(delLinkedWarn.data.code, 'HAS_LINKED_RECORDS');
+
+    const delLinkedForce = await requestJson(baseUrl, 'DELETE', `/api/admin/students/${linkedStuId}?force=true&confirm_live_exam=true`, null, authAdmin);
+    assert.strictEqual(delLinkedForce.status, 200);
+    assert.strictEqual(delLinkedForce.data.success, true);
+    console.log('  ✅ [2] Safe student delete + linked-record confirmation verified');
+
+    // 3. Safe College Delete (deletes empty college cleanly, refuses cascade if linked exam/student exists)
+    await supabase.from('colleges').insert([
+      { id: 997, college_name: 'Empty Test College', college_code: 'ETC997', is_active: true },
+      { id: 996, college_name: 'Linked Test College', college_code: 'LTC996', is_active: true },
+    ]);
+    await supabase.from('exam_codes').insert({
+      id: 'ec-col-link-996',
+      exam_code: 'GR-LTC-996',
+      exam_name: 'Linked Exam',
+      college_id: 996,
+      duration_minutes: 30,
+      is_active: true,
+    });
+
+    const delColBlocked = await requestJson(baseUrl, 'DELETE', '/api/admin/colleges/996', null, authAdmin);
+    assert.strictEqual(delColBlocked.status, 409);
+    assert.strictEqual(delColBlocked.data.code, 'COLLEGE_HAS_LINKED_DATA');
+
+    const delColEmpty = await requestJson(baseUrl, 'DELETE', '/api/admin/colleges/997', null, authAdmin);
+    assert.strictEqual(delColEmpty.status, 200);
+    assert.strictEqual(delColEmpty.data.success, true);
+    console.log('  ✅ [3] Safe college delete + cascade protection verified');
+
+    // 4. Waiting lobby Release All starts exam cleanly so getAttemptStatus & lobby-stats unblock redirect
+    const lobbyCode = 'GR-LOBBY-99';
+    await supabase.from('exam_codes').insert({
+      id: 'ec-lobby-99',
+      exam_code: lobbyCode,
+      exam_name: 'Lobby Redirect Exam',
+      college_id: 996,
+      duration_minutes: 45,
+      is_active: true,
+      is_launched: false,
+      start_time: new Date(Date.now() - 60000).toISOString(),
+      end_time: new Date(Date.now() + 3600000).toISOString(),
+    });
+    await supabase.from('questions_ec').insert({
+      id: 'q-lobby-1',
+      exam_code: lobbyCode,
+      question_text: '2 + 2 = ?',
+      option_a: '3',
+      option_b: '4',
+      option_c: '5',
+      option_d: '6',
+      correct_answer: 'B',
+      marks: 1,
+      section: '01 Reasoning',
+      question_type: 'mcq',
+    });
+    await supabase.from('exam_code_attempts').insert({
+      id: 'att-lobby-1',
+      exam_code: lobbyCode,
+      hall_ticket_no: '24HU1A05F9',
+      student_name: 'Krishna',
+      status: 'waiting_verification',
+      override_reason: 'status:waiting_verification',
+      start_time: new Date().toISOString(),
+      end_time: new Date(Date.now() + 2700000).toISOString(),
+      partial_answers: { 'q-lobby-1': 'B' },
+    });
+
+    const relRes = await requestJson(
+      baseUrl,
+      'POST',
+      `/api/admin/exam-codes/${lobbyCode}/release-student`,
+      { all: true },
+      authAdmin
+    );
+    assert.strictEqual(relRes.status, 200);
+    assert.strictEqual(relRes.data.success, true);
+    assert.ok(relRes.data.server_start_time, 'Release All must return authoritative server_start_time');
+
+    const attStatusRes = await requestJson(
+      baseUrl,
+      'GET',
+      `/api/exam-code/${lobbyCode}/attempt-status?hallTicket=24HU1A05F9`
+    );
+    assert.strictEqual(attStatusRes.status, 200);
+    assert.strictEqual(attStatusRes.data.is_released, true);
+    assert.strictEqual(attStatusRes.data.exam_started, true);
+    assert.ok(attStatusRes.data.server_start_time, 'attempt-status must expose server_start_time for redirect');
+
+    const lobbyStatsRes = await requestJson(baseUrl, 'GET', `/api/v1/exams/${lobbyCode}/lobby-stats`);
+    assert.strictEqual(lobbyStatsRes.status, 200);
+    assert.ok(lobbyStatsRes.data.exam_started?.server_start_time, 'lobby-stats must reflect exam_started after Release All');
+    console.log('  ✅ [4] Waiting lobby Release All + attempt-status + lobby-stats redirect state verified');
+
+    // 5. Stopping exam auto-submits open attempts AND auto-generates institutional `results` report row
+    const pastIso = new Date(Date.now() - 5000).toISOString();
+    await supabase.from('exam_codes').update({ end_time: pastIso, is_active: false, is_launched: false }).eq('exam_code', lobbyCode);
+    await supabase.from('exam_code_attempts').update({ status: 'in_progress' }).eq('id', 'att-lobby-1');
+
+    const autoResults = await autoSubmitExpiredExamCodeAttempts(new Date().toISOString());
+    const foundAuto = autoResults.find((r) => r.attemptId === 'att-lobby-1');
+    assert.ok(foundAuto, 'Open attempt must be auto-submitted when exam completes/closes');
+    assert.strictEqual(foundAuto.score, 1);
+
+    const { data: savedResults } = await supabase
+      .from('results')
+      .select('*')
+      .eq('attempt_id', 'att-lobby-1');
+    assert.ok(Array.isArray(savedResults) && savedResults.length === 1, 'Institutional results report row must be auto-generated on completion');
+    assert.strictEqual(savedResults[0].score, 1);
+    assert.strictEqual(savedResults[0].status, 'auto_submitted_expired');
+    console.log('  ✅ [5] Auto-generated institutional results report on exam completion verified');
+
+    console.log('\n🎉 ALL 5 LOBBY, HALL TICKET, DELETE & AUTO-REPORT TESTS PASSED!\n');
+  } finally {
+    await new Promise((resolve) => server.close(resolve));
+    if (httpServer && httpServer.listening) {
+      await new Promise((resolve) => httpServer.close(resolve));
+    }
+  }
+}
+
+main()
+  .then(() => process.exit(0))
+  .catch((err) => {
+    console.error('❌ Test failed:', err);
+    process.exit(1);
+  });

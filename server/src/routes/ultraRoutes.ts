@@ -2713,13 +2713,14 @@ router.post(
         });
       }
 
+      const nowIso = new Date().toISOString();
       try {
         if (action === 'lobby') {
           await supabase.from('exam_codes').update({ is_active: true, is_launched: false }).eq('exam_code', code);
         } else if (action === 'resume') {
           await supabase.from('exam_codes').update({ is_active: true, is_launched: true }).eq('exam_code', code);
         } else if (action === 'stop') {
-          await supabase.from('exam_codes').update({ is_launched: false }).eq('exam_code', code);
+          await supabase.from('exam_codes').update({ is_launched: false, is_active: false, end_time: nowIso }).eq('exam_code', code);
         }
       } catch {
         // Non-fatal DB sync notice
@@ -2731,6 +2732,13 @@ router.post(
         code,
         action as 'lobby' | 'pause' | 'resume' | 'stop'
       );
+
+      // Immediately generate reports & finalize open attempts when admin stops the exam
+      if (action === 'stop') {
+        import('../services/autoSubmitService')
+          .then(({ autoSubmitExpiredExamCodeAttempts }) => autoSubmitExpiredExamCodeAttempts(nowIso))
+          .catch(() => {});
+      }
 
       return res.json({
         success: true,

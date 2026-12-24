@@ -1,5 +1,5 @@
 import { supabase } from '../db/supabase';
-import { resolveMasterLetterForStudentAnswer } from '../controllers/examCodeController';
+import { resolveMasterLetterForStudentAnswer, invalidateExamCaches } from '../controllers/examCodeController';
 import { autoSubmitSession } from './sessionService';
 import {
   runAiEvaluationHook,
@@ -184,6 +184,15 @@ export async function autoSubmitExpiredExamCodeAttempts(now: string = new Date()
           max_score: maxScore,
         },
       };
+      const attemptStartMs = attempt.start_time
+        ? new Date(attempt.start_time).getTime()
+        : attempt.created_at
+          ? new Date(attempt.created_at).getTime()
+          : NaN;
+      const computedTimeTakenSec = Number.isFinite(attemptStartMs)
+        ? Math.max(0, Math.round((new Date(now).getTime() - attemptStartMs) / 1000))
+        : Number(attempt.time_taken_seconds || 0);
+
       const baseAutoUpdate: Record<string, any> = {
         status: 'auto_submitted_expired',
         end_time: now,
@@ -192,6 +201,7 @@ export async function autoSubmitExpiredExamCodeAttempts(now: string = new Date()
         max_score: maxScore,
         correct_count: correctCount,
         wrong_count: wrongCount,
+        time_taken_seconds: computedTimeTakenSec,
         answers: mergedAnswers,
         topic_breakdown: topicBreakdownWithCounts,
       };
@@ -205,6 +215,43 @@ export async function autoSubmitExpiredExamCodeAttempts(now: string = new Date()
           .update(baseAutoUpdate)
           .eq('id', attempt.id);
       }
+
+      // Auto-generate institutional `results` row immediately on completion (idempotent by attempt_id)
+      try {
+        const { data: existingResult } = await supabase
+          .from('results')
+          .select('id')
+          .eq('attempt_id', attempt.id)
+          .limit(1)
+          .maybeSingle();
+
+        if (!existingResult) {
+          const baseResultInsert: Record<string, any> = {
+            attempt_id: attempt.id,
+            exam_id: effectiveCode,
+            exam_code: effectiveCode,
+            student_id: attempt.hall_ticket_no || canonicalCandidate,
+            student_name: attempt.student_name || canonicalCandidate,
+            score: totalScore,
+            max_score: maxScore,
+            correct_count: correctCount,
+            wrong_count: wrongCount,
+            percentage: maxScore > 0 ? Math.round((totalScore / maxScore) * 100) : 0,
+            status: 'auto_submitted_expired',
+            answers: mergedAnswers,
+            time_taken_seconds: computedTimeTakenSec,
+            submitted_at: now,
+          };
+          const { error: resErr } = await supabase
+            .from('results')
+            .insert({ ...baseResultInsert, unanswered_count: unansweredCount });
+          if (resErr && /unanswered_count/i.test(String(resErr.message || ''))) {
+            await supabase.from('results').insert(baseResultInsert);
+          }
+        }
+      } catch { /* non-fatal results sync */ }
+
+      invalidateExamCaches(effectiveCode);
 
       const essayQs = (questions || []).filter((q: any) => {
         const qt = String(q.question_type || '').toLowerCase();

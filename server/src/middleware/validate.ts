@@ -320,9 +320,7 @@ export const candidateRegisterSchema = z
     roll_number: z
       .string()
       .trim()
-      .min(2, 'Roll / Hall Ticket number is required')
-      .max(30, 'Roll number cannot exceed 30 characters')
-      .regex(/^[A-Za-z0-9\-_]+$/, 'Roll number must be alphanumeric (e.g. 22B91A0501)')
+      .regex(/^[A-Za-z0-9]{10}$/, 'Hall ticket / Roll number must be exactly 10 alphanumeric characters (e.g. 24HU1A05F9)')
       .transform((val) => val.toUpperCase()),
     branch_code: z
       .string()

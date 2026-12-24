@@ -793,12 +793,48 @@ export function initSocketIO(httpServer: HttpServer): IOServer {
       }
     });
 
+    // Helper: verify Admin or Inspector identity from socket payload, auth, header, or HttpOnly cookie
+    const verifyAdminOrInspectorSocket = async (payloadToken?: string): Promise<{ role: string; email?: string } | null> => {
+      try {
+        const cookieHeader = String(socket.handshake.headers?.cookie || '');
+        const cookieMatch = cookieHeader.match(/(?:^|;\s*)(?:admin_token|inspector_token)=([^;]+)/i);
+        const cookieToken = cookieMatch ? decodeURIComponent(cookieMatch[1]) : '';
+        const authTok =
+          payloadToken ||
+          (socket.handshake.auth as any)?.token ||
+          (typeof socket.handshake.headers?.authorization === 'string'
+            ? socket.handshake.headers.authorization.replace(/^Bearer\s+/i, '')
+            : '') ||
+          cookieToken;
+        if (!authTok) return null;
+
+        if (process.env.DEMO_MODE === 'true' && process.env.NODE_ENV !== 'production') {
+          if (['demo-admin-token-2026', 'demo-super-admin-token', 'demo-admin-token'].includes(authTok)) {
+            return { role: 'super_admin' };
+          }
+          if (authTok === 'demo-inspector-token-2026') {
+            return { role: 'inspector' };
+          }
+        }
+
+        const jwt = await import('jsonwebtoken');
+        const { getAdminJwtSecret } = await import('../middleware/adminAuth');
+        const decoded: any = jwt.default.verify(authTok, getAdminJwtSecret());
+        const role = String(decoded?.role || '').toLowerCase();
+        if (!['super_admin', 'admin', 'inspector'].includes(role)) return null;
+        return { role, email: decoded?.email };
+      } catch {
+        return null;
+      }
+    };
+
     // Waiting lobby room
     socket.on('lobby:join', async (data: {
       examCode: string;
       hallTicket?: string;
       studentName?: string;
       section?: string;
+      token?: string;
     }) => {
       if (!data?.examCode) return;
       const code = data.examCode.toUpperCase();
@@ -812,6 +848,15 @@ export function initSocketIO(httpServer: HttpServer): IOServer {
       if (!exam) {
         socket.emit('error', { status: 404, code: 'EXAM_NOT_FOUND', message: 'Exam not found or unavailable' });
         return;
+      }
+
+      if (!data.hallTicket) {
+        const staff = await verifyAdminOrInspectorSocket(data.token);
+        if (staff) {
+          socket.join(`lobby:${code}`);
+          scheduleThrottledRoomUpdate(code);
+          return;
+        }
       }
 
       const isEligible = await validateStudentEligibility(exam, data.hallTicket);
@@ -927,41 +972,6 @@ export function initSocketIO(httpServer: HttpServer): IOServer {
         }
       }
     });
-
-    // Helper: verify Admin or Inspector identity from socket payload, auth, header, or HttpOnly cookie
-    const verifyAdminOrInspectorSocket = async (payloadToken?: string): Promise<{ role: string; email?: string } | null> => {
-      try {
-        const cookieHeader = String(socket.handshake.headers?.cookie || '');
-        const cookieMatch = cookieHeader.match(/(?:^|;\s*)(?:admin_token|inspector_token)=([^;]+)/i);
-        const cookieToken = cookieMatch ? decodeURIComponent(cookieMatch[1]) : '';
-        const authTok =
-          payloadToken ||
-          (socket.handshake.auth as any)?.token ||
-          (typeof socket.handshake.headers?.authorization === 'string'
-            ? socket.handshake.headers.authorization.replace(/^Bearer\s+/i, '')
-            : '') ||
-          cookieToken;
-        if (!authTok) return null;
-
-        if (process.env.DEMO_MODE === 'true' && process.env.NODE_ENV !== 'production') {
-          if (['demo-admin-token-2026', 'demo-super-admin-token', 'demo-admin-token'].includes(authTok)) {
-            return { role: 'super_admin' };
-          }
-          if (authTok === 'demo-inspector-token-2026') {
-            return { role: 'inspector' };
-          }
-        }
-
-        const jwt = await import('jsonwebtoken');
-        const { getAdminJwtSecret } = await import('../middleware/adminAuth');
-        const decoded: any = jwt.default.verify(authTok, getAdminJwtSecret());
-        const role = String(decoded?.role || '').toLowerCase();
-        if (!['super_admin', 'admin', 'inspector'].includes(role)) return null;
-        return { role, email: decoded?.email };
-      } catch {
-        return null;
-      }
-    };
 
     // Live monitor room — STRICTLY Admin & Inspector only
     socket.on('monitor:join', async (payload: { examCode: string; token?: string }) => {
