@@ -426,6 +426,7 @@ export default function StudentControl() {
     section: 'CSE-A',
     batch: 'Batch 1',
     passout_year: 2026,
+    password: '',
     student_gate_pass: '',
     candidate_gate_pass: '',
   });
@@ -1042,11 +1043,13 @@ export default function StudentControl() {
           batch: newStudent.batch,
           passout_year: Number(newStudent.passout_year),
           year_of_passing: Number(newStudent.passout_year),
+          ...(newStudent.password.trim() ? { password: newStudent.password.trim() } : {}),
         },
         { headers: token ? { Authorization: `Bearer ${token}` } : {} }
       );
 
       const saved = res.data?.student || {};
+      const issuedPass = saved.temporary_password || newStudent.password.trim() || '';
       const candidate: StudentRosterItem = {
         id: String(saved.id || cleanRoll),
         hall_ticket: saved.roll_number || saved.hall_ticket || cleanRoll,
@@ -1059,6 +1062,7 @@ export default function StudentControl() {
         passout_year: saved.passout_year || saved.year_of_passing || Number(newStudent.passout_year),
         student_gate_pass: saved.student_gate_pass || '',
         candidate_gate_pass: saved.candidate_gate_pass || '',
+        temporary_password: issuedPass || undefined,
         is_verified: saved.is_verified !== false,
         is_blocked: Boolean(saved.is_blocked),
         attempts_used: 0,
@@ -1079,11 +1083,16 @@ export default function StudentControl() {
         section: 'CSE-A',
         batch: 'Batch 1',
         passout_year: 2026,
+        password: '',
         student_gate_pass: '',
         candidate_gate_pass: '',
       });
-      setUploadMsg(`[ADDED] Candidate ${candidate.name} (${candidate.hall_ticket}) saved to database.`);
-      setTimeout(() => setUploadMsg(''), 4000);
+      setUploadMsg(
+        issuedPass
+          ? `[ADDED] Candidate ${candidate.name} (${candidate.hall_ticket}) added & verified! Initial Password: ${issuedPass}`
+          : `[ADDED] Candidate ${candidate.name} (${candidate.hall_ticket}) saved & verified in database.`
+      );
+      setTimeout(() => setUploadMsg(''), 7000);
     } catch (err: any) {
       setUploadMsg(`[FAILED] Could not add candidate: ${err?.response?.data?.error || err.message}`);
       setTimeout(() => setUploadMsg(''), 5000);
@@ -2802,6 +2811,17 @@ export default function StudentControl() {
                         <option value="Group Gamma">Group Gamma</option>
                       </select>
                     </div>
+                  </div>
+
+                  <div>
+                    <label className="form-label">Initial Login Password (Optional)</label>
+                    <input
+                      className="form-input"
+                      type="text"
+                      placeholder="Leave blank to auto-generate a temporary password"
+                      value={newStudent.password}
+                      onChange={(e) => setNewStudent({ ...newStudent, password: e.target.value })}
+                    />
                   </div>
 
                   <div

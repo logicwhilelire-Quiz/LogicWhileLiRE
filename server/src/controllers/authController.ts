@@ -411,11 +411,11 @@ export async function verifyRegistrationOtp(req: Request, res: Response): Promis
     return;
   }
 
-  const { data: student } = await supabase
+  const { data: emailMatches } = await supabase
     .from('students')
     .select('*')
-    .eq('email', normalizedEmail)
-    .maybeSingle();
+    .eq('email', normalizedEmail);
+  const student = (emailMatches || []).find((s: any) => s.is_archived !== true) || null;
 
   if (!student) {
     res.status(404).json({ success: false, error: 'No student registration found with that email address.' });
@@ -559,11 +559,11 @@ export async function resendRegistrationOtp(req: Request, res: Response): Promis
     return;
   }
 
-  const { data: student } = await supabase
+  const { data: resendMatches } = await supabase
     .from('students')
     .select('*')
-    .eq('email', normalizedEmail)
-    .maybeSingle();
+    .eq('email', normalizedEmail);
+  const student = (resendMatches || []).find((s: any) => s.is_archived !== true) || null;
 
   if (!student) {
     res.status(404).json({ success: false, error: 'No registration found with that email address.' });
@@ -634,37 +634,28 @@ export async function studentLogin(req: Request, res: Response): Promise<void> {
     return;
   }
 
-  // Find by email or roll_number/hall_ticket (case-insensitive) using safe .limit(1)
+  // Find by email or roll_number/hall_ticket (case-insensitive, excluding archived rows)
   let student: any = null;
   const { data: byEmail } = await supabase
     .from('students')
     .select('*')
-    .ilike('email', rawLogin)
-    .limit(1);
-  if (byEmail && byEmail.length > 0) {
-    student = byEmail[0];
-  }
+    .ilike('email', rawLogin);
+  student = (byEmail || []).find((s: any) => s.is_archived !== true) || null;
 
   if (!student) {
     const { data: byRoll } = await supabase
       .from('students')
       .select('*')
-      .ilike('roll_number', rawLogin)
-      .limit(1);
-    if (byRoll && byRoll.length > 0) {
-      student = byRoll[0];
-    }
+      .ilike('roll_number', rawLogin);
+    student = (byRoll || []).find((s: any) => s.is_archived !== true) || null;
   }
 
   if (!student) {
     const { data: byHallTicket } = await supabase
       .from('students')
       .select('*')
-      .ilike('hall_ticket', rawLogin)
-      .limit(1);
-    if (byHallTicket && byHallTicket.length > 0) {
-      student = byHallTicket[0];
-    }
+      .ilike('hall_ticket', rawLogin);
+    student = (byHallTicket || []).find((s: any) => s.is_archived !== true) || null;
   }
 
   // If not found in students, check student_roster: never allow roll-number-only login; require OTP/password setup
@@ -706,10 +697,11 @@ export async function studentLogin(req: Request, res: Response): Promise<void> {
     const collegeAccess = await getCollegeAccessOptions(student.college_id);
     if (collegeAccess.direct_login_enabled && (collegeAccess.auto_verify_on_login || collegeAccess.skip_email_otp_gate)) {
       student.is_verified = true;
+      student.is_active = true;
       try {
         await supabase
           .from('students')
-          .update({ is_verified: true, updated_at: new Date().toISOString() })
+          .update({ is_verified: true, is_active: true, updated_at: new Date().toISOString() })
           .eq('id', student.id);
       } catch {
         // Non-blocking auto-verification update

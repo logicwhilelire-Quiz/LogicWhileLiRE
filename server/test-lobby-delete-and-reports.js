@@ -468,7 +468,77 @@ async function main() {
     assert.strictEqual(delForceEx.data.success, true);
     console.log('  ✅ [8] Complete student purge, hierarchy node deletes & exam delete verified');
 
-    console.log('\n🎉 ALL 8 LOBBY, HALL TICKET, DELETE, TIMING & AUTO-REPORT TESTS PASSED!\n');
+    // 9. Admin Add Candidate avoids fake batch_id/section_id FKs & allows immediate login + open self-registration
+    const addStuRes = await requestJson(
+      baseUrl,
+      'POST',
+      '/api/admin/students',
+      {
+        name: 'Admin Added Student',
+        email: 'adminadded10@college.edu',
+        roll_number: '24ADM00001',
+        hall_ticket: '24ADM00001',
+        college_id: 996,
+        branch_code: 'CSE',
+        section: 'CSE-A',
+        batch: 'NonExistentBatch99',
+        year_of_passing: 2028,
+        password: 'AdminSetPass@123',
+      },
+      authAdmin
+    );
+    assert.strictEqual(addStuRes.status, 201, `Admin add candidate must succeed cleanly (got ${JSON.stringify(addStuRes.data)})`);
+    assert.strictEqual(addStuRes.data.student.batch_id, null, 'Nonexistent batch must resolve to null instead of fake FK string');
+    assert.strictEqual(addStuRes.data.student.is_verified, true, 'Admin-added candidate must be pre-verified');
+
+    const adminAddedLogin = await requestJson(baseUrl, 'POST', '/api/auth/login', {
+      login: '24ADM00001',
+      password: 'AdminSetPass@123',
+    });
+    assert.strictEqual(adminAddedLogin.status, 200, `Admin-added student must log in immediately (got ${JSON.stringify(adminAddedLogin.data)})`);
+    assert.ok(adminAddedLogin.data.token, 'Student login must return JWT token');
+
+    // Open self-registration in a college that already has roster entries must succeed + OTP verify/login works even with archived duplicate
+    await supabase.from('students').insert({
+      id: 'stu-arch-dup-1',
+      name: 'Old Archived Copy',
+      email: 'selfreg10@college.edu',
+      roll_number: '24OLD00009',
+      hall_ticket: '24OLD00009',
+      college_id: '996',
+      is_archived: true,
+      is_active: false,
+      is_verified: false,
+    });
+    const selfRegRes = await requestJson(
+      baseUrl,
+      'POST',
+      '/api/v1/assessment/register-candidate?skip_otp=true',
+      {
+        first_name: 'Self',
+        last_name: 'Registered',
+        college_id: '996',
+        college_name: 'Linked Test College',
+        year_of_passing: 2028,
+        roll_number: '24REG00002',
+        branch_code: 'CSE',
+        section: 'A',
+        email: 'selfreg10@college.edu',
+        contact_number: '9876543210',
+        password: 'SelfRegPass@123',
+        confirm_password: 'SelfRegPass@123',
+      }
+    );
+    assert.strictEqual(selfRegRes.status, 201, `Self-registration must succeed cleanly (got ${JSON.stringify(selfRegRes.data)})`);
+
+    const selfLoginRes = await requestJson(baseUrl, 'POST', '/api/auth/login', {
+      login: 'selfreg10@college.edu',
+      password: 'SelfRegPass@123',
+    });
+    assert.strictEqual(selfLoginRes.status, 200, `Self-registered student must log in without archived row shadowing (got ${JSON.stringify(selfLoginRes.data)})`);
+    console.log('  ✅ [9] Admin Add Candidate FK fix, immediate login & self-registration verified');
+
+    console.log('\n🎉 ALL 9 LOBBY, HALL TICKET, DELETE, REGISTRATION & LOGIN TESTS PASSED!\n');
   } finally {
     await new Promise((resolve) => server.close(resolve));
     if (httpServer && httpServer.listening) {
