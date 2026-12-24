@@ -514,6 +514,17 @@ export const updateAdminStudent = (id: string, data: Record<string, any>) =>
 export const archiveAdminStudent = (id: string, archived = true, extra?: { confirm_live_exam?: boolean }) =>
   api.post<{ success: boolean; archived: boolean; student: any; message: string }>(`/api/admin/students/${id}/archive`, { archived, ...(extra || {}) });
 
+export const deleteAdminStudent = (id: string, force = false, confirmLiveExam = false) => {
+  const qs = new URLSearchParams();
+  if (force) qs.set('force', 'true');
+  if (confirmLiveExam) qs.set('confirm_live_exam', 'true');
+  const q = qs.toString();
+  return api.delete<{ success: boolean; deleted_id?: string; message?: string }>(`/api/admin/students/${encodeURIComponent(id)}${q ? `?${q}` : ''}`);
+};
+
+export const deleteAdminCollege = (id: string | number) =>
+  api.delete<{ success: boolean; deleted_id?: string | number; message?: string }>(`/api/admin/colleges/${encodeURIComponent(String(id))}`);
+
 export interface AcademicCatalogPayload {
   courses: string[];
   branches: Array<{ code: string; label: string; course: string }>;
@@ -923,6 +934,9 @@ export const getAttemptStatus = (code: string, params: { attemptId?: string; hal
     attempt_id: string;
     status: string;
     is_released: boolean;
+    exam_started?: boolean;
+    server_start_time?: number | null;
+    duration_seconds?: number;
     start_time?: string | null;
     hall_ticket: string;
     student_name?: string;

@@ -4,7 +4,7 @@ import { motion, AnimatePresence } from 'framer-motion';
 import axios from 'axios';
 import AdminSidebar from '../../components/layout/AdminSidebar';
 import { API_BASE_URL } from '../../lib/config';
-import { getAdminCatalog, saveAdminCatalog, type AcademicCatalogPayload } from '../../lib/api';
+import { getAdminCatalog, saveAdminCatalog, deleteAdminCollege, type AcademicCatalogPayload } from '../../lib/api';
 import { updateAdminStudent } from '../../lib/api';
 import {
   COURSE_OPTIONS,
@@ -162,6 +162,8 @@ export default function CollegesPage() {
     onProceed: () => Promise<void>;
   } | null>(null);
   const [liveConfirmLoading, setLiveConfirmLoading] = useState(false);
+  const [deleteCollegeTarget, setDeleteCollegeTarget] = useState<College | null>(null);
+  const [deletingCollege, setDeletingCollege] = useState(false);
 
   // Search & Filter for main college table
   const [collegeSearch, setCollegeSearch] = useState('');
@@ -685,6 +687,25 @@ export default function CollegesPage() {
       } else {
         setError(data?.error || 'Archive action failed');
       }
+    }
+  }
+
+  async function handleConfirmDeleteCollege() {
+    if (!deleteCollegeTarget) return;
+    setDeletingCollege(true);
+    setError('');
+    setSuccess('');
+    try {
+      const res = await deleteAdminCollege(deleteCollegeTarget.id);
+      setColleges((prev) => prev.filter((c) => c.id !== deleteCollegeTarget.id));
+      setSuccess(res.data?.message || `College "${deleteCollegeTarget.college_name}" deleted.`);
+      setDeleteCollegeTarget(null);
+    } catch (err: any) {
+      const msg = err?.response?.data?.error || 'Could not delete college.';
+      setError(msg);
+      setDeleteCollegeTarget(null);
+    } finally {
+      setDeletingCollege(false);
     }
   }
 
@@ -1600,6 +1621,16 @@ export default function CollegesPage() {
                             title={college.is_archived ? 'Restore archived college' : 'Archive college safely (no data deleted)'}
                           >
                             {college.is_archived ? 'Restore' : 'Archive'}
+                          </button>
+
+                          <button
+                            id={`delete-college-${college.id}`}
+                            className="btn btn-secondary btn-sm"
+                            onClick={() => setDeleteCollegeTarget(college)}
+                            style={{ fontSize: '0.78rem', padding: '5px 10px', color: '#FCA5A5', borderColor: 'rgba(239,68,68,0.4)' }}
+                            title="Delete unused college permanently (blocked if students or exams exist)"
+                          >
+                            Delete
                           </button>
                         </div>
                       </td>
@@ -2939,6 +2970,47 @@ export default function CollegesPage() {
                 </button>
               </div>
             </form>
+          </div>
+        </div>
+      )}
+
+      {deleteCollegeTarget && (
+        <div
+          style={{ position: 'fixed', inset: 0, zIndex: 10002, background: 'rgba(2, 6, 23, 0.86)', display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 16 }}
+          onClick={() => !deletingCollege && setDeleteCollegeTarget(null)}
+        >
+          <div
+            className="card"
+            data-testid="delete-college-confirm-modal"
+            style={{ width: '100%', maxWidth: 460, background: '#0B1226', border: '1.5px solid rgba(239, 68, 68, 0.5)', borderRadius: 16, padding: 24, color: '#F8FAFC' }}
+            onClick={(e) => e.stopPropagation()}
+          >
+            <h3 style={{ margin: '0 0 8px', fontSize: '1.12rem', fontWeight: 800, color: '#FCA5A5' }}>
+              Delete College Permanently?
+            </h3>
+            <p style={{ margin: '0 0 16px', fontSize: '0.88rem', color: '#CBD5E1', lineHeight: 1.5 }}>
+              Are you sure you want to remove <strong>{deleteCollegeTarget.college_name}</strong> ({deleteCollegeTarget.college_code})? If this college has linked students or exams, deletion will be safely blocked so live records are never wiped.
+            </p>
+            <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 10 }}>
+              <button
+                type="button"
+                className="btn btn-secondary btn-sm"
+                onClick={() => setDeleteCollegeTarget(null)}
+                disabled={deletingCollege}
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                data-testid="confirm-delete-college-btn"
+                className="btn btn-sm"
+                style={{ background: '#DC2626', color: '#FFFFFF', border: 'none', fontWeight: 700 }}
+                onClick={() => void handleConfirmDeleteCollege()}
+                disabled={deletingCollege}
+              >
+                {deletingCollege ? 'Deleting...' : 'Delete College'}
+              </button>
+            </div>
           </div>
         </div>
       )}

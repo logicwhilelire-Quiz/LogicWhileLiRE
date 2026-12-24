@@ -260,7 +260,7 @@ export default function CandidateRegisterGatePage() {
   };
 
   const handleRollChange = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const clean = e.target.value.toUpperCase().replace(/[^A-Z0-9\-_]/g, '');
+    const clean = e.target.value.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 10);
     setForm((prev) => ({ ...prev, roll_number: clean }));
   };
 
@@ -310,8 +310,8 @@ export default function CandidateRegisterGatePage() {
     if (!form.college_id) {
       errs.college_id = 'Please select your affiliated college.';
     }
-    if (!form.roll_number || form.roll_number.length < 3) {
-      errs.roll_number = 'Roll / Hall ticket number is required (alphanumeric).';
+    if (!form.roll_number || !/^[A-Z0-9]{10}$/.test(form.roll_number)) {
+      errs.roll_number = 'Hall ticket / Roll number must be exactly 10 alphanumeric characters (e.g. 24HU1A05F9).';
     }
     if (!form.branch_code) {
       errs.branch_code = 'Please select your branch code.';
@@ -814,16 +814,22 @@ export default function CandidateRegisterGatePage() {
                 </div>
 
                 <div style={{ marginTop: 16 }}>
-                  <label style={{ display: 'block', fontSize: '0.82rem', fontWeight: 700, color: '#334155', marginBottom: 6 }}>
-                    ROLL NUMBER / HALL TICKET NO <span style={{ color: '#EF4444' }}>*</span>
-                  </label>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 6 }}>
+                    <label style={{ display: 'block', fontSize: '0.82rem', fontWeight: 700, color: '#334155', margin: 0 }}>
+                      ROLL NUMBER / HALL TICKET NO (10 CHARS) <span style={{ color: '#EF4444' }}>*</span>
+                    </label>
+                    <span style={{ fontSize: '0.72rem', fontWeight: 700, color: form.roll_number.length === 10 ? '#059669' : '#64748B' }}>
+                      {form.roll_number.length}/10
+                    </span>
+                  </div>
                   <input
                     id="gate-roll-number"
                     type="text"
                     required
+                    maxLength={10}
                     value={form.roll_number}
                     onChange={handleRollChange}
-                    placeholder="e.g. 22B91A0501"
+                    placeholder="e.g. 24HU1A05F9 (10 alphanumeric chars)"
                     style={{
                       width: '100%',
                       padding: '10px 14px',

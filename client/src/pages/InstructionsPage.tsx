@@ -140,7 +140,9 @@ export default function InstructionsPage() {
           getExamLobbyStats(examCode),
           getAttemptStatus(examCode, { attemptId, hallTicket }),
         ]);
-        const serverStartedAt = lobbyRes.data?.exam_started?.server_start_time;
+        const serverStartedAt =
+          lobbyRes.data?.exam_started?.server_start_time ||
+          (attRes.data?.exam_started && attRes.data?.server_start_time ? attRes.data.server_start_time : null);
         if (!serverStartedAt) {
           // Avoid ping-pong loop when /lobby-stats returns a brief cached null right after EXAM_STARTED.
           // If the student arrived with a valid serverStartTime from EXAM_STARTED, re-check once after 2.5s before redirecting.
@@ -175,8 +177,8 @@ export default function InstructionsPage() {
         }
         setExamLiveDispatched(true);
         setLiveServerStart(serverStartedAt);
-        if (lobbyRes.data?.exam_started?.duration_seconds) {
-          setLiveDuration(lobbyRes.data.exam_started.duration_seconds);
+        if (lobbyRes.data?.exam_started?.duration_seconds || attRes.data?.duration_seconds) {
+          setLiveDuration(lobbyRes.data?.exam_started?.duration_seconds || attRes.data.duration_seconds);
         }
         if (attRes.data?.status === 'blocked' || attRes.data?.status === 'rejected') {
           navigate(`/waiting-lobby/${encodeURIComponent(examCode)}`, {

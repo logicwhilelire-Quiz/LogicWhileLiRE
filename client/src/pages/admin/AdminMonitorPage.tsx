@@ -443,7 +443,7 @@ export default function AdminMonitorPage() {
         undefined
       sock.emit('monitor:join', { examCode: cleanCode, token: staffTok })
       sock.emit('leaderboard:join', { examCode: cleanCode, token: staffTok })
-      sock.emit('lobby:join', { examCode: cleanCode })
+      sock.emit('lobby:join', { examCode: cleanCode, token: staffTok })
     })
     sock.on('disconnect', () => setSocketConnected(false))
 

@@ -10,6 +10,7 @@ import {
   getHierarchyOverview,
   updateAdminStudent,
   archiveAdminStudent,
+  deleteAdminStudent,
   getAdminCatalog,
   saveAdminCatalog,
   clearBatchStudents,
@@ -651,10 +652,18 @@ export default function StudentControl() {
     setEditSaving(true);
     try {
       const matchedCol = colleges.find((c) => String(c.id) === String(editingStudent.college_id));
+      const cleanEditHt = editingStudent.hall_ticket.trim().toUpperCase();
+      const origStudent = students.find((s) => s.id === editingStudent.id);
+      const origHt = (origStudent?.hall_ticket || '').trim().toUpperCase();
+      if (cleanEditHt !== origHt && !/^[A-Z0-9]{10}$/.test(cleanEditHt)) {
+        setUploadMsg('[VALIDATION] Hall Ticket / Roll Number must be exactly 10 alphanumeric characters (e.g. 24HU1A05F9).');
+        setEditSaving(false);
+        return;
+      }
       const payload: Record<string, any> = {
         name: editingStudent.name.trim(),
-        roll_number: editingStudent.hall_ticket.trim().toUpperCase(),
-        hall_ticket: editingStudent.hall_ticket.trim().toUpperCase(),
+        roll_number: cleanEditHt,
+        hall_ticket: cleanEditHt,
         email: editingStudent.email.trim().toLowerCase(),
         phone: editingStudent.phone.trim(),
         college_id: editingStudent.college_id ? Number(editingStudent.college_id) : undefined,
@@ -740,6 +749,96 @@ export default function StudentControl() {
         setUploadMsg(`[FAILED] ${data?.error || 'Could not update archive status'}`);
       }
     }
+  };
+
+  const [deleteStudentConfirm, setDeleteStudentConfirm] = useState<{
+    student: StudentRosterItem;
+    warning?: string;
+    hasLinkedRecords?: boolean;
+  } | null>(null);
+  const [deletingStudent, setDeletingStudent] = useState(false);
+
+  const handleConfirmDeleteStudent = async (force = false, confirmLiveExam = false) => {
+    if (!deleteStudentConfirm) return;
+    const target = deleteStudentConfirm.student;
+    setDeletingStudent(true);
+    try {
+      const res = await deleteAdminStudent(target.id, force, confirmLiveExam);
+      setStudents((prev) => prev.filter((s) => s.id !== target.id));
+      setSelectedStudentIds((prev) => {
+        const next = new Set(prev);
+        next.delete(target.id);
+        return next;
+      });
+      setDeleteStudentConfirm(null);
+      setUploadMsg(`[DELETED] ${res.data?.message || `Removed ${target.name} (${target.hall_ticket}).`}`);
+      setTimeout(() => setUploadMsg(''), 5000);
+    } catch (err: any) {
+      const data = err?.response?.data;
+      if (err?.response?.status === 409 && data?.code === 'HAS_LINKED_RECORDS' && !force) {
+        setDeleteStudentConfirm({
+          student: target,
+          warning: data.error,
+          hasLinkedRecords: true,
+        });
+      } else if (err?.response?.status === 409 && data?.code === 'LIVE_EXAM_CONFIRMATION_REQUIRED' && !confirmLiveExam) {
+        setDeleteStudentConfirm(null);
+        setLiveConfirm({
+          actionTitle: `Delete ${target.name} (${target.hall_ticket})`,
+          actionDescription: 'Removing this student affects a currently live exam scope. Confirm only if you are sure this is an unwanted account.',
+          affectedExams: data.affected_live_exams || [],
+          onProceed: async () => {
+            const res = await deleteAdminStudent(target.id, force, true);
+            setStudents((prev) => prev.filter((s) => s.id !== target.id));
+            setSelectedStudentIds((prev) => {
+              const next = new Set(prev);
+              next.delete(target.id);
+              return next;
+            });
+            setUploadMsg(`[DELETED] ${res.data?.message || `Removed ${target.name} (${target.hall_ticket}).`}`);
+            setTimeout(() => setUploadMsg(''), 5000);
+          },
+        });
+      } else {
+        setDeleteStudentConfirm(null);
+        setUploadMsg(`[FAILED] ${data?.error || 'Could not delete student'}`);
+        setTimeout(() => setUploadMsg(''), 6000);
+      }
+    } finally {
+      setDeletingStudent(false);
+    }
+  };
+
+  const handleBulkDeleteSelected = async () => {
+    if (selectedStudentIds.size === 0 || !isSuperAdmin) return;
+    const count = selectedStudentIds.size;
+    if (!window.confirm(`Permanently delete ${count} selected unwanted student(s)? Students with active exams or prior attempt records will be skipped unless deleted individually with confirmation.`)) {
+      return;
+    }
+    setBulkLoading(true);
+    let deletedCount = 0;
+    let skippedCount = 0;
+    const deletedIds = new Set<string>();
+    for (const id of Array.from(selectedStudentIds)) {
+      try {
+        await deleteAdminStudent(id, false);
+        deletedIds.add(id);
+        deletedCount++;
+      } catch {
+        skippedCount++;
+      }
+    }
+    if (deletedIds.size > 0) {
+      setStudents((prev) => prev.filter((s) => !deletedIds.has(s.id)));
+      setSelectedStudentIds((prev) => new Set(Array.from(prev).filter((id) => !deletedIds.has(id))));
+    }
+    setBulkLoading(false);
+    setBulkFeedback(
+      skippedCount > 0
+        ? `[SUCCESS] Deleted ${deletedCount} student(s). ${skippedCount} student(s) had linked exam records or active attempts and were kept safe (use Archive or single-row Delete to confirm).`
+        : `[SUCCESS] Permanently deleted ${deletedCount} selected student(s).`
+    );
+    setTimeout(() => setBulkFeedback(null), 6000);
   };
 
   const handleAddExtraTime = (id: string, mins: number) => {
@@ -896,7 +995,12 @@ export default function StudentControl() {
     e.preventDefault();
     if (!newStudent.hall_ticket || !newStudent.name) return;
 
-    const cleanRoll = newStudent.hall_ticket.trim();
+    const cleanRoll = newStudent.hall_ticket.trim().toUpperCase().replace(/[^A-Z0-9]/g, '');
+    if (!/^[A-Z0-9]{10}$/.test(cleanRoll)) {
+      setUploadMsg('[VALIDATION] Hall Ticket / Roll Number must be exactly 10 alphanumeric characters (e.g. 24HU1A05F9).');
+      setTimeout(() => setUploadMsg(''), 5000);
+      return;
+    }
     const cleanEmail = newStudent.email.trim() || `${cleanRoll.toLowerCase()}@campus.edu`;
     const token = localStorage.getItem('admin_token') || sessionStorage.getItem('admin_token');
     const matchedCollege =
@@ -1843,6 +1947,23 @@ export default function StudentControl() {
                 </button>
 
                 <button
+                  id="bulk-delete-selected-btn"
+                  type="button"
+                  onClick={handleBulkDeleteSelected}
+                  disabled={selectedStudentIds.size === 0 || bulkLoading}
+                  className="btn btn-secondary btn-sm"
+                  style={{
+                    background: selectedStudentIds.size > 0 ? 'rgba(239, 68, 68, 0.16)' : 'rgba(255, 255, 255, 0.08)',
+                    borderColor: selectedStudentIds.size > 0 ? 'rgba(239, 68, 68, 0.45)' : 'transparent',
+                    color: '#FCA5A5',
+                    fontWeight: 700,
+                    opacity: selectedStudentIds.size > 0 ? 1 : 0.5,
+                  }}
+                >
+                  Delete Selected ({selectedStudentIds.size})
+                </button>
+
+                <button
                   id="bulk-verify-section-btn"
                   onClick={handleBulkVerifySection}
                   disabled={bulkLoading}
@@ -2324,6 +2445,27 @@ export default function StudentControl() {
                             {s.is_archived ? 'Restore' : 'Archive'}
                           </button>
 
+                          {isSuperAdmin && (
+                            <button
+                              type="button"
+                              data-testid={`delete-student-${s.hall_ticket}`}
+                              onClick={() => setDeleteStudentConfirm({ student: s })}
+                              title="Permanently delete unwanted student"
+                              style={{
+                                padding: '4px 8px',
+                                borderRadius: 4,
+                                background: 'rgba(239, 68, 68, 0.14)',
+                                color: '#FCA5A5',
+                                border: '1px solid rgba(239, 68, 68, 0.38)',
+                                fontSize: '0.72rem',
+                                fontWeight: 700,
+                                cursor: 'pointer',
+                              }}
+                            >
+                              Delete
+                            </button>
+                          )}
+
                           <button
                             onClick={() => handleCopyCredentials(s)}
                             title="Copy Login ID, Hall Ticket & Password to clipboard"
@@ -2503,15 +2645,23 @@ export default function StudentControl() {
 
                   <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12 }}>
                     <div>
-                      <label className="form-label">Hall Ticket / Roll No *</label>
+                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                        <label className="form-label">Hall Ticket / Roll No (10 chars) *</label>
+                        <span style={{ fontSize: '0.72rem', fontWeight: 700, color: newStudent.hall_ticket.length === 10 ? '#34D399' : '#94A3B8' }}>
+                          {newStudent.hall_ticket.length}/10
+                        </span>
+                      </div>
                       <input
                         className="form-input"
                         type="text"
                         required
-                        placeholder="e.g. 2201A0598"
+                        maxLength={10}
+                        pattern="[A-Za-z0-9]{10}"
+                        title="Exactly 10 alphanumeric characters (e.g. 24HU1A05F9)"
+                        placeholder="e.g. 24HU1A05F9"
                         value={newStudent.hall_ticket}
                         onChange={(e) => {
-                          const val = e.target.value.toUpperCase();
+                          const val = e.target.value.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 10);
                           setNewStudent({
                             ...newStudent,
                             hall_ticket: val,
@@ -2935,8 +3085,19 @@ export default function StudentControl() {
                       <input className="form-input" required value={editingStudent.name} onChange={(e) => setEditingStudent({ ...editingStudent, name: e.target.value })} />
                     </div>
                     <div>
-                      <label className="form-label">Hall Ticket *</label>
-                      <input className="form-input" required value={editingStudent.hall_ticket} onChange={(e) => setEditingStudent({ ...editingStudent, hall_ticket: e.target.value.toUpperCase() })} />
+                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                        <label className="form-label">Hall Ticket (10 chars) *</label>
+                        <span style={{ fontSize: '0.72rem', fontWeight: 700, color: editingStudent.hall_ticket.length === 10 ? '#34D399' : '#94A3B8' }}>
+                          {editingStudent.hall_ticket.length}/10
+                        </span>
+                      </div>
+                      <input
+                        className="form-input"
+                        required
+                        maxLength={15}
+                        value={editingStudent.hall_ticket}
+                        onChange={(e) => setEditingStudent({ ...editingStudent, hall_ticket: e.target.value.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 10) })}
+                      />
                     </div>
                   </div>
                   <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
@@ -3003,6 +3164,63 @@ export default function StudentControl() {
                     <button type="submit" className="btn btn-primary" disabled={editSaving}>{editSaving ? 'Saving...' : 'Save Student Changes'}</button>
                   </div>
                 </form>
+              </div>
+            </div>
+          )}
+
+          {deleteStudentConfirm && (
+            <div
+              style={{ position: 'fixed', inset: 0, zIndex: 10002, background: 'rgba(2, 6, 23, 0.86)', display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 16 }}
+              onClick={() => !deletingStudent && setDeleteStudentConfirm(null)}
+            >
+              <div
+                className="card"
+                data-testid="delete-student-confirm-modal"
+                style={{ width: '100%', maxWidth: 460, background: '#0B1226', border: '1.5px solid rgba(239, 68, 68, 0.5)', borderRadius: 16, padding: 24, color: '#F8FAFC' }}
+                onClick={(e) => e.stopPropagation()}
+              >
+                <h3 style={{ margin: '0 0 8px', fontSize: '1.12rem', fontWeight: 800, color: '#FCA5A5' }}>
+                  {deleteStudentConfirm.hasLinkedRecords ? 'Student Has Exam Records' : 'Delete Student Account'}
+                </h3>
+                <p style={{ margin: '0 0 16px', fontSize: '0.88rem', color: '#CBD5E1', lineHeight: 1.5 }}>
+                  {deleteStudentConfirm.warning ||
+                    `Remove "${deleteStudentConfirm.student.name}" (${deleteStudentConfirm.student.hall_ticket}) permanently from the student roster? This cannot be undone.`}
+                </p>
+                <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 10, flexWrap: 'wrap' }}>
+                  <button
+                    type="button"
+                    className="btn btn-secondary btn-sm"
+                    onClick={() => setDeleteStudentConfirm(null)}
+                    disabled={deletingStudent}
+                  >
+                    Cancel
+                  </button>
+                  {deleteStudentConfirm.hasLinkedRecords && (
+                    <button
+                      type="button"
+                      className="btn btn-secondary btn-sm"
+                      style={{ borderColor: 'rgba(249, 115, 22, 0.5)', color: '#FDBA74' }}
+                      onClick={async () => {
+                        const st = deleteStudentConfirm.student;
+                        setDeleteStudentConfirm(null);
+                        await handleArchiveStudent(st, true);
+                      }}
+                      disabled={deletingStudent}
+                    >
+                      Archive Instead (Recommended)
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    data-testid="confirm-delete-student-btn"
+                    className="btn btn-sm"
+                    style={{ background: '#DC2626', color: '#FFFFFF', border: 'none', fontWeight: 700 }}
+                    onClick={() => void handleConfirmDeleteStudent(Boolean(deleteStudentConfirm.hasLinkedRecords))}
+                    disabled={deletingStudent}
+                  >
+                    {deletingStudent ? 'Deleting...' : deleteStudentConfirm.hasLinkedRecords ? 'Delete Profile Anyway' : 'Delete Permanently'}
+                  </button>
+                </div>
               </div>
             </div>
           )}
