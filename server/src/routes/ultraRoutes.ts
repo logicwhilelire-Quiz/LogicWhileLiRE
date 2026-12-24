@@ -2045,6 +2045,7 @@ router.post(
       batch_id,
       assigned_faculty_id,
       assigned_inspector_id,
+      duration_type = 'section_timers',
       duration_minutes = 60,
       total_marks = 100,
       passing_marks = 40,
@@ -2088,6 +2089,14 @@ router.post(
     const resolvedWatermarkCode = watermark_show_exam_code !== undefined ? Boolean(watermark_show_exam_code) : true;
     const resolvedWatermarkOpacity = Number(watermark_opacity) > 0 && Number(watermark_opacity) <= 0.4 ? Number(watermark_opacity) : 0.1;
 
+    const sectionDurSum = Array.isArray(section_meta)
+      ? section_meta.reduce((sum: number, s: any) => sum + (Number(s?.duration_minutes) > 0 ? Number(s.duration_minutes) : 0), 0)
+      : 0;
+    const resolvedDurationMinutes =
+      duration_type !== 'overall_timer' && sectionDurSum > 0
+        ? sectionDurSum
+        : (Number(duration_minutes) > 0 ? Number(duration_minutes) : 60);
+
     const examRecord: Record<string, any> = {
       exam_code: examCodeClean,
       exam_name: exam_name.trim(),
@@ -2102,10 +2111,10 @@ router.post(
       assigned_inspector_id: assigned_inspector_id || null,
       is_locked: false,
       paper_status: assigned_faculty_id ? 'allocated' : 'active',
-      duration_minutes: Number(duration_minutes) || 60,
+      duration_minutes: resolvedDurationMinutes,
       total_marks: Number(total_marks) || 100,
       passing_percentage: passingPct,
-      start_time: start_time || new Date().toISOString(),
+      start_time: start_time || new Date(Date.now() - 60000).toISOString(),
       end_time: end_time || new Date(Date.now() + 86400000 * 30).toISOString(),
       proctoring_enabled: Boolean(is_proctored),
       max_violations: Number(max_violations) || 5,
@@ -2847,7 +2856,7 @@ router.get('/v1/exams/:examCode/lobby-stats', async (req: Request, res: Response
             .from('exam_code_attempts')
             .select('hall_ticket_no, student_name, status, override_reason, start_time, created_at')
             .eq('exam_code', code)
-            .in('status', ['waiting_verification', 'in_lobby', 'waiting', 'released'])
+            .in('status', ['waiting_verification', 'in_lobby', 'waiting'])
             .order('created_at', { ascending: false })
             .limit(500),
           supabase
@@ -2927,13 +2936,28 @@ router.get('/v1/exams/:examCode/lobby-stats', async (req: Request, res: Response
       }
     }
 
-    // Merge live socket waiting students with DB waiting rows (deduplicated by hall ticket)
+    // Merge live socket waiting students with DB waiting rows (exclude released/active/submitted students)
+    const dbNonWaitingHts = new Set<string>();
+    try {
+      const { data: nonWaitRows } = await supabase
+        .from('exam_code_attempts')
+        .select('hall_ticket_no, status')
+        .eq('exam_code', code)
+        .not('status', 'in', '("waiting_verification","in_lobby","waiting")');
+      for (const r of nonWaitRows || []) {
+        const ht = String((r as any).hall_ticket_no || '').toUpperCase().trim();
+        if (ht) dbNonWaitingHts.add(ht);
+      }
+    } catch { }
+
     const mergedMap = new Map<string, LobbyDbCacheEntry['dbWaitingList'][number]>();
     for (const item of dbWaitingList) {
       if (item.hall_ticket_no) mergedMap.set(item.hall_ticket_no, item);
     }
     for (const item of socketWaiting) {
-      if (item.hall_ticket_no) mergedMap.set(item.hall_ticket_no, item);
+      if (item.hall_ticket_no && !dbNonWaitingHts.has(item.hall_ticket_no)) {
+        mergedMap.set(item.hall_ticket_no, item);
+      }
     }
     const waitingList = Array.from(mergedMap.values());
 

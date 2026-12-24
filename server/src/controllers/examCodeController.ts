@@ -2794,13 +2794,8 @@ export async function getExamCodeQuestions(req: Request, res: Response): Promise
   const session_token = (req.query.session_token || req.query.sessionToken) as string | undefined;
   const ec = String(code).toUpperCase();
 
-  // 1. Look up exam
-  let { data: exam } = await supabase
-    .from('exam_codes')
-    .select('*')
-    .eq('exam_code', ec)
-    .maybeSingle();
-
+  // 1. Fast cached exam lookup (with alt character fallback)
+  let exam: any = await getExamByCodeCached(ec);
   if (!exam) {
     const altCodes = [
       ec.replace(/5/g, 'S'),
@@ -2810,15 +2805,8 @@ export async function getExamCodeQuestions(req: Request, res: Response): Promise
     ].filter((c) => c !== ec);
 
     for (const alt of altCodes) {
-      const { data: altExam } = await supabase
-        .from('exam_codes')
-        .select('*')
-        .eq('exam_code', alt)
-        .maybeSingle();
-      if (altExam) {
-        exam = altExam;
-        break;
-      }
+      exam = await getExamByCodeCached(alt);
+      if (exam) break;
     }
   }
 
@@ -3820,6 +3808,12 @@ export async function submitExamCodeAttempt(req: Request, res: Response): Promis
     return reviewItem;
   });
   releaseActiveExamClient(effectiveCode, canonicalCandidate, false);
+  for (const k of monitorSnapshotCache.keys()) {
+    if (k.startsWith(`${effectiveCode}:`)) monitorSnapshotCache.delete(k);
+  }
+  import('../services/socketService')
+    .then(({ removeWaitingStudent }) => removeWaitingStudent(effectiveCode, canonicalCandidate))
+    .catch(() => {});
 
   // Queue non-blocking result scorecard email ONLY when results are already published by Admin
   if (resultsPublished) {
@@ -6061,8 +6055,14 @@ export async function validateAndPreviewQuestions(req: Request, res: Response): 
         }
       } else if (canonicalType === 'Aptitude') {
         if (optA.trim() || optB.trim() || optC.trim() || optD.trim()) {
+          if (!optA.trim()) rowErrors.push('Option A is required for Aptitude question');
+          if (!optB.trim()) rowErrors.push('Option B is required for Aptitude question');
           const upperCorrect = correct.trim().toUpperCase();
-          if (['A', 'B', 'C', 'D'].includes(upperCorrect)) {
+          if (upperCorrect === 'E' && optE.trim()) {
+            rowErrors.push(`This question has 5 options (A–E) with answer E ("${optE.trim()}"). Exam questions support 4 options (A–D) — set key A–D or remove this row.`);
+          } else if (!['A', 'B', 'C', 'D'].includes(upperCorrect)) {
+            rowErrors.push(`Correct Answer for Aptitude question must be A, B, C, or D (got "${correct.trim()}")`);
+          } else {
             correct = upperCorrect;
           }
         }
@@ -7246,7 +7246,17 @@ export async function startStudentAttempt(req: Request, res: Response): Promise<
     examRec?.started_at
   );
 
-  if (!isExamStartedByAdminOrInspector) {
+  const tokenCheck = await verifyAttemptToken(String(attemptId || ''), code, sessionToken, hallTicket);
+  const attempt = tokenCheck.attempt;
+  const isCandidateReleased = Boolean(
+    isExamStartedByAdminOrInspector ||
+    isStudentReleasedInMemory(code, hallTicket) ||
+    attempt?.status === 'released' ||
+    attempt?.override_reason === 'status:released' ||
+    attempt?.status === 'in_progress'
+  );
+
+  if (!isCandidateReleased) {
     res.status(403).json({
       success: false,
       error: 'Exam has not been started by the Administrator or Inspector yet. Please wait in the waiting lobby.',
@@ -7255,14 +7265,12 @@ export async function startStudentAttempt(req: Request, res: Response): Promise<
     return;
   }
 
-  const tokenCheck = await verifyAttemptToken(String(attemptId || ''), code, sessionToken, hallTicket);
-  if (!tokenCheck.valid && !startedState) {
+  if (!tokenCheck.valid && !startedState && !isStudentReleasedInMemory(code, hallTicket)) {
     res.status(403).json({ success: false, error: 'Invalid or evicted session token', code: 'INVALID_TOKEN' });
     return;
   }
 
-  const attempt = tokenCheck.attempt;
-  if (!attempt && !startedState) {
+  if (!attempt && !startedState && !isStudentReleasedInMemory(code, hallTicket)) {
     res.status(404).json({ success: false, error: 'Attempt record not found' });
     return;
   }
@@ -7281,20 +7289,13 @@ export async function startStudentAttempt(req: Request, res: Response): Promise<
     return;
   }
 
-  const examStartTime = startedState ? startedState.server_start_time : (attempt?.start_time ? new Date(attempt.start_time).getTime() : Date.now());
-  let fallbackDurationSec = 3600;
-  if (!startedState) {
-    try {
-      const { data: examMeta } = await supabase
-        .from('exam_codes')
-        .select('duration_minutes')
-        .eq('exam_code', code)
-        .maybeSingle();
-      if (examMeta?.duration_minutes && Number(examMeta.duration_minutes) > 0) {
-        fallbackDurationSec = Number(examMeta.duration_minutes) * 60;
-      }
-    } catch { }
-  }
+  const examStartTime = startedState
+    ? startedState.server_start_time
+    : (attempt?.start_time ? new Date(attempt.start_time).getTime() : Date.now());
+  const fallbackDurationSec =
+    examRec?.duration_minutes && Number(examRec.duration_minutes) > 0
+      ? Number(examRec.duration_minutes) * 60
+      : 3600;
   const examDuration = startedState ? startedState.duration_seconds : fallbackDurationSec;
   const extraExtSec = Math.max(0, Number(attempt?.time_extended_seconds || 0));
   const startClock = getAuthoritativeExamClock(code, examDuration, examStartTime, extraExtSec);
@@ -7336,7 +7337,10 @@ export async function startStudentAttempt(req: Request, res: Response): Promise<
 export async function releaseStudentForExam(req: Request, res: Response): Promise<void> {
   const code = String(req.params.code || req.params.id || '').toUpperCase();
   const { hallTicket, attemptId, all } = req.body;
-  const { getWaitingStudents, getExamStartedState, broadcastExamStarted } = await import('../services/socketService');
+  const { getWaitingStudents, getExamStartedState, broadcastExamStarted, removeWaitingStudent } = await import('../services/socketService');
+  for (const k of monitorSnapshotCache.keys()) {
+    if (k.startsWith(`${code}:`)) monitorSnapshotCache.delete(k);
+  }
 
   if (all) {
     let updatedAttempts: Array<{ id: string; hall_ticket_no: string }> = [];
@@ -7563,12 +7567,25 @@ export async function releaseStudentForExam(req: Request, res: Response): Promis
 
   const releasedHt = finalAttempt?.hall_ticket_no || targetHt;
   const releasedId = finalAttempt?.id || attemptId || `rel_${Date.now()}`;
+  const existingStart = getExamStartedState(code);
+  const examRowForDur = existingStart ? null : await getExamByCodeCached(code);
+  const singleDurationSec = existingStart?.duration_seconds || ((Number(examRowForDur?.duration_minutes) > 0 ? Number(examRowForDur?.duration_minutes) : 60) * 60);
+  const singleServerStartMs = existingStart?.server_start_time || Date.now();
 
-  broadcastStudentReleased({ examCode: code, hallTicket: releasedHt, attemptId: releasedId });
+  removeWaitingStudent(code, releasedHt);
+  broadcastStudentReleased({
+    examCode: code,
+    hallTicket: releasedHt,
+    attemptId: releasedId,
+    serverStartTime: singleServerStartMs,
+    durationSeconds: singleDurationSec,
+  });
   res.json({
     success: true,
     message: `Student ${releasedHt} released for exam`,
     attempt: { id: releasedId, hall_ticket_no: releasedHt },
+    server_start_time: singleServerStartMs,
+    duration_seconds: singleDurationSec,
   });
 }
 
@@ -8017,6 +8034,7 @@ export async function getAdminMonitorSnapshot(req: Request, res: Response): Prom
     });
 
     // Build unified Waiting Lobby queue (DB waiting attempts + live Socket waiting students)
+    const attemptByHt = new Map(attempts.map((a) => [a.hall_ticket, a]));
     const waitingMap = new Map<string, any>();
     for (const a of attempts) {
       if (a.status === 'waiting') {
@@ -8035,6 +8053,10 @@ export async function getAdminMonitorSnapshot(req: Request, res: Response): Prom
     }
     for (const sockStu of socketWaiting) {
       const ht = String(sockStu.hallTicket || '').toUpperCase().trim();
+      if (!ht) continue;
+      const existingAtt = attemptByHt.get(ht);
+      // Never show already released, in-progress, submitted, completed, or terminated students as waiting in lobby
+      if (existingAtt && existingAtt.status !== 'waiting') continue;
       const stu = studentByRoll.get(ht);
       const prev = waitingMap.get(ht);
       waitingMap.set(ht, {
@@ -8051,7 +8073,6 @@ export async function getAdminMonitorSnapshot(req: Request, res: Response): Prom
     }
 
     // Eligible college roster matching exam branch & target sections (if set)
-    const attemptByHt = new Map(attempts.map((a) => [a.hall_ticket, a]));
     const targetSections: string[] = Array.isArray(examMeta?.section_ids) && examMeta.section_ids.length > 0
       ? examMeta.section_ids.map((s: any) => String(s).toUpperCase().trim())
       : examMeta?.section_id

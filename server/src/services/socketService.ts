@@ -483,6 +483,16 @@ export function scheduleThrottledRoomUpdate(examCode: string): void {
   }
 }
 
+export function removeWaitingStudent(examCode: string, hallTicket?: string): void {
+  const code = examCode.toUpperCase();
+  const ht = hallTicket ? hallTicket.toUpperCase().trim() : '';
+  for (const [sid, s] of socketStudents.entries()) {
+    if (s.examCode === code && (!ht || String(s.hallTicket || '').toUpperCase().trim() === ht)) {
+      socketStudents.delete(sid);
+    }
+  }
+}
+
 export function getWaitingStudents(examCode: string): LobbyStudent[] {
   const code = examCode.toUpperCase();
   const list: LobbyStudent[] = [];
@@ -561,7 +571,19 @@ export async function emitBatchRoomTelemetry(examCode: string): Promise<void> {
       time_taken_seconds: r.time_taken_seconds ?? 0,
     }));
 
-  const waitingFormatted = waitingSockets.map((s) => ({
+  const nonWaitingHts = new Set(
+    attemptList
+      .filter((a) => {
+        const st = String(a.status || '').toLowerCase();
+        return st && !['waiting', 'waiting_verification', 'in_lobby'].includes(st);
+      })
+      .map((a) => String(a.hall_ticket_no || '').toUpperCase().trim())
+      .filter(Boolean)
+  );
+  const activeWaitingSockets = waitingSockets.filter(
+    (s) => !nonWaitingHts.has(String(s.hallTicket || '').toUpperCase().trim())
+  );
+  const waitingFormatted = activeWaitingSockets.map((s) => ({
     hall_ticket_no: s.hallTicket,
     student_name: s.studentName,
     section: s.section,
@@ -572,7 +594,7 @@ export async function emitBatchRoomTelemetry(examCode: string): Promise<void> {
   const monitorPayload = {
     event: 'ROOM_TELEMETRY',
     exam_code: code,
-    queue_count: waitingSockets.length,
+    queue_count: activeWaitingSockets.length,
     joined_count: connectedCount,
     submitted_count: completedList.length,
     terminated_count: terminatedCount,
@@ -746,6 +768,7 @@ export function initSocketIO(httpServer: HttpServer): IOServer {
       }
 
       if (resolvedHt) {
+        removeWaitingStudent(code, resolvedHt);
         evictPriorAttemptSockets({
           examCode: code,
           hallTicket: resolvedHt,
@@ -1481,16 +1504,21 @@ export function broadcastStudentReleased(params: {
   examCode: string;
   hallTicket: string;
   attemptId: string;
+  serverStartTime?: number;
+  durationSeconds?: number;
 }): void {
   const code = params.examCode.toUpperCase();
   const ht = params.hallTicket.toUpperCase();
   markStudentReleased(code, ht);
+  removeWaitingStudent(code, ht);
   if (!io) return;
   const payload = {
     event: 'STUDENT_RELEASED',
     examCode: code,
     hallTicket: ht,
     attemptId: params.attemptId,
+    server_start_time: params.serverStartTime,
+    duration_seconds: params.durationSeconds,
     timestamp: Date.now(),
   };
   io.to(`lobby:${code}`).emit('STUDENT_RELEASED', payload);

@@ -6,6 +6,7 @@ process.env.ADMIN_JWT_SECRET = process.env.ADMIN_JWT_SECRET || 'test-admin-jwt-k
 const assert = require('assert');
 const http = require('http');
 const jwt = require('jsonwebtoken');
+const XLSX = require('xlsx');
 
 const { app, httpServer } = require('./dist/index.js');
 const { supabase } = require('./dist/db/supabase');
@@ -242,7 +243,166 @@ async function main() {
     assert.strictEqual(savedResults[0].status, 'auto_submitted_expired');
     console.log('  ✅ [5] Auto-generated institutional results report on exam completion verified');
 
-    console.log('\n🎉 ALL 5 LOBBY, HALL TICKET, DELETE & AUTO-REPORT TESTS PASSED!\n');
+    // 6. Single-student Release unlocks /start, /start-attempt, and clears student from monitor waiting queue
+    const singleCode = 'GR-SINGLE-REL';
+    await supabase.from('exam_codes').insert({
+      id: 'ec-single-rel',
+      exam_code: singleCode,
+      exam_name: 'Single Release Exam',
+      college_id: 996,
+      duration_minutes: 30,
+      is_active: true,
+      is_launched: false,
+      start_time: new Date(Date.now() - 60000).toISOString(),
+      end_time: new Date(Date.now() + 3600000).toISOString(),
+    });
+    await supabase.from('questions_ec').insert({
+      id: 'q-single-1',
+      exam_code: singleCode,
+      question_text: 'Capital of India?',
+      option_a: 'Delhi',
+      option_b: 'Mumbai',
+      option_c: 'Chennai',
+      option_d: 'Kolkata',
+      correct_answer: 'A',
+      marks: 1,
+      section: '01 Reasoning',
+      question_type: 'mcq',
+    });
+    await supabase.from('exam_code_attempts').insert({
+      id: 'att-single-1',
+      exam_code: singleCode,
+      hall_ticket_no: '24HU1A0515',
+      student_name: 'Charan Sai',
+      status: 'waiting_verification',
+      override_reason: 'status:waiting_verification',
+      start_time: new Date().toISOString(),
+      end_time: new Date(Date.now() + 1800000).toISOString(),
+    });
+
+    const singleRel = await requestJson(
+      baseUrl,
+      'POST',
+      `/api/admin/exam-codes/${singleCode}/release-student`,
+      { hallTicket: '24HU1A0515' },
+      authAdmin
+    );
+    assert.strictEqual(singleRel.status, 200);
+    assert.ok(singleRel.data.server_start_time, 'Single release must return server_start_time');
+
+    const snapRes = await requestJson(baseUrl, 'GET', `/api/admin/monitor/${singleCode}/snapshot?fresh=1`, null, authAdmin);
+    assert.strictEqual(snapRes.status, 200);
+    assert.strictEqual(
+      (snapRes.data.waiting_students || []).some((w) => w.hall_ticket_no === '24HU1A0515'),
+      false,
+      'Released student must no longer appear stuck in Pre-Exam Waiting Lobby'
+    );
+
+    const startGet = await requestJson(baseUrl, 'GET', `/api/exam-code/${singleCode}/start?hallTicket=24HU1A0515`);
+    assert.strictEqual(startGet.status, 200, `Released student must enter /start without 403 bounce (got ${startGet.status})`);
+
+    const startPost = await requestJson(
+      baseUrl,
+      'POST',
+      `/api/exam-code/${singleCode}/start-attempt`,
+      { attemptId: 'att-single-1', hallTicket: '24HU1A0515' }
+    );
+    assert.strictEqual(startPost.status, 200, 'Released student must pass /start-attempt without 403');
+    console.log('  ✅ [6] Single-student Release unlocks /start + /start-attempt & clears waiting lobby');
+
+    // 7. CreateExam wizard accepts past start_time + section_timers sum AND Aptitude E-key is flagged invalid
+    const wizRes = await requestJson(
+      baseUrl,
+      'POST',
+      '/api/admin/create-exam-wizard',
+      {
+        exam_name: 'Wizard Timing Test',
+        code: 'GR-WIZ-TIME1',
+        college_id: 996,
+        branch: 'CSE',
+        passout_year: 2028,
+        section_ids: ['CSE-A'],
+        duration_type: 'section_timers',
+        duration_minutes: 30,
+        start_time: new Date(Date.now() - 3600000).toISOString(),
+        end_time: new Date(Date.now() + 86400000).toISOString(),
+        section_meta: [
+          { name: '01 Reasoning Ability', type: 'mcq', marks: 15, duration_minutes: 25, instructions: '' },
+          { name: '02 Technical Ability', type: 'mcq', marks: 10, duration_minutes: 35, instructions: '' },
+        ],
+        questions: [
+          {
+            question_text: 'Sample Aptitude',
+            option_a: '1',
+            option_b: '2',
+            option_c: '3',
+            option_d: '4',
+            correct_answer: 'B',
+            marks: 1,
+            section: '01 Reasoning Ability',
+            question_type: 'aptitude',
+          },
+        ],
+      },
+      authAdmin
+    );
+    assert.strictEqual(wizRes.status, 200, `Wizard with past start_time must succeed (got ${JSON.stringify(wizRes.data)})`);
+    const { data: createdWizEc } = await supabase.from('exam_codes').select('duration_minutes').eq('exam_code', 'GR-WIZ-TIME1').maybeSingle();
+    assert.strictEqual(createdWizEc.duration_minutes, 60, 'section_timers must sync duration_minutes to sum of section durations (25+35=60)');
+
+    // Validate Aptitude row with Answer "E" is flagged invalid (valid: false) by preview endpoint
+    const wb = XLSX.utils.book_new();
+    const ws = XLSX.utils.json_to_sheet([
+      {
+        Section: '01 Reasoning Ability',
+        'Question Type': 'Aptitude',
+        Question: 'Five-option aptitude question',
+        'Option A': '10',
+        'Option B': '20',
+        'Option C': '30',
+        'Option D': '40',
+        'Option E': '50',
+        'Correct Answer': 'E',
+        Marks: 1,
+      },
+    ]);
+    XLSX.utils.book_append_sheet(wb, ws, 'Sheet1');
+    const xlsxBuf = XLSX.write(wb, { type: 'buffer', bookType: 'xlsx' });
+    const boundary = `----LWBoundary${Date.now()}`;
+    const partHead = Buffer.from(
+      `--${boundary}\r\nContent-Disposition: form-data; name="file"; filename="aptitude_e.xlsx"\r\nContent-Type: application/vnd.openxmlformats-officedocument.spreadsheetml.sheet\r\n\r\n`
+    );
+    const partTail = Buffer.from(`\r\n--${boundary}--\r\n`);
+    const mpBody = Buffer.concat([partHead, xlsxBuf, partTail]);
+    const prevRes = await new Promise((resolve, reject) => {
+      const u = new URL(`${baseUrl}/api/admin/questions/validate-preview?examCode=GR-WIZ-TIME1`);
+      const req = http.request(
+        {
+          hostname: u.hostname,
+          port: u.port,
+          path: `${u.pathname}${u.search}`,
+          method: 'POST',
+          headers: {
+            ...authAdmin,
+            'Content-Type': `multipart/form-data; boundary=${boundary}`,
+            'Content-Length': mpBody.length,
+          },
+        },
+        (r) => {
+          const chunks = [];
+          r.on('data', (c) => chunks.push(c));
+          r.on('end', () => resolve({ status: r.statusCode, data: JSON.parse(Buffer.concat(chunks).toString('utf8')) }));
+        }
+      );
+      req.on('error', reject);
+      req.write(mpBody);
+      req.end();
+    });
+    assert.strictEqual(prevRes.status, 200);
+    assert.strictEqual(prevRes.data.preview[0].valid, false, 'Aptitude row with answer "E" must be flagged valid=false');
+    console.log('  ✅ [7] Past start_time + section_timers sync + Aptitude "E" preview flagging verified');
+
+    console.log('\n🎉 ALL 7 LOBBY, HALL TICKET, DELETE, TIMING & AUTO-REPORT TESTS PASSED!\n');
   } finally {
     await new Promise((resolve) => server.close(resolve));
     if (httpServer && httpServer.listening) {

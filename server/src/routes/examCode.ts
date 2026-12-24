@@ -206,28 +206,33 @@ const handleExamCodeStart = async (req: any, res: any) => {
       });
     }
 
-    // Enforce inspector start (Item 3)
+    // Enforce inspector start OR individual student release (allows single-student Release from Monitor Lobby!)
     const isDemoExam = false;
     const effectiveCode = effectiveCodePre;
     const isExamStarted = Boolean(
       exam.started_at ||
       exam.is_launched
     );
-    let startedState: any = null;
-    if (!isDemoExam && !isExamStarted) {
-      const { getExamStartedState } = await import('../services/socketService');
-      startedState = getExamStartedState(code) || getExamStartedState(effectiveCode);
-      if (!startedState) {
-        return res.status(403).json({
-          success: false,
-          error: 'The inspector has not started this examination yet. Please wait in the waiting lobby.',
-          code: 'EXAM_NOT_STARTED_BY_INSPECTOR',
-          waiting_list: true,
-          exam_name: exam.exam_name || exam.name || code,
-          duration_minutes: exam.duration_minutes || 60,
-          total_questions: exam.total_questions || 0,
-        });
-      }
+    const { getExamStartedState, isStudentReleasedInMemory } = await import('../services/socketService');
+    let startedState: any = getExamStartedState(code) || getExamStartedState(effectiveCode);
+    const attRowPre = attemptQueryRes.data;
+    const isIndividuallyReleased = Boolean(
+      isStudentReleasedInMemory(code, hallTicket) ||
+      isStudentReleasedInMemory(effectiveCode, hallTicket) ||
+      attRowPre?.status === 'released' ||
+      attRowPre?.override_reason === 'status:released' ||
+      attRowPre?.status === 'in_progress'
+    );
+    if (!isDemoExam && !isExamStarted && !startedState && !isIndividuallyReleased) {
+      return res.status(403).json({
+        success: false,
+        error: 'The inspector has not started this examination yet. Please wait in the waiting lobby.',
+        code: 'EXAM_NOT_STARTED_BY_INSPECTOR',
+        waiting_list: true,
+        exam_name: exam.exam_name || exam.name || code,
+        duration_minutes: exam.duration_minutes || 60,
+        total_questions: exam.total_questions || 0,
+      });
     }
 
     // Enforce candidate release / lobby status & prevent re-entering submitted attempts
