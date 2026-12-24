@@ -706,7 +706,7 @@ export default function InstitutionalStudentReportPage() {
         )}
 
         {/* TAB 3: TIME ANALYSIS */}
-        {activeTab === 'time_analysis' && (
+        {activeTab === 'time_analysis' && isStaffViewer && (
           <div style={{ display: 'flex', flexDirection: 'column', gap: 24 }}>
             {hasAttempts ? (
               <div style={{ background: 'rgba(8, 18, 50, 0.85)', border: '1px solid rgba(255, 180, 0, 0.2)', borderRadius: 12, padding: 24 }}>
