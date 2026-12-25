@@ -4422,14 +4422,37 @@ export default function QuizPage() {
                     >
                       {isFlagged ? 'Flagged' : 'Flag Question'}
                     </button>
-                    {currentQ < session.questions.length - 1 ? (
-                      <button
-                        className="btn btn-primary"
-                        onClick={() => navigateToQuestion(currentQ + 1)}
-                      >
-                        Next Question →
-                      </button>
-                    ) : (() => {
+                    {(() => {
+                      const curSecNorm = getSectionLabelForQuestion(currentQuestion).trim().toLowerCase()
+                      const nextSameSecIdx = session.questions.findIndex(
+                        (q, idx) => idx > currentQ && getSectionLabelForQuestion(q).trim().toLowerCase() === curSecNorm
+                      )
+                      const hasNextSection = Boolean(sectionGroups.entries.some(([lbl]) => sectionTimers[lbl]?.status === 'pending'))
+                      if (nextSameSecIdx >= 0) {
+                        return (
+                          <button
+                            className="btn btn-primary"
+                            onClick={() => navigateToQuestion(nextSameSecIdx)}
+                          >
+                            Next Question →
+                          </button>
+                        )
+                      }
+                      if (hasNextSection) {
+                        const curRem = sectionTimers[sectionGroups.activeSec]?.remaining ?? 0
+                        const secLocked = curRem > 0
+                        return (
+                          <button
+                            type="button"
+                            className="btn btn-primary"
+                            disabled={secLocked}
+                            onClick={() => { if (!secLocked) handleCompleteAndNextSection() }}
+                            style={{ opacity: secLocked ? 0.55 : 1, cursor: secLocked ? 'not-allowed' : 'pointer' }}
+                          >
+                            {secLocked ? `Next Section in ${formatTime(curRem)}` : 'Complete Section & Next →'}
+                          </button>
+                        )
+                      }
                       const curRem = sectionTimers[sectionGroups.activeSec]?.remaining ?? 0
                       const submitLocked = curRem > 0
                       return (

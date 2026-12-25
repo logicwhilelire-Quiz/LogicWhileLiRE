@@ -590,7 +590,9 @@ const handleExamCodeStart = async (req: any, res: any) => {
         violation_action: exam?.violation_action || 'terminate',
         camera_persistence_seconds: Number(exam?.camera_persistence_seconds) > 0 ? Number(exam.camera_persistence_seconds) : 4,
         instructions: exam?.instructions || '',
-        section_meta: Array.isArray(exam?.section_meta) ? exam.section_meta : [],
+        section_meta: Array.isArray(exam?.section_meta)
+          ? exam.section_meta.filter((m: any) => m && m.type !== '__proctoring_config' && m.name !== '__proctoring_config')
+          : [],
         section_summary: sectionSummary,
       },
       questions: activeFormattedQuestions,

@@ -2421,8 +2421,14 @@ export async function verifyExamEntry(req: Request, res: Response): Promise<void
   const endTime = new Date(exam.end_time);
 
   if (now < startTime && !isExamStarted && !memoryReleased && !isDemoExam) {
-    // Allow candidate into Waiting Lobby before nominal schedule date; only Admin Start opens the test.
-    // (Waiting lobby & release check below handles holding cleanly until Admin clicks Start.)
+    const startIst = startTime.toLocaleString('en-IN', { timeZone: 'Asia/Kolkata', dateStyle: 'medium', timeStyle: 'short' });
+    res.status(403).json({
+      success: false,
+      error: `This exam is scheduled to open at ${startIst} IST. Please return at the scheduled time.`,
+      code: 'EXAM_NOT_YET_OPEN',
+      scheduled_start_ist: `${startIst} IST`,
+    });
+    return;
   }
 
   if (now > endTime) {

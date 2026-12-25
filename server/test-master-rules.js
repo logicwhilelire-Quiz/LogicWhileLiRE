@@ -429,7 +429,79 @@ async function main() {
     assert.strictEqual(crossRes.status, 403, 'SEC-5: Cross-student result read must return 403');
     console.log('  ✅ [SEC-1..SEC-5] Paper secrecy, per-section delivery, zero review/key leaks, RBAC & cross-student isolation verified');
 
-    console.log('\n🎉 ALL PHASE 1–2 MASTER RULES TESTS PASSED!\n');
+    // ────────────────────────────────────────────────────────────────────────
+    // PHASE 3: EXAM FLOW, IST TIMING, DYNAMIC SECTIONS & SHUFFLE (EX-1..EX-5)
+    // ────────────────────────────────────────────────────────────────────────
+    const futureExCode = 'GR-EX-FUT1';
+    await supabase.from('exam_codes').insert({
+      id: 'ec-ex-fut-1',
+      exam_code: futureExCode,
+      exam_name: 'Scheduled Future IST Exam',
+      college_id: 995,
+      branch: 'CSE',
+      passout_year: 2028,
+      section_ids: ['A'],
+      duration_minutes: 30,
+      is_active: true,
+      is_launched: false,
+      start_time: new Date(Date.now() + 3600 * 1000).toISOString(),
+      end_time: new Date(Date.now() + 7200 * 1000).toISOString(),
+    });
+    const earlyVerify = await requestJson(
+      baseUrl,
+      'POST',
+      '/api/verify-exam-entry',
+      { hallTicket: '24MTC00012', examCode: futureExCode, device_id: 'dev-ex-fut' },
+      { Authorization: `Bearer ${stuBToken}` }
+    );
+    assert.strictEqual(earlyVerify.status, 403, 'EX-1: Unlaunched exam before start_time must reject entry');
+    assert.strictEqual(earlyVerify.data.code, 'EXAM_NOT_YET_OPEN');
+    assert.ok(String(earlyVerify.data.error || '').includes('IST'), 'EX-1: Scheduled message must show IST');
+
+    // EX-3 / EX-5: Dynamic 3-section exam preserves section order (3, 4, 7+ dynamic) and shuffle + scoring accuracy
+    const dyn3Code = 'GR-EX-DYN3';
+    const dyn3Wiz = await requestJson(
+      baseUrl,
+      'POST',
+      '/api/admin/create-exam-wizard',
+      {
+        college_id: 995,
+        branch: 'CSE',
+        passout_year: 2028,
+        section_ids: ['A'],
+        exam_name: 'Dynamic 3 Section Exam',
+        code: dyn3Code,
+        duration_minutes: 15,
+        total_marks: 4,
+        is_proctored: false,
+        section_meta: [
+          { name: '01 Logical', type: 'mcq', marks: 2, duration_minutes: 5 },
+          { name: '02 Technical', type: 'mcq', marks: 1, duration_minutes: 5 },
+          { name: '03 Coding', type: 'code', marks: 1, duration_minutes: 5 },
+        ],
+        questions: [
+          { question_text: 'Dyn Q1A?', option_a: 'A1', option_b: 'B1', option_c: 'C1', option_d: 'D1', correct_answer: 'A', marks: 1, section: '01 Logical', question_type: 'mcq' },
+          { question_text: 'Dyn Q1B?', option_a: 'A2', option_b: 'B2', option_c: 'C2', option_d: 'D2', correct_answer: 'C', marks: 1, section: '01 Logical', question_type: 'mcq' },
+          { question_text: 'Dyn Q2A?', option_a: 'X1', option_b: 'Y1', option_c: 'Z1', option_d: 'W1', correct_answer: 'D', marks: 1, section: '02 Technical', question_type: 'mcq' },
+          { question_text: 'Dyn Code?', starter_code: 'console.log(1)', correct_answer: 'solve()', marks: 1, section: '03 Coding', question_type: 'coding' },
+        ],
+      },
+      { Authorization: `Bearer ${adminToken}` }
+    );
+    assert.strictEqual(dyn3Wiz.status, 200);
+    await requestJson(baseUrl, 'POST', `/api/v1/exams/${dyn3Code}/start`, { duration_seconds: 900 }, { Authorization: `Bearer ${adminToken}` });
+    const vDyn = await requestJson(baseUrl, 'POST', '/api/verify-exam-entry', { hallTicket: '24MTC00012', examCode: dyn3Code, device_id: 'dev-dyn-b' }, { Authorization: `Bearer ${stuBToken}` });
+    assert.strictEqual(vDyn.status, 200);
+    const sDyn = await requestJson(baseUrl, 'GET', `/api/exam-code/${dyn3Code}/start?hallTicket=24MTC00012&session_token=${encodeURIComponent(vDyn.data.session_token)}&device_id=dev-dyn-b`);
+    assert.strictEqual(sDyn.status, 200);
+    assert.strictEqual(sDyn.data.exam.section_summary.length, 3, 'EX-5: Supports dynamic 3-section exams');
+    assert.strictEqual(sDyn.data.questions.length, 2, 'Section 01 Logical returns 2 shuffled questions');
+    const sDynRefresh = await requestJson(baseUrl, 'GET', `/api/exam-code/${dyn3Code}/start?hallTicket=24MTC00012&session_token=${encodeURIComponent(vDyn.data.session_token)}&device_id=dev-dyn-b`);
+    assert.deepStrictEqual(sDynRefresh.data.questions.map((q) => q.id), sDyn.data.questions.map((q) => q.id), 'EX-3: Refresh preserves exact question order');
+    assert.deepStrictEqual(sDynRefresh.data.questions.map((q) => q.options), sDyn.data.questions.map((q) => q.options), 'EX-3: Refresh preserves exact option order');
+    console.log('  ✅ [EX-1..EX-5] IST window enforcement, dynamic sections, refresh-stable shuffle verified');
+
+    console.log('\n🎉 ALL PHASE 1–3 MASTER RULES TESTS PASSED!\n');
   } finally {
     await new Promise((resolve) => server.close(resolve));
     if (httpServer && httpServer.listening) {

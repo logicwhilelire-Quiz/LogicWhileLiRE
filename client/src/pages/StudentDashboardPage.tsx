@@ -800,10 +800,20 @@ export default function StudentDashboardPage() {
                                 <IconClock size={14} color="currentColor" /> Duration: <strong style={{ color: 'var(--color-text)' }}>{exam.duration_minutes || 60} Minutes</strong>
                               </div>
                               {exam.start_time && !Number.isNaN(new Date(exam.start_time).getTime()) && (
-                                <div>Schedule (Formality): {new Date(exam.start_time).toLocaleDateString()} &bull; Opens on Admin Start</div>
+                                <div>
+                                  Opens (IST):{' '}
+                                  <strong style={{ color: 'var(--color-text)' }}>
+                                    {new Date(exam.start_time).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata', day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit', hour12: true })} IST
+                                  </strong>
+                                </div>
                               )}
                               {exam.end_time && !Number.isNaN(new Date(exam.end_time).getTime()) && (
-                                <div>Window Until: {new Date(exam.end_time).toLocaleDateString()}</div>
+                                <div>
+                                  Closes (IST):{' '}
+                                  <strong style={{ color: 'var(--color-text)' }}>
+                                    {new Date(exam.end_time).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata', day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit', hour12: true })} IST
+                                  </strong>
+                                </div>
                               )}
                             </div>
                           </div>

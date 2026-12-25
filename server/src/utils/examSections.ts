@@ -84,6 +84,7 @@ export function buildExamSectionSummary(
   // Include configured blueprint sections that might also have metadata descriptions
   if (Array.isArray(sectionMeta)) {
     for (const m of sectionMeta) {
+      if (!m || (m as any).type === '__proctoring_config' || m.name === '__proctoring_config') continue;
       const key = String(m?.name || m?.title || '').trim();
       if (key && !grouped.has(key)) {
         const lowerT = String(m?.type || 'mcq').toLowerCase();
