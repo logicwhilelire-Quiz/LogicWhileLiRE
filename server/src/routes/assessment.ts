@@ -51,31 +51,34 @@ router.get('/lobby-status', adminAuth, requireRole('super_admin', 'admin', 'insp
  */
 router.get('/metadata', async (_req, res) => {
   try {
-    const { supabase } = await import('../db/supabase');
-    const { getAcademicDropdownCatalog } = await import('../utils/academicCatalogStore');
-    const catalog = await getAcademicDropdownCatalog();
+    const [{ supabase }, { getAcademicDropdownCatalog }] = await Promise.all([
+      import('../db/supabase'),
+      import('../utils/academicCatalogStore'),
+    ]);
 
-    // Fetch active colleges where registration is enabled
-    const { data: colleges } = await supabase
-      .from('colleges')
-      .select('id, college_name, college_code, city, state, is_active, registration_enabled, is_archived')
-      .eq('is_active', true)
-      .eq('registration_enabled', true);
-
-    // Fetch cohorts (branches)
-    const { data: cohorts } = await supabase
-      .from('cohorts')
-      .select('id, college_id, name, degree, branch, year_of_passing, yop');
-
-    // Fetch academic years
-    const { data: academicYears } = await supabase
-      .from('academic_years')
-      .select('id, college_id, year, is_active');
-
-    // Fetch sections
-    const { data: sections } = await supabase
-      .from('sections')
-      .select('id, college_id, cohort_id, name, section_name');
+    const [
+      catalog,
+      { data: colleges },
+      { data: cohorts },
+      { data: academicYears },
+      { data: sections },
+    ] = await Promise.all([
+      getAcademicDropdownCatalog(),
+      supabase
+        .from('colleges')
+        .select('id, college_name, college_code, city, state, is_active, registration_enabled, is_archived')
+        .eq('is_active', true)
+        .eq('registration_enabled', true),
+      supabase
+        .from('cohorts')
+        .select('id, college_id, name, degree, branch, year_of_passing, yop'),
+      supabase
+        .from('academic_years')
+        .select('id, college_id, year, is_active'),
+      supabase
+        .from('sections')
+        .select('id, college_id, cohort_id, name, section_name'),
+    ]);
 
     const formattedColleges = (colleges || [])
       .filter((c: any) => !c.is_archived)

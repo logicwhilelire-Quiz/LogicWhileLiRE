@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { motion, AnimatePresence } from 'framer-motion'
 import { FilesetResolver, FaceDetector as MpFaceDetector } from '@mediapipe/tasks-vision'
+import { MEDIAPIPE_BASE_PATH } from '../../utils/faceDetectorPreload'
 
 export type FaceStatus =
   | 'ok'
@@ -17,7 +18,7 @@ export type FaceStatus =
 let cachedVisionPromise: ReturnType<typeof FilesetResolver.forVisionTasks> | null = null
 function getVisionWasm() {
   if (!cachedVisionPromise) {
-    cachedVisionPromise = FilesetResolver.forVisionTasks('/mediapipe/wasm').catch((err) => {
+    cachedVisionPromise = FilesetResolver.forVisionTasks(`${MEDIAPIPE_BASE_PATH}/wasm`).catch((err) => {
       cachedVisionPromise = null
       throw err
     })
@@ -239,7 +240,7 @@ export default function ExamFaceMonitor({
           const vision = await getVisionWasm()
           mpDetector = await MpFaceDetector.createFromOptions(vision, {
             baseOptions: {
-              modelAssetPath: '/mediapipe/models/blaze_face_short_range.tflite',
+              modelAssetPath: `${MEDIAPIPE_BASE_PATH}/models/blaze_face_short_range.tflite`,
             },
             runningMode: 'VIDEO',
             minDetectionConfidence: 0.45,
