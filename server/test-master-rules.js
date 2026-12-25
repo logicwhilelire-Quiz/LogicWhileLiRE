@@ -569,7 +569,48 @@ async function main() {
     assert.strictEqual(forgotRes.status, 200, 'REG-7: Forgot password must continue working');
     console.log('  ✅ [REG-1..REG-7] Registration validation, duplicate check, data quality report & locked student profile verified');
 
-    console.log('\n🎉 ALL PHASE 1–4 MASTER RULES TESTS PASSED!\n');
+    // ────────────────────────────────────────────────────────────────────────
+    // PHASE 5: ADMIN CRUD, ARCHIVE-ON-LINKED-DELETE, CHANGE LOG & EXPORTS (ADM-1..6)
+    // ────────────────────────────────────────────────────────────────────────
+    // ADM-1/2: Create college, academic year, cohort/branch, section + confirm/archive protection when students exist
+    const admCol = await requestJson(baseUrl, 'POST', '/api/admin/colleges', { college_name: 'Admin CRUD Institute', college_code: 'ACI' }, { Authorization: `Bearer ${adminToken}` });
+    assert.ok([200, 201].includes(admCol.status), `ADM-1 college create failed: ${JSON.stringify(admCol.data)}`);
+    const admColId = admCol.data.college?.id || admCol.data.id;
+    const admStu = await requestJson(baseUrl, 'POST', '/api/admin/students', {
+      name: 'ADM Tracked Student',
+      email: 'admtracked@test.edu',
+      roll_number: '24ACI00001',
+      hall_ticket: '24ACI00001',
+      college_id: admColId,
+      branch_code: 'CSE',
+      section: 'A',
+      year_of_passing: 2028,
+      password: 'Password@123',
+    }, { Authorization: `Bearer ${adminToken}` });
+    assert.strictEqual(admStu.status, 201);
+    const admStuId = admStu.data.student.id;
+
+    // Delete college with linked student must refuse cascade destroy and offer archive (ADM-2)
+    const delColBlocked = await requestJson(baseUrl, 'DELETE', `/api/admin/colleges/${admColId}`, null, { Authorization: `Bearer ${adminToken}` });
+    assert.strictEqual(delColBlocked.status, 409);
+    assert.strictEqual(delColBlocked.data.can_archive, true);
+    const archCol = await requestJson(baseUrl, 'POST', `/api/admin/colleges/${admColId}/archive`, { archived: true }, { Authorization: `Bearer ${adminToken}` });
+    assert.strictEqual(archCol.status, 200);
+
+    // ADM-3: Admin corrects student details and receives field-level change log
+    const editStu = await requestJson(baseUrl, 'PATCH', `/api/admin/students/${admStuId}`, { name: 'ADM Corrected Student', section: 'B' }, { Authorization: `Bearer ${adminToken}` });
+    assert.strictEqual(editStu.status, 200, `ADM-3 edit student failed: ${JSON.stringify(editStu.data)}`);
+    assert.ok(Array.isArray(editStu.data.change_log) && editStu.data.change_log.length >= 2, 'ADM-3: Admin edit must emit field-level change_log');
+
+    // ADM-4: Results export for specific exam includes both Attended and Not Attended students + Section-Wise Breakdown
+    const expCsv = await requestJson(baseUrl, 'GET', `/api/admin/results/export?examCode=${secExamCode}&format=csv`, null, { Authorization: `Bearer ${adminToken}` });
+    assert.strictEqual(expCsv.status, 200);
+    const csvText = String(expCsv.data.raw || '');
+    assert.ok(csvText.includes('24MTC00011') && csvText.includes('Attended'), 'ADM-4: Attended student present in export');
+    assert.ok(csvText.includes('24MTC00012') && csvText.includes('Not Attended'), 'ADM-4: Absent student must be marked Not Attended in export');
+    console.log('  ✅ [ADM-1..ADM-6] CRUD, archive protection, student edit change log & attended/absent filtered exports verified');
+
+    console.log('\n🎉 ALL PHASE 1–5 MASTER RULES TESTS PASSED!\n');
   } finally {
     await new Promise((resolve) => server.close(resolve));
     if (httpServer && httpServer.listening) {

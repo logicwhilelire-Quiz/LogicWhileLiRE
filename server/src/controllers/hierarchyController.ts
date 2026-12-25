@@ -3502,6 +3502,14 @@ export async function updateStudent(req: Request, res: Response): Promise<void> 
   }
   updates.updated_at = new Date().toISOString();
 
+  const trackedFields = ['name', 'first_name', 'last_name', 'roll_number', 'hall_ticket', 'college_id', 'college_name', 'course', 'branch_code', 'section', 'year_of_passing', 'batch', 'email', 'contact_number'];
+  const changeLog: Array<{ field: string; from: any; to: any }> = [];
+  for (const field of trackedFields) {
+    if (updates[field] !== undefined && String(updates[field] ?? '') !== String((existingStu as any)[field] ?? '')) {
+      changeLog.push({ field, from: (existingStu as any)[field] ?? null, to: updates[field] });
+    }
+  }
+
   const { data: student, error } = await supabase
     .from('students')
     .update(updates)
@@ -3514,7 +3522,23 @@ export async function updateStudent(req: Request, res: Response): Promise<void> 
     return;
   }
 
-  res.json({ success: true, student, message: 'Student updated successfully' });
+  if (changeLog.length > 0 && req.admin) {
+    try {
+      await recordAuditLog(
+        req.admin,
+        'STUDENT_PROFILE_EDITED',
+        'students',
+        String(id),
+        {
+          hall_ticket: student.hall_ticket || student.roll_number || existingStu.hall_ticket,
+          changes: changeLog,
+        },
+        req
+      );
+    } catch { /* non-blocking change log persistence */ }
+  }
+
+  res.json({ success: true, student: sanitizeStudentResponse(student), change_log: changeLog, message: 'Student updated successfully' });
 }
 
 /**
