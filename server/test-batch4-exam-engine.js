@@ -185,7 +185,8 @@ async function run() {
     );
     assert.strictEqual(startRes.status, 200);
     assert.strictEqual(startRes.data.server_shuffled, true);
-    assert.strictEqual(startRes.data.questions.length, 2);
+    assert.strictEqual(startRes.data.exam.total_questions, 2);
+    assert.strictEqual(startRes.data.questions.length, 1, 'SEC-2: /start returns only active Reasoning section');
     const q1 = startRes.data.questions.find((q) => q.id === 'q-b4-1');
     assert.notDeepStrictEqual(q1.options, ['Ans1', 'Ans2', 'Ans3', 'Ans4'], 'Server /start must shuffle question options');
     console.log('  ✅ [2] Early instructions-skip blocked & unified Inspector start + shuffled options verified');
@@ -218,6 +219,8 @@ async function run() {
     assert.ok(['completed', 'locked'].includes(advRes.data.section_timers.sections.Reasoning.status));
     assert.strictEqual(advRes.data.section_timers.sections.Reasoning.remaining_seconds, 0);
     assert.strictEqual(advRes.data.active_section, 'Essay');
+    assert.strictEqual(advRes.data.questions.length, 1);
+    assert.strictEqual(advRes.data.questions[0].section, 'Essay');
     console.log('  ✅ [3] Server-side section lock (409) & sequential section transition (200) verified');
 
     // [4] Upload Confirm Auto-Saves Paper to Exam Paper Library + PATCH Edit Supported

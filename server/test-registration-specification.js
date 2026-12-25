@@ -62,16 +62,17 @@ async function runGateSpecificationTests() {
   }
   console.log('  ✅ Alphabetic and min-length rules enforced for candidate names.');
 
-  // Test 3: Validation constraints on Year of Passing (Discrete: 2027..2030)
-  console.log('\n[3/10] Testing discrete Cohort Normalization (Batches 2027-2030)...');
-  const valid2027 = candidateRegisterSchema.safeParse({ ...specPayload, year_of_passing: 2027 });
-  const valid2030 = candidateRegisterSchema.safeParse({ ...specPayload, year_of_passing: 2030 });
-  const invalid2025 = candidateRegisterSchema.safeParse({ ...specPayload, year_of_passing: 2025 });
-  const invalid2031 = candidateRegisterSchema.safeParse({ ...specPayload, year_of_passing: 2031 });
-  if (!valid2027.success || !valid2030.success || invalid2025.success || invalid2031.success) {
-    throw new Error('Year of Passing must be strictly discrete values: 2027, 2028, 2029, 2030!');
+  // Test 3: Validation constraints on Year of Passing (REG-5 Admin-managed batches: 1990..2045)
+  console.log('\n[3/10] Testing Cohort Normalization (Admin-managed Batches 1990-2045)...');
+  const valid2025 = candidateRegisterSchema.safeParse({ ...specPayload, year_of_passing: 2025 });
+  const valid2028 = candidateRegisterSchema.safeParse({ ...specPayload, year_of_passing: 2028 });
+  const valid2031 = candidateRegisterSchema.safeParse({ ...specPayload, year_of_passing: 2031 });
+  const invalid1989 = candidateRegisterSchema.safeParse({ ...specPayload, year_of_passing: 1989 });
+  const invalid2046 = candidateRegisterSchema.safeParse({ ...specPayload, year_of_passing: 2046 });
+  if (!valid2025.success || !valid2028.success || !valid2031.success || invalid1989.success || invalid2046.success) {
+    throw new Error('Year of Passing must allow admin-managed range 1990..2045 and reject out-of-range values!');
   }
-  console.log('  ✅ Discrete YOP cohort restriction verified (2027, 2028, 2029, 2030 allowed only).');
+  console.log('  ✅ Admin-managed YOP batch range verified (1990..2045 allowed, out-of-range rejected).');
 
   // Test 4: Dynamic Sections Selection (supports 10+ admin-configured sections while rejecting invalid chars)
   console.log('\n[4/10] Testing Dynamic Classroom section validation (10+ sections supported)...');

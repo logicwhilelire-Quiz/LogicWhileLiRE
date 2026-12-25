@@ -234,11 +234,47 @@ export default function ResultECPage() {
   const leaderboardRoute = examCode ? `/leaderboard/${examCode}` : '/leaderboard'
   const showLeaderboardBtn = Boolean(examCode && isLeaderboardStaff)
   const isStaffViewer = hasStaffToken()
-  const isResultsPendingPublish = result?.results_published === false && !isStaffViewer
+  const isResultsPendingPublish = Boolean(result && result.results_published !== true && !isStaffViewer)
   void lbPublished
 
+  // Auto-poll briefly when essay AI evaluation is still queued ('pending')
   useEffect(() => {
-    if (examCode && (!result || !Array.isArray(result.question_review) || result.question_review.length === 0)) {
+    if (!examCode || !String(hallTicket || '').trim()) return;
+    if (isResultsPendingPublish) return;
+    if (result?.essay_eval_status !== 'pending') return;
+
+    let cancelled = false;
+    let attempts = 0;
+    const poll = async () => {
+      if (cancelled || attempts >= 6) return;
+      attempts += 1;
+      try {
+        const tabSessionToken = sessionStorage.getItem(`lw_tab_token_${examCode.toUpperCase()}`) || undefined;
+        const authTok = getActivePortalToken(isStaffViewer);
+        const r = await axios.get(`${BASE}/api/exam-code/${examCode}/result`, {
+          params: { hallTicket, ...(tabSessionToken ? { session_token: tabSessionToken } : {}) },
+          withCredentials: true,
+          headers: authTok ? { Authorization: `Bearer ${authTok}` } : undefined,
+        });
+        const apiData = r.data?.data || r.data?.result || null;
+        if (!cancelled && apiData && apiData.essay_eval_status && apiData.essay_eval_status !== 'pending') {
+          setResult((prev) => (prev ? { ...prev, ...apiData } : apiData));
+          return;
+        }
+      } catch { }
+      if (!cancelled && attempts < 6) {
+        setTimeout(poll, 2500);
+      }
+    };
+    const tId = setTimeout(poll, 2200);
+    return () => {
+      cancelled = true;
+      clearTimeout(tId);
+    };
+  }, [examCode, hallTicket, isResultsPendingPublish, result?.essay_eval_status, isStaffViewer]);
+
+  useEffect(() => {
+    if (examCode && !result) {
       if (!String(hallTicket || '').trim()) {
         setLoading(false)
       } else {
@@ -280,14 +316,7 @@ export default function ResultECPage() {
             });
         });
     }
-    // Auto-scroll smoothly when navigated specifically to Answer Sheet from Student Dashboard
-    const params = new URLSearchParams(location.search)
-    if (location.hash === '#answer-sheet' || params.get('tab') === 'answers' || rawState?.openAnswerSheet) {
-      setTimeout(() => {
-        document.getElementById('answer-sheet')?.scrollIntoView({ behavior: 'smooth', block: 'start' })
-      }, 280)
-    }
-  }, [examCode, hallTicket, result, isLeaderboardStaff, isStaffViewer, location.hash, location.search, rawState?.openAnswerSheet])
+  }, [examCode, hallTicket, result, isLeaderboardStaff, isStaffViewer])
 
   const handleCertMouseMove = (e: React.MouseEvent<HTMLDivElement>) => {
     const rect = e.currentTarget.getBoundingClientRect()
@@ -480,7 +509,278 @@ export default function ResultECPage() {
             </button>
           </div>
         )}
-        {!isResultsPendingPublish && (
+        {!isResultsPendingPublish && !isStaffViewer && (() => {
+          const cVal = Number(resolvedCorrect ?? 0)
+          const wVal = Number(resolvedWrong ?? 0)
+          const uVal = Number(activeResult.unanswered ?? 0)
+          const pieData = [
+            { name: 'Correct', value: cVal, color: '#10B981' },
+            { name: 'Wrong', value: wVal, color: '#EF4444' },
+            { name: 'Skipped', value: uVal, color: '#F59E0B' },
+          ].filter(d => d.value > 0)
+          const secHighlights = Array.isArray(activeResult.highlights?.sections) ? activeResult.highlights!.sections : []
+          const barData = secHighlights.map((s) => ({
+            section: s.section.length > 16 ? `${s.section.slice(0, 15)}…` : s.section,
+            Score: Number(s.score || 0),
+            MaxMarks: Number(s.max_score || 0),
+          }))
+          const vCount = Number((activeResult as any).violation_count ?? (activeResult as any).violations ?? 0)
+          const vTimeline = Array.isArray(activeResult.violation_timeline) ? activeResult.violation_timeline : []
+
+          return (
+          <div style={{ maxWidth: 940, margin: '28px auto 56px', padding: '0 16px' }}>
+            {isTerminated && (
+              <div
+                style={{
+                  marginBottom: 20,
+                  padding: '14px 18px',
+                  background: 'rgba(239, 68, 68, 0.12)',
+                  border: '1.5px solid #EF4444',
+                  borderRadius: 12,
+                  color: '#FCA5A5',
+                  fontSize: '0.9rem',
+                  textAlign: 'center',
+                }}
+              >
+                <strong>Attempt Terminated &amp; Disqualified</strong> — {activeResult.termination_reason || 'Maximum proctoring violations reached'}
+              </div>
+            )}
+
+            {/* Score, Correct Answers, Percentage & Ranking Summary (View-Only, Zero Downloads / Zero Keys) */}
+            <div
+              data-testid="student-score-only-card"
+              style={{
+                background: 'var(--color-surface)',
+                border: '1.5px solid var(--color-border)',
+                borderRadius: 18,
+                padding: '28px 24px',
+                textAlign: 'center',
+                boxShadow: '0 12px 32px rgba(0,0,0,0.18)',
+                marginBottom: 24,
+              }}
+            >
+              <div style={{ fontSize: '0.78rem', fontWeight: 800, letterSpacing: '0.08em', textTransform: 'uppercase', color: '#FFB400', marginBottom: 6 }}>
+                Official Assessment Score · {examCode}
+              </div>
+              <h1 style={{ fontFamily: 'var(--font-display)', fontSize: 'clamp(2.4rem, 5vw, 3.4rem)', fontWeight: 900, color: scoreColor, margin: '6px 0 4px' }}>
+                {animatedPct.toFixed(1)}%
+              </h1>
+              <p style={{ fontSize: '1rem', fontWeight: 700, color: isTerminated ? '#EF4444' : passed ? 'var(--color-success)' : 'var(--color-danger)', margin: '0 0 22px' }}>
+                {isTerminated ? 'Disqualified' : passed ? 'Assessment Qualified' : 'Assessment Completed'}
+              </p>
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(150px, 1fr))', gap: 12 }}>
+                <div style={{ background: 'var(--color-bg)', border: '1px solid var(--color-border)', borderRadius: 12, padding: '14px 10px' }}>
+                  <div style={{ fontSize: '0.72rem', color: 'var(--color-text-muted)', fontWeight: 700, textTransform: 'uppercase', marginBottom: 4 }}>
+                    Total Marks
+                  </div>
+                  <div style={{ fontSize: '1.35rem', fontWeight: 800, color: 'var(--color-text)' }}>
+                    {Math.round(animatedScore)} / {resolvedTotalMarks}
+                  </div>
+                </div>
+                <div style={{ background: 'var(--color-bg)', border: '1px solid var(--color-border)', borderRadius: 12, padding: '14px 10px' }}>
+                  <div style={{ fontSize: '0.72rem', color: 'var(--color-text-muted)', fontWeight: 700, textTransform: 'uppercase', marginBottom: 4 }}>
+                    Correct Answers
+                  </div>
+                  <div style={{ fontSize: '1.35rem', fontWeight: 800, color: '#10B981' }}>
+                    {resolvedCorrect !== undefined ? Math.round(animatedCorrect) : 0}
+                  </div>
+                </div>
+                <div style={{ background: 'var(--color-bg)', border: '1px solid var(--color-border)', borderRadius: 12, padding: '14px 10px' }}>
+                  <div style={{ fontSize: '0.72rem', color: 'var(--color-text-muted)', fontWeight: 700, textTransform: 'uppercase', marginBottom: 4 }}>
+                    Percentage
+                  </div>
+                  <div style={{ fontSize: '1.35rem', fontWeight: 800, color: scoreColor }}>
+                    {animatedPct.toFixed(1)}%
+                  </div>
+                </div>
+                {rankTarget > 0 && totalCandidates > 0 && (
+                  <div style={{ background: 'var(--color-bg)', border: '1px solid var(--color-border)', borderRadius: 12, padding: '14px 10px' }}>
+                    <div style={{ fontSize: '0.72rem', color: 'var(--color-text-muted)', fontWeight: 700, textTransform: 'uppercase', marginBottom: 4 }}>
+                      Rank Standing
+                    </div>
+                    <div style={{ fontSize: '1.35rem', fontWeight: 800, color: '#2563EB' }}>
+                      #{animatedRank} / {totalCandidates}
+                    </div>
+                  </div>
+                )}
+              </div>
+            </div>
+
+            {/* Section-Wise Scores + Highlights (NO Questions / Answers / Answer Key) */}
+            {secHighlights.length > 0 && (
+              <div style={{ background: 'var(--color-surface)', border: '1px solid var(--color-border)', borderRadius: 16, padding: '20px 22px', marginBottom: 22 }}>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 10, marginBottom: 14 }}>
+                  <h3 style={{ margin: 0, fontSize: '1.05rem', fontWeight: 800, color: 'var(--color-text)' }}>
+                    Section-Wise Score &amp; Performance Highlights
+                  </h3>
+                  {activeResult.highlights?.caliber_band && (
+                    <span style={{ fontSize: '0.75rem', fontWeight: 800, color: '#FFB400', padding: '4px 10px', borderRadius: 999, background: 'rgba(255,180,0,0.14)', border: '1px solid rgba(255,180,0,0.35)' }}>
+                      {activeResult.highlights.caliber_band}
+                    </span>
+                  )}
+                </div>
+                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(210px, 1fr))', gap: 10 }}>
+                  {[...secHighlights]
+                    .sort((a: any, b: any) => {
+                      const oa = Number.isFinite(Number(a?.order)) ? Number(a.order) : Number.MAX_SAFE_INTEGER
+                      const ob = Number.isFinite(Number(b?.order)) ? Number(b.order) : Number.MAX_SAFE_INTEGER
+                      if (oa !== ob) return oa - ob
+                      return String(a.section).localeCompare(String(b.section), undefined, { numeric: true, sensitivity: 'base' })
+                    })
+                    .map((sec) => (
+                      <div key={sec.section} style={{ background: 'var(--color-bg)', border: '1px solid var(--color-border)', borderRadius: 10, padding: '10px 12px' }}>
+                        <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.82rem', fontWeight: 700, marginBottom: 6 }}>
+                          <span>{sec.section}</span>
+                          <span style={{ color: 'var(--lw-gold-text, #FFB400)' }}>
+                            {sec.max_score > 0 ? `${sec.score} / ${sec.max_score}` : 'Essay / NA'}
+                          </span>
+                        </div>
+                        <div style={{ height: 6, borderRadius: 999, background: 'rgba(148,163,184,0.2)', overflow: 'hidden', marginBottom: 6 }}>
+                          <div style={{ width: `${Math.max(4, sec.accuracy_pct)}%`, height: '100%', background: sec.accuracy_pct >= 70 ? '#10B981' : sec.accuracy_pct >= 45 ? '#F59E0B' : '#EF4444' }} />
+                        </div>
+                        <div style={{ fontSize: '0.72rem', color: 'var(--color-text-muted)' }}>
+                          {sec.correct} correct ({sec.accuracy_pct}% accuracy)
+                        </div>
+                      </div>
+                    ))}
+                </div>
+              </div>
+            )}
+
+            {/* Small Pie Chart & Visual Score Graph */}
+            {(pieData.length > 0 || barData.length > 0) && (
+              <div style={{ background: 'var(--color-surface)', border: '1px solid var(--color-border)', borderRadius: 16, padding: '20px 22px', marginBottom: 22 }}>
+                <h3 style={{ margin: '0 0 14px', fontSize: '1.05rem', fontWeight: 800, color: 'var(--color-text)' }}>
+                  Visual Score &amp; Section Chart
+                </h3>
+                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(260px, 1fr))', gap: 18 }}>
+                  {pieData.length > 0 && (
+                    <div style={{ background: 'var(--color-bg)', border: '1px solid var(--color-border)', borderRadius: 12, padding: 12 }}>
+                      <div style={{ fontSize: '0.78rem', fontWeight: 700, color: 'var(--color-text-muted)', marginBottom: 6, textAlign: 'center' }}>
+                        Score Response Pie
+                      </div>
+                      <div style={{ width: '100%', height: 210 }}>
+                        <ResponsiveContainer width="100%" height={210}>
+                          <PieChart>
+                            <Pie data={pieData} dataKey="value" nameKey="name" cx="50%" cy="50%" innerRadius={42} outerRadius={72} paddingAngle={3}>
+                              {pieData.map((entry, idx) => (
+                                <Cell key={idx} fill={entry.color} />
+                              ))}
+                            </Pie>
+                            <Tooltip />
+                            <Legend />
+                          </PieChart>
+                        </ResponsiveContainer>
+                      </div>
+                    </div>
+                  )}
+                  {barData.length > 0 && (
+                    <div style={{ background: 'var(--color-bg)', border: '1px solid var(--color-border)', borderRadius: 12, padding: 12 }}>
+                      <div style={{ fontSize: '0.78rem', fontWeight: 700, color: 'var(--color-text-muted)', marginBottom: 6, textAlign: 'center' }}>
+                        Section Marks
+                      </div>
+                      <div style={{ width: '100%', height: 210 }}>
+                        <ResponsiveContainer width="100%" height={210}>
+                          <BarChart data={barData} margin={{ top: 8, right: 12, left: 0, bottom: 8 }}>
+                            <CartesianGrid strokeDasharray="3 3" stroke="rgba(148,163,184,0.2)" />
+                            <XAxis dataKey="section" tick={{ fill: '#94A3B8', fontSize: 10 }} />
+                            <YAxis tick={{ fill: '#94A3B8', fontSize: 10 }} />
+                            <Tooltip />
+                            <Legend />
+                            <Bar dataKey="Score" fill="#FF7A00" radius={[4, 4, 0, 0]} />
+                            <Bar dataKey="MaxMarks" fill="#2563EB" radius={[4, 4, 0, 0]} />
+                          </BarChart>
+                        </ResponsiveContainer>
+                      </div>
+                    </div>
+                  )}
+                </div>
+              </div>
+            )}
+
+            {/* Recorded Proctoring Violations (Each Violation Listed) */}
+            <div style={{ background: 'var(--color-surface)', border: '1px solid var(--color-border)', borderRadius: 16, padding: '18px 22px', marginBottom: 24 }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: vTimeline.length > 0 ? 12 : 0 }}>
+                <span style={{ fontSize: '0.95rem', fontWeight: 800, color: 'var(--color-text)' }}>
+                  Proctoring Violations Recorded
+                </span>
+                <span style={{
+                  fontSize: '0.74rem',
+                  fontWeight: 800,
+                  padding: '3px 10px',
+                  borderRadius: 999,
+                  background: vCount > 0 ? 'rgba(239,68,68,0.14)' : 'rgba(16,185,129,0.14)',
+                  color: vCount > 0 ? '#EF4444' : '#10B981',
+                }}>
+                  {vCount} / 3 Violations
+                </span>
+              </div>
+              {vTimeline.length > 0 && (
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                  {vTimeline.map((vt, vIdx) => (
+                    <div
+                      key={vt.id || vIdx}
+                      style={{
+                        display: 'flex',
+                        justifyContent: 'space-between',
+                        gap: 10,
+                        padding: '8px 12px',
+                        borderRadius: 8,
+                        background: 'var(--color-bg)',
+                        border: '1px solid var(--color-border)',
+                        fontSize: '0.78rem',
+                      }}
+                    >
+                      <div>
+                        <strong style={{ color: 'var(--color-text)' }}>{vt.label}</strong>
+                        {vt.details && <div style={{ color: 'var(--color-text-muted)', marginTop: 2 }}>{vt.details}</div>}
+                      </div>
+                      {vt.timestamp && (
+                        <span style={{ color: 'var(--color-text-faint)', fontFamily: 'var(--font-mono)', whiteSpace: 'nowrap' }}>
+                          {new Date(vt.timestamp).toLocaleTimeString()}
+                        </span>
+                      )}
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+
+            <div style={{ display: 'flex', justifyContent: 'center', gap: 14, flexWrap: 'wrap' }}>
+              <Link to="/student/dashboard" style={{ textDecoration: 'none' }}>
+                <MagneticButton
+                  className="btn btn-primary btn-lg"
+                  style={{
+                    background: 'linear-gradient(135deg, #2563EB 0%, #1B5FB5 100%)',
+                    color: '#ffffff',
+                    fontWeight: 700,
+                    borderRadius: 12,
+                    padding: '12px 26px',
+                  }}
+                >
+                  Back to Student Dashboard
+                </MagneticButton>
+              </Link>
+              <Link to={`/reports/student/${hallTicket || '22R1KA0584'}?examCode=${encodeURIComponent(examCode || '')}`} style={{ textDecoration: 'none' }}>
+                <MagneticButton
+                  className="btn btn-outline btn-lg"
+                  style={{
+                    background: 'var(--color-surface)',
+                    border: '1.5px solid var(--color-border)',
+                    color: 'var(--color-text)',
+                    fontWeight: 700,
+                    borderRadius: 12,
+                    padding: '12px 24px',
+                  }}
+                >
+                  View Performance Report (View-Only)
+                </MagneticButton>
+              </Link>
+            </div>
+          </div>
+          )
+        })()}
+        {!isResultsPendingPublish && isStaffViewer && (
         <>
 
         {/* ─── SECURITY TERMINATION ALERT BANNER ─── */}
@@ -700,7 +1000,7 @@ export default function ResultECPage() {
                               overflow: 'hidden',
                               textOverflow: 'ellipsis',
                             }}>
-                              {cq.title || cq.text || `Coding Problem ${idx + 1}`}
+                              {isStaffViewer ? (cq.title || cq.text || `Coding Problem ${idx + 1}`) : (Number(cq.marks) === 0 ? `Essay Writing Task ${idx + 1}` : `Coding Problem ${idx + 1}`)}
                             </div>
                             <div style={{ fontSize: '0.72rem', color: 'var(--color-text-faint)', marginTop: 2 }}>
                               {Number(cq.marks) === 0 ? 'Marks: NA • AI / Faculty Essay Rubric' : `Weight: ${cq.marks ?? 10} marks • Subjective Grade`}
@@ -1320,8 +1620,8 @@ export default function ResultECPage() {
           </div>
         )}
 
-        {/* ─── ANSWER SHEET & OFFICIAL EXAM KEY (Student Review After Publication) ─── */}
-        {!isResultsPendingPublish && Array.isArray(activeResult.question_review) && activeResult.question_review.length > 0 && (() => {
+        {/* ─── ANSWER SHEET & OFFICIAL EXAM KEY (Staff-Only Audit View; Hidden from Students) ─── */}
+        {isStaffViewer && !isResultsPendingPublish && Array.isArray(activeResult.question_review) && activeResult.question_review.length > 0 && (() => {
           const allQs = activeResult.question_review || []
           const availableSections = Array.from(new Set(allQs.map((q) => String(q.section || 'General'))))
             .sort((a, b) => a.localeCompare(b, undefined, { numeric: true, sensitivity: 'base' }))
@@ -1643,21 +1943,355 @@ export default function ResultECPage() {
             </MagneticButton>
           </Link>
         </motion.div>
-        {!isResultsPendingPublish && activeResult.essay_rubric_reasons && typeof activeResult.essay_rubric_reasons === 'object' && (
-          <div style={{ maxWidth: 820, margin: '0 auto 32px', padding: '18px 22px', background: 'var(--color-surface)', border: '1px solid var(--color-border)', borderRadius: 12 }}>
-            <div style={{ fontWeight: 800, fontSize: '0.9rem', marginBottom: 8 }}>
-              Essay Evaluation Breakdown ({activeResult.essay_rating || 'Pending evaluation'} &bull; Marks: NA)
-            </div>
-            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: 10, fontSize: '0.8rem', color: 'var(--color-text-muted)' }}>
-              {Object.entries(activeResult.essay_rubric_reasons).map(([k, v]) => (
-                <div key={k} style={{ padding: '8px 10px', borderRadius: 8, background: 'rgba(255,255,255,0.03)', border: '1px solid var(--color-border)' }}>
-                  <div style={{ fontWeight: 700, textTransform: 'capitalize', color: 'var(--color-text)', marginBottom: 2 }}>{k}</div>
-                  <div>{String(v)}</div>
+        {!isResultsPendingPublish && !isStaffViewer && (() => {
+          const cVal = Number(resolvedCorrect ?? 0)
+          const wVal = Number(resolvedWrong ?? 0)
+          const uVal = Number(activeResult.unanswered ?? 0)
+          const pieData = [
+            { name: 'Correct', value: cVal, color: '#10B981' },
+            { name: 'Wrong', value: wVal, color: '#EF4444' },
+            { name: 'Skipped', value: uVal, color: '#F59E0B' },
+          ].filter(d => d.value > 0)
+          const secHighlights = Array.isArray(activeResult.highlights?.sections) ? activeResult.highlights!.sections : []
+          const barData = secHighlights.map((s) => ({
+            section: s.section.length > 16 ? `${s.section.slice(0, 15)}…` : s.section,
+            Score: Number(s.score || 0),
+            MaxMarks: Number(s.max_score || 0),
+          }))
+          const vCount = Number((activeResult as any).violation_count ?? (activeResult as any).violations ?? 0)
+          const vTimeline = Array.isArray(activeResult.violation_timeline) ? activeResult.violation_timeline : []
+
+          return (
+          <div style={{ maxWidth: 940, margin: '28px auto 56px', padding: '0 16px' }}>
+            {isTerminated && (
+              <div
+                style={{
+                  marginBottom: 20,
+                  padding: '14px 18px',
+                  background: 'rgba(239, 68, 68, 0.12)',
+                  border: '1.5px solid #EF4444',
+                  borderRadius: 12,
+                  color: '#FCA5A5',
+                  fontSize: '0.9rem',
+                  textAlign: 'center',
+                }}
+              >
+                <strong>Attempt Terminated &amp; Disqualified</strong> — {activeResult.termination_reason || 'Maximum proctoring violations reached'}
+              </div>
+            )}
+
+            {/* Score, Correct Answers, Percentage & Ranking Summary (View-Only, Zero Downloads / Zero Keys) */}
+            <div
+              data-testid="student-score-only-card"
+              style={{
+                background: 'var(--color-surface)',
+                border: '1.5px solid var(--color-border)',
+                borderRadius: 18,
+                padding: '28px 24px',
+                textAlign: 'center',
+                boxShadow: '0 12px 32px rgba(0,0,0,0.18)',
+                marginBottom: 24,
+              }}
+            >
+              <div style={{ fontSize: '0.78rem', fontWeight: 800, letterSpacing: '0.08em', textTransform: 'uppercase', color: '#FFB400', marginBottom: 6 }}>
+                Official Assessment Score · {examCode}
+              </div>
+              <h1 style={{ fontFamily: 'var(--font-display)', fontSize: 'clamp(2.4rem, 5vw, 3.4rem)', fontWeight: 900, color: scoreColor, margin: '6px 0 4px' }}>
+                {animatedPct.toFixed(1)}%
+              </h1>
+              <p style={{ fontSize: '1rem', fontWeight: 700, color: isTerminated ? '#EF4444' : passed ? 'var(--color-success)' : 'var(--color-danger)', margin: '0 0 22px' }}>
+                {isTerminated ? 'Disqualified' : passed ? 'Assessment Qualified' : 'Assessment Completed'}
+              </p>
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(150px, 1fr))', gap: 12 }}>
+                <div style={{ background: 'var(--color-bg)', border: '1px solid var(--color-border)', borderRadius: 12, padding: '14px 10px' }}>
+                  <div style={{ fontSize: '0.72rem', color: 'var(--color-text-muted)', fontWeight: 700, textTransform: 'uppercase', marginBottom: 4 }}>
+                    Total Marks
+                  </div>
+                  <div style={{ fontSize: '1.35rem', fontWeight: 800, color: 'var(--color-text)' }}>
+                    {Math.round(animatedScore)} / {resolvedTotalMarks}
+                  </div>
                 </div>
-              ))}
+                <div style={{ background: 'var(--color-bg)', border: '1px solid var(--color-border)', borderRadius: 12, padding: '14px 10px' }}>
+                  <div style={{ fontSize: '0.72rem', color: 'var(--color-text-muted)', fontWeight: 700, textTransform: 'uppercase', marginBottom: 4 }}>
+                    Correct Answers
+                  </div>
+                  <div style={{ fontSize: '1.35rem', fontWeight: 800, color: '#10B981' }}>
+                    {resolvedCorrect !== undefined ? Math.round(animatedCorrect) : 0}
+                  </div>
+                </div>
+                <div style={{ background: 'var(--color-bg)', border: '1px solid var(--color-border)', borderRadius: 12, padding: '14px 10px' }}>
+                  <div style={{ fontSize: '0.72rem', color: 'var(--color-text-muted)', fontWeight: 700, textTransform: 'uppercase', marginBottom: 4 }}>
+                    Percentage
+                  </div>
+                  <div style={{ fontSize: '1.35rem', fontWeight: 800, color: scoreColor }}>
+                    {animatedPct.toFixed(1)}%
+                  </div>
+                </div>
+                {rankTarget > 0 && totalCandidates > 0 && (
+                  <div style={{ background: 'var(--color-bg)', border: '1px solid var(--color-border)', borderRadius: 12, padding: '14px 10px' }}>
+                    <div style={{ fontSize: '0.72rem', color: 'var(--color-text-muted)', fontWeight: 700, textTransform: 'uppercase', marginBottom: 4 }}>
+                      Rank Standing
+                    </div>
+                    <div style={{ fontSize: '1.35rem', fontWeight: 800, color: '#2563EB' }}>
+                      #{animatedRank} / {totalCandidates}
+                    </div>
+                  </div>
+                )}
+              </div>
+            </div>
+
+            {/* Section-Wise Scores + Highlights (NO Questions / Answers / Answer Key) */}
+            {secHighlights.length > 0 && (
+              <div style={{ background: 'var(--color-surface)', border: '1px solid var(--color-border)', borderRadius: 16, padding: '20px 22px', marginBottom: 22 }}>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 10, marginBottom: 14 }}>
+                  <h3 style={{ margin: 0, fontSize: '1.05rem', fontWeight: 800, color: 'var(--color-text)' }}>
+                    Section-Wise Score &amp; Performance Highlights
+                  </h3>
+                  {activeResult.highlights?.caliber_band && (
+                    <span style={{ fontSize: '0.75rem', fontWeight: 800, color: '#FFB400', padding: '4px 10px', borderRadius: 999, background: 'rgba(255,180,0,0.14)', border: '1px solid rgba(255,180,0,0.35)' }}>
+                      {activeResult.highlights.caliber_band}
+                    </span>
+                  )}
+                </div>
+                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(210px, 1fr))', gap: 10 }}>
+                  {[...secHighlights]
+                    .sort((a: any, b: any) => {
+                      const oa = Number.isFinite(Number(a?.order)) ? Number(a.order) : Number.MAX_SAFE_INTEGER
+                      const ob = Number.isFinite(Number(b?.order)) ? Number(b.order) : Number.MAX_SAFE_INTEGER
+                      if (oa !== ob) return oa - ob
+                      return String(a.section).localeCompare(String(b.section), undefined, { numeric: true, sensitivity: 'base' })
+                    })
+                    .map((sec) => (
+                      <div key={sec.section} style={{ background: 'var(--color-bg)', border: '1px solid var(--color-border)', borderRadius: 10, padding: '10px 12px' }}>
+                        <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.82rem', fontWeight: 700, marginBottom: 6 }}>
+                          <span>{sec.section}</span>
+                          <span style={{ color: 'var(--lw-gold-text, #FFB400)' }}>
+                            {sec.max_score > 0 ? `${sec.score} / ${sec.max_score}` : 'Essay / NA'}
+                          </span>
+                        </div>
+                        <div style={{ height: 6, borderRadius: 999, background: 'rgba(148,163,184,0.2)', overflow: 'hidden', marginBottom: 6 }}>
+                          <div style={{ width: `${Math.max(4, sec.accuracy_pct)}%`, height: '100%', background: sec.accuracy_pct >= 70 ? '#10B981' : sec.accuracy_pct >= 45 ? '#F59E0B' : '#EF4444' }} />
+                        </div>
+                        <div style={{ fontSize: '0.72rem', color: 'var(--color-text-muted)' }}>
+                          {sec.correct} correct ({sec.accuracy_pct}% accuracy)
+                        </div>
+                      </div>
+                    ))}
+                </div>
+              </div>
+            )}
+
+            {/* Small Pie Chart & Visual Score Graph */}
+            {(pieData.length > 0 || barData.length > 0) && (
+              <div style={{ background: 'var(--color-surface)', border: '1px solid var(--color-border)', borderRadius: 16, padding: '20px 22px', marginBottom: 22 }}>
+                <h3 style={{ margin: '0 0 14px', fontSize: '1.05rem', fontWeight: 800, color: 'var(--color-text)' }}>
+                  Visual Score &amp; Section Chart
+                </h3>
+                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(260px, 1fr))', gap: 18 }}>
+                  {pieData.length > 0 && (
+                    <div style={{ background: 'var(--color-bg)', border: '1px solid var(--color-border)', borderRadius: 12, padding: 12 }}>
+                      <div style={{ fontSize: '0.78rem', fontWeight: 700, color: 'var(--color-text-muted)', marginBottom: 6, textAlign: 'center' }}>
+                        Score Response Pie
+                      </div>
+                      <div style={{ width: '100%', height: 210 }}>
+                        <ResponsiveContainer width="100%" height={210}>
+                          <PieChart>
+                            <Pie data={pieData} dataKey="value" nameKey="name" cx="50%" cy="50%" innerRadius={42} outerRadius={72} paddingAngle={3}>
+                              {pieData.map((entry, idx) => (
+                                <Cell key={idx} fill={entry.color} />
+                              ))}
+                            </Pie>
+                            <Tooltip />
+                            <Legend />
+                          </PieChart>
+                        </ResponsiveContainer>
+                      </div>
+                    </div>
+                  )}
+                  {barData.length > 0 && (
+                    <div style={{ background: 'var(--color-bg)', border: '1px solid var(--color-border)', borderRadius: 12, padding: 12 }}>
+                      <div style={{ fontSize: '0.78rem', fontWeight: 700, color: 'var(--color-text-muted)', marginBottom: 6, textAlign: 'center' }}>
+                        Section Marks
+                      </div>
+                      <div style={{ width: '100%', height: 210 }}>
+                        <ResponsiveContainer width="100%" height={210}>
+                          <BarChart data={barData} margin={{ top: 8, right: 12, left: 0, bottom: 8 }}>
+                            <CartesianGrid strokeDasharray="3 3" stroke="rgba(148,163,184,0.2)" />
+                            <XAxis dataKey="section" tick={{ fill: '#94A3B8', fontSize: 10 }} />
+                            <YAxis tick={{ fill: '#94A3B8', fontSize: 10 }} />
+                            <Tooltip />
+                            <Legend />
+                            <Bar dataKey="Score" fill="#FF7A00" radius={[4, 4, 0, 0]} />
+                            <Bar dataKey="MaxMarks" fill="#2563EB" radius={[4, 4, 0, 0]} />
+                          </BarChart>
+                        </ResponsiveContainer>
+                      </div>
+                    </div>
+                  )}
+                </div>
+              </div>
+            )}
+
+            {/* Recorded Proctoring Violations (Each Violation Listed) */}
+            <div style={{ background: 'var(--color-surface)', border: '1px solid var(--color-border)', borderRadius: 16, padding: '18px 22px', marginBottom: 24 }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: vTimeline.length > 0 ? 12 : 0 }}>
+                <span style={{ fontSize: '0.95rem', fontWeight: 800, color: 'var(--color-text)' }}>
+                  Proctoring Violations Recorded
+                </span>
+                <span style={{
+                  fontSize: '0.74rem',
+                  fontWeight: 800,
+                  padding: '3px 10px',
+                  borderRadius: 999,
+                  background: vCount > 0 ? 'rgba(239,68,68,0.14)' : 'rgba(16,185,129,0.14)',
+                  color: vCount > 0 ? '#EF4444' : '#10B981',
+                }}>
+                  {vCount} / 3 Violations
+                </span>
+              </div>
+              {vTimeline.length > 0 && (
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                  {vTimeline.map((vt, vIdx) => (
+                    <div
+                      key={vt.id || vIdx}
+                      style={{
+                        display: 'flex',
+                        justifyContent: 'space-between',
+                        gap: 10,
+                        padding: '8px 12px',
+                        borderRadius: 8,
+                        background: 'var(--color-bg)',
+                        border: '1px solid var(--color-border)',
+                        fontSize: '0.78rem',
+                      }}
+                    >
+                      <div>
+                        <strong style={{ color: 'var(--color-text)' }}>{vt.label}</strong>
+                        {vt.details && <div style={{ color: 'var(--color-text-muted)', marginTop: 2 }}>{vt.details}</div>}
+                      </div>
+                      {vt.timestamp && (
+                        <span style={{ color: 'var(--color-text-faint)', fontFamily: 'var(--font-mono)', whiteSpace: 'nowrap' }}>
+                          {new Date(vt.timestamp).toLocaleTimeString()}
+                        </span>
+                      )}
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+
+            <div style={{ display: 'flex', justifyContent: 'center', gap: 14, flexWrap: 'wrap' }}>
+              <Link to="/student/dashboard" style={{ textDecoration: 'none' }}>
+                <MagneticButton
+                  className="btn btn-primary btn-lg"
+                  style={{
+                    background: 'linear-gradient(135deg, #2563EB 0%, #1B5FB5 100%)',
+                    color: '#ffffff',
+                    fontWeight: 700,
+                    borderRadius: 12,
+                    padding: '12px 26px',
+                  }}
+                >
+                  Back to Student Dashboard
+                </MagneticButton>
+              </Link>
+              <Link to={`/reports/student/${hallTicket || '22R1KA0584'}?examCode=${encodeURIComponent(examCode || '')}`} style={{ textDecoration: 'none' }}>
+                <MagneticButton
+                  className="btn btn-outline btn-lg"
+                  style={{
+                    background: 'var(--color-surface)',
+                    border: '1.5px solid var(--color-border)',
+                    color: 'var(--color-text)',
+                    fontWeight: 700,
+                    borderRadius: 12,
+                    padding: '12px 24px',
+                  }}
+                >
+                  View Performance Report (View-Only)
+                </MagneticButton>
+              </Link>
             </div>
           </div>
-        )}
+          )
+        })()}
+        {!isResultsPendingPublish && isStaffViewer && (activeResult.essay_rating || activeResult.essay_eval_status === 'pending' || (activeResult.essay_rubric_reasons && typeof activeResult.essay_rubric_reasons === 'object')) && (() => {
+          const ratingStr = String(activeResult.essay_rating || (activeResult.essay_eval_status === 'pending' ? 'Pending evaluation' : 'Evaluated'))
+          const ratingLower = ratingStr.toLowerCase()
+          const ratingColor = ratingLower === 'excellent'
+            ? '#10B981'
+            : ratingLower === 'very good'
+              ? '#38BDF8'
+              : ratingLower === 'good'
+                ? '#FFB400'
+                : ratingLower === 'average'
+                  ? '#FF7A00'
+                  : ratingLower === 'poor'
+                    ? '#EF4444'
+                    : '#94A3B8'
+          const rubricObj = (activeResult.essay_rubric_reasons && typeof activeResult.essay_rubric_reasons === 'object')
+            ? activeResult.essay_rubric_reasons
+            : null
+          const essayPromptFeedback = (activeResult as any).essay_evaluation?.feedback || null
+
+          return (
+            <div
+              data-testid="ai-essay-scorecard"
+              style={{
+                maxWidth: 920,
+                margin: '0 auto 32px',
+                padding: '22px 24px',
+                background: 'var(--color-surface)',
+                border: `1.5px solid ${ratingColor}55`,
+                borderRadius: 16,
+                backdropFilter: 'blur(14px)',
+                boxShadow: '0 8px 28px rgba(0,0,0,0.18)',
+              }}
+            >
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 12, marginBottom: 14 }}>
+                <div>
+                  <div style={{ fontSize: '0.72rem', fontWeight: 800, textTransform: 'uppercase', letterSpacing: '0.07em', color: '#FFB400' }}>
+                    AI Essay Rubric Evaluation
+                  </div>
+                  <h3 style={{ margin: '2px 0 0', fontSize: '1.12rem', fontWeight: 800, color: 'var(--color-text)' }}>
+                    Writing Assessment Breakdown &bull; Marks: NA
+                  </h3>
+                </div>
+                <span
+                  style={{
+                    padding: '6px 14px',
+                    borderRadius: 999,
+                    fontSize: '0.84rem',
+                    fontWeight: 800,
+                    background: `${ratingColor}20`,
+                    border: `1.5px solid ${ratingColor}66`,
+                    color: ratingColor,
+                  }}
+                >
+                  {ratingStr}
+                </span>
+              </div>
+
+              {essayPromptFeedback && (
+                <p style={{ margin: '0 0 14px', fontSize: '0.84rem', lineHeight: 1.55, color: 'var(--color-text-muted)' }}>
+                  {essayPromptFeedback}
+                </p>
+              )}
+
+              {rubricObj && (
+                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(210px, 1fr))', gap: 10, fontSize: '0.8rem', color: 'var(--color-text-muted)' }}>
+                  {Object.entries(rubricObj).map(([k, v]) => (
+                    <div key={k} style={{ padding: '10px 12px', borderRadius: 10, background: 'rgba(255,255,255,0.03)', border: '1px solid var(--color-border)' }}>
+                      <div style={{ fontWeight: 800, fontSize: '0.72rem', textTransform: 'uppercase', letterSpacing: '0.05em', color: '#38BDF8', marginBottom: 4 }}>
+                        {k.replace(/_/g, ' ')}
+                      </div>
+                      <div style={{ lineHeight: 1.45, color: 'var(--color-text)' }}>{String(v)}</div>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          )
+        })()}
         </>
         )}
       </div>

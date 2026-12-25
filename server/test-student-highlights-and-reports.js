@@ -174,16 +174,14 @@ async function reqJson(baseUrl, method, reqPath, body = null, headers = {}) {
       },
     ]);
 
-    // 2. Result endpoint returns full Answer Sheet + Official Exam Key + Highlights
+    // 2. Result endpoint enforces no question paper/answer key leak to students while returning Highlights
     const rAlice = await reqJson(baseUrl, 'GET', `/api/exam-code/${examCode}/result?hallTicket=${stu1.hall_ticket}`, null, { Authorization: `Bearer ${stu1Tok}` });
     assert.strictEqual(rAlice.status, 200);
-    assert.strictEqual(rAlice.data.data.answer_reveal_enabled, true);
-    assert.strictEqual(rAlice.data.data.question_review.length, 2);
-    assert.strictEqual(rAlice.data.data.question_review[0].correct_answer, 'B');
-    assert.strictEqual(rAlice.data.data.question_review[0].student_answer, 'B');
+    assert.strictEqual(rAlice.data.data.answer_reveal_enabled, false);
+    assert.strictEqual(rAlice.data.data.question_review.length, 0, 'Student result view must NOT expose questions or answer key');
     assert.strictEqual(rAlice.data.data.highlights.accuracy_pct, 100);
     assert.strictEqual(rAlice.data.data.highlights.strongest_section, 'Reasoning Ability');
-    console.log('  ✅ [2] Result endpoint includes Complete Answer Sheet, Official Key & Highlights');
+    console.log('  ✅ [2] Result endpoint hides Answer Sheet/Key from students & returns Score + Highlights');
 
     // 3. Student Dashboard & Institutional Report show past terminated_cheating + completed attempts + Institutional Rank
     const dashBob = await reqJson(baseUrl, 'GET', '/api/student/dashboard', null, { Authorization: `Bearer ${stu2Tok}` });

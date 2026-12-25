@@ -280,12 +280,12 @@ export default function AdminMonitorPage() {
   }, [soundEnabled])
 
   /* ── Load authoritative snapshot from backend Admin Monitor API ── */
-  const loadSnapshot = useCallback(async (code: string, quiet: boolean = false) => {
+  const loadSnapshot = useCallback(async (code: string, quiet: boolean = false, fresh: boolean = false) => {
     const cleanCode = code.trim().toUpperCase()
     if (!cleanCode) return
     if (!quiet) setLoading(true)
     try {
-      const res = await axios.get(`${BASE_URL}/api/admin/monitor/${encodeURIComponent(cleanCode)}/snapshot`, {
+      const res = await axios.get(`${BASE_URL}/api/admin/monitor/${encodeURIComponent(cleanCode)}/snapshot${fresh ? '?fresh=1' : ''}`, {
         withCredentials: true,
         headers: adminHeaders(),
       })
@@ -443,7 +443,7 @@ export default function AdminMonitorPage() {
         undefined
       sock.emit('monitor:join', { examCode: cleanCode, token: staffTok })
       sock.emit('leaderboard:join', { examCode: cleanCode, token: staffTok })
-      sock.emit('lobby:join', { examCode: cleanCode })
+      sock.emit('lobby:join', { examCode: cleanCode, token: staffTok })
     })
     sock.on('disconnect', () => setSocketConnected(false))
 
@@ -1017,7 +1017,7 @@ export default function AdminMonitorPage() {
         { withCredentials: true, headers: adminHeaders() }
       )
       setActionNotice(releaseAll ? `Released all waiting lobby candidates for ${examCode}!` : `Released ${hallTicket} from Waiting Lobby!`)
-      await loadSnapshot(examCode, true)
+      await loadSnapshot(examCode, true, true)
     } catch (err: any) {
       setActionNotice(`Release notice: ${err?.response?.data?.error || err.message}`)
     } finally {
@@ -1035,7 +1035,7 @@ export default function AdminMonitorPage() {
         { withCredentials: true, headers: adminHeaders() }
       )
       setActionNotice(`Rejected ${hallTicket} from Waiting Lobby`)
-      await loadSnapshot(examCode, true)
+      await loadSnapshot(examCode, true, true)
     } catch {}
     setTimeout(() => setActionNotice(''), 3500)
   }
@@ -1049,7 +1049,7 @@ export default function AdminMonitorPage() {
         { withCredentials: true, headers: adminHeaders() }
       )
       setActionNotice(`Blocked ${hallTicket}`)
-      await loadSnapshot(examCode, true)
+      await loadSnapshot(examCode, true, true)
     } catch {}
     setTimeout(() => setActionNotice(''), 3500)
   }
@@ -1061,7 +1061,7 @@ export default function AdminMonitorPage() {
       await startExam(examCode, { allow_late_join: true })
       setExamStarted(true)
       setActionNotice(`LIVE LAUNCH DISPATCHED: ${examCode} started and all Waiting Lobby candidates unlocked!`)
-      await loadSnapshot(examCode, true)
+      await loadSnapshot(examCode, true, true)
     } catch (err: any) {
       setActionNotice(`Start failed: ${err?.response?.data?.error || err.message}`)
     } finally {

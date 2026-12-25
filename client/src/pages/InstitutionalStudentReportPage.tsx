@@ -37,6 +37,7 @@ export default function InstitutionalStudentReportPage() {
   const storedUser = storedUserStr ? JSON.parse(storedUserStr) : null
   const targetRoll = (paramHallTicket || storedUser?.hall_ticket || storedUser?.roll_number || '').trim()
 
+  const isStaffViewer = hasStaffToken()
   const [selectedExamCode, setSelectedExamCode] = useState<string>(initialExamCode)
   const [reportData, setReportData] = useState<any>(null)
   const [authNotice, setAuthNotice] = useState<string | null>(null)
@@ -396,48 +397,50 @@ export default function InstitutionalStudentReportPage() {
             </p>
           </div>
 
-          <div className="print-hide" style={{ display: 'flex', gap: 10 }}>
-            <button
-              onClick={handleExportCSV}
-              style={{
-                background: 'rgba(255, 180, 0, 0.1)',
-                border: '1px solid rgba(255, 180, 0, 0.3)',
-                color: '#FFB400',
-                borderRadius: 8,
-                height: 36,
-                padding: '0 14px',
-                fontSize: '0.8rem',
-                fontWeight: 600,
-                cursor: 'pointer',
-                display: 'flex',
-                alignItems: 'center',
-                gap: 7,
-              }}
-            >
-              <IconDownload size={15} color="#FFB400" />
-              <span>Export CSV</span>
-            </button>
-            <button
-              onClick={handlePrint}
-              style={{
-                background: '#1D4ED8',
-                border: '1px solid rgba(96, 165, 250, 0.35)',
-                color: '#FFFFFF',
-                borderRadius: 8,
-                height: 36,
-                padding: '0 16px',
-                fontSize: '0.8rem',
-                fontWeight: 600,
-                cursor: 'pointer',
-                display: 'flex',
-                alignItems: 'center',
-                gap: 7,
-              }}
-            >
-              <IconPrinter size={15} color="#FFFFFF" />
-              <span>Print / PDF Report</span>
-            </button>
-          </div>
+          {isStaffViewer && (
+            <div className="print-hide" style={{ display: 'flex', gap: 10 }}>
+              <button
+                onClick={handleExportCSV}
+                style={{
+                  background: 'rgba(255, 180, 0, 0.1)',
+                  border: '1px solid rgba(255, 180, 0, 0.3)',
+                  color: '#FFB400',
+                  borderRadius: 8,
+                  height: 36,
+                  padding: '0 14px',
+                  fontSize: '0.8rem',
+                  fontWeight: 600,
+                  cursor: 'pointer',
+                  display: 'flex',
+                  alignItems: 'center',
+                  gap: 7,
+                }}
+              >
+                <IconDownload size={15} color="#FFB400" />
+                <span>Export CSV</span>
+              </button>
+              <button
+                onClick={handlePrint}
+                style={{
+                  background: '#1D4ED8',
+                  border: '1px solid rgba(96, 165, 250, 0.35)',
+                  color: '#FFFFFF',
+                  borderRadius: 8,
+                  height: 36,
+                  padding: '0 16px',
+                  fontSize: '0.8rem',
+                  fontWeight: 600,
+                  cursor: 'pointer',
+                  display: 'flex',
+                  alignItems: 'center',
+                  gap: 7,
+                }}
+              >
+                <IconPrinter size={15} color="#FFFFFF" />
+                <span>Print / PDF Report</span>
+              </button>
+            </div>
+          )}
         </div>
 
         {/* Top Summary KPI Cards — Zero Fake Numbers */}
@@ -471,9 +474,9 @@ export default function InstitutionalStudentReportPage() {
           {[
             { id: 'section_analysis', label: '1. Section-Wise Analysis' },
             { id: 'comparison', label: '2. Cohort Comparison' },
-            { id: 'time_analysis', label: '3. Time Analysis' },
-            { id: 'progress', label: '4. Multi-Assessment Progress' },
-            { id: 'activity', label: '5. Enrollment & Integrity' },
+            ...(isStaffViewer ? [{ id: 'time_analysis', label: '3. Time Analysis' }] : []),
+            { id: 'progress', label: 'Multi-Assessment Progress' },
+            { id: 'activity', label: 'Enrollment & Integrity' },
           ].map((t) => (
             <button
               key={t.id}
@@ -703,7 +706,7 @@ export default function InstitutionalStudentReportPage() {
         )}
 
         {/* TAB 3: TIME ANALYSIS */}
-        {activeTab === 'time_analysis' && (
+        {activeTab === 'time_analysis' && isStaffViewer && (
           <div style={{ display: 'flex', flexDirection: 'column', gap: 24 }}>
             {hasAttempts ? (
               <div style={{ background: 'rgba(8, 18, 50, 0.85)', border: '1px solid rgba(255, 180, 0, 0.2)', borderRadius: 12, padding: 24 }}>

@@ -44,6 +44,8 @@ const testFiles = [
   'test-student-highlights-and-reports.js',
   'test-all-7-sections-sequence.js',
   'test-route-guards-rbac.js',
+  'test-result-publication-gating.js',
+  'test-lobby-delete-and-reports.js',
 ];
 
 console.log('================================================================');

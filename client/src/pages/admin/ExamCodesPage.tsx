@@ -4,7 +4,7 @@ import { motion, AnimatePresence } from 'framer-motion';
 import axios from 'axios';
 import AdminSidebar from '../../components/layout/AdminSidebar';
 import { API_BASE_URL } from '../../lib/config';
-import { getHierarchyOverview, validateAndPreviewQuestions, confirmImportQuestions, archiveExamById, startExam } from '../../lib/api';
+import { getHierarchyOverview, validateAndPreviewQuestions, confirmImportQuestions, archiveExamById, deleteExamCodeById, startExam } from '../../lib/api';
 import StudentPreviewModal from '../../components/exam/StudentPreviewModal';
 import LiveExamConfirmModal, { type AffectedLiveExamItem } from '../../components/admin/LiveExamConfirmModal';
 import PortalTableToolbar from '../../components/ui/PortalTableToolbar';
@@ -138,6 +138,10 @@ export default function ExamCodesPage() {
     watermark_show_exam_code: boolean;
     violation_action: 'terminate' | 'auto_submit' | 'warn';
     camera_persistence_seconds: number;
+    grace_period_seconds: number;
+    no_face_points: number;
+    multi_face_points: number;
+    look_away_warnings_per_violation: number;
   } | null>(null);
   const [editSaving, setEditSaving] = useState(false);
   const [liveConfirm, setLiveConfirm] = useState<{
@@ -147,6 +151,12 @@ export default function ExamCodesPage() {
     onProceed: () => Promise<void>;
   } | null>(null);
   const [liveConfirmLoading, setLiveConfirmLoading] = useState(false);
+  const [deleteExamCodeTarget, setDeleteExamCodeTarget] = useState<{
+    examCode: ExamCode;
+    warning?: string;
+    hasLinkedRecords?: boolean;
+  } | null>(null);
+  const [deletingExamCode, setDeletingExamCode] = useState(false);
   const fileRef = useRef<HTMLInputElement>(null);
 
   const [form, setForm] = useState({
@@ -293,11 +303,15 @@ export default function ExamCodesPage() {
           fullscreen_lock: editingCode.fullscreen_lock !== false,
           tab_switch_detection: editingCode.tab_switch_detection !== false,
           negative_marking: Number(editingCode.negative_marking || 0),
-          max_violations: Number(editingCode.max_violations || 5),
+          max_violations: Number(editingCode.max_violations || 3),
           watermark_opacity: Number(editingCode.watermark_opacity || 0.08),
           watermark_show_exam_code: editingCode.watermark_show_exam_code !== false,
           violation_action: editingCode.violation_action || 'terminate',
           camera_persistence_seconds: Number(editingCode.camera_persistence_seconds || 4),
+          grace_period_seconds: Math.max(0, Number(editingCode.grace_period_seconds || 0)),
+          no_face_points: Math.max(0, Number(editingCode.no_face_points ?? 1)),
+          multi_face_points: Math.max(0, Number(editingCode.multi_face_points ?? 2)),
+          look_away_warnings_per_violation: Math.max(1, Number(editingCode.look_away_warnings_per_violation || 3)),
           ...(confirmLiveExam ? { confirm_live_exam: true } : {}),
         },
       });
@@ -346,6 +360,45 @@ export default function ExamCodesPage() {
       } else {
         setError(data?.error || 'Archive action failed');
       }
+    }
+  }
+
+  async function handleConfirmDeleteExamCode(force = false, confirmLiveExam = false) {
+    if (!deleteExamCodeTarget) return;
+    const ec = deleteExamCodeTarget.examCode;
+    setDeletingExamCode(true);
+    setError('');
+    setSuccess('');
+    try {
+      const res = await deleteExamCodeById(ec.exam_code || String(ec.id), force, confirmLiveExam);
+      setExamCodes((prev) => prev.filter((c) => c.id !== ec.id));
+      setDeleteExamCodeTarget(null);
+      setSuccess(res.data?.message || `Exam "${ec.exam_name}" (${ec.exam_code}) deleted permanently.`);
+    } catch (err: any) {
+      const data = err?.response?.data;
+      if (err?.response?.status === 409 && data?.code === 'HAS_LINKED_RECORDS' && !force) {
+        setDeleteExamCodeTarget({
+          examCode: ec,
+          warning: data.error,
+          hasLinkedRecords: true,
+        });
+      } else if (err?.response?.status === 409 && data?.code === 'LIVE_EXAM_CONFIRMATION_REQUIRED' && !confirmLiveExam) {
+        setDeleteExamCodeTarget(null);
+        setLiveConfirm({
+          actionTitle: `Delete Live Exam (${ec.exam_code})`,
+          actionDescription: 'Deleting this live exam will also remove its questions and attempts if confirmed.',
+          affectedExams: data.affected_live_exams || [],
+          onProceed: async () => {
+            setDeleteExamCodeTarget({ examCode: ec, hasLinkedRecords: true });
+            await handleConfirmDeleteExamCode(force, true);
+          },
+        });
+      } else {
+        setError(data?.error || 'Failed to delete exam code.');
+        setDeleteExamCodeTarget(null);
+      }
+    } finally {
+      setDeletingExamCode(false);
     }
   }
 
@@ -644,11 +697,15 @@ export default function ExamCodesPage() {
                             fullscreen_lock: (ec as any).fullscreen_lock !== false,
                             tab_switch_detection: (ec as any).tab_switch_detection !== false,
                             negative_marking: Number(ec.negative_marking || 0),
-                            max_violations: Number(ec.max_violations || 5),
+                            max_violations: Number(ec.max_violations || 3),
                             watermark_opacity: Number((ec as any).watermark_opacity || 0.08),
                             watermark_show_exam_code: (ec as any).watermark_show_exam_code !== false,
                             violation_action: ((ec as any).violation_action || 'terminate') as 'terminate' | 'auto_submit' | 'warn',
                             camera_persistence_seconds: Number((ec as any).camera_persistence_seconds || 4),
+                            grace_period_seconds: Number((ec as any).grace_period_seconds || 0),
+                            no_face_points: Number((ec as any).no_face_points ?? 1),
+                            multi_face_points: Number((ec as any).multi_face_points ?? 2),
+                            look_away_warnings_per_violation: Number((ec as any).look_away_warnings_per_violation || 3),
                             ...(targetSection ? { _focusSection: targetSection } : {}),
                           } as any);
                           const downloadAllocationSheet = async (targetSection: string) => {
@@ -854,11 +911,15 @@ export default function ExamCodesPage() {
                             fullscreen_lock: (ec as any).fullscreen_lock !== false,
                             tab_switch_detection: (ec as any).tab_switch_detection !== false,
                             negative_marking: Number(ec.negative_marking || 0),
-                            max_violations: Number(ec.max_violations || 5),
+                            max_violations: Number(ec.max_violations || 3),
                             watermark_opacity: Number((ec as any).watermark_opacity || 0.08),
                             watermark_show_exam_code: (ec as any).watermark_show_exam_code !== false,
                             violation_action: ((ec as any).violation_action || 'terminate') as 'terminate' | 'auto_submit' | 'warn',
                             camera_persistence_seconds: Number((ec as any).camera_persistence_seconds || 4),
+                            grace_period_seconds: Number((ec as any).grace_period_seconds || 0),
+                            no_face_points: Number((ec as any).no_face_points ?? 1),
+                            multi_face_points: Number((ec as any).multi_face_points ?? 2),
+                            look_away_warnings_per_violation: Number((ec as any).look_away_warnings_per_violation || 3),
                           })} title="Edit Exam Details" style={{ display: 'inline-flex', alignItems: 'center', gap: 4, borderColor: 'rgba(234,179,8,0.35)', color: '#FBBF24' }}>
                             <IconEdit size={13} />
                             <span>Edit</span>
@@ -900,6 +961,16 @@ export default function ExamCodesPage() {
                           </button>
                           <button id={`archive-ec-${ec.id}`} className="btn btn-ghost btn-sm" onClick={() => handleArchiveExamCode(ec, !ec.is_archived)} style={{ color: ec.is_archived ? '#34D399' : '#FB923C', border: '1px solid currentColor' }} title={ec.is_archived ? 'Restore exam code' : 'Archive exam code'}>
                             {ec.is_archived ? 'Restore' : 'Archive'}
+                          </button>
+                          <button
+                            id={`delete-ec-${ec.id}`}
+                            className="btn btn-ghost btn-sm"
+                            onClick={() => setDeleteExamCodeTarget({ examCode: ec })}
+                            style={{ color: '#F87171', border: '1px solid rgba(239, 68, 68, 0.4)', display: 'inline-flex', alignItems: 'center', gap: 4 }}
+                            title="Delete exam permanently"
+                          >
+                            <IconTrash size={12} />
+                            <span>Delete</span>
                           </button>
                         </div>
                       </td>
@@ -1328,6 +1399,53 @@ export default function ExamCodesPage() {
                   />
                 </div>
                 <div className="form-group" style={{ margin: 0 }}>
+                  <label className="form-label">Grace Time (s)</label>
+                  <input
+                    className="form-input"
+                    type="number"
+                    min={0}
+                    max={600}
+                    value={editingCode.grace_period_seconds ?? 0}
+                    onChange={e => setEditingCode({ ...editingCode, grace_period_seconds: Math.max(0, Number(e.target.value) || 0) })}
+                  />
+                </div>
+                <div className="form-group" style={{ margin: 0 }}>
+                  <label className="form-label">No-Face / Multi-Face Pts</label>
+                  <div style={{ display: 'flex', gap: 6 }}>
+                    <input
+                      className="form-input"
+                      type="number"
+                      min={0}
+                      max={10}
+                      title="No-Face points (>3s)"
+                      value={editingCode.no_face_points ?? 1}
+                      onChange={e => setEditingCode({ ...editingCode, no_face_points: Math.max(0, Number(e.target.value) || 0) })}
+                    />
+                    <input
+                      className="form-input"
+                      type="number"
+                      min={0}
+                      max={10}
+                      title="Multi-Face points"
+                      value={editingCode.multi_face_points ?? 2}
+                      onChange={e => setEditingCode({ ...editingCode, multi_face_points: Math.max(0, Number(e.target.value) || 0) })}
+                    />
+                  </div>
+                </div>
+                <div className="form-group" style={{ margin: 0 }}>
+                  <label className="form-label">Look-Away Warns / Pt</label>
+                  <input
+                    className="form-input"
+                    type="number"
+                    min={1}
+                    max={10}
+                    value={editingCode.look_away_warnings_per_violation || 3}
+                    onChange={e => setEditingCode({ ...editingCode, look_away_warnings_per_violation: Math.max(1, Number(e.target.value) || 3) })}
+                  />
+                </div>
+              </div>
+              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
+                <div className="form-group" style={{ margin: 0 }}>
                   <label className="form-label">Watermark Opacity ({Math.round(editingCode.watermark_opacity * 100)}%)</label>
                   <input
                     type="range"
@@ -1383,6 +1501,63 @@ export default function ExamCodesPage() {
                 <button type="submit" className="btn btn-primary" disabled={editSaving}>{editSaving ? 'Saving...' : 'Save Changes'}</button>
               </div>
             </form>
+          </div>
+        </div>
+      )}
+
+      {deleteExamCodeTarget && (
+        <div
+          style={{ position: 'fixed', inset: 0, zIndex: 10002, background: 'rgba(2, 6, 23, 0.86)', display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 16 }}
+          onClick={() => !deletingExamCode && setDeleteExamCodeTarget(null)}
+        >
+          <div
+            className="card"
+            data-testid="delete-exam-code-confirm-modal"
+            style={{ width: '100%', maxWidth: 460, background: '#0B1226', border: '1.5px solid rgba(239, 68, 68, 0.5)', borderRadius: 16, padding: 24, color: '#F8FAFC' }}
+            onClick={(e) => e.stopPropagation()}
+          >
+            <h3 style={{ margin: '0 0 8px', fontSize: '1.12rem', fontWeight: 800, color: '#FCA5A5' }}>
+              {deleteExamCodeTarget.hasLinkedRecords ? 'Exam Has Linked Attempts / Results' : 'Delete Exam Permanently?'}
+            </h3>
+            <p style={{ margin: '0 0 16px', fontSize: '0.88rem', color: '#CBD5E1', lineHeight: 1.5 }}>
+              {deleteExamCodeTarget.warning ||
+                `Delete "${deleteExamCodeTarget.examCode.exam_name}" (${deleteExamCodeTarget.examCode.exam_code}) permanently? Any unused questions attached only to this exam code will also be removed.`}
+            </p>
+            <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 10, flexWrap: 'wrap' }}>
+              <button
+                type="button"
+                className="btn btn-secondary btn-sm"
+                onClick={() => setDeleteExamCodeTarget(null)}
+                disabled={deletingExamCode}
+              >
+                Cancel
+              </button>
+              {deleteExamCodeTarget.hasLinkedRecords && (
+                <button
+                  type="button"
+                  className="btn btn-secondary btn-sm"
+                  style={{ borderColor: 'rgba(249, 115, 22, 0.5)', color: '#FDBA74' }}
+                  onClick={async () => {
+                    const ec = deleteExamCodeTarget.examCode;
+                    setDeleteExamCodeTarget(null);
+                    await handleArchiveExamCode(ec, true);
+                  }}
+                  disabled={deletingExamCode}
+                >
+                  Archive Instead (Recommended)
+                </button>
+              )}
+              <button
+                type="button"
+                data-testid="confirm-delete-exam-code-btn"
+                className="btn btn-sm"
+                style={{ background: '#DC2626', color: '#FFFFFF', border: 'none', fontWeight: 700 }}
+                onClick={() => void handleConfirmDeleteExamCode(Boolean(deleteExamCodeTarget.hasLinkedRecords))}
+                disabled={deletingExamCode}
+              >
+                {deletingExamCode ? 'Deleting...' : deleteExamCodeTarget.hasLinkedRecords ? 'Delete Exam & Attempts' : 'Delete Permanently'}
+              </button>
+            </div>
           </div>
         </div>
       )}

@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback, useRef } from 'react'
+import { useState, useEffect, useCallback, useRef, lazy, Suspense } from 'react'
 import { useParams, useNavigate, useLocation } from 'react-router-dom'
 import { motion, AnimatePresence } from 'framer-motion'
 import axios from 'axios'
@@ -7,9 +7,10 @@ import { API_BASE_URL, SOCKET_URL } from '../lib/config'
 import { getClientDeviceId, getClientTabId, setStoredTabToken } from '../lib/deviceIdentity'
 import { supabase } from '../lib/supabaseClient'
 import ExamQuestionCard from '../components/exam/ExamQuestionCard'
-import ExamCodeEditor from '../components/exam/ExamCodeEditor'
-import ExamFaceMonitor from '../components/exam/ExamFaceMonitor'
 import ExamTimerProgress from '../components/exam/ExamTimerProgress'
+
+const ExamCodeEditor = lazy(() => import('../components/exam/ExamCodeEditor'))
+const ExamFaceMonitor = lazy(() => import('../components/exam/ExamFaceMonitor'))
 import BrandLogo from '../components/BrandLogo'
 import ThemeToggle from '../components/ui/ThemeToggle'
 import LogicWhileLiRELoader from '../components/LogicWhileLiRELoader'
@@ -103,9 +104,20 @@ interface ExamSession {
   watermarkShowExamCode?: boolean
   cameraPersistenceSeconds?: number
   violationAction?: 'terminate' | 'auto_submit' | 'warn'
+  proctoringConfig?: {
+    proctoring_enabled: boolean
+    max_violation_points: number
+    no_face_points: number
+    no_face_seconds: number
+    multi_face_points: number
+    look_away_warnings_per_violation: number
+    look_away_points: number
+    camera_off_suspend_seconds: number
+    grace_period_seconds: number
+  }
 }
 
-type FaceStatus = 'ok' | 'no_face' | 'multiple' | 'looking_away' | 'camera_covered' | 'camera_disabled' | 'detector_error' | 'loading'
+type FaceStatus = 'ok' | 'no_face' | 'multiple' | 'looking_away' | 'camera_movement' | 'camera_covered' | 'camera_disabled' | 'detector_error' | 'loading'
 
 const BASE = API_BASE_URL
 
@@ -131,6 +143,57 @@ function shuffleForStudent<T>(array: T[], seed: string): T[] {
     return [...result.slice(1), result[0]]
   }
   return result
+}
+
+function normalizeExamApiQuestions(rawList: unknown[], hallTicket: string, isServerShuffled: boolean): ExamQuestion[] {
+  const mapped: ExamQuestion[] = (rawList || []).map((raw: unknown) => {
+    const q = (raw || {}) as Record<string, unknown>
+    const rawT = String(q.question_type || q.type || 'mcq').toLowerCase()
+    const normalizedType: ExamQuestion['type'] =
+      rawT === 'coding' || rawT === 'code'
+        ? 'code'
+        : rawT === 'essay' || rawT === 'writing'
+        ? 'essay'
+        : rawT === 'diagram'
+        ? 'diagram'
+        : rawT === 'aptitude'
+        ? 'aptitude'
+        : 'mcq'
+    const tags = Array.isArray(q.tags) ? q.tags.map(String) : []
+    const tagDiagram = tags.find(t => t.startsWith('diagram:'))?.slice(8)
+    const diagramUrl = (q.diagram_url || q.image_url || tagDiagram) as string | undefined
+    return {
+      id: String(q.id),
+      text: (q.question_text || q.text || q.question) as string,
+      options: normalizedType === 'essay' ? [] : ((q.options as string[]) || [q.option_a, q.option_b, q.option_c, q.option_d].filter(Boolean) as string[]),
+      option_ids: Array.isArray(q.option_ids) ? (q.option_ids as string[]) : undefined,
+      option_items: Array.isArray(q.option_items) ? (q.option_items as Array<{ id: string; text: string }>) : undefined,
+      type: normalizedType,
+      marks: normalizedType === 'essay' ? 0 : ((q.marks as number) || 1),
+      word_limit_min: typeof q.word_limit_min === 'number' ? q.word_limit_min : undefined,
+      word_limit_max: typeof q.word_limit_max === 'number' ? q.word_limit_max : undefined,
+      difficulty: (q.difficulty as string) || 'Medium',
+      topic: (q.topic as string) || 'General',
+      section: (q.section as string) || (q.module_name as string) || (q.topic as string) || 'General',
+      module_name: (q.module_name as string) || undefined,
+      starter_code: (q.starter_code || q.code) as string | undefined,
+      code: (q.code || q.starter_code) as string | undefined,
+      diagram_url: diagramUrl,
+      image_url: diagramUrl,
+      test_cases: (q.test_cases as ExamQuestion['test_cases']) || [],
+    }
+  })
+
+  if (isServerShuffled) return mapped
+  return mapped.map(q => {
+    if (q.options && q.options.length > 1 && q.type !== 'code') {
+      return {
+        ...q,
+        options: shuffleForStudent(q.options, `${hallTicket}_${q.id}_opts`),
+      }
+    }
+    return q
+  })
 }
 
 export default function QuizPage() {
@@ -166,12 +229,20 @@ export default function QuizPage() {
   const [questionElapsedSec, setQuestionElapsedSec] = useState(0)
   const hasManualNavRef = useRef(false)
   const [answers, setAnswers] = useState<Record<string, number | string>>({})
+  const answersRef = useRef<Record<string, number | string>>(answers)
+  answersRef.current = answers
   const [codeAnswers, setCodeAnswers] = useState<Record<string, string>>({})
+  const codeAnswersRef = useRef<Record<string, string>>(codeAnswers)
+  codeAnswersRef.current = codeAnswers
   const [flagged, setFlagged] = useState<Set<string>>(new Set())
   const [timeLeft, setTimeLeft] = useState(0)
+  const timeLeftRef = useRef(0)
+  timeLeftRef.current = timeLeft
   const [submitting, setSubmitting] = useState(false)
   const [showSubmitModal, setShowSubmitModal] = useState(false)
   const [violationCount, setViolationCount] = useState(0)
+  const [cameraWarningCount, setCameraWarningCount] = useState(0)
+  const cameraWarningCountRef = useRef(0)
   const [showViolationModal, setShowViolationModal] = useState(false)
   const [violationMsg, setViolationMsg] = useState('')
   const [faceStatus, setFaceStatus] = useState<FaceStatus>('loading')
@@ -203,12 +274,16 @@ export default function QuizPage() {
   const activeExamSocketRef = useRef<Socket | null>(null)
   const realtimeChannelRef = useRef<ReturnType<typeof supabase.channel> | null>(null)
   const serverClockOffsetRef = useRef<number>(0)
+  const endTimeMsRef = useRef<number>(0)
+  const sectionDeadlineMsRef = useRef<Record<string, number>>({})
+  const lastPauseAnchorMsRef = useRef<number | null>(null)
   const studentExtendedSecondsRef = useRef<number>(0)
   const lastExtensionEventAtRef = useRef<number>(0)
   const sessionStartedAtRef = useRef<number>(0)
   const debounceSyncTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   const currentQRef = useRef<number>(0)
   const [hasExitedExam, setHasExitedExam] = useState(false)
+  const [camRetryKey, setCamRetryKey] = useState(0)
   const lastEscapeAtRef = useRef<number>(0)
   const lastFocusViolationAtRef = useRef<number>(0)
   const wasFocusedOrVisibleRef = useRef<boolean>(true)
@@ -279,8 +354,8 @@ export default function QuizPage() {
   const [paletteScope, setPaletteScope] = useState<'section' | 'all'>('section')
   const [sectionTimers, setSectionTimers] = useState<Record<string, { remaining: number; total: number; expired: boolean; status?: 'pending' | 'active' | 'locked' | 'completed' }>>({})
   const sectionTimersRef = useRef<Record<string, { remaining: number; total: number; expired: boolean; status?: 'pending' | 'active' | 'locked' | 'completed' }>>({})
+  const sectionEpochRef = useRef(0)
   const [sectionLockNotice, setSectionLockNotice] = useState('')
-  const [sectionGuideModal, setSectionGuideModal] = useState<{ sectionName: string; instructions?: string; questionsCount?: number; marks?: number; durationMinutes?: number } | null>(null)
   const [pendingAdvanceSection, setPendingAdvanceSection] = useState<string | null>(null)
   const sectionAdvancingRef = useRef(false)
   const [lastAutoSavedAt, setLastAutoSavedAt] = useState<string>('')
@@ -403,57 +478,8 @@ export default function QuizPage() {
         } catch { }
       }
       const exam = data.exam || data.data
-      const questions: ExamQuestion[] = (data.questions || []).map((q: Record<string, unknown>) => {
-        const rawT = String(q.question_type || q.type || 'mcq').toLowerCase()
-        const normalizedType: ExamQuestion['type'] =
-          rawT === 'coding' || rawT === 'code'
-            ? 'code'
-            : rawT === 'essay' || rawT === 'writing'
-            ? 'essay'
-            : rawT === 'diagram'
-            ? 'diagram'
-            : rawT === 'aptitude'
-            ? 'aptitude'
-            : 'mcq'
-        const tags = Array.isArray(q.tags) ? q.tags.map(String) : []
-        const tagDiagram = tags.find(t => t.startsWith('diagram:'))?.slice(8)
-        const diagramUrl = (q.diagram_url || q.image_url || tagDiagram) as string | undefined
-        return {
-          id: String(q.id),
-          text: (q.question_text || q.text || q.question) as string,
-          options: normalizedType === 'essay' ? [] : ((q.options as string[]) || [q.option_a, q.option_b, q.option_c, q.option_d].filter(Boolean) as string[]),
-          option_ids: Array.isArray(q.option_ids) ? (q.option_ids as string[]) : undefined,
-          option_items: Array.isArray(q.option_items) ? (q.option_items as Array<{ id: string; text: string }>) : undefined,
-          type: normalizedType,
-          marks: normalizedType === 'essay' ? 0 : ((q.marks as number) || 1),
-          word_limit_min: typeof q.word_limit_min === 'number' ? q.word_limit_min : undefined,
-          word_limit_max: typeof q.word_limit_max === 'number' ? q.word_limit_max : undefined,
-          difficulty: (q.difficulty as string) || 'Medium',
-          topic: (q.topic as string) || 'General',
-          section: (q.section as string) || (q.module_name as string) || (q.topic as string) || 'General',
-          module_name: (q.module_name as string) || undefined,
-          starter_code: (q.starter_code || q.code) as string | undefined,
-          code: (q.code || q.starter_code) as string | undefined,
-          diagram_url: diagramUrl,
-          image_url: diagramUrl,
-          test_cases: (q.test_cases as ExamQuestion['test_cases']) || [],
-        }
-      })
-
-      // If the server has already deterministically shuffled questions and options for this candidate,
-      // use them directly to guarantee 100% accurate option key evaluation mapping!
       const isServerShuffled = Boolean(data.server_shuffled || data.questions_shuffled || (data as any).options_shuffled)
-      const randomizedQuestions: ExamQuestion[] = isServerShuffled
-        ? questions
-        : questions.map(q => {
-          if (q.options && q.options.length > 1 && q.type !== 'code') {
-            return {
-              ...q,
-              options: shuffleForStudent(q.options, `${hallTicket}_${q.id}_opts`),
-            }
-          }
-          return q
-        })
+      const randomizedQuestions = normalizeExamApiQuestions(data.questions || [], hallTicket, isServerShuffled)
 
       if (data.server_time) {
         serverClockOffsetRef.current = Number(data.server_time) - Date.now()
@@ -516,7 +542,11 @@ export default function QuizPage() {
       } catch { }
 
       sessionStartedAtRef.current = Date.now()
-      const computedEndTimeMs = nowSynced + (initialTimeLeft * 1000)
+      const computedEndTimeMs =
+        typeof (data as any).adjusted_end_time_ms === 'number' && Number((data as any).adjusted_end_time_ms) > 0
+          ? Number((data as any).adjusted_end_time_ms)
+          : nowSynced + (initialTimeLeft * 1000)
+      endTimeMsRef.current = computedEndTimeMs
 
       const portalRules = (() => {
         try {
@@ -561,17 +591,21 @@ export default function QuizPage() {
         violationThreshold: Number(exam?.max_violations) || Number(exam?.violation_threshold) || adminTabLimit || 3,
         watermarkOpacity: Number(exam?.watermark_opacity) > 0 ? Number(exam.watermark_opacity) : 0.08,
         watermarkShowExamCode: exam?.watermark_show_exam_code !== false,
-        cameraPersistenceSeconds: Number(exam?.camera_persistence_seconds) >= 2 ? Number(exam.camera_persistence_seconds) : 4,
+        cameraPersistenceSeconds: Number(exam?.camera_persistence_seconds) >= 2 ? Number(exam.camera_persistence_seconds) : 3,
         violationAction: (exam?.violation_action || 'terminate') as 'terminate' | 'auto_submit' | 'warn',
+        proctoringConfig: (exam as any)?.proctoring_config || undefined,
       })
 
       if (typeof data.time_extended_seconds === 'number') {
         studentExtendedSecondsRef.current = Math.max(0, Number(data.time_extended_seconds))
       }
       setTimeLeft(initialTimeLeft)
+      timeLeftRef.current = initialTimeLeft
 
       // Initialize per-section timers strictly from server section_timers (fall back to exam section_summary)
       const builtTimers: Record<string, { remaining: number; total: number; expired: boolean; status?: 'pending' | 'active' | 'locked' | 'completed' }> = {}
+      const initNowSynced = Date.now() + serverClockOffsetRef.current
+      const nextDeadlinesInit: Record<string, number> = {}
       try {
         const serverSecMap = data.section_timers?.sections
         const secGroupsInit = new Map<string, number>()
@@ -588,19 +622,25 @@ export default function QuizPage() {
             }
           }
         }
-        const secEntriesInit = Array.from(secGroupsInit.entries())
+        const secEntriesInit: Array<[string, number]> = serverSecMap && Object.keys(serverSecMap).length > 0
+          ? Object.entries(serverSecMap)
+              .sort(([, a]: any, [, b]: any) => Number(a?.order ?? 999) - Number(b?.order ?? 999))
+              .map(([secName]) => [secName, secGroupsInit.get(secName) || 1])
+          : Array.from(secGroupsInit.entries())
         const totalQ = randomizedQuestions.length || 1
         secEntriesInit.forEach(([secName, qCount], secIdx) => {
           const srv = serverSecMap?.[secName]
           if (srv && typeof srv.duration_seconds === 'number') {
             const st = srv.status as 'pending' | 'active' | 'locked' | 'completed'
             const exp = st === 'locked' || st === 'completed' || Number(srv.remaining_seconds) <= 0
+            const remSecs = Math.max(0, Number(srv.remaining_seconds ?? srv.duration_seconds))
             builtTimers[secName] = {
-              remaining: Math.max(0, Number(srv.remaining_seconds ?? srv.duration_seconds)),
+              remaining: remSecs,
               total: Number(srv.duration_seconds),
               expired: exp,
               status: st,
             }
+            if (!exp && st === 'active') nextDeadlinesInit[secName] = initNowSynced + remSecs * 1000
           } else {
             const explicitSecs = metaDurMap.get(secName.toLowerCase())
             const allocSecs = explicitSecs || (secEntriesInit.length === 1
@@ -612,9 +652,11 @@ export default function QuizPage() {
               expired: false,
               status: secIdx === 0 ? 'active' : 'pending',
             }
+            if (secIdx === 0) nextDeadlinesInit[secName] = initNowSynced + allocSecs * 1000
           }
         })
         sectionTimersRef.current = builtTimers
+        sectionDeadlineMsRef.current = nextDeadlinesInit
         setSectionTimers(builtTimers)
         const serverActiveSec = String(data.section_timers?.active_section || data.active_section || '').trim().toLowerCase()
         const firstActiveIdx = randomizedQuestions.findIndex((q) => {
@@ -625,24 +667,6 @@ export default function QuizPage() {
         if (firstActiveIdx >= 0) {
           currentQRef.current = firstActiveIdx
           setCurrentQ(firstActiveIdx)
-          const firstSecName = (randomizedQuestions[firstActiveIdx].section || randomizedQuestions[firstActiveIdx].module_name || randomizedQuestions[firstActiveIdx].topic || 'General').trim() || 'General'
-          const firstSm = (exam?.section_summary || []).find((m: any) => String(m?.name || m?.title || '').trim().toLowerCase() === firstSecName.toLowerCase())
-          if (secEntriesInit.length > 1) {
-            const firstSecQs = randomizedQuestions.filter((q: any) => ((q.section || q.module_name || q.topic || 'General').trim() || 'General').toLowerCase() === firstSecName.toLowerCase())
-            const firstSecMarksFallback = firstSecQs.reduce((sum: number, q: any) => {
-              const qt = String(q?.question_type || q?.type || '').toLowerCase()
-              if (qt === 'essay' || qt === 'subjective') return sum
-              const m = Number(q?.marks ?? q?.max_marks ?? 0)
-              return sum + (Number.isFinite(m) && m > 0 ? m : 0)
-            }, 0)
-            setSectionGuideModal({
-              sectionName: firstSecName,
-              instructions: firstSm?.instructions,
-              questionsCount: secGroupsInit.get(firstSecName) || firstSm?.total_questions || firstSecQs.length,
-              marks: (firstSm?.total_marks && firstSm.total_marks > 0) ? firstSm.total_marks : firstSecMarksFallback,
-              durationMinutes: firstSm?.duration_minutes,
-            })
-          }
         }
       } catch { }
 
@@ -679,17 +703,22 @@ export default function QuizPage() {
           }
           if (resumeData?.section_timers?.sections) {
             const resumedMap: Record<string, { remaining: number; total: number; expired: boolean; status?: 'pending' | 'active' | 'locked' | 'completed' }> = {}
+            const resumeSyncedNow = Date.now() + serverClockOffsetRef.current
+            const nextResumeDeadlines: Record<string, number> = {}
             for (const [secName, srv] of Object.entries(resumeData.section_timers.sections) as Array<[string, any]>) {
               const st = srv.status as 'pending' | 'active' | 'locked' | 'completed'
               const exp = st === 'locked' || st === 'completed' || Number(srv.remaining_seconds) <= 0
+              const remSecs = Math.max(0, Number(srv.remaining_seconds ?? srv.duration_seconds))
               resumedMap[secName] = {
-                remaining: Math.max(0, Number(srv.remaining_seconds ?? srv.duration_seconds)),
+                remaining: remSecs,
                 total: Number(srv.duration_seconds || 600),
                 expired: exp,
                 status: st,
               }
+              if (!exp && st === 'active') nextResumeDeadlines[secName] = resumeSyncedNow + remSecs * 1000
             }
             sectionTimersRef.current = resumedMap
+            sectionDeadlineMsRef.current = nextResumeDeadlines
             setSectionTimers(resumedMap)
           }
           if (typeof resumeData?.last_question_index === 'number' && Number.isInteger(resumeData.last_question_index)) {
@@ -904,14 +933,16 @@ export default function QuizPage() {
         await syncPendingAnswers()
       } catch { }
 
+      const curAnswers = answersRef.current || {}
+      const curCodeAnswers = codeAnswersRef.current || {}
       const payload = {
         sessionId: sessionIdRef.current,
         attemptId: attemptIdRef.current,
         session_token: sessionTokenRef.current,
         examCode,
         hallTicket,
-        answers: { ...answers },
-        codeAnswers: { ...codeAnswers },
+        answers: { ...curAnswers },
+        codeAnswers: { ...curCodeAnswers },
         timeTakenSeconds: sessionStartedAtRef.current > 0
           ? Math.max(1, Math.round((Date.now() - sessionStartedAtRef.current) / 1000))
           : 1,
@@ -983,32 +1014,46 @@ export default function QuizPage() {
         sessionStorage.getItem('name') ||
         hallTicket
 
+      const curAnswersSubmit = answersRef.current || {}
+      const curCodeSubmit = codeAnswersRef.current || {}
+      const curSessionSubmit = sessionRef.current
       axios.post(`${BASE}/api/v1/inspector/send-receipt`, {
         examCode,
         candidateName,
         candidateEmail,
         hallTicket,
         session_token: sessionTokenRef.current,
-        score: responseData?.score || 0,
+        score: responseData?.results_published === true ? (responseData?.score ?? 0) : null,
         totalMarks: responseData?.totalMarks || 100,
-        questionsAttempted: Object.keys(answers).length + Object.keys(codeAnswers).length,
+        questionsAttempted: Object.keys(curAnswersSubmit).length + Object.keys(curCodeSubmit).length,
       }).catch(() => { })
 
       soundFx.playExamSubmittedFanfare()
-      const codingQState = (session?.questions || [])
-        .filter(q => q.type === 'code')
+      const codingQState = (curSessionSubmit?.questions || [])
+        .filter(q => q.type === 'code' || q.type === 'essay')
         .map(q => ({
           id: q.id,
           title: q.text,
-          marks: q.marks,
-          submitted: Boolean(codeAnswers[q.id] && codeAnswers[q.id].trim().length > 0),
+          marks: q.type === 'essay' ? 0 : q.marks,
+          submitted: Boolean(curCodeSubmit[q.id] && curCodeSubmit[q.id].trim().length > 0),
         }))
+
+      const submitResultObj = responseData?.result || responseData
+      const essayEvalObj = submitResultObj?.essay_evaluation
+      const enrichedResult = submitResultObj && typeof submitResultObj === 'object'
+        ? {
+            ...submitResultObj,
+            essay_rating: submitResultObj.essay_rating ?? (essayEvalObj?.rating && essayEvalObj.rating !== 'Pending evaluation' ? essayEvalObj.rating : null),
+            essay_eval_status: submitResultObj.essay_eval_status ?? essayEvalObj?.status ?? null,
+            essay_rubric_reasons: submitResultObj.essay_rubric_reasons ?? essayEvalObj?.rubric_reasons ?? null,
+          }
+        : responseData
 
       navigate(`/result-ec/${examCode}`, {
         state: {
-          result: responseData,
+          result: enrichedResult,
           hallTicket,
-          codeAnswers,
+          codeAnswers: curCodeSubmit,
           codingQuestions: codingQState,
         },
       })
@@ -1016,10 +1061,10 @@ export default function QuizPage() {
       isSubmittingRef.current = false
       navigate(`/result-ec/${examCode}`, { state: { hallTicket, error: true } })
     }
-  }, [submitting, isRetryingSubmit, examCode, hallTicket, answers, codeAnswers, session, navigate, syncPendingAnswers])
+  }, [submitting, isRetryingSubmit, examCode, hallTicket, navigate, syncPendingAnswers])
 
-  /* ── Strict Integrity Auto-Termination Handler ── */
-  const handleForceTermination = useCallback(async (reason: string) => {
+  /* ── Strict Integrity Auto-Termination / Suspension Handler ── */
+  const handleForceTermination = useCallback(async (reason: string, opts?: { skipServerSubmit?: boolean }) => {
     if (hasTerminatedRef.current || submitting) return
     hasTerminatedRef.current = true
     setIsTerminated(true)
@@ -1029,65 +1074,67 @@ export default function QuizPage() {
     stopAllMediaStreams()
     soundFx.playSecurityAlertTone()
 
-    // 1. Send immediate Realtime broadcast for invigilator alert
-    if (realtimeChannelRef.current) {
-      realtimeChannelRef.current.send({
-        type: 'broadcast',
-        event: 'student_violation',
-        payload: {
-          hallTicket,
-          eventType: 'EXAM_FORCE_TERMINATED_BREACH',
-          message: reason,
-          violationCount: (violationRef.current || 0) + 1,
-          timestamp: Date.now(),
-        },
-      })
-    }
-
-    // 2. Beacon/Post violation
-    const violationPayload = JSON.stringify({
-      candidateId: hallTicket,
-      examCode,
-      violationType: 'EXAM_FORCE_TERMINATED_BREACH',
-      notes: reason,
-      is_terminated: true,
-      auto_submitted: true,
-    })
-    if (navigator.sendBeacon) {
-      navigator.sendBeacon(`${BASE}/api/exam-code/${examCode}/violation`, new Blob([violationPayload], { type: 'application/json' }))
-    } else {
-      axios.post(`${BASE}/api/exam-code/${examCode}/violation`, JSON.parse(violationPayload)).catch(() => { })
-    }
-
-    // 3. Log critical security incident to inspector console
-    try {
-      await axios.post(`${BASE}/api/v1/inspector/report-issue`, {
-        examCode,
-        hallTicket,
-        candidateName: session?.candidateId || hallTicket,
-        issueType: 'lockdown_auto_termination',
-        severity: 'critical',
-        description: `EXAM AUTO-TERMINATED: ${reason} at ${new Date().toLocaleTimeString()}`,
-      })
-    } catch { }
-
-    // 4. Submit attempt with Terminated - violation status
-    try {
-      await axios.post(`${BASE}/api/exam-code/${examCode}/submit`, {
-        sessionId: sessionIdRef.current,
-        attemptId: attemptIdRef.current,
-        session_token: sessionTokenRef.current,
-        examCode,
-        hallTicket,
-        answers: { ...answers },
-        codeAnswers: { ...codeAnswers },
-        status: 'terminated',
-        termination_reason: reason,
-      })
-      if (examCode && hallTicket) {
-        await clearAnswerBuffer(examCode, hallTicket).catch(() => { })
+    if (!opts?.skipServerSubmit) {
+      // 1. Send immediate Realtime broadcast for invigilator alert
+      if (realtimeChannelRef.current) {
+        realtimeChannelRef.current.send({
+          type: 'broadcast',
+          event: 'student_violation',
+          payload: {
+            hallTicket,
+            eventType: 'EXAM_FORCE_TERMINATED_BREACH',
+            message: reason,
+            violationCount: (violationRef.current || 0) + 1,
+            timestamp: Date.now(),
+          },
+        })
       }
-    } catch { }
+
+      // 2. Beacon/Post violation
+      const violationPayload = JSON.stringify({
+        candidateId: hallTicket,
+        examCode,
+        violationType: 'EXAM_FORCE_TERMINATED_BREACH',
+        notes: reason,
+        is_terminated: true,
+        auto_submitted: true,
+      })
+      if (navigator.sendBeacon) {
+        navigator.sendBeacon(`${BASE}/api/exam-code/${examCode}/violation`, new Blob([violationPayload], { type: 'application/json' }))
+      } else {
+        axios.post(`${BASE}/api/exam-code/${examCode}/violation`, JSON.parse(violationPayload)).catch(() => { })
+      }
+
+      // 3. Log critical security incident to inspector console
+      try {
+        await axios.post(`${BASE}/api/v1/inspector/report-issue`, {
+          examCode,
+          hallTicket,
+          candidateName: session?.candidateId || hallTicket,
+          issueType: 'lockdown_auto_termination',
+          severity: 'critical',
+          description: `EXAM AUTO-TERMINATED: ${reason} at ${new Date().toLocaleTimeString()}`,
+        })
+      } catch { }
+
+      // 4. Submit attempt with Terminated - violation status
+      try {
+        await axios.post(`${BASE}/api/exam-code/${examCode}/submit`, {
+          sessionId: sessionIdRef.current,
+          attemptId: attemptIdRef.current,
+          session_token: sessionTokenRef.current,
+          examCode,
+          hallTicket,
+          answers: { ...answers },
+          codeAnswers: { ...codeAnswers },
+          status: 'terminated',
+          termination_reason: reason,
+        })
+        if (examCode && hallTicket) {
+          await clearAnswerBuffer(examCode, hallTicket).catch(() => { })
+        }
+      } catch { }
+    }
 
     // 5. Purge storage (Auto Logout)
     try {
@@ -1135,6 +1182,8 @@ export default function QuizPage() {
       count_as_strike: countAsStrike,
       idempotency_key: idempotencyKey,
       snapshot_thumb: snapshotThumb,
+      answers: answersRef.current,
+      codeAnswers: codeAnswersRef.current,
       duration_seconds: metadata?.duration_seconds,
       exitCount: metadata?.exitCount,
       peak_db: metadata?.peak_db,
@@ -1163,12 +1212,20 @@ export default function QuizPage() {
     }
 
     const serverCount = Number(serverData.violation_count ?? serverData.count ?? violationRef.current)
-    const maxStrikes = Number(serverData.max_violations ?? session?.violationThreshold ?? 5)
+    const maxStrikes = Number(serverData.max_violations ?? session?.violationThreshold ?? 3)
+    const remainingPts = Number(serverData.remaining_points ?? Math.max(0, maxStrikes - serverCount))
+    const serverSuspended = serverData.suspended === true
     const serverTerminated = serverData.terminated === true
     const serverAutoSubmitted = serverData.auto_submitted === true
+    const warnCount = Number(serverData.warning_count ?? 0)
+    const warnPerViol = Number(serverData.look_away_warnings_per_violation ?? session?.proctoringConfig?.look_away_warnings_per_violation ?? 3)
 
     violationRef.current = serverCount
     setViolationCount(serverCount)
+    if (warnCount > 0) {
+      cameraWarningCountRef.current = warnCount
+      setCameraWarningCount(warnCount)
+    }
 
     // Broadcast authoritative server count over Realtime WebSocket for invigilator alert
     if (realtimeChannelRef.current) {
@@ -1187,28 +1244,55 @@ export default function QuizPage() {
       })
     }
 
-    if (serverTerminated) {
+    if (serverSuspended) {
       handleForceTermination(
-        serverData.message || `Integrity threshold reached (${serverCount}/${maxStrikes} strikes): ${msg}. Exam auto-terminated.`
+        serverData.message || 'Exam suspended immediately: Camera covered, turned off, or disconnected (>3s).',
+        { skipServerSubmit: true }
       )
       return
     }
 
     if (serverAutoSubmitted) {
-      handleSubmit()
+      hasTerminatedRef.current = true
+      if (timerRef.current) clearInterval(timerRef.current)
+      stopAllMediaStreams()
+      try {
+        if (document.fullscreenElement) await document.exitFullscreen()
+      } catch { }
+      if (examCode && hallTicket) {
+        clearAnswerBuffer(examCode, hallTicket).catch(() => { })
+      }
+      navigate(`/result-ec/${examCode}`, {
+        state: { hallTicket, autoSubmittedViolation: true },
+      })
       return
     }
 
-    if (!countAsStrike) {
-      // Advisory warning only (e.g., looking_away) — never increments strikes or terminates
-      setSecurityBlockNotice(`FOCUS REMINDER (No strike): ${msg}`)
+    if (serverTerminated) {
+      handleForceTermination(
+        serverData.message || `Integrity limit reached (${serverCount}/${maxStrikes} points): ${msg}. Exam closed.`,
+        { skipServerSubmit: true }
+      )
+      return
+    }
+
+    if (serverData.points_added === 0 && !serverData.ignored_camera_off) {
+      const warnStep = warnCount > 0 ? ((warnCount - 1) % warnPerViol) + 1 : 1
+      setSecurityBlockNotice(`LOOK-AWAY WARNING ${warnStep}/${warnPerViol}: ${msg} (Remaining limit: ${remainingPts}/${maxStrikes} points)`)
+      setTimeout(() => setSecurityBlockNotice(''), 4500)
+      return
+    }
+
+    if (serverData.ignored_camera_off || !countAsStrike) {
+      setSecurityBlockNotice(`FOCUS REMINDER: ${msg} (Remaining limit: ${remainingPts}/${maxStrikes} points)`)
       setTimeout(() => setSecurityBlockNotice(''), 4000)
       return
     }
 
-    // Non-terminal strike warning confirmed by server
-    setSecurityBlockNotice(`INTEGRITY REMINDER (Warning ${serverCount} of ${maxStrikes}): ${msg}`)
-    setViolationMsg(`Warning ${serverCount} of ${maxStrikes}: ${msg}. Attention: Reaching ${maxStrikes} violations will immediately auto-terminate your exam and log you out.`)
+    // Non-terminal violation point confirmed by server (CAM-6: show warning + remaining limit)
+    const ptsLabel = `${serverCount}/${maxStrikes} points (Remaining limit: ${remainingPts})`
+    setSecurityBlockNotice(`VIOLATION RECORDED (${ptsLabel}): ${msg}`)
+    setViolationMsg(`${msg} — Violation points: ${serverCount}/${maxStrikes}. Remaining limit before exam closes and submits: ${remainingPts} point(s).`)
     setShowViolationModal(true)
     soundFx.playSecurityAlertTone()
     setTimeout(() => setShowViolationModal(false), 5000)
@@ -1387,10 +1471,10 @@ export default function QuizPage() {
       // If user is focused on a valid code/text input: standard typing allowed
       if (isInput) return
 
-      // In MCQ mode: only allowed navigation keys permitted. Any other non-mouse key is a violation.
+      // In MCQ mode: only allowed navigation keys permitted. Any stray non-mouse key triggers an advisory reminder without burning a strike.
       if (!ALLOWED_MCQ_KEYS.has(e.key)) {
         e.preventDefault()
-        logViolation('unauthorized_key', `Non-mouse key (${e.key}) pressed outside answer input. Only mouse navigation is permitted.`)
+        logViolation('unauthorized_key', `Use mouse/navigation controls (${e.key} ignored).`, { countAsStrike: false })
         return
       }
     }
@@ -1695,6 +1779,8 @@ export default function QuizPage() {
       try {
         const devId = getClientDeviceId()
         const tabId = getClientTabId()
+        const reqStartMs = Date.now()
+        const reqSectionEpoch = sectionEpochRef.current
         const { data: ts } = await axios.get(`${BASE}/api/exam-code/${encodeURIComponent(examCode)}/timer-state`, {
           params: {
             attemptId: attemptIdRef.current || undefined,
@@ -1706,6 +1792,8 @@ export default function QuizPage() {
           headers: { 'x-device-id': devId, 'x-tab-id': tabId },
           timeout: 6000,
         })
+        const reqEndMs = Date.now()
+        const rttMs = Math.max(0, reqEndMs - reqStartMs)
         if (!ts?.success) return
 
         if (ts.evicted || ts.code === 'SESSION_EVICTED' || ts.code === 'CONCURRENT_DEVICE_ACTIVE') {
@@ -1733,40 +1821,73 @@ export default function QuizPage() {
         if (srvPaused !== isExamPausedRef.current) {
           setIsExamPaused(srvPaused)
           isExamPausedRef.current = srvPaused
-          if (srvPaused) soundFx.playSecurityAlertTone()
+          if (srvPaused) {
+            lastPauseAnchorMsRef.current = reqEndMs
+            soundFx.playSecurityAlertTone()
+          } else {
+            lastPauseAnchorMsRef.current = null
+          }
         }
 
         if (typeof ts.time_extended_seconds === 'number') {
           studentExtendedSecondsRef.current = Math.max(0, Number(ts.time_extended_seconds))
         }
 
+        if (typeof ts.server_now_ms === 'number' && rttMs <= 4000) {
+          serverClockOffsetRef.current = ts.server_now_ms + Math.round(rttMs / 2) - reqEndMs
+        }
+        const nowSynced = reqEndMs + serverClockOffsetRef.current
+
         if (typeof ts.remaining_seconds === 'number') {
           const srvRem = Math.max(0, Number(ts.remaining_seconds))
-          if (typeof ts.server_now_ms === 'number') {
-            serverClockOffsetRef.current = ts.server_now_ms - Date.now()
+          const prevDisplayed = timeLeftRef.current
+          if (typeof ts.adjusted_end_time_ms === 'number' && Number(ts.adjusted_end_time_ms) > 0) {
+            endTimeMsRef.current = Number(ts.adjusted_end_time_ms)
+          } else {
+            endTimeMsRef.current = nowSynced + srvRem * 1000
           }
-          setTimeLeft(srvRem)
-          if (typeof ts.adjusted_end_time_ms === 'number') {
-            setSession((prev) => (prev ? { ...prev, endTimeMs: ts.adjusted_end_time_ms } : prev))
+          if (!prevDisplayed || srvPaused || srvRem === 0 || Math.abs(prevDisplayed - srvRem) >= 2) {
+            setTimeLeft(srvRem)
+            timeLeftRef.current = srvRem
           }
           if (srvRem === 0 && !srvPaused && !hasTerminatedRef.current && !submitting) {
             latestHandleSubmitRef.current()
           }
         }
 
-        if (ts.section_timers?.sections) {
+        if (ts.section_timers?.sections && !sectionAdvancingRef.current && reqSectionEpoch === sectionEpochRef.current) {
           const nextMap: Record<string, { remaining: number; total: number; expired: boolean; status?: 'pending' | 'active' | 'locked' | 'completed' }> = {}
+          const nextDeadlines: Record<string, number> = { ...sectionDeadlineMsRef.current }
+          let sectionChanged = false
           for (const [sn, srv] of Object.entries(ts.section_timers.sections) as Array<[string, any]>) {
             const st = srv.status as 'pending' | 'active' | 'locked' | 'completed'
-            nextMap[sn] = {
-              remaining: Math.max(0, Number(srv.remaining_seconds ?? srv.duration_seconds)),
-              total: Number(srv.duration_seconds || 600),
-              expired: st === 'locked' || st === 'completed' || Number(srv.remaining_seconds) <= 0,
-              status: st,
+            const exp = st === 'locked' || st === 'completed' || Number(srv.remaining_seconds) <= 0
+            const srvSecRem = Math.max(0, Number(srv.remaining_seconds ?? srv.duration_seconds))
+            const prevSec = sectionTimersRef.current[sn]
+            const statusChanged = !prevSec || prevSec.status !== st || prevSec.expired !== exp
+            const driftSecs = prevSec ? Math.abs(prevSec.remaining - srvSecRem) : 99
+            if (statusChanged || driftSecs >= 2 || srvPaused || srvSecRem === 0) {
+              sectionChanged = true
+              nextMap[sn] = {
+                remaining: srvSecRem,
+                total: Number(srv.duration_seconds || 600),
+                expired: exp,
+                status: st,
+              }
+              if (!exp && st === 'active') {
+                nextDeadlines[sn] = nowSynced + srvSecRem * 1000
+              } else {
+                delete nextDeadlines[sn]
+              }
+            } else {
+              nextMap[sn] = prevSec
             }
           }
-          sectionTimersRef.current = nextMap
-          setSectionTimers(nextMap)
+          sectionDeadlineMsRef.current = nextDeadlines
+          if (sectionChanged) {
+            sectionTimersRef.current = nextMap
+            setSectionTimers(nextMap)
+          }
         }
       } catch {
         // Offline / transient error: local interval holds display while offline queue buffers answers
@@ -1958,30 +2079,43 @@ export default function QuizPage() {
           : prevExt + addSecs
         const appliedDelta = Math.max(0, nextExt - prevExt) || addSecs
         studentExtendedSecondsRef.current = nextExt
-        setSession(prev => prev && prev.endTimeMs ? { ...prev, endTimeMs: prev.endTimeMs + appliedDelta * 1000 } : prev)
-        setTimeLeft(prev => prev + appliedDelta)
+        const nextExtEndMs = endTimeMsRef.current > 0 ? endTimeMsRef.current + appliedDelta * 1000 : 0
+        if (nextExtEndMs > 0) endTimeMsRef.current = nextExtEndMs
+        setTimeLeft(prev => {
+          const nextVal = prev + appliedDelta
+          timeLeftRef.current = nextVal
+          return nextVal
+        })
         if (evt?.section_timers?.sections) {
+          const nowExtSynced = Date.now() + serverClockOffsetRef.current
           const nextMap: Record<string, { remaining: number; total: number; expired: boolean; status?: 'pending' | 'active' | 'locked' | 'completed' }> = {}
+          const nextDeadlines: Record<string, number> = {}
           for (const [sn, srv] of Object.entries(evt.section_timers.sections) as Array<[string, any]>) {
             const st = srv.status as 'pending' | 'active' | 'locked' | 'completed'
+            const remSecs = Math.max(0, Number(srv.remaining_seconds ?? srv.duration_seconds))
+            const exp = st === 'locked' || st === 'completed' || Number(srv.remaining_seconds) <= 0
             nextMap[sn] = {
-              remaining: Math.max(0, Number(srv.remaining_seconds ?? srv.duration_seconds)),
+              remaining: remSecs,
               total: Number(srv.duration_seconds || 600),
-              expired: st === 'locked' || st === 'completed' || Number(srv.remaining_seconds) <= 0,
+              expired: exp,
               status: st,
             }
+            if (!exp && st === 'active') nextDeadlines[sn] = nowExtSynced + remSecs * 1000
           }
           sectionTimersRef.current = nextMap
+          sectionDeadlineMsRef.current = nextDeadlines
           setSectionTimers(nextMap)
         } else {
           const nextSecTimers = { ...sectionTimersRef.current }
           const curSecKey = Object.keys(nextSecTimers).find(k => nextSecTimers[k]?.status === 'active' || !nextSecTimers[k]?.expired)
           if (curSecKey && nextSecTimers[curSecKey]) {
+            const updatedRem = nextSecTimers[curSecKey].remaining + appliedDelta
             nextSecTimers[curSecKey] = {
               ...nextSecTimers[curSecKey],
-              remaining: nextSecTimers[curSecKey].remaining + appliedDelta,
+              remaining: updatedRem,
               total: nextSecTimers[curSecKey].total + appliedDelta,
             }
+            sectionDeadlineMsRef.current[curSecKey] = Date.now() + serverClockOffsetRef.current + updatedRem * 1000
             sectionTimersRef.current = nextSecTimers
             setSectionTimers(nextSecTimers)
           }
@@ -2001,20 +2135,26 @@ export default function QuizPage() {
           latestHandleSubmitRef.current()
           return
         }
-        if (typeof tick?.remaining_seconds === 'number') {
+        if (typeof tick?.remaining_seconds === 'number' && !attemptIdRef.current && endTimeMsRef.current <= 0) {
           const srvRem = Math.max(0, Number(tick.remaining_seconds) + studentExtendedSecondsRef.current)
-          setTimeLeft((prev) => (Math.abs(prev - srvRem) >= 1 ? srvRem : prev))
-          if (typeof tick?.adjusted_end_time_ms === 'number') {
-            setSession((prev) => (prev ? { ...prev, endTimeMs: tick.adjusted_end_time_ms + studentExtendedSecondsRef.current * 1000 } : prev))
+          if (typeof tick?.adjusted_end_time_ms === 'number' && Number(tick.adjusted_end_time_ms) > 0) {
+            endTimeMsRef.current = Number(tick.adjusted_end_time_ms) + studentExtendedSecondsRef.current * 1000
           }
+          setTimeLeft((prev) => {
+            if (Math.abs(prev - srvRem) >= 2 || srvRem === 0 || Boolean(tick?.paused)) {
+              timeLeftRef.current = srvRem
+              return srvRem
+            }
+            return prev
+          })
         }
       })
     } catch { }
 
-      // Periodic ephemeral camera snapshot (200x150 JPEG at 0.8s, 2.5s warm-up & every 6s — zero recording stored anywhere)
-      const initialSnapTimer = setTimeout(() => emitCameraSnapshot(true), 800)
-      const warmupSnapTimer = setTimeout(() => emitCameraSnapshot(true), 2500)
-      const camSnapTimer = setInterval(() => emitCameraSnapshot(false), 6000)
+      // Periodic ephemeral camera snapshot (200x150 JPEG at 0.35s, 1.5s warm-up & every 4s — zero recording stored anywhere)
+      const initialSnapTimer = setTimeout(() => emitCameraSnapshot(true), 350)
+      const warmupSnapTimer = setTimeout(() => emitCameraSnapshot(true), 1500)
+      const camSnapTimer = setInterval(() => emitCameraSnapshot(false), 4000)
 
     return () => {
       clearInterval(interval)
@@ -2063,37 +2203,66 @@ export default function QuizPage() {
     }
   }, [currentQ, session?.questions])
 
-  /* ── Timer (Server-authoritative global + active per-section countdown & auto-lock) ── */
+  /* ── Timer (Wall-clock anchored global + active per-section countdown — never tears down on clicks/syncs) ── */
+  const hasActiveSession = Boolean(session)
   useEffect(() => {
-    if (!session || isInWaitingList) return
+    if (!hasActiveSession || isInWaitingList) return
+    let lastTickWholeSec = Math.floor(Date.now() / 1000)
     timerRef.current = setInterval(() => {
-      if (isExamPausedRef.current) return // Timer freezes while exam is paused by inspector!
-      setQuestionElapsedSec(prev => prev + 1)
-      setTimeLeft(prev => {
-        let rem: number
-        const nowSynced = Date.now() + serverClockOffsetRef.current
-        if (session.endTimeMs) {
-          rem = Math.max(0, Math.floor((session.endTimeMs - nowSynced) / 1000))
-        } else {
-          rem = Math.max(0, prev - 1)
+      const nowClientMs = Date.now()
+      if (isExamPausedRef.current) {
+        if (!lastPauseAnchorMsRef.current) lastPauseAnchorMsRef.current = nowClientMs
+        return // Timer freezes while exam is paused by inspector!
+      }
+      if (lastPauseAnchorMsRef.current) {
+        const pausedDeltaMs = Math.max(0, nowClientMs - lastPauseAnchorMsRef.current)
+        lastPauseAnchorMsRef.current = null
+        if (endTimeMsRef.current > 0) endTimeMsRef.current += pausedDeltaMs
+        for (const k of Object.keys(sectionDeadlineMsRef.current)) {
+          sectionDeadlineMsRef.current[k] += pausedDeltaMs
         }
+      }
 
-        if (rem <= 0) {
-          handleSubmit()
-          return 0
-        }
-        return rem
-      })
+      const wholeSec = Math.floor(nowClientMs / 1000)
+      if (wholeSec !== lastTickWholeSec) {
+        lastTickWholeSec = wholeSec
+        setQuestionElapsedSec(prev => prev + 1)
+      }
 
-      // Tick ONLY the currently active section's countdown & lock on server at 0
+      const nowSynced = nowClientMs + serverClockOffsetRef.current
+      const activeEndMs = endTimeMsRef.current || sessionRef.current?.endTimeMs || 0
+      const computedRem = activeEndMs > 0
+        ? Math.max(0, Math.ceil((activeEndMs - nowSynced) / 1000))
+        : Math.max(0, timeLeftRef.current)
+
+      if (computedRem !== timeLeftRef.current) {
+        timeLeftRef.current = computedRem
+        setTimeLeft(computedRem)
+      }
+
+      if (computedRem <= 0) {
+        latestHandleSubmitRef.current()
+        return
+      }
+
+      // Tick active section from wall-clock deadline & lock on server when 00:00 is reached
+      const curSess = sessionRef.current
       const activeIdxNow = currentQRef.current
-      const currQObj = session.questions[activeIdxNow]
-      if (currQObj) {
+      const currQObj = curSess?.questions?.[activeIdxNow]
+      if (curSess && currQObj) {
         const curSec = (currQObj.section || currQObj.module_name || currQObj.topic || 'General').trim() || 'General'
         const prevMap = sectionTimersRef.current
         const curEntry = prevMap[curSec]
         if (curEntry) {
-          const nextRem = curEntry.expired ? 0 : Math.max(0, curEntry.remaining - 1)
+          if (!curEntry.expired && !sectionDeadlineMsRef.current[curSec]) {
+            sectionDeadlineMsRef.current[curSec] = nowSynced + curEntry.remaining * 1000
+          }
+          const deadlineMs = sectionDeadlineMsRef.current[curSec]
+          const nextRem = curEntry.expired
+            ? 0
+            : deadlineMs
+            ? Math.max(0, Math.ceil((deadlineMs - nowSynced) / 1000))
+            : Math.max(0, curEntry.remaining)
           const nowExpired = nextRem <= 0
           const updatedMap = curEntry.expired
             ? prevMap
@@ -2106,7 +2275,7 @@ export default function QuizPage() {
                   status: (nowExpired ? 'locked' : 'active') as 'pending' | 'active' | 'locked' | 'completed',
                 },
               }
-          if (!curEntry.expired) {
+          if (!curEntry.expired && nextRem !== curEntry.remaining) {
             sectionTimersRef.current = updatedMap
             setSectionTimers(updatedMap)
           }
@@ -2114,10 +2283,12 @@ export default function QuizPage() {
           // Auto-advance whenever timer reaches 00:00 (and retry if still stuck on an expired section)
           if (nowExpired && !sectionAdvancingRef.current) {
             sectionAdvancingRef.current = true
+            sectionEpochRef.current += 1
             setSectionLockNotice(`Time for section "${curSec}" ended. Answers saved and advancing...`)
             setTimeout(() => setSectionLockNotice(''), 6000)
 
               ; (async () => {
+                const latestSess = sessionRef.current || curSess
                 try {
                   // Bound answer flush to 1.2s so slow/flaky sync NEVER stalls next-section loading (50s–2m bug)
                   await Promise.race([
@@ -2129,81 +2300,69 @@ export default function QuizPage() {
                     candidateId: hallTicket,
                     session_token: sessionTokenRef.current,
                     fromSection: curSec,
-                    answers,
+                    answers: answersRef.current,
+                    codeAnswers: codeAnswersRef.current,
                   }, { timeout: 4000 })
                   if (advData?.section_timers?.sections) {
+                    const advNowSynced = Date.now() + serverClockOffsetRef.current
                     const syncedMap: Record<string, { remaining: number; total: number; expired: boolean; status?: 'pending' | 'active' | 'locked' | 'completed' }> = {}
+                    const nextAdvDeadlines: Record<string, number> = {}
                     for (const [sn, srv] of Object.entries(advData.section_timers.sections) as Array<[string, any]>) {
                       const st = srv.status as 'pending' | 'active' | 'locked' | 'completed'
+                      const remSecs = Math.max(0, Number(srv.remaining_seconds ?? srv.duration_seconds))
+                      const exp = st === 'locked' || st === 'completed' || Number(srv.remaining_seconds) <= 0
                       syncedMap[sn] = {
-                        remaining: Math.max(0, Number(srv.remaining_seconds ?? srv.duration_seconds)),
+                        remaining: remSecs,
                         total: Number(srv.duration_seconds || 600),
-                        expired: st === 'locked' || st === 'completed' || Number(srv.remaining_seconds) <= 0,
+                        expired: exp,
                         status: st,
                       }
+                      if (!exp && st === 'active') nextAdvDeadlines[sn] = advNowSynced + remSecs * 1000
                     }
                     sectionTimersRef.current = syncedMap
+                    sectionDeadlineMsRef.current = nextAdvDeadlines
                     setSectionTimers(syncedMap)
                     if (advData.all_expired) {
-                      handleSubmit()
+                      latestHandleSubmitRef.current()
                       return
+                    }
+                    let mergedQuestions = latestSess.questions
+                    if (Array.isArray(advData.questions) && advData.questions.length > 0) {
+                      const incoming = normalizeExamApiQuestions(advData.questions, hallTicket, true)
+                      const seenIds = new Set(incoming.map((q) => String(q.id)))
+                      mergedQuestions = [...mergedQuestions.filter((q) => !seenIds.has(String(q.id))), ...incoming]
+                      const nextSess = { ...latestSess, questions: mergedQuestions }
+                      sessionRef.current = nextSess
+                      setSession(nextSess)
                     }
                     const targetActive = String(advData.active_section || '').trim().toLowerCase()
                     if (targetActive && targetActive !== curSec.toLowerCase()) {
-                      const nextIdx = session.questions.findIndex((q) => {
+                      const nextIdx = mergedQuestions.findIndex((q) => {
                         const sl = ((q.section || q.module_name || q.topic || 'General').trim() || 'General').toLowerCase()
                         return sl === targetActive
                       })
                       if (nextIdx >= 0) {
                         currentQRef.current = nextIdx
                         setCurrentQ(nextIdx)
-                        const nextSm = (session.sectionSummary || []).find((m) => String(m?.name || m?.title || '').trim().toLowerCase() === targetActive)
-                        const nextSecQs = session.questions.filter((q) => ((q.section || q.module_name || q.topic || 'General').trim() || 'General').toLowerCase() === targetActive)
-                        const nextSecMarksFallback = nextSecQs.reduce((sum, q: any) => {
-                          const qt = String(q?.question_type || q?.type || '').toLowerCase()
-                          if (qt === 'essay' || qt === 'subjective') return sum
-                          const m = Number(q?.marks ?? q?.max_marks ?? 0)
-                          return sum + (Number.isFinite(m) && m > 0 ? m : 0)
-                        }, 0)
-                        setSectionGuideModal({
-                          sectionName: String(advData.active_section),
-                          instructions: nextSm?.instructions,
-                          questionsCount: nextSm?.total_questions || nextSecQs.length,
-                          marks: (nextSm?.total_marks && nextSm.total_marks > 0) ? nextSm.total_marks : nextSecMarksFallback,
-                          durationMinutes: nextSm?.duration_minutes,
-                        })
                         return
                       }
                     }
                   }
                 } catch { /* fallback to local advance so student is never stuck at 00:00 */ }
 
-                const nextIdx = session.questions.findIndex((q) => {
+                const nextIdx = latestSess.questions.findIndex((q) => {
                   const sl = (q.section || q.module_name || q.topic || 'General').trim() || 'General'
                   return sl !== curSec && !updatedMap[sl]?.expired
                 })
                 if (nextIdx >= 0) {
-                  const nextQ = session.questions[nextIdx]
+                  const nextQ = latestSess.questions[nextIdx]
                   const nextSecName = (nextQ.section || nextQ.module_name || nextQ.topic || 'General').trim() || 'General'
-                  const nextSm = (session.sectionSummary || []).find((m) => String(m?.name || m?.title || '').trim().toLowerCase() === nextSecName.toLowerCase())
+                  const remFallback = updatedMap[nextSecName]?.remaining || 600
+                  sectionDeadlineMsRef.current[nextSecName] = Date.now() + serverClockOffsetRef.current + remFallback * 1000
                   currentQRef.current = nextIdx
                   setCurrentQ(nextIdx)
-                  const nextSecQs = session.questions.filter((q) => ((q.section || q.module_name || q.topic || 'General').trim() || 'General').toLowerCase() === nextSecName.toLowerCase())
-                  const nextSecMarksFallback = nextSecQs.reduce((sum, q: any) => {
-                    const qt = String(q?.question_type || q?.type || '').toLowerCase()
-                    if (qt === 'essay' || qt === 'subjective') return sum
-                    const m = Number(q?.marks ?? q?.max_marks ?? 0)
-                    return sum + (Number.isFinite(m) && m > 0 ? m : 0)
-                  }, 0)
-                  setSectionGuideModal({
-                    sectionName: nextSecName,
-                    instructions: nextSm?.instructions,
-                    questionsCount: nextSm?.total_questions || nextSecQs.length,
-                    marks: (nextSm?.total_marks && nextSm.total_marks > 0) ? nextSm.total_marks : nextSecMarksFallback,
-                    durationMinutes: nextSm?.duration_minutes,
-                  })
                 } else {
-                  handleSubmit()
+                  latestHandleSubmitRef.current()
                 }
               })().finally(() => {
                 sectionAdvancingRef.current = false
@@ -2211,9 +2370,9 @@ export default function QuizPage() {
           }
         }
       }
-    }, 1000)
+    }, 500)
     return () => clearInterval(timerRef.current)
-  }, [session, isInWaitingList, handleSubmit, examCode, hallTicket])
+  }, [hasActiveSession, isInWaitingList, examCode, hallTicket])
 
   /* ── Essay & Code 10-Second Continuous Autosave Interval ── */
   useEffect(() => {
@@ -2252,77 +2411,62 @@ export default function QuizPage() {
       }
 
       const now = Date.now()
-      // Immediate camera-off violation #1 if camera turns off/disabled after initial hardware boot, or within 1.5s if blocked on entry:
-      //   camera_disabled: 0ms if previously active (else 1500ms) -> Strike #1 logged immediately
-      //   camera_covered:  3000ms -> Strike
-      //   multiple:        4000ms -> Strike
-      //   no_face:         immediate clear Warning banner, 8000ms -> Strike
-      //   looking_away:    advisory Focus Notice ONLY (NO strike)
+      const cfg = sessionRef.current?.proctoringConfig
+      const noFaceMs = Math.max(1000, Number(cfg?.no_face_seconds ?? 3) * 1000 + 100)
+      const camOffSuspendMs = Math.max(1000, Number(cfg?.camera_off_suspend_seconds ?? 3) * 1000 + 100)
       const persistMs =
-        status === 'camera_disabled'
-          ? (cameraWasVerifiedRef.current ? 0 : 1500)
-          : status === 'camera_covered'
-          ? 3000
+        status === 'camera_disabled' || status === 'camera_covered'
+          ? camOffSuspendMs
+          : status === 'camera_movement'
+          ? 1800
           : status === 'multiple'
-          ? 4000
+          ? 1000
           : status === 'no_face'
-          ? 8000
+          ? noFaceMs
           : status === 'looking_away'
-          ? 12000
-          : 8000
-      const cooldownMs = status === 'looking_away' ? 30000 : status === 'camera_covered' || status === 'camera_disabled' ? 12000 : 15000
+          ? 1500
+          : 3100
+
       const prev = faceAnomalyStartRef.current
       if (!prev || prev.status !== status) {
         faceAnomalyStartRef.current = { status, startedAt: now, lastLoggedAt: 0 }
-        // Immediate non-punitive warning banner when person is not visible / multiple faces / looking away
-        if (status === 'multiple' || status === 'no_face' || status === 'looking_away') {
+        if (status === 'multiple' || status === 'no_face' || status === 'looking_away' || status === 'camera_movement') {
           setShowProctoringAlert(true)
         }
         if (persistMs > 0) return
       }
 
-      // Only escalate once sustained for >= persistMs (and respect cooldown)
       if (sessionRef.current?.proctoringEnabled === false) return
       const anchor = faceAnomalyStartRef.current || { status, startedAt: now, lastLoggedAt: 0 }
-      if (now - anchor.startedAt < persistMs || (anchor.lastLoggedAt > 0 && now - anchor.lastLoggedAt < cooldownMs)) {
+      // CAM-4: Count one continuous incident ONCE; it must end (status === 'ok') before counting again.
+      if (anchor.lastLoggedAt > 0 || now - anchor.startedAt < persistMs) {
         return
       }
       faceAnomalyStartRef.current = { ...anchor, lastLoggedAt: now }
 
       if (status === 'camera_covered') {
-        logViolation('camera_covered', 'Webcam lens covered/obstructed — exam paused until camera view is clear')
+        logViolation('camera_covered', 'Camera covered continuously (>3s) — exam suspended immediately')
         setShowProctoringAlert(true)
       } else if (status === 'camera_disabled') {
-        logViolation('camera_disabled', 'Camera turned off or disconnected (Violation #1) — enable camera to continue')
+        logViolation('camera_disabled', 'Camera turned off or disconnected (>3s) — exam suspended immediately')
         setShowProctoringAlert(true)
+      } else if (status === 'camera_movement') {
+        logViolation('camera_movement', 'Excessive camera or head movement detected — keep camera steady and face centered', { countAsStrike: false })
+        setShowProctoringAlert(true)
+        setTimeout(() => setShowProctoringAlert(false), 3500)
       } else if (status === 'multiple') {
-        logViolation('multiple_faces', 'Multiple people detected in camera frame')
+        logViolation('multiple_faces', 'Two or more faces detected in camera frame')
         setShowProctoringAlert(true)
       } else if (status === 'no_face') {
-        logViolation('no_face', 'Person not visible in camera frame continuously for >=8s')
+        logViolation('no_face', 'No face detected in camera frame for more than 3 seconds')
         setShowProctoringAlert(true)
       } else if (status === 'looking_away') {
-        logViolation('looking_away', 'Looking away from exam screen continuously (advisory warning only)', { countAsStrike: false })
+        logViolation('looking_away', 'Looking away from exam screen')
         setShowProctoringAlert(true)
         setTimeout(() => setShowProctoringAlert(false), 3500)
       }
     }, 0)
   }, [logViolation])
-
-  // Continuous watchdog: if camera remains covered/disabled for 12s+, record escalating strikes up to admin threshold
-  useEffect(() => {
-    if (!session || isInWaitingList || isTerminated || submitting) return
-    if (faceStatus !== 'camera_covered' && faceStatus !== 'camera_disabled') return
-    const watchdog = setInterval(() => {
-      logViolation(
-        faceStatus,
-        faceStatus === 'camera_covered'
-          ? 'Camera obstruction persisted for >12 seconds'
-          : 'Webcam remained disabled for >12 seconds'
-      )
-    }, 12000)
-    return () => clearInterval(watchdog)
-  }, [session, isInWaitingList, isTerminated, submitting, faceStatus, logViolation])
 
   const handleReturnToFullscreen = useCallback(async () => {
     try {
@@ -2526,6 +2670,7 @@ export default function QuizPage() {
     const curSec = pendingAdvanceSection
     setPendingAdvanceSection(null)
     sectionAdvancingRef.current = true
+    sectionEpochRef.current += 1
     try {
       await syncPendingAnswers().catch(() => { })
       const { data: advData } = await axios.post(`${BASE}/api/exam-code/${examCode}/section-advance`, {
@@ -2537,42 +2682,42 @@ export default function QuizPage() {
         codeAnswers,
       })
       if (advData?.section_timers?.sections) {
+        const manAdvNow = Date.now() + serverClockOffsetRef.current
         const syncedMap: Record<string, { remaining: number; total: number; expired: boolean; status?: 'pending' | 'active' | 'locked' | 'completed' }> = {}
+        const nextManDeadlines: Record<string, number> = {}
         for (const [sn, srv] of Object.entries(advData.section_timers.sections) as Array<[string, any]>) {
           const st = srv.status as 'pending' | 'active' | 'locked' | 'completed'
+          const remSecs = Math.max(0, Number(srv.remaining_seconds ?? srv.duration_seconds))
+          const exp = st === 'locked' || st === 'completed' || Number(srv.remaining_seconds) <= 0
           syncedMap[sn] = {
-            remaining: Math.max(0, Number(srv.remaining_seconds ?? srv.duration_seconds)),
+            remaining: remSecs,
             total: Number(srv.duration_seconds || 600),
-            expired: st === 'locked' || st === 'completed' || Number(srv.remaining_seconds) <= 0,
+            expired: exp,
             status: st,
           }
+          if (!exp && st === 'active') nextManDeadlines[sn] = manAdvNow + remSecs * 1000
         }
         sectionTimersRef.current = syncedMap
+        sectionDeadlineMsRef.current = nextManDeadlines
         setSectionTimers(syncedMap)
         if (advData.all_expired) {
           setShowSubmitModal(true)
           return
         }
+        let nextQuestions = session.questions
+        if (Array.isArray(advData.questions) && advData.questions.length > 0) {
+          const incoming = normalizeExamApiQuestions(advData.questions, hallTicket, true)
+          const seenIds = new Set(incoming.map((q) => String(q.id)))
+          nextQuestions = [...nextQuestions.filter((q) => !seenIds.has(String(q.id))), ...incoming]
+          const nextSess = { ...session, questions: nextQuestions }
+          sessionRef.current = nextSess
+          setSession(nextSess)
+        }
         const targetActive = String(advData.active_section || '').trim().toLowerCase()
-        const nextIdx = session.questions.findIndex((q) => getSectionLabelForQuestion(q).trim().toLowerCase() === targetActive)
+        const nextIdx = nextQuestions.findIndex((q) => getSectionLabelForQuestion(q).trim().toLowerCase() === targetActive)
         if (nextIdx >= 0) {
           currentQRef.current = nextIdx
           setCurrentQ(nextIdx)
-          const nextSm = (session.sectionSummary || []).find((m) => String(m?.name || m?.title || '').trim().toLowerCase() === String(targetActive).toLowerCase())
-          const nextSecQs = session.questions.filter((q) => ((q.section || q.module_name || q.topic || 'General').trim() || 'General').toLowerCase() === String(targetActive).toLowerCase())
-          const nextSecMarksFallback = nextSecQs.reduce((sum, q: any) => {
-            const qt = String(q?.question_type || q?.type || '').toLowerCase()
-            if (qt === 'essay' || qt === 'subjective') return sum
-            const m = Number(q?.marks ?? q?.max_marks ?? 0)
-            return sum + (Number.isFinite(m) && m > 0 ? m : 0)
-          }, 0)
-          setSectionGuideModal({
-            sectionName: String(advData.active_section || targetActive),
-            instructions: nextSm?.instructions,
-            questionsCount: nextSm?.total_questions || nextSecQs.length,
-            marks: (nextSm?.total_marks && nextSm.total_marks > 0) ? nextSm.total_marks : nextSecMarksFallback,
-            durationMinutes: nextSm?.duration_minutes,
-          })
         }
       }
     } catch {
@@ -3039,12 +3184,33 @@ export default function QuizPage() {
   // Shared Section Grouping + Details Helpers (consistent across MCQ & Coding sections)
   const sectionGroups = (() => {
     const secMap = new Map<string, { indices: number[]; marks: number; mcq: number; code: number; apt: number; essay: number }>()
+    for (const sm of session.sectionSummary || []) {
+      const secLabel = String(sm.name || sm.title || '').trim()
+      if (secLabel && !secMap.has(secLabel)) {
+        secMap.set(secLabel, {
+          indices: [],
+          marks: Number(sm.total_marks || 0),
+          mcq: String(sm.type || '').toLowerCase() === 'mcq' ? Number(sm.total_questions || 0) : 0,
+          code: String(sm.type || '').toLowerCase() === 'code' ? Number(sm.total_questions || 0) : 0,
+          apt: String(sm.type || '').toLowerCase() === 'aptitude' ? Number(sm.total_questions || 0) : 0,
+          essay: String(sm.type || '').toLowerCase() === 'essay' ? Number(sm.total_questions || 0) : 0,
+        })
+      }
+    }
     session.questions.forEach((q, idx) => {
       const secLabel = (q.section || q.module_name || q.topic || 'General').trim() || 'General'
       if (!secMap.has(secLabel)) {
         secMap.set(secLabel, { indices: [], marks: 0, mcq: 0, code: 0, apt: 0, essay: 0 })
       }
       const bucket = secMap.get(secLabel)!
+      if (bucket.indices.length === 0 && bucket.marks > 0 && (session.sectionSummary || []).some((sm) => String(sm.name || sm.title || '').trim() === secLabel)) {
+        // Keep metadata counts clean without double-counting when populating indices
+        bucket.mcq = 0
+        bucket.code = 0
+        bucket.apt = 0
+        bucket.essay = 0
+        bucket.marks = 0
+      }
       bucket.indices.push(idx)
       bucket.marks += q.type === 'essay' ? 0 : (Number(q.marks) || 1)
       if (q.type === 'code') bucket.code += 1
@@ -3233,62 +3399,6 @@ export default function QuizPage() {
         showExamCode={session.watermarkShowExamCode !== false}
       />
 
-      {/* ── Pre-Section Guide Banner / Overlay ── */}
-      {sectionGuideModal && (
-        <div
-          style={{
-            position: 'fixed',
-            inset: 0,
-            zIndex: 9400,
-            background: 'rgba(6, 10, 22, 0.85)',
-            backdropFilter: 'blur(8px)',
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'center',
-            padding: 20,
-          }}
-        >
-          <div
-            style={{
-              maxWidth: 480,
-              width: '100%',
-              background: '#0F172A',
-              border: '1.5px solid rgba(234, 168, 18, 0.45)',
-              borderRadius: 16,
-              padding: '24px 22px',
-              color: '#F8FAFC',
-              boxShadow: '0 24px 60px rgba(0,0,0,0.7)',
-            }}
-          >
-            <div style={{ fontSize: '0.72rem', fontWeight: 800, color: '#FDE047', textTransform: 'uppercase', letterSpacing: '0.08em', marginBottom: 6 }}>
-              Section Guide — Timed Assessment
-            </div>
-            <h3 style={{ margin: '0 0 10px', fontSize: '1.22rem', fontWeight: 800 }}>
-              {sectionGuideModal.sectionName}
-            </h3>
-            <p style={{ margin: '0 0 14px', fontSize: '0.86rem', color: '#CBD5E1', lineHeight: 1.5 }}>
-              {sectionGuideModal.instructions || 'Answer carefully within this section countdown. When the timer reaches zero, answers save automatically and this section locks.'}
-            </p>
-            <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', marginBottom: 18, fontSize: '0.76rem', color: '#94A3B8' }}>
-              {sectionGuideModal.questionsCount ? <span>• Questions: <strong style={{ color: '#fff' }}>{sectionGuideModal.questionsCount}</strong></span> : null}
-              <span>• Marks: <strong style={{ color: '#fff' }}>{sectionGuideModal.marks && sectionGuideModal.marks > 0 ? sectionGuideModal.marks : 'NA'}</strong></span>
-              {sectionGuideModal.durationMinutes ? <span>• Time: <strong style={{ color: '#FDE047' }}>{sectionGuideModal.durationMinutes} min</strong></span> : null}
-            </div>
-            <button
-              type="button"
-              className="btn btn-primary"
-              onClick={() => {
-                handleReturnToFullscreen();
-                setSectionGuideModal(null);
-              }}
-              style={{ width: '100%', fontWeight: 800, padding: '10px 18px' }}
-            >
-              Begin Section &rarr;
-            </button>
-          </div>
-        </div>
-      )}
-
       {/* ─── EXAM HEADER (SINGLE COMPACT LINE: TITLE + TIMER + STATUS + SUBMIT) ─── */}
       <div
         className="exam-header"
@@ -3398,36 +3508,60 @@ export default function QuizPage() {
             </div>
           </motion.div>
 
-          {/* Clean full-frame camera preview + live status indicator */}
+          {/* Clean full-frame camera preview when proctoring is enabled; Camera-Off pill otherwise */}
           <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 3 }}>
-            <ExamFaceMonitor onStatusChange={handleFaceStatus} shape="card" width={142} height={64} active={!isTerminated && !submitting && !hasExitedExam} />
-            <span
-              style={{
-                fontSize: '0.6rem',
-                fontWeight: 800,
-                letterSpacing: '0.03em',
-                color:
-                  faceStatus === 'ok'
-                    ? '#34D399'
-                    : faceStatus === 'camera_disabled' || faceStatus === 'camera_covered' || faceStatus === 'multiple'
-                    ? '#FCA5A5'
-                    : '#FDE047',
-              }}
-            >
-              {faceStatus === 'ok'
-                ? 'CAMERA OK · 1 FACE'
-                : faceStatus === 'no_face'
-                ? 'WARNING: NOT VISIBLE'
-                : faceStatus === 'looking_away'
-                ? 'LOOK AT SCREEN'
-                : faceStatus === 'multiple'
-                ? 'MULTIPLE FACES!'
-                : faceStatus === 'camera_covered'
-                ? 'LENS COVERED!'
-                : faceStatus === 'camera_disabled'
-                ? 'CAMERA OFF!'
-                : 'CAMERA STARTING'}
-            </span>
+            {session?.proctoringEnabled !== false ? (
+              <>
+                <Suspense fallback={<div style={{ width: 142, height: 64, borderRadius: 8, background: 'rgba(15, 23, 42, 0.85)', border: '1px solid rgba(56, 189, 248, 0.28)', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: '0.62rem', color: '#94A3B8' }}>Cam loading…</div>}>
+                  <ExamFaceMonitor onStatusChange={handleFaceStatus} shape="card" width={142} height={64} active={!isTerminated && !submitting && !hasExitedExam} retryKey={camRetryKey} />
+                </Suspense>
+                <span
+                  style={{
+                    fontSize: '0.6rem',
+                    fontWeight: 800,
+                    letterSpacing: '0.03em',
+                    color:
+                      faceStatus === 'ok'
+                        ? '#34D399'
+                        : faceStatus === 'camera_disabled' || faceStatus === 'camera_covered' || faceStatus === 'multiple'
+                        ? '#FCA5A5'
+                        : '#FDE047',
+                  }}
+                >
+                  {faceStatus === 'ok'
+                    ? 'CAMERA OK · 1 FACE'
+                    : faceStatus === 'no_face'
+                    ? 'WARNING: NOT VISIBLE'
+                    : faceStatus === 'looking_away'
+                    ? 'LOOK AT SCREEN'
+                    : faceStatus === 'camera_movement'
+                    ? 'MOVEMENT VIOLATION!'
+                    : faceStatus === 'multiple'
+                    ? 'MULTIPLE FACES!'
+                    : faceStatus === 'camera_covered'
+                    ? 'LENS COVERED!'
+                    : faceStatus === 'camera_disabled'
+                    ? 'CAMERA OFF!'
+                    : 'CAMERA STARTING'}
+                </span>
+              </>
+            ) : (
+              <div
+                data-testid="camera-off-mode-pill"
+                style={{
+                  padding: '6px 10px',
+                  borderRadius: 8,
+                  background: 'rgba(148, 163, 184, 0.12)',
+                  border: '1px solid rgba(148, 163, 184, 0.3)',
+                  color: '#CBD5E1',
+                  fontSize: '0.68rem',
+                  fontWeight: 700,
+                  whiteSpace: 'nowrap',
+                }}
+              >
+                CAMERA OFF (PER EXAM)
+              </div>
+            )}
           </div>
 
           {/* Unified Compact Status Box: Strikes + Auto-Save + Active Section Timer */}
@@ -3454,10 +3588,16 @@ export default function QuizPage() {
                 color: violationCount > 0 ? '#FCA5A5' : '#7DD3FC',
                 fontFamily: 'monospace',
               }}
-              title="Proctor violation strikes"
+              title="Look-away warnings (every 3 = 1 violation pt) & Violation points (max 3)"
             >
               {violationCount > 0 ? <IconAlert size={11} color="#F87171" /> : <IconShield size={11} color="#38BDF8" />}
-              <span>{violationCount}/{session?.violationThreshold || 3}</span>
+              <span>
+                {(() => {
+                  const perV = session?.proctoringConfig?.look_away_warnings_per_violation || 3
+                  const wPart = cameraWarningCount > 0 ? `W${((cameraWarningCount - 1) % perV) + 1}/${perV} · ` : ''
+                  return `${wPart}Pts ${violationCount}/${session?.violationThreshold || 3}`
+                })()}
+              </span>
             </span>
 
             <span style={{ color: 'rgba(148, 163, 184, 0.35)', fontSize: '0.7rem' }}>|</span>
@@ -3504,7 +3644,7 @@ export default function QuizPage() {
             })()}
           </div>
 
-          {(session?.proctoringMode === 'webcam' || (session as any)?.proctoringEnabled !== false) ? (
+          {session?.proctoringEnabled !== false ? (
             <div
               data-testid="live-camera-badge"
               style={{
@@ -3781,7 +3921,7 @@ export default function QuizPage() {
       )}
 
       {/* ─── CAMERA BLOCKING SHIELD (COVERED OR DISABLED) ─── */}
-      {(faceStatus === 'camera_covered' || faceStatus === 'camera_disabled') && !isTerminated && !submitting && (
+      {session?.proctoringEnabled !== false && (faceStatus === 'camera_covered' || faceStatus === 'camera_disabled') && !isTerminated && !submitting && (
         <div
           id="camera-block-overlay"
           style={{
@@ -3823,7 +3963,7 @@ export default function QuizPage() {
                 : 'Your camera is turned off or permission was revoked. Turning off the camera logs an integrity strike. Enable camera access in browser site permissions to continue.'}
             </p>
             <div style={{ fontSize: '0.76rem', color: '#FDE68A', fontWeight: 700, padding: '8px 12px', borderRadius: 8, background: 'rgba(245, 158, 11, 0.12)', border: '1px solid rgba(245, 158, 11, 0.35)', marginBottom: 14 }}>
-              Live Proctoring Active (Strikes: {violationCount}/{session?.violationThreshold || 5}) • Keep webcam ON to unlock answering.
+              Live Proctoring Active (Strikes: {violationCount}/{session?.violationThreshold || 3}) • Keep webcam ON to unlock answering.
             </div>
             <button
               type="button"
@@ -3832,6 +3972,7 @@ export default function QuizPage() {
                   if (navigator?.mediaDevices?.getUserMedia) {
                     const testS = await navigator.mediaDevices.getUserMedia({ video: true, audio: false })
                     testS.getTracks().forEach((t) => t.stop())
+                    setCamRetryKey((k) => k + 1)
                     setFaceStatus('loading')
                   }
                 } catch { /* remains blocked until camera enabled */ }
@@ -3855,14 +3996,14 @@ export default function QuizPage() {
 
       {/* ─── PROCTORING ALERT (WITH FACE MESSAGE + WARNING COUNTER) ─── */}
       <AnimatePresence>
-        {(showProctoringAlert || faceStatus === 'no_face' || faceStatus === 'multiple' || faceStatus === 'looking_away') && !isTerminated && !submitting && !hasExitedExam && (
+        {(session?.proctoringEnabled !== false && (showProctoringAlert || faceStatus === 'no_face' || faceStatus === 'multiple' || faceStatus === 'looking_away' || faceStatus === 'camera_movement')) && !isTerminated && !submitting && !hasExitedExam && (
           <motion.div
             initial={{ opacity: 0, x: 24 }}
             animate={{ opacity: 1, x: 0 }}
             exit={{ opacity: 0, x: 24 }}
             style={{
               position: 'fixed', bottom: 20, right: 24, zIndex: 200,
-              background: faceStatus === 'multiple' ? 'rgba(239,68,68,0.94)' : 'rgba(245,158,11,0.95)',
+              background: faceStatus === 'multiple' || faceStatus === 'camera_movement' ? 'rgba(239,68,68,0.94)' : 'rgba(245,158,11,0.95)',
               borderRadius: 'var(--radius-md)', padding: '12px 18px',
               fontSize: '0.86rem', fontWeight: 700, color: '#fff',
               boxShadow: '0 6px 24px rgba(239,68,68,0.34)',
@@ -3876,9 +4017,11 @@ export default function QuizPage() {
             <span>
               {faceStatus === 'multiple'
                 ? `Multiple faces detected in frame (Strike ${violationCount}/${session?.violationThreshold || 5})`
-                : faceStatus === 'no_face'
-                  ? `Warning: Person not visible in camera! Keep your face centered inside the webcam box (Strikes: ${violationCount}/${session?.violationThreshold || 5})`
-                  : `Focus Reminder: Please look at the exam screen (Advisory warning — no strike)`}
+                : faceStatus === 'camera_movement'
+                  ? `Excessive camera/head movement detected! Keep camera steady (Strikes: ${violationCount}/${session?.violationThreshold || 5})`
+                  : faceStatus === 'no_face'
+                    ? `Warning: Person not visible in camera! Keep your face centered inside the webcam box (Strikes: ${violationCount}/${session?.violationThreshold || 5})`
+                    : `Focus Reminder: Please look at the exam screen (Advisory warning — no strike)`}
             </span>
           </motion.div>
         )}
@@ -3999,7 +4142,7 @@ export default function QuizPage() {
           <div className={`exam-main-grid ${isCode ? 'exam-main-grid--code' : ''}`}>
 
             {/* ── Left Column: Question & Answer Viewport (Occupies maximum space) ── */}
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 10, minHeight: 0, height: '100%', overflowY: 'auto', paddingRight: 4, paddingBottom: 10 }}>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 10, minHeight: 0, minWidth: 0, maxWidth: '100%', height: '100%', overflowY: 'auto', paddingRight: 4, paddingBottom: 10 }}>
               <ExamQuestionCard
                 key={currentQuestion.id}
                 question={currentQuestion}
@@ -4249,23 +4392,25 @@ export default function QuizPage() {
                   <IconFileText size={15} color="#38BDF8" />
                   <span><strong>Manual Evaluation:</strong> Coding solutions are submitted for instructor manual review and are not included in the instant live MCQ auto-grade.</span>
                 </div>
-                <ExamCodeEditor
-                  key={currentQuestion.id}
-                  value={codeAnswers[currentQuestion.id] || ''}
-                  onChange={handleCodeAnswer}
-                  height={405}
-                  questionId={String(currentQuestion.id)}
-                  examCode={examCode}
-                  sessionToken={sessionTokenRef.current}
-                  testCases={currentQuestion.test_cases || []}
-                  onRunComplete={result => {
-                    setRunResult({ output: result.output, error: result.stderr })
-                    if (result.passed && result.passed > 0) {
-                      // Mark as answered
-                      handleCodeAnswer(codeAnswers[currentQuestion.id] || '')
-                    }
-                  }}
-                />
+                <Suspense fallback={<div style={{ height: 405, borderRadius: 10, background: 'rgba(15, 23, 42, 0.8)', border: '1px solid rgba(56, 189, 248, 0.25)', display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#94A3B8', fontSize: '0.85rem' }}>Loading code editor…</div>}>
+                  <ExamCodeEditor
+                    key={currentQuestion.id}
+                    value={codeAnswers[currentQuestion.id] || ''}
+                    onChange={handleCodeAnswer}
+                    height={405}
+                    questionId={String(currentQuestion.id)}
+                    examCode={examCode}
+                    sessionToken={sessionTokenRef.current}
+                    testCases={currentQuestion.test_cases || []}
+                    onRunComplete={result => {
+                      setRunResult({ output: result.output, error: result.stderr })
+                      if (result.passed && result.passed > 0) {
+                        // Mark as answered
+                        handleCodeAnswer(codeAnswers[currentQuestion.id] || '')
+                      }
+                    }}
+                  />
+                </Suspense>
 
                 {/* Navigation for coding mode */}
                 <div style={{ display: 'flex', justifyContent: 'space-between', gap: 10 }}>
@@ -4284,14 +4429,37 @@ export default function QuizPage() {
                     >
                       {isFlagged ? 'Flagged' : 'Flag Question'}
                     </button>
-                    {currentQ < session.questions.length - 1 ? (
-                      <button
-                        className="btn btn-primary"
-                        onClick={() => navigateToQuestion(currentQ + 1)}
-                      >
-                        Next Question →
-                      </button>
-                    ) : (() => {
+                    {(() => {
+                      const curSecNorm = getSectionLabelForQuestion(currentQuestion).trim().toLowerCase()
+                      const nextSameSecIdx = session.questions.findIndex(
+                        (q, idx) => idx > currentQ && getSectionLabelForQuestion(q).trim().toLowerCase() === curSecNorm
+                      )
+                      const hasNextSection = Boolean(sectionGroups.entries.some(([lbl]) => sectionTimers[lbl]?.status === 'pending'))
+                      if (nextSameSecIdx >= 0) {
+                        return (
+                          <button
+                            className="btn btn-primary"
+                            onClick={() => navigateToQuestion(nextSameSecIdx)}
+                          >
+                            Next Question →
+                          </button>
+                        )
+                      }
+                      if (hasNextSection) {
+                        const curRem = sectionTimers[sectionGroups.activeSec]?.remaining ?? 0
+                        const secLocked = curRem > 0
+                        return (
+                          <button
+                            type="button"
+                            className="btn btn-primary"
+                            disabled={secLocked}
+                            onClick={() => { if (!secLocked) handleCompleteAndNextSection() }}
+                            style={{ opacity: secLocked ? 0.55 : 1, cursor: secLocked ? 'not-allowed' : 'pointer' }}
+                          >
+                            {secLocked ? `Next Section in ${formatTime(curRem)}` : 'Complete Section & Next →'}
+                          </button>
+                        )
+                      }
                       const curRem = sectionTimers[sectionGroups.activeSec]?.remaining ?? 0
                       const submitLocked = curRem > 0
                       return (
@@ -4782,7 +4950,7 @@ export default function QuizPage() {
 
       {/* ─── FULLSCREEN ENFORCEMENT OVERLAY (1.1) ─── */}
       <FullscreenEnforcementOverlay
-        isOpen={(!isFullscreen || showFullscreenOverlay) && !sectionGuideModal && !pendingAdvanceSection && !submitting && !isTerminated}
+        isOpen={(!isFullscreen || showFullscreenOverlay) && !pendingAdvanceSection && !submitting && !isTerminated}
         exitCount={fullscreenExitCount}
         maxExits={session?.violationThreshold || 5}
         countdownSeconds={fullscreenExitCount > 0 ? 10 : 0}

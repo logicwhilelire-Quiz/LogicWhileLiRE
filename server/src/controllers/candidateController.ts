@@ -6,6 +6,7 @@ import { supabase } from '../db/supabase';
 import { resolveCollegeName } from '../constants/assessmentGateData';
 import { sendStudentVerificationEmail } from '../services/emailService';
 import { getPrimaryClientOrigin } from '../utils/url';
+import { getCollegeAccessOptions } from '../services/collegeAccessService';
 
 const BCRYPT_ROUNDS = 12;
 const STUDENT_JWT_EXPIRY = (process.env.STUDENT_JWT_EXPIRY || '24h') as any;
@@ -54,49 +55,51 @@ export async function registerCandidate(req: Request, res: Response): Promise<vo
   const normalizedContact = contact_number.trim();
   const formattedMobile = `+91 ${normalizedContact}`;
 
-  // 0. Institutional Roster Validation:
-  // If student roster entries exist for this college, verify roll number is on approved roster.
-  const { data: rosterEntries } = await supabase
-    .from('student_roster')
-    .select('*')
-    .eq('college_id', normalizedCollegeId);
+  // 0. Check college registration status & access options
+  const { data: collegeRecord } = await supabase
+    .from('colleges')
+    .select('id, college_name, is_active, registration_enabled')
+    .eq('id', normalizedCollegeId)
+    .maybeSingle();
 
-  if (rosterEntries && rosterEntries.length > 0) {
-    let rosterMatch = rosterEntries.find(
-      (r: any) => (r.roll_number || '').trim().toUpperCase() === normalizedRoll
-    );
-
-    if (!rosterMatch) {
-      const { data: matchedPre } = await supabase
-        .from('students')
-        .select('*')
-        .eq('college_id', normalizedCollegeId)
-        .eq('roll_number', normalizedRoll)
-        .eq('is_verified', false)
-        .maybeSingle();
-      if (matchedPre) {
-        rosterMatch = matchedPre;
-      }
-    }
-
-    if (!rosterMatch) {
-      res.status(400).json({
-        success: false,
-        error: `Registration rejected: Roll number "${normalizedRoll}" is not on the approved student roster for this college. Please contact your college administrator to be added to the roster before registering.`,
-        code: 'ROSTER_ROLL_NOT_FOUND',
-      });
-      return;
-    }
+  if (collegeRecord && (collegeRecord.registration_enabled === false || collegeRecord.is_active === false)) {
+    res.status(403).json({
+      success: false,
+      error: `Student registration is currently disabled for ${collegeRecord.college_name || 'this college'}. Please contact your administrator.`,
+      code: 'COLLEGE_REGISTRATION_DISABLED',
+    });
+    return;
   }
 
-  // 1. Check duplicate email across non-archived candidates
+  const collegeAccess = await getCollegeAccessOptions(normalizedCollegeId);
+  const autoVerifyAllowed = Boolean(
+    collegeAccess.direct_login_enabled && (collegeAccess.auto_verify_on_login || collegeAccess.skip_email_otp_gate)
+  );
+
+  // 0b. Optional Roster Enrichment (open self-registration when college registration_enabled !== false;
+  // if candidate already appears on admin student_roster, inherit verified hierarchy metadata)
+  let rosterMatch: any = null;
+  try {
+    const { data: rosterRows } = await supabase
+      .from('student_roster')
+      .select('*')
+      .eq('college_id', normalizedCollegeId)
+      .ilike('roll_number', normalizedRoll)
+      .limit(1);
+    if (rosterRows && rosterRows.length > 0) {
+      rosterMatch = rosterRows[0];
+    }
+  } catch { /* non-fatal roster lookup */ }
+
+  // 1. Check duplicate email across non-archived verified candidates (clean up stale unverified attempts)
   const { data: emailMatches } = await supabase
     .from('students')
-    .select('id, email, is_archived')
+    .select('id, email, is_verified, is_active, is_archived')
     .eq('email', normalizedEmail);
-  const existingEmail = (emailMatches || []).find((s: any) => s.is_archived !== true);
+  const activeEmailMatches = (emailMatches || []).filter((s: any) => s.is_archived !== true);
+  const existingVerifiedEmail = activeEmailMatches.find((s: any) => s.is_verified !== false || s.is_active === true);
 
-  if (existingEmail) {
+  if (existingVerifiedEmail) {
     res.status(409).json({
       success: false,
       error: 'An account with this email address already exists across the candidate base.',
@@ -104,15 +107,16 @@ export async function registerCandidate(req: Request, res: Response): Promise<vo
     return;
   }
 
-  // 2. Check composite uniqueness on (college_id, roll_number) for non-archived rows
+  // 2. Check composite uniqueness on (college_id, roll_number) / hall_ticket for non-archived verified rows
   const { data: candidateMatches } = await supabase
     .from('students')
-    .select('id, college_id, roll_number, hall_ticket, is_archived')
+    .select('id, college_id, roll_number, hall_ticket, is_verified, is_active, is_archived')
     .eq('college_id', normalizedCollegeId)
     .eq('roll_number', normalizedRoll);
-  const existingCandidate = (candidateMatches || []).find((s: any) => s.is_archived !== true);
+  const activeRollMatches = (candidateMatches || []).filter((s: any) => s.is_archived !== true);
+  const existingVerifiedCandidate = activeRollMatches.find((s: any) => s.is_verified !== false || s.is_active === true);
 
-  if (existingCandidate) {
+  if (existingVerifiedCandidate) {
     res.status(409).json({
       success: false,
       error: `Candidate with roll number "${normalizedRoll}" is already registered under this institution.`,
@@ -120,20 +124,29 @@ export async function registerCandidate(req: Request, res: Response): Promise<vo
     return;
   }
 
-  // Also check if roll_number matches hall_ticket in same college (non-archived)
   const { data: htMatches } = await supabase
     .from('students')
-    .select('id, college_id, roll_number, hall_ticket, is_archived')
+    .select('id, college_id, roll_number, hall_ticket, is_verified, is_active, is_archived')
     .eq('college_id', normalizedCollegeId)
     .eq('hall_ticket', normalizedRoll);
-  const existingHallTicket = (htMatches || []).find((s: any) => s.is_archived !== true);
+  const activeHtMatches = (htMatches || []).filter((s: any) => s.is_archived !== true);
+  const existingVerifiedHt = activeHtMatches.find((s: any) => s.is_verified !== false || s.is_active === true);
 
-  if (existingHallTicket) {
+  if (existingVerifiedHt) {
     res.status(409).json({
       success: false,
       error: `Candidate with roll number "${normalizedRoll}" is already registered under this institution.`,
     });
     return;
+  }
+
+  // Remove any prior unverified & inactive registration attempts so students stuck before OTP can re-register cleanly
+  for (const stale of [...activeEmailMatches, ...activeRollMatches, ...activeHtMatches]) {
+    if (stale.is_verified === false && stale.is_active === false) {
+      try {
+        await supabase.from('students').delete().eq('id', stale.id);
+      } catch { /* non-fatal cleanup */ }
+    }
   }
 
   // 3. Argon2id / bcrypt 12-round credential hashing
@@ -205,24 +218,40 @@ export async function registerCandidate(req: Request, res: Response): Promise<vo
     console.warn('[Candidate Register] Verification email delivery warning:', emailErr);
   }
 
-  // If query parameter explicitly requests instant token (e.g. headless tests)
-  if (req.query.skip_otp === 'true') {
-    await supabase.from('students').update({ is_verified: true, is_active: true, verification_otp: null }).eq('id', newCandidate.id);
+  // If college has Direct Login / Skip OTP Gate OR query requests instant activation
+  if (req.query.skip_otp === 'true' || autoVerifyAllowed) {
+    const activeSessionId = crypto.randomUUID();
+    await supabase
+      .from('students')
+      .update({
+        is_verified: true,
+        is_active: true,
+        verification_otp: null,
+        verification_token: null,
+        active_session_id: activeSessionId,
+      })
+      .eq('id', newCandidate.id);
     const jwtSecret = process.env.JWT_SECRET;
     const payload = {
       studentId: newCandidate.id,
       name: newCandidate.name,
+      email: newCandidate.email,
       roll_number: newCandidate.roll_number,
       hallTicket: newCandidate.roll_number,
       role: 'student' as const,
+      sessionId: activeSessionId,
     };
     const token = jwtSecret ? jwt.sign(payload, jwtSecret, { expiresIn: STUDENT_JWT_EXPIRY }) : '';
     setStudentCookie(res, token);
+    const safeCand = { ...newCandidate };
+    delete (safeCand as any).password_hash;
+    delete (safeCand as any).verification_otp;
+    delete (safeCand as any).verification_token;
     res.status(201).json({
       success: true,
-      message: 'Candidate registered successfully',
+      message: 'Candidate registered and activated successfully',
       token,
-      candidate: newCandidate,
+      candidate: { ...safeCand, is_verified: true, is_active: true },
     });
     return;
   }
@@ -293,4 +322,74 @@ export async function getLobbyStatus(req: Request, res: Response): Promise<void>
     },
     timestamp: new Date().toISOString(),
   });
+}
+
+/**
+ * GET /api/admin/students/data-quality-report
+ * Read-only audit reporting duplicate (college_id, hall_ticket) and invalid/incomplete student rows (REG-6).
+ */
+export async function getStudentDataQualityReport(_req: Request, res: Response): Promise<void> {
+  try {
+    const { data: rows, error } = await supabase
+      .from('students')
+      .select('id, name, first_name, last_name, college_id, college_name, course, branch_code, section, year_of_passing, roll_number, hall_ticket, email, is_archived, is_active');
+
+    if (error) {
+      res.status(500).json({ success: false, error: error.message });
+      return;
+    }
+
+    const activeRows = (rows || []).filter((r: any) => r.is_archived !== true);
+    const seenPairs = new Map<string, any[]>();
+    const badHallTickets: any[] = [];
+    const missingHierarchy: any[] = [];
+
+    for (const st of activeRows) {
+      const ht = String(st.hall_ticket || st.roll_number || '').trim().toUpperCase();
+      const cid = String(st.college_id ?? '').trim();
+      const pairKey = `${cid}::${ht}`;
+      if (cid && ht) {
+        const group = seenPairs.get(pairKey) || [];
+        group.push({ id: st.id, name: st.name, hall_ticket: ht, college_id: cid, email: st.email });
+        seenPairs.set(pairKey, group);
+      }
+      if (!/^[A-Z0-9]{10}$/.test(ht)) {
+        badHallTickets.push({ id: st.id, name: st.name, hall_ticket: ht || null, college_id: cid || null });
+      }
+      if (!cid || !st.branch_code || !st.section || !st.year_of_passing) {
+        missingHierarchy.push({
+          id: st.id,
+          name: st.name,
+          hall_ticket: ht || null,
+          missing: [
+            !cid ? 'college_id' : null,
+            !st.branch_code ? 'branch_code' : null,
+            !st.section ? 'section' : null,
+            !st.year_of_passing ? 'year_of_passing' : null,
+          ].filter(Boolean),
+        });
+      }
+    }
+
+    const duplicatePairs: Array<{ college_id: string; hall_ticket: string; count: number; rows: any[] }> = [];
+    for (const [k, group] of seenPairs.entries()) {
+      if (group.length > 1) {
+        const [cid, ht] = k.split('::');
+        duplicatePairs.push({ college_id: cid, hall_ticket: ht, count: group.length, rows: group });
+      }
+    }
+
+    res.json({
+      success: true,
+      total_active_students: activeRows.length,
+      duplicate_college_hall_ticket_count: duplicatePairs.length,
+      bad_hall_ticket_count: badHallTickets.length,
+      missing_hierarchy_count: missingHierarchy.length,
+      duplicate_college_hall_tickets: duplicatePairs,
+      bad_hall_tickets: badHallTickets,
+      missing_hierarchy: missingHierarchy,
+    });
+  } catch (err: any) {
+    res.status(500).json({ success: false, error: err?.message || 'Failed to generate data quality report' });
+  }
 }

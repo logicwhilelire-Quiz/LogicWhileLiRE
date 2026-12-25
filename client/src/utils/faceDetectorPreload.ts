@@ -1,9 +1,11 @@
-export const FACE_DETECTOR_CACHE_NAME = 'lw-mediapipe-face-v1'
+export const MEDIAPIPE_ASSET_VERSION = 'v1.5.0'
+export const MEDIAPIPE_BASE_PATH = `/mediapipe/${MEDIAPIPE_ASSET_VERSION}`
+export const FACE_DETECTOR_CACHE_NAME = `lw-mediapipe-face-${MEDIAPIPE_ASSET_VERSION}`
 
 export const FACE_DETECTOR_ASSETS: Array<{ url: string; label: string; approxBytes: number }> = [
-  { url: '/mediapipe/wasm/vision_wasm_internal.js', label: 'WASM runtime', approxBytes: 345233 },
-  { url: '/mediapipe/wasm/vision_wasm_internal.wasm', label: 'Vision engine (WASM)', approxBytes: 13793926 },
-  { url: '/mediapipe/models/blaze_face_short_range.tflite', label: 'Face model (TFLite)', approxBytes: 229746 },
+  { url: `${MEDIAPIPE_BASE_PATH}/wasm/vision_wasm_internal.js`, label: 'WASM runtime', approxBytes: 354744 },
+  { url: `${MEDIAPIPE_BASE_PATH}/wasm/vision_wasm_internal.wasm`, label: 'Vision engine (WASM)', approxBytes: 13793926 },
+  { url: `${MEDIAPIPE_BASE_PATH}/models/blaze_face_short_range.tflite`, label: 'Face model (TFLite)', approxBytes: 229746 },
 ]
 
 export interface FacePreloadProgress {

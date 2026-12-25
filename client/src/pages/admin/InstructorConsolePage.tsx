@@ -755,7 +755,30 @@ export default function InstructorConsolePage() {
       <div className="admin-layout" style={{ display: "flex", minHeight: "100vh", background: "#050814", color: "#F8FAFC" }}>
         <AdminSidebar activeTab="inspector" />
 
-        <main className="admin-content" style={{ flex: 1, padding: "28px 36px", overflowY: "auto" }}>
+        <main className="admin-content" style={{ flex: 1, padding: "28px 36px", overflowY: "auto", minWidth: 0 }}>
+          <style>{`
+            .lw-inspector-split {
+              display: grid;
+              grid-template-columns: minmax(0, 1fr) 340px;
+              gap: 20px;
+            }
+            .lw-inspector-dual {
+              display: grid;
+              grid-template-columns: repeat(2, minmax(0, 1fr));
+              gap: 18px;
+            }
+            .lw-inspector-tri {
+              display: grid;
+              grid-template-columns: repeat(3, minmax(0, 1fr));
+              gap: 12px;
+            }
+            @media (max-width: 1100px) {
+              .lw-inspector-split { grid-template-columns: minmax(0, 1fr); }
+            }
+            @media (max-width: 820px) {
+              .lw-inspector-dual, .lw-inspector-tri { grid-template-columns: minmax(0, 1fr); }
+            }
+          `}</style>
           <PortalGuideBanner
             portal="inspector"
             steps={[
@@ -1403,9 +1426,9 @@ export default function InstructorConsolePage() {
           </div>
 
           {/* ── Content View ── */}
-          <div style={{ display: "grid", gridTemplateColumns: "1fr 340px", gap: 20 }}>
+          <div className="lw-inspector-split">
             {/* Left Column: Active Tab */}
-            <div>
+            <div style={{ minWidth: 0 }}>
               {activeTab === "queue" && (
                 <div>
                   {/* Readiness Banner */}
@@ -1457,7 +1480,7 @@ export default function InstructorConsolePage() {
                   </div>
 
                   {/* Dual Roster vs Waiting Queue Side-by-Side Screen */}
-                  <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 18 }}>
+                  <div className="lw-inspector-dual">
                     {/* Panel 1: Authoritative Enrolled Roster */}
                     <div style={{ background: "rgba(15,23,42,0.85)", border: "1px solid rgba(255,255,255,0.08)", borderRadius: 14, overflow: "hidden" }}>
                       <div style={{ padding: "14px 18px", borderBottom: "1px solid rgba(255,255,255,0.06)", display: "flex", justifyContent: "space-between", alignItems: "center" }}>
@@ -2176,7 +2199,7 @@ export default function InstructorConsolePage() {
                         currentSection: att?.active_section || undefined,
                         status: att?.status === "completed" || att?.status === "submitted"
                           ? "completed"
-                          : att?.status === "terminated_cheating" || att?.status === "terminated_violation"
+                          : att?.status === "terminated_cheating" || att?.status === "terminated_violation" || att?.status === "suspended"
                             ? "terminated"
                             : att
                               ? "active"

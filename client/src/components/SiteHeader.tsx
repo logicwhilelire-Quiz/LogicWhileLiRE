@@ -60,16 +60,20 @@ export default function SiteHeader() {
   };
 
   const isLoggedIn = !!studentUser;
+  const isHomePage = location.pathname === '/';
 
-  // Clean, Uncluttered Institutional Navigation Links (Leaderboard is Inspector-only)
+  // When a student is logged in, never expose Admin/Inspector options and keep home navigation minimal
   const navLinks = isLoggedIn
-    ? [
-        { label: 'Home', to: '/' },
-        { label: 'Enter Exam', to: '/enter-exam' },
-        { label: 'Student', to: '/student/dashboard' },
-        { label: 'Inspector', to: '/inspector' },
-        { label: 'Admin', to: '/admin' },
-      ]
+    ? isHomePage
+      ? [
+          { label: 'Enter Exam', to: '/enter-exam' },
+          { label: 'Dashboard', to: '/student/dashboard' },
+        ]
+      : [
+          { label: 'Home', to: '/' },
+          { label: 'Enter Exam', to: '/enter-exam' },
+          { label: studentUser?.name?.split(' ')[0] || 'Dashboard', to: '/student/dashboard' },
+        ]
     : [
         { label: 'Home', to: '/' },
         { label: 'Enter Exam', to: '/enter-exam' },
@@ -218,26 +222,30 @@ export default function SiteHeader() {
               </Link>
             ))}
 
-            {/* Logged in state: student indicator + Logout */}
+            {/* Logged in state: student name pill on student portal routes (hidden on homepage hero nav) + Logout */}
             {isLoggedIn && (
               <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginLeft: 6 }}>
-                <span
-                  style={{
-                    fontSize: '12px',
-                    color: '#FFD000',
-                    fontWeight: 700,
-                    background: 'rgba(255, 180, 0, 0.12)',
-                    padding: '4px 10px',
-                    borderRadius: 6,
-                    border: '1px solid rgba(255, 180, 0, 0.35)',
-                    display: 'inline-flex',
-                    alignItems: 'center',
-                    gap: 6,
-                  }}
-                >
-                  <IconGraduation size={13} color="#FFB400" />
-                  <span>{studentUser.name?.split(' ')[0] || 'Candidate'}</span>
-                </span>
+                {!isHomePage && (
+                  <Link
+                    to="/student/dashboard"
+                    style={{
+                      fontSize: '12px',
+                      color: '#FFD000',
+                      fontWeight: 700,
+                      background: 'rgba(255, 180, 0, 0.12)',
+                      padding: '4px 10px',
+                      borderRadius: 6,
+                      border: '1px solid rgba(255, 180, 0, 0.35)',
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      gap: 6,
+                      textDecoration: 'none',
+                    }}
+                  >
+                    <IconGraduation size={13} color="#FFB400" />
+                    <span>{studentUser.name || 'Dashboard'}</span>
+                  </Link>
+                )}
                 <button
                   onClick={handleLogout}
                   style={{

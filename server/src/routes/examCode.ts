@@ -1,4 +1,5 @@
 import { Router } from 'express';
+import { deleteExam } from '../controllers/adminController';
 import {
   exportExamCodePaperXlsx,
   saveExamCodeToPaperLibrary,
@@ -60,6 +61,9 @@ import {
   shuffleQuestionsWithinSections,
   shuffleOptionsWithPinning,
   syncServerSectionTimers,
+  stripSectionTimersForClient,
+  filterQuestionsForActiveSection,
+  sanitizeExamForStudentClient,
 } from '../utils/sectionShuffleAndTimers';
 import {
   verifyExamEntry,
@@ -206,28 +210,33 @@ const handleExamCodeStart = async (req: any, res: any) => {
       });
     }
 
-    // Enforce inspector start (Item 3)
+    // Enforce inspector start OR individual student release (allows single-student Release from Monitor Lobby!)
     const isDemoExam = false;
     const effectiveCode = effectiveCodePre;
     const isExamStarted = Boolean(
       exam.started_at ||
       exam.is_launched
     );
-    let startedState: any = null;
-    if (!isDemoExam && !isExamStarted) {
-      const { getExamStartedState } = await import('../services/socketService');
-      startedState = getExamStartedState(code) || getExamStartedState(effectiveCode);
-      if (!startedState) {
-        return res.status(403).json({
-          success: false,
-          error: 'The inspector has not started this examination yet. Please wait in the waiting lobby.',
-          code: 'EXAM_NOT_STARTED_BY_INSPECTOR',
-          waiting_list: true,
-          exam_name: exam.exam_name || exam.name || code,
-          duration_minutes: exam.duration_minutes || 60,
-          total_questions: exam.total_questions || 0,
-        });
-      }
+    const { getExamStartedState, isStudentReleasedInMemory } = await import('../services/socketService');
+    let startedState: any = getExamStartedState(code) || getExamStartedState(effectiveCode);
+    const attRowPre = attemptQueryRes.data;
+    const isIndividuallyReleased = Boolean(
+      isStudentReleasedInMemory(code, hallTicket) ||
+      isStudentReleasedInMemory(effectiveCode, hallTicket) ||
+      attRowPre?.status === 'released' ||
+      attRowPre?.override_reason === 'status:released' ||
+      attRowPre?.status === 'in_progress'
+    );
+    if (!isDemoExam && !isExamStarted && !startedState && !isIndividuallyReleased) {
+      return res.status(403).json({
+        success: false,
+        error: 'The inspector has not started this examination yet. Please wait in the waiting lobby.',
+        code: 'EXAM_NOT_STARTED_BY_INSPECTOR',
+        waiting_list: true,
+        exam_name: exam.exam_name || exam.name || code,
+        duration_minutes: exam.duration_minutes || 60,
+        total_questions: exam.total_questions || 0,
+      });
     }
 
     // Enforce candidate release / lobby status & prevent re-entering submitted attempts
@@ -253,11 +262,13 @@ const handleExamCodeStart = async (req: any, res: any) => {
             code: 'ALREADY_ATTEMPTED',
           });
         }
-        if (['terminated', 'Terminated - violation', 'terminated_cheating', 'terminated_violation', 'blocked', 'rejected'].includes(attemptRecord.status)) {
+        if (['terminated', 'Terminated - violation', 'terminated_cheating', 'terminated_violation', 'suspended', 'blocked', 'rejected'].includes(attemptRecord.status)) {
           return res.status(403).json({
             success: false,
-            error: `Your examination attempt is ${attemptRecord.status} and cannot be resumed.`,
-            code: 'ATTEMPT_BLOCKED',
+            error: attemptRecord.status === 'suspended'
+              ? 'Your examination attempt was suspended due to camera obstruction or disconnection. Only an administrator or inspector can restart your attempt.'
+              : `Your examination attempt is ${attemptRecord.status} and cannot be resumed.`,
+            code: attemptRecord.status === 'suspended' ? 'ATTEMPT_SUSPENDED' : 'ATTEMPT_BLOCKED',
           });
         }
         if (attemptRecord.status === 'waiting_verification' || attemptRecord.status === 'in_lobby') {
@@ -406,37 +417,44 @@ const handleExamCodeStart = async (req: any, res: any) => {
 
     const nowMs = Date.now();
     const durationMinutes = exam?.duration_minutes || exam?.duration || 60;
-    const durationSec = (startedState?.duration_seconds || (durationMinutes * 60)) + existingExtendedSec;
-    const durationMs = durationSec * 1000;
+    const baseDurationSec = startedState?.duration_seconds || (durationMinutes * 60);
+    const { getAuthoritativeExamClock } = await import('../services/socketService');
 
-    // Synchronize server-controlled per-section timers (zero time carry-forward; persisted across refresh)
+    // Never use scheduled window opening `exam.start_time` as the candidate's live attempt timer start.
+    // Prefer live inspector dispatch time, recent exam.started_at, or active attempt start_time.
+    let officialStartTime = nowMs;
+    const examStartedAtMs = exam?.started_at ? new Date(exam.started_at).getTime() : 0;
+    const totalWindowMs = (baseDurationSec + existingExtendedSec) * 1000;
+
+    if (startedState?.server_start_time && (nowMs - startedState.server_start_time) < totalWindowMs) {
+      officialStartTime = startedState.server_start_time;
+    } else if (examStartedAtMs > 0 && (nowMs - examStartedAtMs) >= 0 && (nowMs - examStartedAtMs) < totalWindowMs) {
+      officialStartTime = examStartedAtMs;
+    } else if (existingAttemptStartMs && (nowMs - existingAttemptStartMs) >= 0 && (nowMs - existingAttemptStartMs) < totalWindowMs) {
+      officialStartTime = existingAttemptStartMs;
+    }
+
+    const startClock = getAuthoritativeExamClock(effectiveCode, baseDurationSec, officialStartTime, existingExtendedSec);
     const syncedSectionTimers = syncServerSectionTimers(
       existingSectionTimers,
       formattedQuestions,
       sectionSummary,
-      durationSec,
-      nowMs
+      baseDurationSec,
+      nowMs,
+      undefined,
+      {
+        isPaused: startClock.paused,
+        pausedAtMs: startClock.paused_at_ms,
+        accumulatedPausedMs: startClock.accumulated_paused_ms,
+      }
     );
     syncedSectionTimers.__meta = {
       question_order: formattedQuestions.map((fq: any) => String(fq.id)),
       option_orders: optionOrdersMap,
     };
 
-    // Never use scheduled window opening `exam.start_time` as the candidate's live attempt timer start.
-    // Prefer live inspector dispatch time, recent exam.started_at, or active attempt start_time.
-    let officialStartTime = nowMs;
-    const examStartedAtMs = exam?.started_at ? new Date(exam.started_at).getTime() : 0;
-
-    if (startedState?.server_start_time && (nowMs - startedState.server_start_time) < durationMs) {
-      officialStartTime = startedState.server_start_time;
-    } else if (examStartedAtMs > 0 && (nowMs - examStartedAtMs) >= 0 && (nowMs - examStartedAtMs) < durationMs) {
-      officialStartTime = examStartedAtMs;
-    } else if (existingAttemptStartMs && (nowMs - existingAttemptStartMs) >= 0 && (nowMs - existingAttemptStartMs) < durationMs) {
-      officialStartTime = existingAttemptStartMs;
-    }
-
-    const timeLeftSeconds = Math.max(1, Math.floor((officialStartTime + durationMs - nowMs) / 1000));
-    const endTimeIso = new Date(officialStartTime + durationMs).toISOString();
+    const timeLeftSeconds = Math.max(1, startClock.remaining_seconds);
+    const endTimeIso = new Date(startClock.adjusted_end_time_ms || (officialStartTime + totalWindowMs)).toISOString();
 
     // Record active attempt in exam_code_attempts & enforce strict single-device execution
     const providedToken = String(req.query.session_token || req.body?.session_token || '').trim();
@@ -527,21 +545,29 @@ const handleExamCodeStart = async (req: any, res: any) => {
       }
     }
 
+    const activeFormattedQuestions = filterQuestionsForActiveSection(formattedQuestions, syncedSectionTimers.active_section);
+    const safeExamMeta = sanitizeExamForStudentClient(exam);
+
     return res.json({
       success: true,
       server_shuffled: shouldShuffleQuestions || shouldShuffleOptions,
       questions_shuffled: shouldShuffleQuestions,
       options_shuffled: shouldShuffleOptions,
-      server_time: nowMs,
+      server_time: startClock.server_now_ms,
       time_left_seconds: timeLeftSeconds,
+      remaining_seconds: startClock.remaining_seconds,
+      adjusted_end_time_ms: startClock.adjusted_end_time_ms,
+      paused: startClock.paused,
+      stopped: startClock.stopped,
+      server_clock: startClock,
       time_extended_seconds: existingExtendedSec,
-      section_timers: syncedSectionTimers,
+      section_timers: stripSectionTimersForClient(syncedSectionTimers),
       active_section: syncedSectionTimers.active_section,
       attempt_id: activeAttemptId,
       session_token: freshSessionToken,
       sessionId: `sess_${effectiveCode}_${hallTicket}_${nowMs}`,
       exam: {
-        ...(exam || {}),
+        ...safeExamMeta,
         exam_code: effectiveCode,
         exam_name: exam?.exam_name || exam?.name || effectiveCode,
         subject: exam?.subject || 'Assessment',
@@ -552,21 +578,24 @@ const handleExamCodeStart = async (req: any, res: any) => {
         college_name: exam?.college_name || exam?.college?.college_name || '',
         total_marks: Number(exam?.total_marks) > 0 ? Number(exam?.total_marks) : computedTotalMarks,
         duration_minutes: durationMinutes,
-        duration_seconds: durationSec,
+        duration_seconds: startClock.duration_seconds,
         time_left_seconds: timeLeftSeconds,
         total_questions: formattedQuestions.length,
         server_start_time: officialStartTime,
         started_at: new Date(officialStartTime).toISOString(),
         end_time: endTimeIso,
-        max_violations: Number(exam?.max_violations) > 0 ? Number(exam.max_violations) : 5,
+        max_violations: Number(exam?.max_violations) > 0 ? Number(exam.max_violations) : 3,
+        proctoring_config: (await import('../utils/proctoringConfig')).resolveExamProctoringConfig(exam),
         watermark_opacity: Number(exam?.watermark_opacity) > 0 ? Number(exam.watermark_opacity) : 0.08,
         violation_action: exam?.violation_action || 'terminate',
         camera_persistence_seconds: Number(exam?.camera_persistence_seconds) > 0 ? Number(exam.camera_persistence_seconds) : 4,
         instructions: exam?.instructions || '',
-        section_meta: Array.isArray(exam?.section_meta) ? exam.section_meta : [],
+        section_meta: Array.isArray(exam?.section_meta)
+          ? exam.section_meta.filter((m: any) => m && m.type !== '__proctoring_config' && m.name !== '__proctoring_config')
+          : [],
         section_summary: sectionSummary,
       },
-      questions: formattedQuestions,
+      questions: activeFormattedQuestions,
     });
   } catch (err) {
     return res.status(500).json({ success: false, error: 'Failed to start session' });
@@ -633,6 +662,7 @@ router.post('/admin/colleges/import', adminAuth, requireRole('super_admin'), upl
 router.get('/admin/exam-codes', adminAuth, listExamCodes);
 router.post('/admin/exam-codes', adminAuth, requireRole('super_admin'), auditLog('CREATE_EXAM_CODE', 'exam_codes'), createExamCode);
 router.patch('/admin/exam-codes/:id/toggle', adminAuth, requireRole('super_admin', 'inspector'), auditLog('TOGGLE_EXAM_CODE', 'exam_codes'), toggleExamCode);
+router.delete('/admin/exam-codes/:id', adminAuth, requireRole('super_admin', 'inspector'), auditLog('DELETE_EXAM', 'exam_codes'), deleteExam);
 router.patch('/admin/exam-codes/:code/settings', adminAuth, requireRole('super_admin', 'inspector'), auditLog('UPDATE_EXAM_SETTINGS', 'exam_codes'), updateExamCodeSettings);
 router.patch('/admin/exam-codes/:code/leaderboard-publish', adminAuth, requireRole('super_admin', 'admin', 'inspector'), auditLog('TOGGLE_LEADERBOARD_PUBLISH', 'exam_codes'), toggleExamLeaderboardPublish);
 router.post('/admin/exam-codes/:code/leaderboard-publish', adminAuth, requireRole('super_admin', 'admin', 'inspector'), auditLog('TOGGLE_LEADERBOARD_PUBLISH', 'exam_codes'), toggleExamLeaderboardPublish);

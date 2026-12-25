@@ -35,9 +35,10 @@ export default function InstructionsPage() {
   const examDetails = stored.examDetails || routerState.examDetails || {};
   void examDetails;
   const serverStartTime = routerState.serverStartTime;
-  const [countdown, setCountdown] = useState(5);
+  const [countdown, setCountdown] = useState(2);
   const [canProceed, setCanProceed] = useState(false);
-  const [systemOk, setSystemOk] = useState(false);
+  const [systemOk, setSystemOk] = useState(examDetails?.proctoring_enabled === false);
+  const [proctoringRequired, setProctoringRequired] = useState(examDetails?.proctoring_enabled !== false);
   void systemOk;
   const [isStarting, setIsStarting] = useState(false);
   const [startError, setStartError] = useState('');
@@ -106,6 +107,11 @@ export default function InstructionsPage() {
     const poll = async () => {
       try {
         const res = await getExamLobbyStats(examCode);
+        if (res.data?.proctoring_enabled === false) {
+          setProctoringRequired(false);
+          setSystemOk(true);
+          setCameraBlockedMsg('');
+        }
         if (res.data?.exam_started?.server_start_time) {
           setExamLiveDispatched(true);
           setLiveServerStart(res.data.exam_started.server_start_time);
@@ -140,12 +146,17 @@ export default function InstructionsPage() {
           getExamLobbyStats(examCode),
           getAttemptStatus(examCode, { attemptId, hallTicket }),
         ]);
-        const serverStartedAt = lobbyRes.data?.exam_started?.server_start_time;
+        const serverStartedAt =
+          lobbyRes.data?.exam_started?.server_start_time ||
+          (attRes.data?.exam_started && attRes.data?.server_start_time ? attRes.data.server_start_time : null) ||
+          (attRes.data?.is_released
+            ? (attRes.data?.server_start_time ||
+                (attRes.data?.start_time ? new Date(attRes.data.start_time).getTime() : Date.now()))
+            : null);
         if (!serverStartedAt) {
           // Avoid ping-pong loop when /lobby-stats returns a brief cached null right after EXAM_STARTED.
-          // If the student arrived with a valid serverStartTime from EXAM_STARTED, re-check once after 2.5s before redirecting.
           if (routerState.serverStartTime || liveServerStart) {
-            await new Promise((r) => setTimeout(r, 2500));
+            await new Promise((r) => setTimeout(r, 900));
             const retryRes = await getExamLobbyStats(examCode).catch(() => null);
             const retryStart = retryRes?.data?.exam_started?.server_start_time;
             if (retryStart) {
@@ -175,8 +186,8 @@ export default function InstructionsPage() {
         }
         setExamLiveDispatched(true);
         setLiveServerStart(serverStartedAt);
-        if (lobbyRes.data?.exam_started?.duration_seconds) {
-          setLiveDuration(lobbyRes.data.exam_started.duration_seconds);
+        if (lobbyRes.data?.exam_started?.duration_seconds || attRes.data?.duration_seconds) {
+          setLiveDuration(lobbyRes.data?.exam_started?.duration_seconds || attRes.data.duration_seconds);
         }
         if (attRes.data?.status === 'blocked' || attRes.data?.status === 'rejected') {
           navigate(`/waiting-lobby/${encodeURIComponent(examCode)}`, {
@@ -196,6 +207,11 @@ export default function InstructionsPage() {
         }
         setCanProceed(true);
         setCountdown(0);
+        if (lobbyRes.data?.proctoring_enabled === false) {
+          setProctoringRequired(false);
+          setSystemOk(true);
+          setCameraBlockedMsg('');
+        }
       } catch {
         setCanProceed(false);
       }
@@ -239,16 +255,21 @@ export default function InstructionsPage() {
   };
   useEffect(() => {
     let active = true;
+    if (!proctoringRequired) {
+      setSystemOk(true);
+      setCameraBlockedMsg('');
+      return () => { active = false; };
+    }
     checkCameraAccess().then((ok) => {
       if (!active) return;
       setSystemOk(ok);
     });
     return () => { active = false; };
-  }, []);
+  }, [proctoringRequired]);
 
   async function handleStart() {
     if (!canProceed || isStarting) return;
-    if (!systemOk) {
+    if (proctoringRequired && !systemOk) {
       const camOk = await checkCameraAccess();
       if (!camOk) {
         setStartError('Cannot start exam: camera is blocked or disconnected. Enable your webcam and try again.');

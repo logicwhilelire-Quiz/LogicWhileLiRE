@@ -116,6 +116,7 @@ import {
   applyQuestionPaperToExam,
 } from '../controllers/questionPaperController';
 import { exportSavedQuestionPaper } from '../controllers/examPaperExportController';
+import { getStudentDataQualityReport } from '../controllers/candidateController';
 import { getLeaderboard } from '../controllers/adminController';
 import {
   listAcademicYears,
@@ -173,6 +174,7 @@ import {
   clearExamAttempts,
 } from '../controllers/hierarchyController';
 import { fetchAllRows } from '../utils/supabasePaginate';
+import { isStudentEligibleForExam } from '../utils/academicYear';
 import { getAcademicDropdownCatalog, saveAcademicDropdownCatalog } from '../utils/academicCatalogStore';
 import {
   listColleges,
@@ -352,6 +354,7 @@ router.patch(
 );
 
 // ——— Student & Candidate Master Controls ———
+router.get('/students/data-quality-report', requireRole('super_admin', 'admin', 'inspector'), getStudentDataQualityReport);
 router.patch('/students/:id/block', requireRole('super_admin'), auditLog('BLOCK_STUDENT', 'students'), toggleStudentBlock);
 router.post('/students/:id/regenerate-gate-pass', requireRole('super_admin'), auditLog('REGENERATE_GATE_PASS', 'students'), regenerateStudentGatePass);
 
@@ -1170,7 +1173,7 @@ router.get('/results/export', requireRole('super_admin', 'admin', 'inspector', '
       ? (req.admin as any).section_ids.map((s: any) => String(s).toUpperCase().trim())
       : [];
 
-    let examsQ = supabase.from('exam_codes').select('exam_code, exam_name, college_id, branch, passout_year, total_questions, college:college_id(college_name)');
+    let examsQ = supabase.from('exam_codes').select('exam_code, exam_name, college_id, branch, passout_year, section_id, section_ids, total_questions, college:college_id(college_name)');
     if (filterCollegeId !== 'ALL') examsQ = examsQ.eq('college_id', filterCollegeId);
     const { data: examRows } = await examsQ;
     const examByCode = new Map((examRows || []).map((e: any) => [String(e.exam_code || '').toUpperCase(), e]));
@@ -1187,12 +1190,12 @@ router.get('/results/export', requireRole('super_admin', 'admin', 'inspector', '
       const batchHts = hts.slice(i, i + 100);
       let stuRes: any = await supabase
         .from('students')
-        .select('name, roll_number, hall_ticket, email, contact_number, college_id, college_name, course, branch_code, section, batch, year_of_passing')
+        .select('name, roll_number, hall_ticket, email, contact_number, college_id, college_name, course, branch_code, section, batch, year_of_passing, is_archived')
         .in('roll_number', batchHts);
       if (stuRes.error && String(stuRes.error.message || '').includes('course')) {
         stuRes = await supabase
           .from('students')
-          .select('name, roll_number, hall_ticket, email, contact_number, college_id, college_name, branch_code, section, batch, year_of_passing')
+          .select('name, roll_number, hall_ticket, email, contact_number, college_id, college_name, branch_code, section, batch, year_of_passing, is_archived')
           .in('roll_number', batchHts);
       }
       for (const s of stuRes.data || []) {
@@ -1208,60 +1211,112 @@ router.get('/results/export', requireRole('super_admin', 'admin', 'inspector', '
       return 'B.TECH';
     };
 
-    const enriched = (attempts || [])
-      .map((r: any) => {
-        const ht = String(r.hall_ticket_no || r.hall_ticket || '').toUpperCase();
-        const stu = stuMap.get(ht);
-        const ex = examByCode.get(String(r.exam_code || '').toUpperCase());
-        const branchCode = String(stu?.branch_code || ex?.branch || 'CSE').toUpperCase();
-        const course = String(stu?.course || '').trim().toUpperCase() || inferCourse(branchCode);
-        const sec = String(stu?.section || 'A');
-        const batchVal = String(stu?.batch || (stu?.year_of_passing ? `Batch ${stu.year_of_passing}` : ''));
-        const totalQ = Number(ex?.total_questions || (Number(r.correct_count || 0) + Number(r.wrong_count || 0)));
-        const correct = Number(r.correct_count || 0);
-        const wrong = Number(r.wrong_count || 0);
-        const hasPersistedSkipped = r.unanswered_count !== null && r.unanswered_count !== undefined && Number.isFinite(Number(r.unanswered_count));
-        const hasTbCountsSkipped = r.topic_breakdown?.__counts?.unanswered !== null && r.topic_breakdown?.__counts?.unanswered !== undefined && Number.isFinite(Number(r.topic_breakdown.__counts.unanswered));
-        const skipped = hasPersistedSkipped
-          ? Math.max(0, Number(r.unanswered_count))
-          : hasTbCountsSkipped
-            ? Math.max(0, Number(r.topic_breakdown.__counts.unanswered))
-            : Math.max(0, totalQ - correct - wrong);
-        const score = (r.score_override !== null && r.score_override !== undefined ? Number(r.score_override) : Number(r.score || 0)) + Number(r.grace_marks || 0);
-        const maxScore = Number(r.max_score || 100);
-        const tb = r.topic_breakdown && typeof r.topic_breakdown === 'object'
-          ? Object.entries(r.topic_breakdown)
-              .filter(([k]) => !k.startsWith('__'))
-              .map(([k, v]: [string, any]) => `${k}:${v?.score ?? 0}/${v?.maxScore ?? 0}`)
-              .join('; ')
-          : '';
-        return {
-          exam_code: r.exam_code,
-          exam_name: ex?.exam_name || r.exam_code,
-          college_id: String(stu?.college_id || ex?.college_id || ''),
-          college_name: stu?.college_name || ex?.college?.college_name || '',
-          hall_ticket: ht,
-          name: r.student_name || stu?.name || ht,
-          course,
-          branch: branchCode,
-          section: sec,
-          batch: batchVal,
-          email: stu?.email || '',
-          phone: stu?.contact_number || '',
-          correct,
-          wrong,
-          skipped,
-          score,
-          max_score: maxScore,
-          pct: maxScore > 0 ? Math.round((score / maxScore) * 100) : 0,
-          time_seconds: Number(r.time_taken_seconds || 0),
-          violations: Number(r.violation_count || 0),
-          section_scores: tb,
-          essay_rating: r.essay_rating || r.topic_breakdown?.__essay_ai?.rating || (r.essay_eval_status === 'pending' ? 'Pending evaluation' : 'N/A'),
-          passout_year: String(stu?.year_of_passing || ex?.passout_year || ''),
-          status: r.status || 'completed',
-        };
-      })
+    const attemptRowsEnriched = (attempts || []).map((r: any) => {
+      const ht = String(r.hall_ticket_no || r.hall_ticket || '').toUpperCase();
+      const stu = stuMap.get(ht);
+      const ex = examByCode.get(String(r.exam_code || '').toUpperCase());
+      const branchCode = String(stu?.branch_code || ex?.branch || 'CSE').toUpperCase();
+      const course = String(stu?.course || '').trim().toUpperCase() || inferCourse(branchCode);
+      const sec = String(stu?.section || 'A');
+      const batchVal = String(stu?.batch || (stu?.year_of_passing ? `Batch ${stu.year_of_passing}` : ''));
+      const totalQ = Number(ex?.total_questions || (Number(r.correct_count || 0) + Number(r.wrong_count || 0)));
+      const correct = Number(r.correct_count || 0);
+      const wrong = Number(r.wrong_count || 0);
+      const hasPersistedSkipped = r.unanswered_count !== null && r.unanswered_count !== undefined && Number.isFinite(Number(r.unanswered_count));
+      const hasTbCountsSkipped = r.topic_breakdown?.__counts?.unanswered !== null && r.topic_breakdown?.__counts?.unanswered !== undefined && Number.isFinite(Number(r.topic_breakdown.__counts.unanswered));
+      const skipped = hasPersistedSkipped
+        ? Math.max(0, Number(r.unanswered_count))
+        : hasTbCountsSkipped
+          ? Math.max(0, Number(r.topic_breakdown.__counts.unanswered))
+          : Math.max(0, totalQ - correct - wrong);
+      const score = (r.score_override !== null && r.score_override !== undefined ? Number(r.score_override) : Number(r.score || 0)) + Number(r.grace_marks || 0);
+      const maxScore = Number(r.max_score || 100);
+      const tb = r.topic_breakdown && typeof r.topic_breakdown === 'object'
+        ? Object.entries(r.topic_breakdown)
+            .filter(([k]) => !k.startsWith('__'))
+            .map(([k, v]: [string, any]) => `${k}:${v?.score ?? 0}/${v?.maxScore ?? 0}`)
+            .join('; ')
+        : '';
+      return {
+        exam_code: r.exam_code,
+        exam_name: ex?.exam_name || r.exam_code,
+        college_id: String(stu?.college_id || ex?.college_id || ''),
+        college_name: stu?.college_name || ex?.college?.college_name || '',
+        hall_ticket: ht,
+        name: r.student_name || stu?.name || ht,
+        course,
+        branch: branchCode,
+        section: sec,
+        batch: batchVal,
+        email: stu?.email || '',
+        phone: stu?.contact_number || '',
+        attendance: 'Attended',
+        correct,
+        wrong,
+        skipped,
+        score,
+        max_score: maxScore,
+        pct: maxScore > 0 ? Math.round((score / maxScore) * 100) : 0,
+        time_seconds: Number(r.time_taken_seconds || 0),
+        violations: Number(r.violation_count || 0),
+        section_scores: tb,
+        essay_rating: r.essay_rating || r.topic_breakdown?.__essay_ai?.rating || (r.essay_eval_status === 'pending' ? 'Pending evaluation' : 'N/A'),
+        passout_year: String(stu?.year_of_passing || ex?.passout_year || ''),
+        status: r.status || 'completed',
+      };
+    });
+
+    // ADM-4: When exporting a specific exam, include targeted eligible students who did NOT attend as "Not Attended"
+    if (rawExamCode && rawExamCode !== 'ALL') {
+      const targetExam = examByCode.get(rawExamCode);
+      if (targetExam) {
+        const attendedHtSet = new Set(attemptRowsEnriched.map((row) => row.hall_ticket));
+        const { data: rosterRows } = await fetchAllRows(() => {
+          let sq: any = (supabase as any)
+            .from('students')
+            .select('name, roll_number, hall_ticket, email, contact_number, college_id, college_name, course, branch_code, section, batch, year_of_passing, is_archived');
+          if (targetExam.college_id) sq = sq.eq('college_id', targetExam.college_id);
+          return sq;
+        });
+        for (const st of rosterRows || []) {
+          if (st.is_archived === true) continue;
+          const ht = String(st.hall_ticket || st.roll_number || '').trim().toUpperCase();
+          if (!ht || attendedHtSet.has(ht)) continue;
+          if (!isStudentEligibleForExam(st, targetExam)) continue;
+          const branchCode = String(st.branch_code || targetExam.branch || 'CSE').toUpperCase();
+          const course = String(st.course || '').trim().toUpperCase() || inferCourse(branchCode);
+          attemptRowsEnriched.push({
+            exam_code: rawExamCode,
+            exam_name: targetExam.exam_name || rawExamCode,
+            college_id: String(st.college_id || targetExam.college_id || ''),
+            college_name: st.college_name || targetExam.college?.college_name || '',
+            hall_ticket: ht,
+            name: st.name || ht,
+            course,
+            branch: branchCode,
+            section: String(st.section || 'A'),
+            batch: String(st.batch || (st.year_of_passing ? `Batch ${st.year_of_passing}` : '')),
+            email: st.email || '',
+            phone: st.contact_number || '',
+            attendance: 'Not Attended',
+            correct: 0,
+            wrong: 0,
+            skipped: Number(targetExam.total_questions || 0),
+            score: 0,
+            max_score: 0,
+            pct: 0,
+            time_seconds: 0,
+            violations: 0,
+            section_scores: '',
+            essay_rating: 'N/A',
+            passout_year: String(st.year_of_passing || targetExam.passout_year || ''),
+            status: 'not_attended',
+          });
+        }
+      }
+    }
+
+    const enriched = attemptRowsEnriched
       .filter((row) => {
         if (callerRole === 'faculty' && callerSections.length > 0) {
           const rSec = row.section.toUpperCase().trim();
@@ -1275,7 +1330,11 @@ router.get('/results/export', requireRole('super_admin', 'admin', 'inspector', '
         if (filterYear !== 'ALL' && row.passout_year !== filterYear && !row.batch.includes(filterYear)) return false;
         return true;
       })
-      .sort((a, b) => b.score - a.score || a.time_seconds - b.time_seconds);
+      .sort((a, b) => {
+        const attDiff = (a.attendance === 'Not Attended' ? 1 : 0) - (b.attendance === 'Not Attended' ? 1 : 0);
+        if (attDiff !== 0) return attDiff;
+        return b.score - a.score || a.time_seconds - b.time_seconds;
+      });
 
     if (format === 'pdf') {
       res.setHeader('Content-Type', 'application/pdf');
@@ -1288,14 +1347,14 @@ router.get('/results/export', requireRole('super_admin', 'admin', 'inspector', '
         `Filters: College=${filterCollegeId} | Course=${filterCourse} | Year=${filterYear} | Section=${filterSection.toUpperCase()} | Candidates=${enriched.length} | Generated=${new Date().toISOString()}`
       );
       doc.moveDown(0.8);
-      doc.fontSize(9).fillColor('#0F172A').text('Rank | Roll No | Name | Course/Branch/Sec | Score / Max | Essay Rating (NA) | Violations | Time(s) | Status');
+      doc.fontSize(9).fillColor('#0F172A').text('Rank | Roll No | Name | Course/Branch/Sec | Attendance | Score / Max | Essay Rating (NA) | Violations | Time(s) | Status');
       doc.moveTo(36, doc.y + 2).lineTo(800, doc.y + 2).stroke('#CBD5E1');
       doc.moveDown(0.4);
       for (let i = 0; i < enriched.length; i++) {
         const row = enriched[i];
         if (doc.y > 530) doc.addPage();
         doc.fontSize(8.5).fillColor('#1E293B').text(
-          `${i + 1} | ${row.hall_ticket} | ${row.name.slice(0, 22)} | ${row.course}/${row.branch}/${row.section} | ${row.score}/${row.max_score} (${row.pct}%) | ${row.essay_rating} | ${row.violations} | ${row.time_seconds}s | ${row.status}`
+          `${i + 1} | ${row.hall_ticket} | ${row.name.slice(0, 22)} | ${row.course}/${row.branch}/${row.section} | ${row.attendance} | ${row.score}/${row.max_score} (${row.pct}%) | ${row.essay_rating} | ${row.violations} | ${row.time_seconds}s | ${row.status}`
         );
       }
       doc.end();
@@ -1303,7 +1362,7 @@ router.get('/results/export', requireRole('super_admin', 'admin', 'inspector', '
     }
 
     const toExportRow = (row: any, rankNum: number) => ({
-      Rank: rankNum,
+      Rank: row.attendance === 'Not Attended' ? '-' : rankNum,
       'Exam Code': row.exam_code,
       'Exam Name': row.exam_name,
       College: row.college_name || 'Unassigned College',
@@ -1312,6 +1371,7 @@ router.get('/results/export', requireRole('super_admin', 'admin', 'inspector', '
       Section: row.section,
       'Roll Number': row.hall_ticket,
       Name: row.name,
+      Attendance: row.attendance,
       Year: row.passout_year,
       Batch: row.batch,
       Email: row.email,

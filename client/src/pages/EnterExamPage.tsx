@@ -344,15 +344,15 @@ export default function EnterExamPage() {
                   <label htmlFor="hallTicket" style={{ display: 'block', fontSize: '0.72rem', fontWeight: 800, color: 'var(--lw-gold-text, #EAA812)', textTransform: 'uppercase', letterSpacing: '0.07em', marginBottom: 7 }}>2. HALL TICKET / ROLL NUMBER *</label>
                   <input
                     id="hallTicket" type="text" required
-                    placeholder="Enter hall ticket or roll number"
+                    placeholder="Enter 10-character Hall Ticket (e.g. 24HU1A05F9)"
                     value={form.hallTicket}
-                    onChange={e => handleChange('hallTicket', e.target.value)}
+                    onChange={e => handleChange('hallTicket', e.target.value.toUpperCase().replace(/\s+/g, ''))}
                     autoComplete="off" spellCheck={false} maxLength={32}
                     style={{ width: '100%', padding: '13px 16px', fontSize: '1.05rem', fontFamily: "'JetBrains Mono',monospace", fontWeight: 700, letterSpacing: '0.05em', borderRadius: 10, border: '1.5px solid rgba(234,168,18,0.35)', background: 'var(--glass-bg)', color: 'var(--color-text)', outline: 'none', boxSizing: 'border-box', transition: 'all 0.25s ease' }}
                     onFocus={e => { e.target.style.borderColor = '#EAA812'; e.target.style.boxShadow = '0 0 0 3px rgba(234,168,18,0.2)'; }}
                     onBlur={e => { e.target.style.borderColor = 'rgba(234,168,18,0.35)'; e.target.style.boxShadow = 'none'; }}
                   />
-                  <div style={{ fontSize: '0.73rem', color: 'var(--color-text-muted)', marginTop: 5 }}>Your official student registration or university roll number</div>
+                  <div style={{ fontSize: '0.73rem', color: 'var(--color-text-muted)', marginTop: 5 }}>Your official 10-character hall ticket / university roll number (e.g. 24HU1A05F9)</div>
                 </div>
 
                 {/* Password Verification Required when not already authenticated */}
