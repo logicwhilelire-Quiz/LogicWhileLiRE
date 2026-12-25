@@ -147,8 +147,6 @@ export default function WaitingLobbyPage() {
   const [showProctorDesk, setShowProctorDesk] = useState(false);
   const [camCheckStatus, setCamCheckStatus] = useState<'pending' | 'checking' | 'verified' | 'denied'>('pending');
   const [camCheckError, setCamCheckError] = useState('');
-  const [lobbyProctoringEnabled, setLobbyProctoringEnabled] = useState<boolean | null>(null);
-  const camInitStartedRef = useRef(false);
   const [facePreload, setFacePreload] = useState<FacePreloadProgress>({
     status: 'idle',
     percent: 0,
@@ -276,17 +274,8 @@ export default function WaitingLobbyPage() {
   };
 
   useEffect(() => {
-    // Only request camera & preload MediaPipe face model once exam confirms camera proctoring is enabled (CAM-9 / PERF-2)
-    if (lobbyProctoringEnabled === true && !camInitStartedRef.current) {
-      camInitStartedRef.current = true;
-      runLobbyCameraCheck();
-      runFaceModelPreload();
-    } else if (lobbyProctoringEnabled === false) {
-      stopLobbyCameraPreview();
-    }
-  }, [lobbyProctoringEnabled, contestId]);
-
-  useEffect(() => {
+    runLobbyCameraCheck();
+    runFaceModelPreload();
     return () => {
       stopLobbyCameraPreview();
     };
@@ -298,8 +287,6 @@ export default function WaitingLobbyPage() {
   const pingIntervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const countdownRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const hasNavigatedRef = useRef(false);
-  const examStartedRef = useRef(false);
-  const startPayloadRef = useRef<ExamStartedPayload | null>(null);
 
   const navigateToInstructions = (extra?: { attemptId?: string; serverStartTime?: number; durationSeconds?: number }) => {
     if (hasNavigatedRef.current) return;
@@ -382,8 +369,6 @@ export default function WaitingLobbyPage() {
         const res = await getExamLobbyStats(contestId);
         const d = res.data;
         if (!isMounted) return;
-        const procEnabled = (d as any)?.proctoring_enabled !== false;
-        setLobbyProctoringEnabled(procEnabled);
         if (Array.isArray(d?.waiting_students) && d.waiting_students.length > 0) {
           setParticipants(d.waiting_students);
         }
@@ -413,19 +398,16 @@ export default function WaitingLobbyPage() {
         }
         if (d?.exam_started && d.exam_started.server_start_time) {
           const s = d.exam_started;
-          const startedObj: ExamStartedPayload = {
+          setExamStarted(true);
+          setIsReleased(true);
+          setStartPayload({
             event: "EXAM_STARTED",
             exam_id: s.exam_id || contestId.toUpperCase(),
             server_start_time: s.server_start_time,
             duration_seconds: s.duration_seconds || examDurationSeconds,
             allow_late_join: s.allow_late_join ?? true,
             elapsed_seconds: s.elapsed_seconds,
-          };
-          examStartedRef.current = true;
-          startPayloadRef.current = startedObj;
-          setExamStarted(true);
-          setIsReleased(true);
-          setStartPayload(startedObj);
+          });
           addEvent(
             `[REST-sync] Exam active — remaining=${s.remaining_seconds}s`,
             "alert"
@@ -438,9 +420,9 @@ export default function WaitingLobbyPage() {
     };
 
     checkIfAlreadyStarted();
-    // Poll every ~3s so candidates redirect fast if a WebSocket event is delayed or dropped
-    const baseMs = connected ? 3000 : 2200;
-    const jitterMs = Math.floor(Math.random() * 600);
+    // Jittered interval pauses when tab is hidden and slows when Socket.io is connected
+    const baseMs = connected ? 10000 : 3500;
+    const jitterMs = Math.floor(Math.random() * 1400);
     const interval = setInterval(() => {
       if (document.visibilityState === 'visible') {
         checkIfAlreadyStarted();
@@ -483,23 +465,11 @@ export default function WaitingLobbyPage() {
       resolvedCandidate = normCand;
     }
 
-    const fallbackAttemptHt = (() => {
-      try {
-        const rawAtt = localStorage.getItem("logicwhilelire_attempt") || localStorage.getItem("lw_attempt");
-        if (rawAtt) {
-          const pa = JSON.parse(rawAtt);
-          return pa.hallTicket || pa.hall_ticket || pa.roll_number || '';
-        }
-      } catch {}
-      return '';
-    })();
-
     const effectiveHt = String(
       resolvedCandidate?.roll_number ||
       resolvedCandidate?.hall_ticket ||
       (resolvedCandidate as any)?.hallTicket ||
       (location.state as any)?.hallTicket ||
-      fallbackAttemptHt ||
       ''
     ).toUpperCase().trim();
     const effectiveName = resolvedCandidate?.name || resolvedCandidate?.first_name || (location.state as any)?.studentName || 'Student Candidate';
@@ -554,53 +524,22 @@ export default function WaitingLobbyPage() {
     });
 
     // PRIORITY 2: Live release event from Admin or Inspector
-    socket.on("STUDENT_RELEASED", async (data: any) => {
+    // IMPORTANT: Do NOT navigate to /instructions until the server has actually started the exam
+    // (otherwise InstructionsPage sees no server_start_time and bounces the student back in a loop).
+    socket.on("STUDENT_RELEASED", (data: any) => {
       if (data?.examCode?.toUpperCase() === contestId.toUpperCase()) {
         const myHt = String(effectiveHt || candidate?.roll_number || candidate?.hall_ticket || (location.state as any)?.hallTicket || '').toUpperCase();
         if (data.all || !data.hallTicket || !myHt || data.hallTicket.toUpperCase() === myHt) {
           setIsReleased(true);
-          if (examStartedRef.current && startPayloadRef.current?.server_start_time) {
+          if (examStarted && startPayload?.server_start_time) {
             addEvent("Release granted by supervisor! Proceeding to instructions...", "success");
             navigateToInstructions({
               attemptId: data.attemptId || effectiveAttemptId,
-              serverStartTime: startPayloadRef.current.server_start_time,
-              durationSeconds: startPayloadRef.current.duration_seconds,
+              serverStartTime: startPayload.server_start_time,
+              durationSeconds: startPayload.duration_seconds,
             });
-            return;
-          }
-          // Check immediately with server whether exam start or individual release is active
-          try {
-            const lobbyRes = await getExamLobbyStats(contestId);
-            const s = lobbyRes.data?.exam_started;
-            const sStart = Number(s?.server_start_time || data.server_start_time || Date.now());
-            const dSec = Number(s?.duration_seconds || data.duration_seconds || examDurationSeconds);
-            const payloadObj: ExamStartedPayload = {
-              event: "EXAM_STARTED",
-              exam_id: contestId.toUpperCase(),
-              server_start_time: sStart,
-              duration_seconds: dSec,
-              allow_late_join: true,
-            };
-            examStartedRef.current = true;
-            startPayloadRef.current = payloadObj;
-            setExamStarted(true);
-            setStartPayload(payloadObj);
-            addEvent("Release granted by supervisor! Proceeding to assessment station...", "success");
-            navigateToInstructions({
-              attemptId: data.attemptId || effectiveAttemptId,
-              serverStartTime: sStart,
-              durationSeconds: dSec,
-            });
-            return;
-          } catch {
-            const sStart = Number(data.server_start_time || Date.now());
-            const dSec = Number(data.duration_seconds || examDurationSeconds);
-            navigateToInstructions({
-              attemptId: data.attemptId || effectiveAttemptId,
-              serverStartTime: sStart,
-              durationSeconds: dSec,
-            });
-            return;
+          } else {
+            addEvent("Approved by supervisor! Waiting in lobby for the exam start signal...", "success");
           }
         }
       }
@@ -629,8 +568,6 @@ export default function WaitingLobbyPage() {
     });
 
     socket.on("EXAM_STARTED", (payload: ExamStartedPayload) => {
-      examStartedRef.current = true;
-      startPayloadRef.current = payload;
       setExamStarted(true);
       setStartPayload(payload);
       setCountdown(0);
@@ -685,34 +622,12 @@ export default function WaitingLobbyPage() {
         const res = await getAttemptStatus(contestId, { hallTicket: myHt, attemptId });
         if (res.data?.is_released) {
           setIsReleased(true);
-          const startedByPayload = startPayloadRef.current;
-          if (examStartedRef.current && startedByPayload?.server_start_time) {
+          // Only advance to /instructions when the authoritative server exam start is active
+          if (examStarted && startPayload?.server_start_time) {
             navigateToInstructions({
               attemptId: res.data.attempt_id,
-              serverStartTime: startedByPayload.server_start_time,
-              durationSeconds: startedByPayload.duration_seconds,
-            });
-          } else {
-            const dSec = Number(res.data.duration_seconds || examDurationSeconds);
-            const sStart = Number(
-              res.data.server_start_time ||
-                (res.data.start_time ? new Date(res.data.start_time).getTime() : Date.now())
-            );
-            const payloadObj: ExamStartedPayload = {
-              event: "EXAM_STARTED",
-              exam_id: contestId.toUpperCase(),
-              server_start_time: Number.isFinite(sStart) ? sStart : Date.now(),
-              duration_seconds: dSec,
-              allow_late_join: true,
-            };
-            examStartedRef.current = true;
-            startPayloadRef.current = payloadObj;
-            setExamStarted(true);
-            setStartPayload(payloadObj);
-            navigateToInstructions({
-              attemptId: res.data.attempt_id,
-              serverStartTime: payloadObj.server_start_time,
-              durationSeconds: dSec,
+              serverStartTime: startPayload.server_start_time,
+              durationSeconds: startPayload.duration_seconds,
             });
           }
         } else if (res.data?.status === 'blocked') {
@@ -723,11 +638,11 @@ export default function WaitingLobbyPage() {
       } catch { }
     };
 
-    const statusIntervalMs = (connected ? 3500 : 2500) + Math.floor(Math.random() * 600);
+    const statusIntervalMs = (connected ? 10000 : 3500) + Math.floor(Math.random() * 1200);
     const interval = setInterval(checkStatus, statusIntervalMs);
     checkStatus();
     return () => clearInterval(interval);
-  }, [contestId, candidate, location.state, connected, examDurationSeconds]);
+  }, [contestId, candidate, location.state, connected]);
 
   useEffect(() => {
     if (examStarted && startPayload) {
@@ -1296,9 +1211,7 @@ export default function WaitingLobbyPage() {
                 {[
                   { ok: true, label: "100% Identity Uniqueness confirmed" },
                   { ok: connected, label: `WebSocket Gateway ${connected ? `connected (${latency ?? "-"}ms)` : "reconnecting..."}` },
-                  lobbyProctoringEnabled === false
-                    ? { ok: true, label: "Camera Off Mode — No Webcam Required" }
-                    : { ok: camCheckStatus === 'verified', label: camCheckStatus === 'verified' ? "Webcam Full-Frame Device Check passed" : camCheckStatus === 'checking' ? "Requesting webcam permission..." : "Webcam check required before exam launch" },
+                  { ok: camCheckStatus === 'verified', label: camCheckStatus === 'verified' ? "Webcam Full-Frame Device Check passed" : camCheckStatus === 'checking' ? "Requesting webcam permission..." : "Webcam check required before exam launch" },
                   { ok: true, label: "Single-session browser mutex active" },
                   { ok: true, label: "Dynamic question & option SWAP randomized" },
                 ].map((item, i) => (
@@ -1310,11 +1223,6 @@ export default function WaitingLobbyPage() {
                   </div>
                 ))}
               </div>
-              {lobbyProctoringEnabled === false ? (
-                <div style={{ marginTop: 12, paddingTop: 12, borderTop: "1px solid var(--color-border)", fontSize: "0.78rem", color: "#34D399", fontWeight: 700 }}>
-                  Camera proctoring is OFF for this exam. No camera permission or face model download required.
-                </div>
-              ) : (
               <div style={{ marginTop: 12, paddingTop: 12, borderTop: "1px solid var(--color-border)" }}>
                 <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 8 }}>
                   <span style={{ fontSize: "0.72rem", fontWeight: 800, color: camCheckStatus === 'verified' ? 'var(--lw-emerald-text, #34D399)' : '#DC2626', textTransform: 'uppercase' }}>
@@ -1429,7 +1337,6 @@ export default function WaitingLobbyPage() {
                   )}
                 </div>
               </div>
-              )}
             </div>
           </div>
 

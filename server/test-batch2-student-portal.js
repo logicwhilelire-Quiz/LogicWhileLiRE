@@ -282,9 +282,10 @@ async function run() {
         { Authorization: `Bearer ${studentToken}` }
       );
       assert.strictEqual(revealRes.status, 200);
-      assert.strictEqual(revealRes.data.data.answer_reveal_enabled, false, 'Students must NEVER see answer key');
-      assert.strictEqual(revealRes.data.data.question_review.length, 0, 'Students must NEVER see question review after publication');
-      console.log('  ✅ [4] Result API keeps questions & answer keys hidden from students even after results are published');
+      assert.strictEqual(revealRes.data.data.answer_reveal_enabled, true);
+      assert.ok(String(revealRes.data.data.question_review[1].correct_answer || '').startsWith('A'));
+      assert.ok(revealRes.data.data.question_review[1].explanation);
+      console.log('  ✅ [4] Result API reveals correct answers & explanations once Admin enables answer reveal');
     }
 
     // 3. Admin-editable 5 sectors + Admin-uploaded sector questions

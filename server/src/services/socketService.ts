@@ -483,16 +483,6 @@ export function scheduleThrottledRoomUpdate(examCode: string): void {
   }
 }
 
-export function removeWaitingStudent(examCode: string, hallTicket?: string): void {
-  const code = examCode.toUpperCase();
-  const ht = hallTicket ? hallTicket.toUpperCase().trim() : '';
-  for (const [sid, s] of socketStudents.entries()) {
-    if (s.examCode === code && (!ht || String(s.hallTicket || '').toUpperCase().trim() === ht)) {
-      socketStudents.delete(sid);
-    }
-  }
-}
-
 export function getWaitingStudents(examCode: string): LobbyStudent[] {
   const code = examCode.toUpperCase();
   const list: LobbyStudent[] = [];
@@ -571,19 +561,7 @@ export async function emitBatchRoomTelemetry(examCode: string): Promise<void> {
       time_taken_seconds: r.time_taken_seconds ?? 0,
     }));
 
-  const nonWaitingHts = new Set(
-    attemptList
-      .filter((a) => {
-        const st = String(a.status || '').toLowerCase();
-        return st && !['waiting', 'waiting_verification', 'in_lobby'].includes(st);
-      })
-      .map((a) => String(a.hall_ticket_no || '').toUpperCase().trim())
-      .filter(Boolean)
-  );
-  const activeWaitingSockets = waitingSockets.filter(
-    (s) => !nonWaitingHts.has(String(s.hallTicket || '').toUpperCase().trim())
-  );
-  const waitingFormatted = activeWaitingSockets.map((s) => ({
+  const waitingFormatted = waitingSockets.map((s) => ({
     hall_ticket_no: s.hallTicket,
     student_name: s.studentName,
     section: s.section,
@@ -594,7 +572,7 @@ export async function emitBatchRoomTelemetry(examCode: string): Promise<void> {
   const monitorPayload = {
     event: 'ROOM_TELEMETRY',
     exam_code: code,
-    queue_count: activeWaitingSockets.length,
+    queue_count: waitingSockets.length,
     joined_count: connectedCount,
     submitted_count: completedList.length,
     terminated_count: terminatedCount,
@@ -768,7 +746,6 @@ export function initSocketIO(httpServer: HttpServer): IOServer {
       }
 
       if (resolvedHt) {
-        removeWaitingStudent(code, resolvedHt);
         evictPriorAttemptSockets({
           examCode: code,
           hallTicket: resolvedHt,
@@ -816,48 +793,12 @@ export function initSocketIO(httpServer: HttpServer): IOServer {
       }
     });
 
-    // Helper: verify Admin or Inspector identity from socket payload, auth, header, or HttpOnly cookie
-    const verifyAdminOrInspectorSocket = async (payloadToken?: string): Promise<{ role: string; email?: string } | null> => {
-      try {
-        const cookieHeader = String(socket.handshake.headers?.cookie || '');
-        const cookieMatch = cookieHeader.match(/(?:^|;\s*)(?:admin_token|inspector_token)=([^;]+)/i);
-        const cookieToken = cookieMatch ? decodeURIComponent(cookieMatch[1]) : '';
-        const authTok =
-          payloadToken ||
-          (socket.handshake.auth as any)?.token ||
-          (typeof socket.handshake.headers?.authorization === 'string'
-            ? socket.handshake.headers.authorization.replace(/^Bearer\s+/i, '')
-            : '') ||
-          cookieToken;
-        if (!authTok) return null;
-
-        if (process.env.DEMO_MODE === 'true' && process.env.NODE_ENV !== 'production') {
-          if (['demo-admin-token-2026', 'demo-super-admin-token', 'demo-admin-token'].includes(authTok)) {
-            return { role: 'super_admin' };
-          }
-          if (authTok === 'demo-inspector-token-2026') {
-            return { role: 'inspector' };
-          }
-        }
-
-        const jwt = await import('jsonwebtoken');
-        const { getAdminJwtSecret } = await import('../middleware/adminAuth');
-        const decoded: any = jwt.default.verify(authTok, getAdminJwtSecret());
-        const role = String(decoded?.role || '').toLowerCase();
-        if (!['super_admin', 'admin', 'inspector'].includes(role)) return null;
-        return { role, email: decoded?.email };
-      } catch {
-        return null;
-      }
-    };
-
     // Waiting lobby room
     socket.on('lobby:join', async (data: {
       examCode: string;
       hallTicket?: string;
       studentName?: string;
       section?: string;
-      token?: string;
     }) => {
       if (!data?.examCode) return;
       const code = data.examCode.toUpperCase();
@@ -871,15 +812,6 @@ export function initSocketIO(httpServer: HttpServer): IOServer {
       if (!exam) {
         socket.emit('error', { status: 404, code: 'EXAM_NOT_FOUND', message: 'Exam not found or unavailable' });
         return;
-      }
-
-      if (!data.hallTicket) {
-        const staff = await verifyAdminOrInspectorSocket(data.token);
-        if (staff) {
-          socket.join(`lobby:${code}`);
-          scheduleThrottledRoomUpdate(code);
-          return;
-        }
       }
 
       const isEligible = await validateStudentEligibility(exam, data.hallTicket);
@@ -995,6 +927,41 @@ export function initSocketIO(httpServer: HttpServer): IOServer {
         }
       }
     });
+
+    // Helper: verify Admin or Inspector identity from socket payload, auth, header, or HttpOnly cookie
+    const verifyAdminOrInspectorSocket = async (payloadToken?: string): Promise<{ role: string; email?: string } | null> => {
+      try {
+        const cookieHeader = String(socket.handshake.headers?.cookie || '');
+        const cookieMatch = cookieHeader.match(/(?:^|;\s*)(?:admin_token|inspector_token)=([^;]+)/i);
+        const cookieToken = cookieMatch ? decodeURIComponent(cookieMatch[1]) : '';
+        const authTok =
+          payloadToken ||
+          (socket.handshake.auth as any)?.token ||
+          (typeof socket.handshake.headers?.authorization === 'string'
+            ? socket.handshake.headers.authorization.replace(/^Bearer\s+/i, '')
+            : '') ||
+          cookieToken;
+        if (!authTok) return null;
+
+        if (process.env.DEMO_MODE === 'true' && process.env.NODE_ENV !== 'production') {
+          if (['demo-admin-token-2026', 'demo-super-admin-token', 'demo-admin-token'].includes(authTok)) {
+            return { role: 'super_admin' };
+          }
+          if (authTok === 'demo-inspector-token-2026') {
+            return { role: 'inspector' };
+          }
+        }
+
+        const jwt = await import('jsonwebtoken');
+        const { getAdminJwtSecret } = await import('../middleware/adminAuth');
+        const decoded: any = jwt.default.verify(authTok, getAdminJwtSecret());
+        const role = String(decoded?.role || '').toLowerCase();
+        if (!['super_admin', 'admin', 'inspector'].includes(role)) return null;
+        return { role, email: decoded?.email };
+      } catch {
+        return null;
+      }
+    };
 
     // Live monitor room — STRICTLY Admin & Inspector only
     socket.on('monitor:join', async (payload: { examCode: string; token?: string }) => {
@@ -1504,21 +1471,16 @@ export function broadcastStudentReleased(params: {
   examCode: string;
   hallTicket: string;
   attemptId: string;
-  serverStartTime?: number;
-  durationSeconds?: number;
 }): void {
   const code = params.examCode.toUpperCase();
   const ht = params.hallTicket.toUpperCase();
   markStudentReleased(code, ht);
-  removeWaitingStudent(code, ht);
   if (!io) return;
   const payload = {
     event: 'STUDENT_RELEASED',
     examCode: code,
     hallTicket: ht,
     attemptId: params.attemptId,
-    server_start_time: params.serverStartTime,
-    duration_seconds: params.durationSeconds,
     timestamp: Date.now(),
   };
   io.to(`lobby:${code}`).emit('STUDENT_RELEASED', payload);

@@ -228,7 +228,7 @@ export async function enforceLiveExamConfirmation(
   scope: LiveExamScope,
   actionLabel = 'modify this record'
 ): Promise<boolean> {
-  if (req.body?.confirm_live_exam === true || req.query?.confirm_live_exam === 'true') {
+  if (req.body?.confirm_live_exam === true) {
     return true;
   }
   try {

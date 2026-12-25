@@ -499,26 +499,26 @@ router.post('/:sectorId/evaluate', async (req: Request, res: Response) => {
   let correctCount = 0;
   let wrongCount = 0;
   let totalEvaluated = 0;
-  const review: Array<{ id: string; status: 'correct' | 'wrong' | 'unanswered'; given: string }> = [];
+  const review: Array<{ id: string; status: 'correct' | 'wrong' | 'unanswered'; given: string; correct_answer?: string }> = [];
 
   if (qIds.length > 0) {
     try {
       const { data: dbQs } = await supabase
         .from('questions_ec')
-        .select('id, option_a, option_b, option_c, option_d, options, correct_answer')
+        .select('id, option_a, option_b, option_c, option_d, options, correct_answer, explanation')
         .in('id', qIds);
 
       for (const q of dbQs || []) {
         const expected = normalizeCorrectAnswer(q.correct_answer ?? '', 'mcq');
         const given = String(ansMap[q.id] ?? '').trim().toUpperCase();
         if (!given) {
-          review.push({ id: q.id, status: 'unanswered', given: '' });
+          review.push({ id: q.id, status: 'unanswered', given: '', correct_answer: expected });
         } else if (expected && given === expected.toUpperCase()) {
           correctCount += 1;
-          review.push({ id: q.id, status: 'correct', given });
+          review.push({ id: q.id, status: 'correct', given, correct_answer: expected });
         } else {
           wrongCount += 1;
-          review.push({ id: q.id, status: 'wrong', given });
+          review.push({ id: q.id, status: 'wrong', given, correct_answer: expected });
         }
         totalEvaluated += 1;
       }

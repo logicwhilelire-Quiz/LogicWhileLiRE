@@ -12,27 +12,22 @@ import {
   createAcademicYear,
   updateAcademicYear,
   archiveAcademicYear,
-  deleteAcademicYear,
   listCohorts,
   createCohort,
   updateCohort,
   archiveCohort,
-  deleteCohort,
   listSections,
   createSection,
   updateSection,
   archiveSection,
-  deleteSection,
   listBatches,
   createBatch,
   updateBatch,
   archiveBatch,
-  deleteBatch,
   listHierarchyStudents,
   createHierarchyStudent,
   updateAdminStudent,
   archiveAdminStudent,
-  deleteAdminStudent,
   bulkImportStudents,
   previewHierarchyImport,
   exportBatchStudentsUrl,
@@ -69,7 +64,6 @@ import {
   IconRefresh,
   IconEye,
   IconEdit,
-  IconTrash,
 } from '../../components/icons/HumanIcons';
 
 
@@ -131,14 +125,6 @@ export default function HierarchyManagementPage() {
     onProceed: () => Promise<void>;
   } | null>(null);
   const [liveConfirmLoading, setLiveConfirmLoading] = useState(false);
-  const [deleteTarget, setDeleteTarget] = useState<{
-    kind: 'year' | 'department' | 'section' | 'batch' | 'student';
-    id: string;
-    name: string;
-    warning?: string;
-    hasLinkedRecords?: boolean;
-  } | null>(null);
-  const [deletingTarget, setDeletingTarget] = useState(false);
 
   // Modals
   const [showAddYearModal, setShowAddYearModal] = useState(false);
@@ -644,58 +630,6 @@ export default function HierarchyManagementPage() {
     }
   }
 
-  async function handleConfirmDeleteTarget(force = false, confirmLiveExam = false) {
-    if (!deleteTarget) return;
-    const target = deleteTarget;
-    setDeletingTarget(true);
-    try {
-      let res: any;
-      if (target.kind === 'year') {
-        res = await deleteAcademicYear(target.id, force, confirmLiveExam);
-        await loadYearsForCollege(selectedCollegeId);
-      } else if (target.kind === 'department') {
-        res = await deleteCohort(target.id, force, confirmLiveExam);
-        if (selectedYearId) await loadCohortsForYear(selectedCollegeId, selectedYearId);
-      } else if (target.kind === 'section') {
-        res = await deleteSection(target.id, force, confirmLiveExam);
-        if (selectedCohortId) await loadSectionsForCohort(selectedCohortId);
-      } else if (target.kind === 'batch') {
-        res = await deleteBatch(target.id, force, confirmLiveExam);
-        if (selectedSectionId) await loadBatchesForSection(selectedSectionId);
-      } else if (target.kind === 'student') {
-        res = await deleteAdminStudent(target.id, force, confirmLiveExam);
-        await loadStudents(selectedSectionId ?? undefined, selectedBatchId ?? undefined);
-      }
-      setDeleteTarget(null);
-      setMessage({ text: res?.data?.message || `${target.kind} "${target.name}" deleted permanently.`, type: 'success' });
-    } catch (err: any) {
-      const data = err?.response?.data;
-      if (err?.response?.status === 409 && data?.code === 'HAS_LINKED_RECORDS' && !force) {
-        setDeleteTarget({
-          ...target,
-          warning: data.error,
-          hasLinkedRecords: true,
-        });
-      } else if (err?.response?.status === 409 && data?.code === 'LIVE_EXAM_CONFIRMATION_REQUIRED' && !confirmLiveExam) {
-        setDeleteTarget(null);
-        setLiveConfirm({
-          actionTitle: `Confirm Delete ${target.kind.toUpperCase()} (${target.name})`,
-          actionDescription: 'Deleting this record impacts an active or launched live exam.',
-          affectedExams: data.affected_live_exams || [],
-          onProceed: async () => {
-            setDeleteTarget(target);
-            await handleConfirmDeleteTarget(force, true);
-          },
-        });
-      } else {
-        setDeleteTarget(null);
-        setMessage({ text: data?.error || `Failed to delete ${target.kind}`, type: 'error' });
-      }
-    } finally {
-      setDeletingTarget(false);
-    }
-  }
-
   // Preview Bulk Import & Duplicate Detection
   async function handlePreview() {
     if (!importFile) {
@@ -1084,7 +1018,6 @@ export default function HierarchyManagementPage() {
                         <button type="button" title="View Academic Year" onClick={() => setViewingNode({ kind: 'year', item: y })} style={{ background: 'none', border: 'none', color: '#38BDF8', cursor: 'pointer', padding: 2 }}><IconEye size={13} /></button>
                         <button type="button" title="Edit Academic Year" onClick={() => setEditingNode({ kind: 'year', id: y.id, name: y.year_name })} style={{ background: 'none', border: 'none', color: '#FBBF24', cursor: 'pointer', padding: 2 }}><IconEdit size={13} /></button>
                         <button type="button" title={y.is_archived ? 'Restore Year' : 'Archive Year'} onClick={() => handleArchiveNode('year', y, !y.is_archived)} style={{ background: 'none', border: 'none', color: y.is_archived ? '#34D399' : '#FB923C', fontSize: '0.68rem', fontWeight: 700, cursor: 'pointer', padding: '1px 4px' }}>{y.is_archived ? 'Rest' : 'Arch'}</button>
-                        <button type="button" title="Delete Academic Year" onClick={() => setDeleteTarget({ kind: 'year', id: String(y.id), name: y.year_name || String(y.id) })} style={{ background: 'none', border: 'none', color: '#F87171', cursor: 'pointer', padding: 2 }}><IconTrash size={13} /></button>
                       </div>
                     )}
                   </div>
@@ -1172,7 +1105,6 @@ export default function HierarchyManagementPage() {
                         <button type="button" title="View Department/Cohort" onClick={() => setViewingNode({ kind: 'department', item: c })} style={{ background: 'none', border: 'none', color: '#38BDF8', cursor: 'pointer', padding: 2 }}><IconEye size={13} /></button>
                         <button type="button" title="Edit Department/Cohort" onClick={() => setEditingNode({ kind: 'department', id: c.id, name: c.cohort_name || c.name || '', degree: c.degree || 'B.Tech', branch: c.branch || 'CSE', yop: c.yop || 2026 })} style={{ background: 'none', border: 'none', color: '#FBBF24', cursor: 'pointer', padding: 2 }}><IconEdit size={13} /></button>
                         <button type="button" title={c.is_archived ? 'Restore Dept' : 'Archive Dept'} onClick={() => handleArchiveNode('department', c, !c.is_archived)} style={{ background: 'none', border: 'none', color: c.is_archived ? '#34D399' : '#FB923C', fontSize: '0.68rem', fontWeight: 700, cursor: 'pointer', padding: '1px 4px' }}>{c.is_archived ? 'Rest' : 'Arch'}</button>
-                        <button type="button" title="Delete Department/Cohort" onClick={() => setDeleteTarget({ kind: 'department', id: String(c.id), name: c.cohort_name || c.name || String(c.id) })} style={{ background: 'none', border: 'none', color: '#F87171', cursor: 'pointer', padding: 2 }}><IconTrash size={13} /></button>
                       </div>
                     )}
                   </div>
@@ -1255,7 +1187,6 @@ export default function HierarchyManagementPage() {
                         <button type="button" title="View Section" onClick={() => setViewingNode({ kind: 'section', item: s })} style={{ background: 'none', border: 'none', color: '#38BDF8', cursor: 'pointer', padding: 2 }}><IconEye size={13} /></button>
                         <button type="button" title="Edit Section" onClick={() => setEditingNode({ kind: 'section', id: s.id, name: s.section_name || s.name || '' })} style={{ background: 'none', border: 'none', color: '#FBBF24', cursor: 'pointer', padding: 2 }}><IconEdit size={13} /></button>
                         <button type="button" title={s.is_archived ? 'Restore Section' : 'Archive Section'} onClick={() => handleArchiveNode('section', s, !s.is_archived)} style={{ background: 'none', border: 'none', color: s.is_archived ? '#34D399' : '#FB923C', fontSize: '0.68rem', fontWeight: 700, cursor: 'pointer', padding: '1px 4px' }}>{s.is_archived ? 'Rest' : 'Arch'}</button>
-                        <button type="button" title="Delete Section" onClick={() => setDeleteTarget({ kind: 'section', id: String(s.id), name: s.section_name || s.name || String(s.id) })} style={{ background: 'none', border: 'none', color: '#F87171', cursor: 'pointer', padding: 2 }}><IconTrash size={13} /></button>
                       </div>
                     )}
                   </div>
@@ -1338,7 +1269,6 @@ export default function HierarchyManagementPage() {
                         <button type="button" title="View Batch" onClick={() => setViewingNode({ kind: 'batch', item: b })} style={{ background: 'none', border: 'none', color: '#38BDF8', cursor: 'pointer', padding: 2 }}><IconEye size={13} /></button>
                         <button type="button" title="Edit Batch" onClick={() => setEditingNode({ kind: 'batch', id: b.id, name: b.batch_name || b.name || '', capacity: b.capacity || b.max_students || 40 })} style={{ background: 'none', border: 'none', color: '#FBBF24', cursor: 'pointer', padding: 2 }}><IconEdit size={13} /></button>
                         <button type="button" title={b.is_archived ? 'Restore Batch' : 'Archive Batch'} onClick={() => handleArchiveNode('batch', b, !b.is_archived)} style={{ background: 'none', border: 'none', color: b.is_archived ? '#34D399' : '#FB923C', fontSize: '0.68rem', fontWeight: 700, cursor: 'pointer', padding: '1px 4px' }}>{b.is_archived ? 'Rest' : 'Arch'}</button>
-                        <button type="button" title="Delete Batch" onClick={() => setDeleteTarget({ kind: 'batch', id: String(b.id), name: b.batch_name || b.name || String(b.id) })} style={{ background: 'none', border: 'none', color: '#F87171', cursor: 'pointer', padding: 2 }}><IconTrash size={13} /></button>
                       </div>
                     )}
                   </div>
@@ -1553,26 +1483,6 @@ export default function HierarchyManagementPage() {
                                 }}
                               >
                                 Reset Pass
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() => setDeleteTarget({ kind: 'student', id: st.id, name: `${st.name} (${st.roll_number || st.hall_ticket})` })}
-                                title="Delete student permanently and remove all linked exam records"
-                                style={{
-                                  padding: '4px 8px',
-                                  borderRadius: 6,
-                                  background: 'rgba(220, 38, 38, 0.18)',
-                                  border: '1px solid rgba(239, 68, 68, 0.45)',
-                                  color: '#FCA5A5',
-                                  fontSize: '0.74rem',
-                                  fontWeight: 700,
-                                  cursor: 'pointer',
-                                  display: 'inline-flex',
-                                  alignItems: 'center',
-                                  gap: 4,
-                                }}
-                              >
-                                <IconTrash size={12} /> Delete
                               </button>
                             </>
                           )}
@@ -2276,35 +2186,6 @@ export default function HierarchyManagementPage() {
                 <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 10 }}>
                   <button type="button" className="btn btn-secondary" onClick={() => setEditingStudent(null)}>Cancel</button>
                   <button type="button" className="btn btn-primary" onClick={() => submitEditStudent(false)}>Save Student</button>
-                </div>
-              </div>
-            </div>
-          )}
-
-          {deleteTarget && (
-            <div className="modal-backdrop" style={{ position: 'fixed', inset: 0, background: 'rgba(2, 6, 23, 0.85)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 1150, padding: 16 }} onClick={() => !deletingTarget && setDeleteTarget(null)}>
-              <div className="card" data-testid="delete-hierarchy-confirm-modal" style={{ width: '100%', maxWidth: 460, padding: 24, borderRadius: 14, background: '#0B1226', border: '1.5px solid rgba(239, 68, 68, 0.5)', color: '#F8FAFC' }} onClick={(e) => e.stopPropagation()}>
-                <h3 style={{ margin: '0 0 8px', fontSize: '1.12rem', fontWeight: 800, color: '#FCA5A5' }}>
-                  {deleteTarget.hasLinkedRecords ? `Linked Records Found (${deleteTarget.kind})` : `Delete ${deleteTarget.kind.toUpperCase()} Permanently?`}
-                </h3>
-                <p style={{ margin: '0 0 16px', fontSize: '0.88rem', color: '#CBD5E1', lineHeight: 1.5 }}>
-                  {deleteTarget.warning ||
-                    (deleteTarget.kind === 'student'
-                      ? `Permanently delete student "${deleteTarget.name}" and sever all connections? This cannot be undone.`
-                      : `Permanently delete ${deleteTarget.kind} "${deleteTarget.name}"? This cannot be undone.`)}
-                </p>
-                <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 10 }}>
-                  <button type="button" className="btn btn-secondary btn-sm" onClick={() => setDeleteTarget(null)} disabled={deletingTarget}>Cancel</button>
-                  <button
-                    type="button"
-                    data-testid="confirm-delete-hierarchy-btn"
-                    className="btn btn-sm"
-                    style={{ background: '#DC2626', color: '#FFFFFF', border: 'none', fontWeight: 700 }}
-                    onClick={() => void handleConfirmDeleteTarget(Boolean(deleteTarget.hasLinkedRecords))}
-                    disabled={deletingTarget}
-                  >
-                    {deletingTarget ? 'Deleting...' : deleteTarget.hasLinkedRecords ? 'Confirm Permanent Delete' : 'Delete Permanently'}
-                  </button>
                 </div>
               </div>
             </div>

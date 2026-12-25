@@ -362,7 +362,7 @@ export default function StudentLoginPage() {
             id="student-login-input"
             type="text"
             required
-            placeholder="Enter 10-char hall ticket (24HU1A05F9) or email"
+            placeholder="Enter hall ticket or email"
             value={form.login}
             onChange={(e) => setForm({ ...form, login: e.target.value })}
             onFocus={() => setFocused('login')}

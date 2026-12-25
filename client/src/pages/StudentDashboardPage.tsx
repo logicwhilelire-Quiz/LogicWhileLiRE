@@ -7,12 +7,21 @@ import { getClientDeviceId, getClientTabId, setStoredTabToken } from '../lib/dev
 import BrandLogo from '../components/BrandLogo';
 import AnimatedPage from '../components/AnimatedPage';
 import ThemeToggle from '../components/ui/ThemeToggle';
+import PortalGuideBanner from '../components/ui/PortalGuideBanner';
+import { sound } from '../lib/soundService';
 import {
   IconLaunch,
+  IconBuilding,
+  IconFileText,
   IconTrophy,
+  IconAnalytics,
+  IconRadio,
   IconKey,
+  IconClock,
+  IconMail,
   IconFlash,
   IconAlert,
+  IconTarget,
   IconShield,
   IconCheck,
 } from '../components/icons/HumanIcons';
@@ -66,14 +75,6 @@ interface PastResult {
   correct_count: number;
   wrong_count: number;
   unanswered?: number;
-  section_report?: Array<{
-    section: string;
-    score: number;
-    max_marks: number;
-    correct: number;
-    wrong: number;
-    skipped: number;
-  }>;
   time_taken_seconds: number;
   graded_at: string;
 }
@@ -139,8 +140,6 @@ export default function StudentDashboardPage() {
   const [issueMessage, setIssueMessage] = useState('');
   const [sendingIssue, setSendingIssue] = useState(false);
   const [issueFeedback, setIssueFeedback] = useState<{ text: string; ok: boolean } | null>(null);
-  const [showSupportModal, setShowSupportModal] = useState(false);
-  const [expandedReportId, setExpandedReportId] = useState<string | null>(null);
 
   const loadSectorsAndIssues = async () => {
     try {
@@ -499,83 +498,78 @@ export default function StudentDashboardPage() {
   return (
     <AnimatedPage>
       <div className="lw-student-hub" style={{ minHeight: '100vh', background: 'var(--color-bg, #050814)', paddingBottom: 60, color: 'var(--color-text, #f8fafc)' }}>
-        <style>{`
-          .lw-student-70-shell {
-            width: 70%;
-            max-width: 1280px;
-            margin: 0 auto;
-          }
-          @media (max-width: 1024px) {
-            .lw-student-70-shell {
-              width: 92%;
-            }
-          }
-          @media (max-width: 768px) {
-            .lw-student-70-shell {
-              width: 100%;
-            }
-          }
-          .lw-student-top-grid {
-            display: grid;
-            grid-template-columns: minmax(260px, 4fr) 6fr;
-            gap: 20px;
-            align-items: stretch;
-            margin-bottom: 24px;
-          }
-          @media (max-width: 900px) {
-            .lw-student-top-grid {
-              grid-template-columns: 1fr;
-            }
-          }
-        `}</style>
-
-        {/* 1. Header: Logo top left + utility controls */}
+        {/* Navigation Bar */}
         <header
           style={{
-            background: 'var(--color-surface, rgba(11, 18, 38, 0.9))',
+            background: 'rgba(11, 18, 38, 0.9)',
             backdropFilter: 'blur(16px)',
-            borderBottom: '1px solid var(--color-border, rgba(255, 255, 255, 0.08))',
-            padding: '12px 20px',
+            borderBottom: '1px solid rgba(255, 255, 255, 0.08)',
+            padding: '14px 24px',
             position: 'sticky',
             top: 0,
             zIndex: 40,
           }}
         >
           <div
-            className="lw-student-70-shell"
             style={{
+              maxWidth: 1240,
+              margin: '0 auto',
               display: 'flex',
               alignItems: 'center',
               justifyContent: 'space-between',
-              flexWrap: 'wrap',
-              gap: 10,
             }}
           >
-            <a
-              href="https://logicwhile.com"
-              target="_blank"
-              rel="noopener noreferrer"
-              aria-label="LogicWhile — Visit logicwhile.com"
-              style={{ textDecoration: 'none', display: 'inline-flex', alignItems: 'center' }}
-            >
+            <div style={{ display: 'flex', alignItems: 'center', gap: 14 }}>
               <BrandLogo size="sm" variant="standard" showTagline={true} />
-            </a>
-
-            <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
-              <button
-                type="button"
-                id="open-support-modal-btn"
-                onClick={() => setShowSupportModal(true)}
-                className="btn btn-outline text-xs"
-                style={{ padding: '6px 12px', borderRadius: 6 }}
+              <span
+                style={{
+                  fontSize: '0.76rem',
+                  fontWeight: 600,
+                  color: '#FFB400',
+                  padding: '4px 10px',
+                  background: 'rgba(255, 180, 0, 0.1)',
+                  borderRadius: 6,
+                  border: '1px solid rgba(255, 180, 0, 0.25)',
+                }}
               >
-                Report Problem / Check
-              </button>
+                Candidate portal
+              </span>
+            </div>
 
-              <ThemeToggle className="ml-1" />
+            <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
+              {/* Active Session Badge */}
+              <div
+                style={{
+                  display: 'flex',
+                  alignItems: 'center',
+                  gap: 6,
+                  fontSize: '0.78rem',
+                  color: '#34D399',
+                  background: 'rgba(16, 185, 129, 0.08)',
+                  padding: '4px 10px',
+                  borderRadius: 8,
+                  border: '1px solid rgba(16, 185, 129, 0.25)',
+                }}
+                title="Single Active Session strictly enforced across all devices"
+              >
+                <span
+                  style={{
+                    width: 6,
+                    height: 6,
+                    borderRadius: '50%',
+                    background: '#10B981',
+                  }}
+                />
+                <span style={{ fontWeight: 500 }}>Active session</span>
+              </div>
+
+              <ThemeToggle className="ml-2" />
 
               <button
-                onClick={() => handleLogout()}
+                onClick={() => {
+                  sound.playClick();
+                  handleLogout();
+                }}
                 className="btn btn-outline text-xs"
                 style={{ padding: '6px 14px', borderRadius: 6 }}
               >
@@ -585,8 +579,233 @@ export default function StudentDashboardPage() {
           </div>
         </header>
 
-        {/* Main Content Container (Centred, ~70% wide on desktop, stacked on mobile) */}
-        <main className="lw-student-70-shell" style={{ padding: '24px 16px' }}>
+        {/* Main Content Container */}
+        <main style={{ maxWidth: 1240, margin: '0 auto', padding: '28px 20px' }}>
+          {/* UPCOMING & AVAILABLE EXAMINATIONS — PINNED AT THE TOP OF STUDENT PORTAL */}
+          <section
+            id="student-upcoming-exams-section"
+            style={{
+              background: 'linear-gradient(135deg, rgba(255, 180, 0, 0.08) 0%, rgba(10, 28, 104, 0.28) 45%, rgba(5, 11, 34, 0.94) 100%)',
+              border: '1.5px solid rgba(255, 180, 0, 0.48)',
+              borderRadius: 14,
+              padding: '22px 26px',
+              marginBottom: 24,
+              boxShadow: '0 10px 34px rgba(14, 165, 233, 0.14)',
+            }}
+          >
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 16, gap: 12, flexWrap: 'wrap' }}>
+              <div>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                  <IconFlash size={18} color="#34D399" />
+                  <h2 style={{ fontSize: '1.25rem', fontWeight: 800, margin: 0, color: '#f8fafc' }}>
+                    Upcoming &amp; Available Examinations
+                  </h2>
+                </div>
+                <p style={{ margin: '4px 0 0', fontSize: '0.84rem', color: '#94a3b8' }}>
+                  Your section-targeted live and scheduled assessments appear here first for 1-click entry.
+                </p>
+              </div>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+                <span className="text-muted text-xs" style={{ fontWeight: 700, color: '#38BDF8' }}>
+                  {upcomingExams.length} assessment{upcomingExams.length !== 1 ? 's' : ''} available
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setRefreshTrigger((n) => n + 1)}
+                  className="btn btn-outline text-xs"
+                  style={{ padding: '5px 12px', borderRadius: 6, fontSize: '0.75rem', borderColor: 'rgba(56,189,248,0.4)', color: '#38BDF8' }}
+                >
+                  Refresh Exams
+                </button>
+              </div>
+            </div>
+
+            {dashboardError && (
+              <div style={{ marginBottom: 14, padding: '10px 14px', borderRadius: 10, background: 'rgba(239, 68, 68, 0.14)', border: '1px solid rgba(239, 68, 68, 0.42)', color: '#FCA5A5', fontSize: '0.84rem', display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+                <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+                  <IconAlert size={14} color="#FCA5A5" /> {dashboardError}
+                </span>
+                <div style={{ display: 'flex', gap: 8 }}>
+                  <button type="button" className="btn btn-sm btn-outline" onClick={() => setRefreshTrigger((n) => n + 1)} style={{ padding: '4px 10px', fontSize: '0.74rem' }}>Retry</button>
+                  <button type="button" className="btn btn-sm btn-primary" onClick={handleLogout} style={{ padding: '4px 10px', fontSize: '0.74rem' }}>Sign In Again</button>
+                </div>
+              </div>
+            )}
+
+            {launchError && (
+              <div style={{ marginBottom: 14, padding: '10px 14px', borderRadius: 10, background: 'rgba(239, 68, 68, 0.14)', border: '1px solid rgba(239, 68, 68, 0.42)', color: '#FCA5A5', fontSize: '0.84rem', display: 'flex', alignItems: 'center', gap: 8 }}>
+                <IconAlert size={14} color="#FCA5A5" /> {launchError}
+              </div>
+            )}
+
+            {loading && upcomingExams.length === 0 ? (
+              <div style={{ padding: '24px 16px', textAlign: 'center', color: 'var(--color-text-muted)' }}>
+                Loading your assigned assessments...
+              </div>
+            ) : upcomingExams.length === 0 ? (
+              <div
+                style={{
+                  background: 'rgba(15, 23, 42, 0.55)',
+                  border: '1px dashed rgba(255, 255, 255, 0.18)',
+                  borderRadius: 12,
+                  padding: '28px 20px',
+                  textAlign: 'center',
+                }}
+              >
+                <div style={{ display: 'flex', justifyContent: 'center', marginBottom: 8 }}>
+                  <IconMail size={28} color="#94A3B8" />
+                </div>
+                <h3 style={{ fontSize: '1.05rem', fontWeight: 800, margin: '0 0 6px 0', color: '#f8fafc' }}>
+                  No upcoming exam scheduled for your section right now
+                </h3>
+                <p className="text-muted text-sm" style={{ margin: 0 }}>
+                  Have an exam code from your invigilator? Enter it in the Live Assessment Launcher right below.
+                </p>
+              </div>
+            ) : (
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(300px, 1fr))', gap: 16 }}>
+                {[...upcomingExams]
+                  .sort((a, b) => Number(Boolean(b.is_launched)) - Number(Boolean(a.is_launched)))
+                  .map((exam) => (
+                    <div
+                      key={exam.id}
+                      style={{
+                        background: exam.is_launched ? 'rgba(16, 185, 129, 0.1)' : 'rgba(15, 23, 42, 0.8)',
+                        border: exam.is_launched ? '1.5px solid rgba(52, 211, 153, 0.55)' : '1px solid rgba(255, 180, 0, 0.28)',
+                        borderRadius: 12,
+                        padding: '18px 20px',
+                        display: 'flex',
+                        flexDirection: 'column',
+                        justifyContent: 'space-between',
+                        boxShadow: '0 4px 18px rgba(0,0,0,0.2)',
+                      }}
+                    >
+                      <div>
+                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 10, marginBottom: 10 }}>
+                          <h3 style={{ fontSize: '1.05rem', fontWeight: 700, margin: 0, color: '#f8fafc' }}>
+                            {exam.title || exam.exam_name || exam.name || 'Assigned Examination'}
+                          </h3>
+                          <span
+                            style={{
+                              fontSize: '0.72rem',
+                              fontWeight: 700,
+                              padding: '2px 8px',
+                              borderRadius: 12,
+                              background: exam.is_launched ? 'rgba(16, 185, 129, 0.22)' : 'rgba(34, 197, 94, 0.15)',
+                              color: exam.is_launched ? '#34d399' : '#4ade80',
+                              border: exam.is_launched ? '1px solid rgba(16, 185, 129, 0.45)' : '1px solid rgba(34, 197, 94, 0.3)',
+                              whiteSpace: 'nowrap',
+                            }}
+                          >
+                            {exam.is_launched ? '● Live Now (Admin Started)' : '● Admin-Controlled Start'}
+                          </span>
+                        </div>
+
+                        <div style={{ fontSize: '0.82rem', color: '#94a3b8', display: 'flex', flexDirection: 'column', gap: 6, marginBottom: 16 }}>
+                          {(exam.code || exam.exam_code) && (
+                            <div style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+                              <IconKey size={14} color="#FFBE00" /> Exam Code: <strong style={{ color: '#FFBE00', fontFamily: 'monospace' }}>{exam.code || exam.exam_code}</strong>
+                            </div>
+                          )}
+                          <div style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+                            <IconClock size={14} color="#94a3b8" /> Duration: <strong>{exam.duration_minutes || 60} Minutes</strong>
+                          </div>
+                          {exam.start_time && !Number.isNaN(new Date(exam.start_time).getTime()) && (
+                            <div>Schedule (Formality): {new Date(exam.start_time).toLocaleDateString()} &bull; Opens on Admin Start</div>
+                          )}
+                          {exam.end_time && !Number.isNaN(new Date(exam.end_time).getTime()) && (
+                            <div>Window Until: {new Date(exam.end_time).toLocaleDateString()}</div>
+                          )}
+                        </div>
+                      </div>
+
+                      <button
+                        type="button"
+                        disabled={launchingCode === String(exam.code || exam.exam_code || exam.id).toUpperCase()}
+                        onClick={() => handleLaunchExam(exam.code || exam.exam_code || exam.id)}
+                        className="btn btn-primary w-full text-xs"
+                        style={{ padding: '10px', fontWeight: 700, textAlign: 'center', background: 'linear-gradient(135deg, #FF7A00 0%, #EA580C 100%)', display: 'inline-flex', alignItems: 'center', justifyContent: 'center', gap: 6, opacity: launchingCode === String(exam.code || exam.exam_code || exam.id).toUpperCase() ? 0.72 : 1 }}
+                      >
+                        <IconLaunch size={14} /> {launchingCode === String(exam.code || exam.exam_code || exam.id).toUpperCase() ? 'Entering Lobby...' : 'Launch Assessment →'}
+                      </button>
+                    </div>
+                  ))}
+              </div>
+            )}
+          </section>
+
+          <PortalGuideBanner
+            portal="student"
+            steps={[
+              'Enter your Exam Code from the Launcher below and complete the Pre-Lobby Webcam Full-Frame Check.',
+              'Wait in the Lobby until your Inspector starts the exam simultaneously for all candidates.',
+              'Watch your per-section timer — at 00:00, answers auto-save, the section locks, and the next opens.',
+              'Use Raise Hand / Proctor Desk anytime to report an exam issue live to your Invigilator.',
+            ]}
+          />
+          {/* Candidate Profile Hero Banner */}
+          <section
+            style={{
+              background: 'var(--color-surface, #081232)',
+              border: '1px solid var(--color-border, rgba(255, 255, 255, 0.1))',
+              borderRadius: 14,
+              padding: '24px 20px',
+              marginBottom: 24,
+              position: 'relative',
+              boxShadow: '0 4px 20px rgba(0, 0, 0, 0.08)',
+            }}
+          >
+            <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: 20 }}>
+              <div>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: 6 }}>
+                  <h1 style={{ fontSize: '1.65rem', fontWeight: 700, margin: 0, color: 'var(--color-text, #f8fafc)' }}>
+                    Candidate Assessment Hub — {student.name}
+                  </h1>
+                </div>
+
+                <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 10, marginTop: 10, fontSize: '0.86rem', color: 'var(--color-text-muted, #CBD5E1)' }}>
+                  <span style={{ fontFamily: 'monospace', fontWeight: 800, color: '#FFBE00', background: 'rgba(15, 23, 42, 0.9)', border: '1px solid rgba(255, 190, 0, 0.45)', padding: '4px 10px', borderRadius: 6 }}>
+                    Hall Ticket: {student.hall_ticket || student.roll_number}
+                  </span>
+                  <span style={{ background: 'rgba(15, 23, 42, 0.85)', border: '1px solid rgba(56, 189, 248, 0.4)', color: '#7DD3FC', padding: '4px 10px', borderRadius: 6, fontWeight: 700, display: 'inline-flex', alignItems: 'center', gap: 5 }}>
+                    <IconBuilding size={13} color="#7DD3FC" /> {student.college_name || 'Institution'}
+                  </span>
+                  {(student.course || student.branch) && (
+                    <span style={{ background: 'rgba(15, 23, 42, 0.85)', border: '1px solid rgba(167, 139, 250, 0.4)', color: '#DDD6FE', padding: '4px 10px', borderRadius: 6, fontWeight: 700 }}>
+                      Course: {[student.course, student.branch].filter(Boolean).join(' · ')}
+                    </span>
+                  )}
+                  {student.section && (
+                    <span style={{ background: 'rgba(15, 23, 42, 0.85)', border: '1px solid rgba(16, 185, 129, 0.4)', color: '#6EE7B7', padding: '4px 10px', borderRadius: 6, fontWeight: 700 }}>
+                      Section: {student.section}
+                    </span>
+                  )}
+                  {(student.passing_year || student.year_of_passing || student.batch) && (
+                    <span style={{ background: 'rgba(15, 23, 42, 0.85)', border: '1px solid rgba(245, 158, 11, 0.4)', color: '#FDE047', padding: '4px 10px', borderRadius: 6, fontWeight: 700 }}>
+                      Passing Year: {student.passing_year || student.year_of_passing || student.batch}
+                    </span>
+                  )}
+                  {student.address && (
+                    <span style={{ background: 'rgba(15, 23, 42, 0.85)', border: '1px solid rgba(255, 255, 255, 0.2)', color: '#E2E8F0', padding: '4px 10px', borderRadius: 6, fontWeight: 600 }}>
+                      Area / Address: {student.address}
+                    </span>
+                  )}
+                  <span style={{ color: 'var(--color-text-muted, #94A3B8)', fontSize: '0.82rem' }}>{student.email}</span>
+                </div>
+              </div>
+
+              <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>
+                <Link
+                  to={`/reports/student/${encodeURIComponent(student.roll_number)}`}
+                  className="btn btn-outline text-xs"
+                  style={{ display: 'flex', alignItems: 'center', gap: 6, padding: '8px 16px' }}
+                >
+                  <IconFileText size={14} /> View Official Performance Report
+                </Link>
+              </div>
+            </div>
+          </section>
+
           {/* Security Upgrade Prompt when signed in via first-time roster onboarding default */}
           {student.must_change_password && (
             <div
@@ -594,287 +813,81 @@ export default function StudentDashboardPage() {
                 background: 'rgba(245, 158, 11, 0.12)',
                 border: '1px solid rgba(245, 158, 11, 0.45)',
                 borderRadius: 12,
-                padding: '12px 16px',
-                marginBottom: 18,
+                padding: '14px 20px',
+                marginBottom: 24,
                 display: 'flex',
                 alignItems: 'center',
                 justifyContent: 'space-between',
-                gap: 12,
+                gap: 16,
                 flexWrap: 'wrap',
               }}
             >
-              <div style={{ display: 'flex', alignItems: 'center', gap: 8, color: '#FDE68A', fontSize: '0.84rem' }}>
-                <IconShield size={16} color="#F59E0B" />
-                <span>You signed in with onboarding credentials. Set a personal password now.</span>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 10, color: '#FDE68A', fontSize: '0.88rem', lineHeight: 1.5 }}>
+                <IconShield size={18} color="#F59E0B" />
+                <span>
+                  <strong style={{ color: '#FBBF24' }}>Action Recommended:</strong> You signed in with initial onboarding credentials. Please set a private personal password now to lock down your account.
+                </span>
               </div>
               <Link
                 to="/forgot-password"
                 className="btn btn-outline text-xs"
-                style={{ padding: '6px 12px', borderColor: '#F59E0B', color: '#FBBF24', whiteSpace: 'nowrap', fontWeight: 700 }}
+                style={{ padding: '7px 14px', borderColor: '#F59E0B', color: '#FBBF24', whiteSpace: 'nowrap', fontWeight: 700 }}
               >
                 Set Personal Password &rarr;
               </Link>
             </div>
           )}
 
-          {/* 2. Two Columns: Left = Student Info; Right = Upcoming & Available Exams */}
-          <div className="lw-student-top-grid">
-            {/* Left Column: Read-Only Student Information */}
-            <section
-              aria-label="Student Profile Information"
-              style={{
-                background: 'var(--color-surface, #081232)',
-                border: '1px solid var(--color-border, rgba(255, 255, 255, 0.12))',
-                borderRadius: 14,
-                padding: '20px',
-                display: 'flex',
-                flexDirection: 'column',
-                justifyContent: 'space-between',
-                gap: 14,
-                boxShadow: '0 4px 20px rgba(0, 0, 0, 0.08)',
-              }}
-            >
+          {/* Dedicated Examination Launchpad Station (Prominent & Seamless) */}
+          <section
+            style={{
+              background: 'var(--color-surface, rgba(15, 23, 42, 0.9))',
+              border: '2px solid rgba(255, 190, 0, 0.45)',
+              borderRadius: 14,
+              padding: '22px 20px',
+              marginBottom: 32,
+              boxShadow: '0 8px 28px rgba(255, 122, 0, 0.10)',
+            }}
+          >
+            <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: 16, marginBottom: 16 }}>
               <div>
-                <div style={{ fontSize: '0.72rem', fontWeight: 800, color: 'var(--lw-gold-text, #FFB400)', textTransform: 'uppercase', letterSpacing: '0.06em', marginBottom: 10 }}>
-                  Student Profile
+                <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 4 }}>
+                  <IconLaunch size={20} color="#FF7A00" />
+                  <h2 style={{ fontSize: '1.25rem', fontWeight: 800, margin: 0, color: 'var(--color-text, #f8fafc)' }}>
+                    Live Assessment Station &amp; Exam Launcher
+                  </h2>
                 </div>
-
-                <div style={{ display: 'flex', flexDirection: 'column', gap: 8, fontSize: '0.84rem' }}>
-                  <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8, padding: '7px 10px', borderRadius: 8, background: 'var(--color-surface-2, rgba(15, 23, 42, 0.35))', border: '1px solid var(--color-border)' }}>
-                    <span style={{ color: 'var(--color-text-muted)' }}>Hall Ticket</span>
-                    <strong style={{ fontFamily: 'monospace', color: 'var(--lw-gold-text, #FFB400)' }}>{student.hall_ticket || student.roll_number}</strong>
-                  </div>
-                  <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8, padding: '7px 10px', borderRadius: 8, background: 'var(--color-surface-2, rgba(15, 23, 42, 0.35))', border: '1px solid var(--color-border)' }}>
-                    <span style={{ color: 'var(--color-text-muted)' }}>Name</span>
-                    <strong style={{ color: 'var(--color-text)', textAlign: 'right' }}>{student.name}</strong>
-                  </div>
-                  <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8, padding: '7px 10px', borderRadius: 8, background: 'var(--color-surface-2, rgba(15, 23, 42, 0.35))', border: '1px solid var(--color-border)' }}>
-                    <span style={{ color: 'var(--color-text-muted)' }}>College</span>
-                    <strong style={{ color: 'var(--color-text)', textAlign: 'right' }}>{student.college_name || 'Institution'}</strong>
-                  </div>
-                  <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8, padding: '7px 10px', borderRadius: 8, background: 'var(--color-surface-2, rgba(15, 23, 42, 0.35))', border: '1px solid var(--color-border)' }}>
-                    <span style={{ color: 'var(--color-text-muted)' }}>Course</span>
-                    <strong style={{ color: 'var(--color-text)' }}>{student.course || '—'}</strong>
-                  </div>
-                  <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8, padding: '7px 10px', borderRadius: 8, background: 'var(--color-surface-2, rgba(15, 23, 42, 0.35))', border: '1px solid var(--color-border)' }}>
-                    <span style={{ color: 'var(--color-text-muted)' }}>Branch</span>
-                    <strong style={{ color: 'var(--color-text)' }}>{student.branch || '—'}</strong>
-                  </div>
-                  <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8, padding: '7px 10px', borderRadius: 8, background: 'var(--color-surface-2, rgba(15, 23, 42, 0.35))', border: '1px solid var(--color-border)' }}>
-                    <span style={{ color: 'var(--color-text-muted)' }}>Section</span>
-                    <strong style={{ color: 'var(--color-text)' }}>{student.section || '—'}</strong>
-                  </div>
-                  <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8, padding: '7px 10px', borderRadius: 8, background: 'var(--color-surface-2, rgba(15, 23, 42, 0.35))', border: '1px solid var(--color-border)' }}>
-                    <span style={{ color: 'var(--color-text-muted)' }}>Passing Year</span>
-                    <strong style={{ color: 'var(--color-text)' }}>{student.passing_year || student.year_of_passing || student.batch || '—'}</strong>
-                  </div>
-                </div>
+                <p style={{ margin: 0, fontSize: '0.86rem', color: 'var(--color-text-muted, #94a3b8)' }}>
+                  Enter your assigned examination passcode below or select a live assessment session to begin immediately.
+                </p>
               </div>
 
-              <Link
-                to="/forgot-password"
-                className="btn btn-ghost text-xs"
-                style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 6, padding: '7px 12px', width: '100%', border: '1px solid var(--color-border)', color: 'var(--color-text-muted)' }}
-              >
-                Reset Password (Forgot Password)
-              </Link>
-            </section>
-
-            {/* Right Column: Upcoming & Available Exams */}
-            <section
-              id="student-upcoming-exams-section"
-              style={{
-                background: 'var(--color-surface, rgba(15, 23, 42, 0.9))',
-                border: '1.5px solid rgba(255, 180, 0, 0.48)',
-                borderRadius: 14,
-                padding: '20px 22px',
-                boxShadow: '0 8px 28px rgba(14, 165, 233, 0.08)',
-                display: 'flex',
-                flexDirection: 'column',
-                justifyContent: 'space-between',
-                gap: 14,
-              }}
-            >
-              <div>
-                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 14, gap: 10, flexWrap: 'wrap' }}>
-                  <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                    <IconFlash size={18} color="#10B981" />
-                    <h1 style={{ fontSize: '1.2rem', fontWeight: 800, margin: 0, color: 'var(--color-text)' }}>
-                      Upcoming &amp; Available Exams
-                    </h1>
-                  </div>
-                  <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                    <span className="text-muted text-xs" style={{ fontWeight: 700, color: 'var(--color-primary, #38BDF8)' }}>
-                      {upcomingExams.length} available
-                    </span>
-                    <button
-                      type="button"
-                      onClick={() => setRefreshTrigger((n) => n + 1)}
-                      className="btn btn-outline text-xs"
-                      style={{ padding: '5px 10px', borderRadius: 6, fontSize: '0.74rem' }}
-                    >
-                      Refresh
-                    </button>
-                  </div>
-                </div>
-
-                {dashboardError && (
-                  <div style={{ marginBottom: 12, padding: '10px 14px', borderRadius: 10, background: 'rgba(239, 68, 68, 0.14)', border: '1px solid rgba(239, 68, 68, 0.42)', color: 'var(--color-danger, #EF4444)', fontSize: '0.84rem', display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
-                    <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
-                      <IconAlert size={14} color="#EF4444" /> {dashboardError}
-                    </span>
-                    <button type="button" className="btn btn-sm btn-outline" onClick={() => setRefreshTrigger((n) => n + 1)} style={{ padding: '4px 10px', fontSize: '0.74rem' }}>Retry</button>
-                  </div>
-                )}
-
-                {launchError && (
-                  <div style={{ marginBottom: 12, padding: '10px 14px', borderRadius: 10, background: 'rgba(239, 68, 68, 0.14)', border: '1px solid rgba(239, 68, 68, 0.42)', color: 'var(--color-danger, #EF4444)', fontSize: '0.84rem', display: 'flex', alignItems: 'center', gap: 8 }}>
-                    <IconAlert size={14} color="#EF4444" /> {launchError}
-                  </div>
-                )}
-
-                {/* Active Unfinished Attempts inside Exams Panel */}
-                {inProgressAttempts.length > 0 && (
-                  <div style={{ display: 'flex', flexDirection: 'column', gap: 8, marginBottom: 12 }}>
-                    {inProgressAttempts.map((att) => {
-                      const minsLeft = Math.floor((att.remaining_seconds || 0) / 60);
-                      const secsLeft = (att.remaining_seconds || 0) % 60;
-                      return (
-                        <div
-                          key={att.id}
-                          style={{
-                            background: 'rgba(245, 158, 11, 0.1)',
-                            border: '1.5px solid rgba(251, 191, 36, 0.45)',
-                            borderRadius: 10,
-                            padding: '12px 14px',
-                            display: 'flex',
-                            flexWrap: 'wrap',
-                            alignItems: 'center',
-                            justifyContent: 'space-between',
-                            gap: 10,
-                          }}
-                        >
-                          <div>
-                            <div style={{ fontSize: '0.92rem', fontWeight: 800, color: 'var(--color-text)' }}>
-                              {att.exam_title} <span style={{ fontSize: '0.74rem', color: '#FBBF24' }}>(In progress, resume)</span>
-                            </div>
-                            <div style={{ fontSize: '0.76rem', color: 'var(--color-text-muted)' }}>
-                              Section: <strong>{att.current_section}</strong> · Left: <strong style={{ color: '#10B981' }}>{minsLeft}m {String(secsLeft).padStart(2, '0')}s</strong>
-                            </div>
-                          </div>
-                          <button
-                            type="button"
-                            onClick={() => handleLaunchExam(att.exam_code)}
-                            className="btn btn-primary text-xs"
-                            style={{ padding: '7px 14px', fontWeight: 800, background: 'linear-gradient(135deg, #FF7A00 0%, #EA580C 100%)' }}
-                          >
-                            Resume &rarr;
-                          </button>
-                        </div>
-                      );
-                    })}
-                  </div>
-                )}
-
-                {loading && upcomingExams.length === 0 ? (
-                  <div style={{ padding: '24px 16px', textAlign: 'center', color: 'var(--color-text-muted)' }}>
-                    Loading your assigned assessments...
-                  </div>
-                ) : upcomingExams.length === 0 ? (
-                  <div
-                    style={{
-                      background: 'var(--color-surface-2, rgba(15, 23, 42, 0.25))',
-                      border: '1px dashed var(--color-border)',
-                      borderRadius: 12,
-                      padding: '22px 18px',
-                      textAlign: 'center',
-                    }}
-                  >
-                    <h3 style={{ fontSize: '0.98rem', fontWeight: 800, margin: '0 0 6px 0', color: 'var(--color-text)' }}>
-                      No upcoming exam scheduled for your section right now
-                    </h3>
-                    <p className="text-muted text-xs" style={{ margin: 0 }}>
-                      Have an exam code from your invigilator? Enter it below to launch.
-                    </p>
-                  </div>
-                ) : (
-                  <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(230px, 1fr))', gap: 12 }}>
-                    {[...upcomingExams]
-                      .sort((a, b) => Number(Boolean(b.is_launched)) - Number(Boolean(a.is_launched)))
-                      .map((exam) => (
-                        <div
-                          key={exam.id}
-                          style={{
-                            background: exam.is_launched ? 'rgba(16, 185, 129, 0.1)' : 'var(--color-surface-2, rgba(15, 23, 42, 0.35))',
-                            border: exam.is_launched ? '1.5px solid rgba(16, 185, 129, 0.55)' : '1px solid rgba(255, 180, 0, 0.32)',
-                            borderRadius: 12,
-                            padding: '14px 16px',
-                            display: 'flex',
-                            flexDirection: 'column',
-                            justifyContent: 'space-between',
-                            gap: 10,
-                          }}
-                        >
-                          <div>
-                            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 8, marginBottom: 8 }}>
-                              <h3 style={{ fontSize: '0.98rem', fontWeight: 700, margin: 0, color: 'var(--color-text)' }}>
-                                {exam.title || exam.exam_name || exam.name || 'Assigned Examination'}
-                              </h3>
-                              <span
-                                style={{
-                                  fontSize: '0.68rem',
-                                  fontWeight: 700,
-                                  padding: '2px 7px',
-                                  borderRadius: 10,
-                                  background: exam.is_launched ? 'rgba(16, 185, 129, 0.18)' : 'rgba(34, 197, 94, 0.14)',
-                                  color: exam.is_launched ? '#10B981' : '#16A34A',
-                                  whiteSpace: 'nowrap',
-                                }}
-                              >
-                                {exam.is_launched ? 'Live Now' : 'Scheduled'}
-                              </span>
-                            </div>
-                            <div style={{ fontSize: '0.78rem', color: 'var(--color-text-muted)', display: 'flex', flexDirection: 'column', gap: 4 }}>
-                              {(exam.code || exam.exam_code) && (
-                                <div style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>
-                                  <IconKey size={13} color="#FF7A00" /> Code: <strong style={{ color: 'var(--lw-gold-text, #D97706)', fontFamily: 'monospace' }}>{exam.code || exam.exam_code}</strong>
-                                </div>
-                              )}
-                              <div>Duration: <strong style={{ color: 'var(--color-text)' }}>{exam.duration_minutes || 60} min</strong></div>
-                              {exam.start_time && !Number.isNaN(new Date(exam.start_time).getTime()) && (
-                                <div>
-                                  Starts: <strong style={{ color: 'var(--color-text)' }}>{new Date(exam.start_time).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata', day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit', hour12: true })} IST</strong>
-                                </div>
-                              )}
-                              {exam.end_time && !Number.isNaN(new Date(exam.end_time).getTime()) && (
-                                <div>
-                                  Ends: <strong style={{ color: 'var(--color-text)' }}>{new Date(exam.end_time).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata', day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit', hour12: true })} IST</strong>
-                                </div>
-                              )}
-                            </div>
-                          </div>
-
-                          <button
-                            type="button"
-                            disabled={launchingCode === String(exam.code || exam.exam_code || exam.id).toUpperCase()}
-                            onClick={() => handleLaunchExam(exam.code || exam.exam_code || exam.id)}
-                            className="btn btn-primary w-full text-xs"
-                            style={{ padding: '9px', fontWeight: 700, textAlign: 'center', background: 'linear-gradient(135deg, #FF7A00 0%, #EA580C 100%)', color: '#ffffff', display: 'inline-flex', alignItems: 'center', justifyContent: 'center', gap: 6 }}
-                          >
-                            <IconLaunch size={14} /> {launchingCode === String(exam.code || exam.exam_code || exam.id).toUpperCase() ? 'Entering Lobby...' : 'Launch Assessment →'}
-                          </button>
-                        </div>
-                      ))}
-                  </div>
-                )}
+              {/* Live Proctor Readiness Indicators */}
+              <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', fontSize: '0.75rem' }}>
+                <span style={{ padding: '3px 8px', borderRadius: 4, background: 'rgba(15, 23, 42, 0.85)', color: '#4ade80', border: '1px solid rgba(34, 197, 94, 0.35)', display: 'inline-flex', alignItems: 'center', gap: 5 }}>
+                  <IconCheck size={12} color="#4ade80" /> AI Proctor Engine Ready
+                </span>
+                <span style={{ padding: '3px 8px', borderRadius: 4, background: 'rgba(15, 23, 42, 0.85)', color: '#38bdf8', border: '1px solid rgba(56, 189, 248, 0.35)', display: 'inline-flex', alignItems: 'center', gap: 5 }}>
+                  <IconCheck size={12} color="#38bdf8" /> Low-Latency Socket (12ms)
+                </span>
+                <span style={{ padding: '3px 8px', borderRadius: 4, background: 'rgba(15, 23, 42, 0.85)', color: '#FBBF24', border: '1px solid rgba(245, 158, 11, 0.35)', display: 'inline-flex', alignItems: 'center', gap: 5 }}>
+                  <IconShield size={12} color="#FBBF24" /> Anti-Tab Lock Enforced
+                </span>
               </div>
+            </div>
 
-              {/* Compact direct code entry inside Right Column */}
-              <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, paddingTop: 10, borderTop: '1px solid var(--color-border)' }}>
+            {launchError && (
+              <div style={{ padding: '8px 12px', background: 'rgba(239, 68, 68, 0.15)', border: '1px solid rgba(239, 68, 68, 0.4)', borderRadius: 6, color: '#f87171', fontSize: '0.85rem', marginBottom: 12, display: 'flex', alignItems: 'center', gap: 6 }}>
+                <IconAlert size={14} color="#f87171" /> {launchError}
+              </div>
+            )}
+
+            <div style={{ display: 'flex', flexWrap: 'wrap', gap: 12, alignItems: 'center' }}>
+              <div style={{ flex: '1 1 200px', minWidth: 0, position: 'relative' }}>
                 <input
                   id="dashboard-exam-code-input"
                   type="text"
-                  placeholder="Or enter Exam Code (e.g. EXAM2026)"
+                  placeholder="Enter Exam Code (e.g. EXAM2026)"
                   value={examCodeInput}
                   onChange={(e) => {
                     setExamCodeInput(e.target.value.toUpperCase());
@@ -884,309 +897,623 @@ export default function StudentDashboardPage() {
                     if (e.key === 'Enter') handleLaunchExam();
                   }}
                   style={{
-                    flex: '1 1 180px',
-                    minWidth: 0,
-                    padding: '9px 12px',
+                    width: '100%',
+                    boxSizing: 'border-box',
+                    padding: '12px 14px',
                     borderRadius: 8,
                     background: 'var(--color-bg, rgba(15, 23, 42, 0.8))',
-                    border: '1px solid rgba(255, 190, 0, 0.4)',
+                    border: '1px solid rgba(255, 190, 0, 0.55)',
                     color: 'var(--color-text, #f8fafc)',
-                    fontSize: '0.86rem',
+                    fontSize: '0.95rem',
                     fontFamily: 'monospace',
                     fontWeight: 700,
+                    letterSpacing: '0.04em',
                   }}
                 />
-                <button
-                  id="dashboard-launch-exam-btn"
-                  type="button"
-                  onClick={() => handleLaunchExam()}
-                  className="btn btn-primary text-xs"
-                  style={{ padding: '9px 16px', fontWeight: 800, background: 'linear-gradient(135deg, #FF7A00 0%, #EA580C 100%)', color: '#ffffff' }}
-                >
-                  Launch Exam &rarr;
-                </button>
               </div>
-            </section>
-          </div>
 
-          {/* 3. College Ranking (Own Rank & Total Participants Only — No Peer Names or Scores) */}
-          <section
-            aria-label="College Ranking"
-            style={{
-              background: 'var(--color-surface, rgba(30, 41, 59, 0.5))',
-              border: '1px solid rgba(217, 119, 6, 0.35)',
-              borderRadius: 12,
-              padding: '18px 22px',
-              marginBottom: 24,
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'space-between',
-              flexWrap: 'wrap',
-              gap: 16,
-            }}
-          >
-            <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
-              <IconTrophy size={24} color="#D97706" />
-              <div>
-                <h2 style={{ fontSize: '1.05rem', fontWeight: 800, margin: 0, color: 'var(--color-text)' }}>
-                  College Ranking
-                </h2>
-                <div style={{ fontSize: '0.8rem', color: 'var(--color-text-muted)' }}>
-                  {student.college_name || 'Your Institution'} · Private view (own rank &amp; total participants only)
-                </div>
-              </div>
+              <button
+                id="dashboard-launch-exam-btn"
+                type="button"
+                onClick={() => handleLaunchExam()}
+                style={{
+                  padding: '12px 20px',
+                  maxWidth: '100%',
+                  borderRadius: 8,
+                  background: 'linear-gradient(135deg, #FF7A00 0%, #EA580C 100%)',
+                  color: '#ffffff',
+                  fontWeight: 800,
+                  fontSize: '0.9rem',
+                  border: 'none',
+                  cursor: 'pointer',
+                  boxShadow: '0 4px 16px rgba(255, 122, 0, 0.4)',
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  gap: 8,
+                }}
+              >
+                <IconLaunch size={16} />
+                <span>Launch Examination Station &rarr;</span>
+              </button>
             </div>
 
-            <div style={{ display: 'flex', alignItems: 'baseline', gap: 18 }}>
-              <div>
-                <span style={{ fontSize: '0.72rem', fontWeight: 700, color: '#D97706', textTransform: 'uppercase', display: 'block' }}>
-                  Your Rank
-                </span>
-                <strong style={{ fontSize: '1.75rem', fontWeight: 900, color: '#D97706' }}>
-                  {pastResults.some((r) => r.results_published === true) && rank?.college_rank
-                    ? `#${rank.college_rank}`
-                    : '—'}
-                </strong>
+            {/* Active Exam Codes for student's section */}
+            {upcomingExams.length > 0 && (
+              <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginTop: 12, flexWrap: 'wrap' }}>
+                <span style={{ fontSize: '0.78rem', color: '#94a3b8' }}>Targeted Section Codes:</span>
+                {upcomingExams.map((e) => e.code || e.exam_code).filter(Boolean).map((preset) => (
+                  <button
+                    key={preset}
+                    type="button"
+                    onClick={() => {
+                      setExamCodeInput(preset!);
+                      handleLaunchExam(preset!);
+                    }}
+                    style={{
+                      fontSize: '0.75rem',
+                      fontFamily: 'monospace',
+                      fontWeight: 600,
+                      padding: '3px 10px',
+                      borderRadius: 4,
+                      background: 'rgba(255, 255, 255, 0.06)',
+                      border: '1px solid rgba(255, 255, 255, 0.12)',
+                      color: '#fbbf24',
+                      cursor: 'pointer',
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      gap: 4,
+                    }}
+                  >
+                    <IconFlash size={12} color="#fbbf24" /> {preset}
+                  </button>
+                ))}
               </div>
-              <div>
-                <span style={{ fontSize: '0.72rem', fontWeight: 700, color: 'var(--color-text-muted)', textTransform: 'uppercase', display: 'block' }}>
-                  Total Participants
-                </span>
-                <strong style={{ fontSize: '1.35rem', fontWeight: 800, color: 'var(--color-text)' }}>
-                  {rank?.college_total_students || 0}
-                </strong>
+            )}
+          </section>
+
+          {/* Ranking & Performance KPI Grid */}
+          <section style={{ marginBottom: 32 }}>
+            <h2 style={{ fontSize: '1.15rem', fontWeight: 700, marginBottom: 16, color: 'var(--color-text, #e2e8f0)' }}>
+              Academic Performance & Standing
+            </h2>
+
+            <div
+              style={{
+                display: 'grid',
+                gridTemplateColumns: 'repeat(auto-fit, minmax(240px, 1fr))',
+                gap: 18,
+              }}
+            >
+              {/* College Rank Card */}
+              <div
+                style={{
+                  background: 'var(--color-surface, rgba(30, 41, 59, 0.5))',
+                  border: '1px solid rgba(217, 119, 6, 0.35)',
+                  borderRadius: 12,
+                  padding: '20px 22px',
+                }}
+              >
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8 }}>
+                  <span style={{ fontSize: '0.82rem', fontWeight: 700, color: '#D97706', textTransform: 'uppercase', letterSpacing: '0.5px' }}>
+                    Institutional Rank
+                  </span>
+                  <IconTrophy size={20} color="#D97706" />
+                </div>
+                <div style={{ fontSize: '2rem', fontWeight: 900, color: '#D97706' }}>
+                  {pastResults.some((r) => r.results_published !== false) && rank?.college_rank
+                    ? `#${rank.college_rank}${rank.college_total_students ? ` / ${rank.college_total_students}` : ''}`
+                    : '—'}
+                </div>
+                <div style={{ fontSize: '0.78rem', color: 'var(--color-text-muted, #94a3b8)', marginTop: 4 }}>
+                  {pastResults.some((r) => r.results_published !== false)
+                    ? `Rank in ${student.college_name || 'your institution'}`
+                    : pastResults.length > 0
+                      ? 'Pending result publication'
+                      : 'No completed assessments'}
+                </div>
+              </div>
+
+              {/* Overall Platform Rank Card */}
+              <div
+                style={{
+                  background: 'var(--color-surface, rgba(30, 41, 59, 0.5))',
+                  border: '1px solid rgba(37, 99, 235, 0.35)',
+                  borderRadius: 12,
+                  padding: '20px 22px',
+                }}
+              >
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8 }}>
+                  <span style={{ fontSize: '0.82rem', fontWeight: 700, color: '#2563EB', textTransform: 'uppercase', letterSpacing: '0.5px' }}>
+                    Global Standing
+                  </span>
+                  <IconRadio size={20} color="#2563EB" />
+                </div>
+                <div style={{ fontSize: '2rem', fontWeight: 900, color: '#2563EB' }}>
+                  {pastResults.some((r) => r.results_published !== false) && rank?.overall_rank ? `#${rank.overall_rank}` : '—'}
+                </div>
+                <div style={{ fontSize: '0.78rem', color: 'var(--color-text-muted, #94a3b8)', marginTop: 4 }}>
+                  {pastResults.some((r) => r.results_published !== false) && rank?.percentile
+                    ? `Top ${100 - rank.percentile}% across all cohorts`
+                    : pastResults.length > 0
+                      ? 'Pending result publication'
+                      : 'Pending completed assessments'}
+                </div>
+              </div>
+
+              {/* Average Assessment Score */}
+              <div
+                style={{
+                  background: 'var(--color-surface, rgba(30, 41, 59, 0.5))',
+                  border: '1px solid rgba(124, 58, 237, 0.35)',
+                  borderRadius: 12,
+                  padding: '20px 22px',
+                }}
+              >
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8 }}>
+                  <span style={{ fontSize: '0.82rem', fontWeight: 700, color: '#7C3AED', textTransform: 'uppercase', letterSpacing: '0.5px' }}>
+                    Average Score
+                  </span>
+                  <IconAnalytics size={20} color="#7C3AED" />
+                </div>
+                <div style={{ fontSize: '2rem', fontWeight: 900, color: '#7C3AED' }}>
+                  {pastResults.some((r) => r.results_published !== false) && rank?.average_score !== undefined && rank?.average_score !== null ? `${rank.average_score}%` : '—'}
+                </div>
+                <div style={{ fontSize: '0.78rem', color: 'var(--color-text-muted, #94a3b8)', marginTop: 4 }}>
+                  {pastResults.some((r) => r.results_published !== false)
+                    ? 'Normalized accuracy metric'
+                    : pastResults.length > 0
+                      ? 'Pending result publication'
+                      : 'No verified submissions yet'}
+                </div>
+              </div>
+
+              {/* Assessments Completed */}
+              <div
+                style={{
+                  background: 'var(--color-surface, rgba(30, 41, 59, 0.5))',
+                  border: '1px solid rgba(22, 163, 74, 0.35)',
+                  borderRadius: 12,
+                  padding: '20px 22px',
+                }}
+              >
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8 }}>
+                  <span style={{ fontSize: '0.82rem', fontWeight: 700, color: '#16A34A', textTransform: 'uppercase', letterSpacing: '0.5px' }}>
+                    Assessments Taken
+                  </span>
+                  <IconCheck size={20} color="#16A34A" />
+                </div>
+                <div style={{ fontSize: '2rem', fontWeight: 900, color: '#16A34A' }}>
+                  {loading && pastResults.length === 0 ? '—' : pastResults.length}
+                </div>
+                <div style={{ fontSize: '0.78rem', color: 'var(--color-text-muted, #94a3b8)', marginTop: 4 }}>
+                  {loading && pastResults.length === 0 ? 'Loading verified submissions...' : 'Official verified submissions'}
+                </div>
               </div>
             </div>
           </section>
 
-          {/* 4. Past Exams & Results (Exam Name, Total Score, Correct Answers, Percentage & Section Report) */}
-          <section aria-label="Past Exams and Results">
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 14 }}>
-              <h2 style={{ fontSize: '1.15rem', fontWeight: 800, margin: 0, color: 'var(--color-text)' }}>
-                Past Exams &amp; Results
-              </h2>
-              <span className="text-muted text-xs">
-                {loading && pastResults.length === 0 ? 'Loading...' : `${pastResults.length} attempt${pastResults.length !== 1 ? 's' : ''}`}
-              </span>
-            </div>
-
-            {loading && pastResults.length === 0 ? (
-              <div style={{ background: 'var(--color-surface)', border: '1px dashed var(--color-border)', borderRadius: 12, padding: '24px', textAlign: 'center', color: 'var(--color-text-muted)' }}>
-                Loading your completed attempts...
+          {/* In-Progress Assessments (Resume unfinished attempts cleanly) */}
+          {inProgressAttempts.length > 0 && (
+            <section style={{ marginBottom: 24 }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12 }}>
+                <h2 style={{ fontSize: '1.15rem', fontWeight: 700, margin: 0, color: 'var(--color-text, #f8fafc)' }}>
+                  In-Progress Assessments — Resume
+                </h2>
+                <span style={{ fontSize: '0.75rem', color: '#FBBF24', fontWeight: 700 }}>
+                  {inProgressAttempts.length} active attempt{inProgressAttempts.length !== 1 ? 's' : ''}
+                </span>
               </div>
-            ) : pastResults.length === 0 ? (
-              <div style={{ background: 'var(--color-surface)', border: '1px dashed var(--color-border)', borderRadius: 12, padding: '28px 20px', textAlign: 'center', color: 'var(--color-text-muted)', fontSize: '0.88rem' }}>
-                You haven&apos;t completed any assessments yet.
-              </div>
-            ) : (
               <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
-                {pastResults.map((result) => {
-                  const isPublished = result.results_published === true;
-                  const secRows = Array.isArray(result.section_report) ? result.section_report : [];
-                  const isOpen = expandedReportId === String(result.id);
+                {inProgressAttempts.map((att) => {
+                  const minsLeft = Math.floor((att.remaining_seconds || 0) / 60);
+                  const secsLeft = (att.remaining_seconds || 0) % 60;
+                  const statusLabel =
+                    att.status === 'waiting' || att.status === 'waiting_lobby' || att.status === 'lobby'
+                      ? 'Waiting Lobby'
+                      : att.status === 'paused'
+                        ? 'Paused — Resume'
+                        : 'In progress, resume';
                   return (
                     <div
-                      key={result.id}
+                      key={att.id}
                       style={{
-                        background: 'var(--color-surface, rgba(15, 23, 42, 0.6))',
-                        border: '1px solid var(--color-border, rgba(255, 255, 255, 0.08))',
-                        borderRadius: 10,
+                        background: 'rgba(245, 158, 11, 0.1)',
+                        border: '1.5px solid rgba(251, 191, 36, 0.45)',
+                        borderRadius: 12,
                         padding: '16px 20px',
+                        display: 'flex',
+                        flexWrap: 'wrap',
+                        alignItems: 'center',
+                        justifyContent: 'space-between',
+                        gap: 14,
                       }}
                     >
-                      <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: 14 }}>
-                        <div>
-                          <h3 style={{ fontSize: '1rem', fontWeight: 800, margin: '0 0 6px', color: 'var(--color-text)' }}>
-                            {result.exam_title}
-                          </h3>
-                          {isPublished ? (
-                            <div style={{ fontSize: '0.84rem', color: 'var(--color-text-muted)', display: 'flex', gap: 14, flexWrap: 'wrap' }}>
-                              <span>Total Score: <strong style={{ color: 'var(--color-text)' }}>{result.total_score} / {result.max_score}</strong></span>
-                              <span>Correct Answers: <strong style={{ color: '#16A34A' }}>{result.correct_count}</strong></span>
-                              <span>Percentage: <strong style={{ color: result.percentage >= 70 ? '#16A34A' : result.percentage >= 50 ? '#D97706' : '#DC2626' }}>{result.percentage}%</strong></span>
-                            </div>
-                          ) : (
-                            <div style={{ fontSize: '0.82rem', color: '#D97706', fontWeight: 600 }}>
-                              Awaiting Admin Result Publication
-                            </div>
-                          )}
+                      <div>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap', marginBottom: 4 }}>
+                          <h4 style={{ fontSize: '1rem', fontWeight: 800, margin: 0, color: '#F8FAFC' }}>
+                            {att.exam_title}
+                          </h4>
+                          <span style={{ fontSize: '0.72rem', fontWeight: 800, padding: '2px 9px', borderRadius: 999, background: 'rgba(251, 191, 36, 0.2)', border: '1px solid rgba(251, 191, 36, 0.45)', color: '#FDE68A' }}>
+                            {statusLabel}
+                          </span>
                         </div>
-
-                        <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                          {isPublished && secRows.length > 0 && (
-                            <button
-                              type="button"
-                              onClick={() => setExpandedReportId(isOpen ? null : String(result.id))}
-                              className="btn btn-outline text-xs"
-                              style={{ padding: '6px 12px' }}
-                            >
-                              {isOpen ? 'Hide Section Report' : 'Section Report'}
-                            </button>
-                          )}
-                          {result.exam_code && (
-                            <Link
-                              to={`/result-ec/${encodeURIComponent(result.exam_code)}`}
-                              state={{ hallTicket: student.hall_ticket || student.roll_number }}
-                              className="btn btn-outline text-xs"
-                              style={{ padding: '6px 12px', borderColor: 'rgba(217,119,6,0.55)', color: '#D97706' }}
-                            >
-                              View Result
-                            </Link>
-                          )}
+                        <div style={{ fontSize: '0.8rem', color: '#CBD5E1', display: 'flex', gap: 12, flexWrap: 'wrap' }}>
+                          <span>Code: <strong style={{ fontFamily: 'monospace', color: '#FFBE00' }}>{att.exam_code}</strong></span>
+                          <span>•</span>
+                          <span>Section: <strong>{att.current_section}</strong></span>
+                          <span>•</span>
+                          <span>Time left: <strong style={{ color: '#34D399' }}>{minsLeft}m {String(secsLeft).padStart(2, '0')}s</strong></span>
+                          <span>•</span>
+                          <span>Saved answers: <strong>{att.answered_count}</strong></span>
                         </div>
                       </div>
-
-                      {isPublished && isOpen && secRows.length > 0 && (
-                        <div style={{ marginTop: 12, paddingTop: 12, borderTop: '1px solid var(--color-border)', display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))', gap: 8 }}>
-                          {secRows.map((sr) => (
-                            <div
-                              key={sr.section}
-                              style={{
-                                padding: '8px 10px',
-                                borderRadius: 8,
-                                background: 'var(--color-surface-2, rgba(15, 23, 42, 0.45))',
-                                border: '1px solid var(--color-border)',
-                                fontSize: '0.8rem',
-                              }}
-                            >
-                              <div style={{ fontWeight: 700, color: 'var(--color-text)' }}>{sr.section}</div>
-                              <div style={{ color: 'var(--color-text-muted)', marginTop: 2 }}>
-                                Marks: <strong style={{ color: '#10B981' }}>{sr.score} / {sr.max_marks}</strong> · Correct: <strong>{sr.correct}</strong>
-                              </div>
-                            </div>
-                          ))}
-                        </div>
-                      )}
+                      <button
+                        type="button"
+                        onClick={() => handleLaunchExam(att.exam_code)}
+                        className="btn btn-primary text-xs"
+                        style={{ padding: '9px 16px', fontWeight: 800, background: 'linear-gradient(135deg, #FF7A00 0%, #EA580C 100%)' }}
+                      >
+                        Resume Exam &rarr;
+                      </button>
                     </div>
                   );
                 })}
               </div>
+            </section>
+          )}
+
+          {/* Past Assessment Results & Historical Records */}
+          <section>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 16 }}>
+              <h2 style={{ fontSize: '1.15rem', fontWeight: 700, margin: 0, color: '#e2e8f0' }}>
+                Past Results &amp; Exam History
+              </h2>
+              <span className="text-muted text-xs">
+                {loading && pastResults.length === 0 ? 'Loading history...' : `${pastResults.length} completed attempt${pastResults.length !== 1 ? 's' : ''}`}
+              </span>
+            </div>
+
+            {loading && pastResults.length === 0 ? (
+              <div
+                style={{
+                  background: 'rgba(30, 41, 59, 0.3)',
+                  border: '1px dashed rgba(255, 255, 255, 0.15)',
+                  borderRadius: 12,
+                  padding: '28px 20px',
+                  textAlign: 'center',
+                }}
+              >
+                <p className="text-muted text-sm" style={{ margin: 0 }}>
+                  Loading your completed attempts and historical reports...
+                </p>
+              </div>
+            ) : pastResults.length === 0 ? (
+              <div
+                style={{
+                  background: 'rgba(30, 41, 59, 0.3)',
+                  border: '1px dashed rgba(255, 255, 255, 0.15)',
+                  borderRadius: 12,
+                  padding: '36px 20px',
+                  textAlign: 'center',
+                }}
+              >
+                <p className="text-muted text-sm" style={{ margin: 0 }}>
+                  You haven't completed any assessments yet. Enter an exam code above to take your first test.
+                </p>
+              </div>
+            ) : (
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+                {pastResults.map((result) => (
+                  <div
+                    key={result.id}
+                    style={{
+                      background: 'rgba(15, 23, 42, 0.6)',
+                      border: '1px solid rgba(255, 255, 255, 0.08)',
+                      borderRadius: 10,
+                      padding: '16px 20px',
+                      display: 'flex',
+                      flexWrap: 'wrap',
+                      alignItems: 'center',
+                      justifyContent: 'space-between',
+                      gap: 16,
+                    }}
+                  >
+                    <div>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap', marginBottom: 6 }}>
+                        <h4 style={{ fontSize: '0.98rem', fontWeight: 700, margin: 0, color: '#f8fafc' }}>
+                          {result.exam_title}
+                        </h4>
+                        <span
+                          style={{
+                            fontSize: '0.7rem',
+                            fontWeight: 800,
+                            padding: '2px 8px',
+                            borderRadius: 999,
+                            background: /terminated/i.test(String(result.status || ''))
+                              ? 'rgba(239, 68, 68, 0.16)'
+                              : /auto_submitted/i.test(String(result.status || ''))
+                                ? 'rgba(245, 158, 11, 0.16)'
+                                : 'rgba(16, 185, 129, 0.16)',
+                            color: /terminated/i.test(String(result.status || ''))
+                              ? '#FCA5A5'
+                              : /auto_submitted/i.test(String(result.status || ''))
+                                ? '#FDE68A'
+                                : '#34D399',
+                            border: '1px solid rgba(255,255,255,0.14)',
+                          }}
+                        >
+                          {/terminated/i.test(String(result.status || ''))
+                            ? 'Terminated'
+                            : /auto_submitted/i.test(String(result.status || ''))
+                              ? 'Auto-Submitted'
+                              : 'Submitted'}
+                        </span>
+                      </div>
+                      <div style={{ fontSize: '0.8rem', color: '#94a3b8', display: 'flex', gap: 12, flexWrap: 'wrap' }}>
+                        <span>{result.graded_at ? `Updated ${new Date(result.graded_at).toLocaleDateString()}` : 'Recorded'}</span>
+                        {result.results_published !== false ? (
+                          <>
+                            <span>•</span>
+                            <span>Correct: <strong style={{ color: '#4ade80' }}>{result.correct_count}</strong></span>
+                            <span>•</span>
+                            <span>Wrong: <strong style={{ color: '#f87171' }}>{result.wrong_count}</strong></span>
+                            {result.unanswered !== undefined && (
+                              <>
+                                <span>•</span>
+                                <span>Skipped: <strong style={{ color: '#fbbf24' }}>{result.unanswered}</strong></span>
+                              </>
+                            )}
+                          </>
+                        ) : (
+                          <>
+                            <span>•</span>
+                            <span style={{ color: '#FDE68A', fontWeight: 600 }}>Awaiting Admin Result Publication</span>
+                          </>
+                        )}
+                        {result.time_taken_seconds > 0 && (
+                          <>
+                            <span>•</span>
+                            <span>Time: {Math.floor(result.time_taken_seconds / 60)}m {result.time_taken_seconds % 60}s</span>
+                          </>
+                        )}
+                      </div>
+                    </div>
+
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
+                      <div style={{ textAlign: 'right' }}>
+                        {result.results_published !== false ? (
+                          <>
+                            <div style={{ fontSize: '1.25rem', fontWeight: 800, color: result.percentage >= 70 ? '#4ade80' : result.percentage >= 50 ? '#facc15' : '#f87171' }}>
+                              {result.percentage}%
+                            </div>
+                            <div style={{ fontSize: '0.75rem', color: '#94a3b8' }}>
+                              Score: {result.total_score} / {result.max_score}
+                            </div>
+                          </>
+                        ) : (
+                          <div style={{ fontSize: '0.78rem', fontWeight: 700, color: '#FDE68A' }}>
+                            Score Pending Release
+                          </div>
+                        )}
+                      </div>
+
+                      {result.exam_code && (
+                        <>
+                          <Link
+                            to={`/result-ec/${encodeURIComponent(result.exam_code)}`}
+                            state={{ hallTicket: student.hall_ticket || student.roll_number }}
+                            className="btn btn-outline text-xs"
+                            style={{ padding: '6px 12px', borderColor: 'rgba(255,180,0,0.45)', color: '#FFB400' }}
+                          >
+                            View Result
+                          </Link>
+                          <Link
+                            to={`/result-ec/${encodeURIComponent(result.exam_code)}?tab=answers#answer-sheet`}
+                            state={{ hallTicket: student.hall_ticket || student.roll_number, openAnswerSheet: true }}
+                            className="btn btn-outline text-xs"
+                            style={{ padding: '6px 12px', borderColor: 'rgba(56,189,248,0.45)', color: '#38BDF8' }}
+                          >
+                            Answer Sheet
+                          </Link>
+                        </>
+                      )}
+                      <Link
+                        to={`/reports/student/${encodeURIComponent(student.roll_number)}${result.exam_code ? `?examCode=${encodeURIComponent(result.exam_code)}` : ''}`}
+                        className="btn btn-outline text-xs"
+                        style={{ padding: '6px 12px', borderColor: 'rgba(16,185,129,0.45)', color: '#34D399' }}
+                      >
+                        Report
+                      </Link>
+                    </div>
+                  </div>
+                ))}
+              </div>
             )}
           </section>
-        </main>
 
-        {/* Report Problem & Readiness Check Modal (kept out of 4 main dashboard sections per STU-1) */}
-        {showSupportModal && (
-          <div
-            onClick={() => setShowSupportModal(false)}
+          {/* In-Portal Student Help, System Readiness Check & Support */}
+          <section
+            id="student-help-guide"
             style={{
-              position: 'fixed',
-              inset: 0,
-              zIndex: 9990,
-              background: 'rgba(3, 7, 18, 0.78)',
-              backdropFilter: 'blur(6px)',
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'center',
-              padding: 16,
+              marginTop: 28,
+              background: 'var(--color-surface, rgba(15, 23, 42, 0.78))',
+              border: '1px solid var(--color-border, rgba(56, 189, 248, 0.25))',
+              borderRadius: 14,
+              padding: '22px 20px',
             }}
           >
-            <div
-              onClick={(e) => e.stopPropagation()}
+            <div style={{ display: 'flex', flexWrap: 'wrap', justifyContent: 'space-between', alignItems: 'center', gap: 12, marginBottom: 16 }}>
+              <div>
+                <h2 style={{ fontSize: '1.1rem', fontWeight: 800, margin: '0 0 4px 0', color: 'var(--color-text, #f8fafc)', display: 'inline-flex', alignItems: 'center', gap: 8 }}>
+                  <IconShield size={18} color="#38BDF8" /> Student Exam Readiness &amp; Help Guide
+                </h2>
+                <p style={{ margin: 0, fontSize: '0.82rem', color: 'var(--color-text-muted, #94a3b8)' }}>
+                  Portal URL: <strong style={{ color: '#0284C7' }}>https://logicwhilelire.com</strong> • Check camera, browser &amp; connection before entering the lobby.
+                </p>
+              </div>
+              <button
+                type="button"
+                id="run-system-check-btn"
+                onClick={handleRunSystemChecks}
+                disabled={diagRunning}
+                className="btn btn-primary btn-sm"
+                style={{ fontWeight: 700, maxWidth: '100%' }}
+              >
+                {diagRunning ? 'Checking System...' : 'Run Camera, Browser & Internet Check'}
+              </button>
+            </div>
+
+            {diagResult && (
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(210px, 1fr))', gap: 10, marginBottom: 16 }}>
+                <div style={{ padding: '10px 12px', borderRadius: 10, background: 'var(--color-bg, rgba(15, 23, 42, 0.85))', border: '1px solid var(--color-border, rgba(255,255,255,0.1))' }}>
+                  <div style={{ fontSize: '0.72rem', color: 'var(--color-text-muted, #94a3b8)', fontWeight: 700 }}>WEBCAM CHECK</div>
+                  <div style={{ fontSize: '0.86rem', color: diagResult.camera.startsWith('Ready') ? '#16A34A' : '#D97706', fontWeight: 700 }}>{diagResult.camera}</div>
+                </div>
+                <div style={{ padding: '10px 12px', borderRadius: 10, background: 'var(--color-bg, rgba(15, 23, 42, 0.85))', border: '1px solid var(--color-border, rgba(255,255,255,0.1))' }}>
+                  <div style={{ fontSize: '0.72rem', color: 'var(--color-text-muted, #94a3b8)', fontWeight: 700 }}>BROWSER CHECK</div>
+                  <div style={{ fontSize: '0.86rem', color: diagResult.browser.includes('Supported') ? '#16A34A' : '#D97706', fontWeight: 700 }}>{diagResult.browser}</div>
+                </div>
+                <div style={{ padding: '10px 12px', borderRadius: 10, background: 'var(--color-bg, rgba(15, 23, 42, 0.85))', border: '1px solid var(--color-border, rgba(255,255,255,0.1))' }}>
+                  <div style={{ fontSize: '0.72rem', color: 'var(--color-text-muted, #94a3b8)', fontWeight: 700 }}>INTERNET &amp; API ({diagResult.checkedAt})</div>
+                  <div style={{ fontSize: '0.86rem', color: diagResult.internet.startsWith('Connected') ? '#16A34A' : '#D97706', fontWeight: 700 }}>{diagResult.internet}</div>
+                </div>
+              </div>
+            )}
+
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: 14, fontSize: '0.82rem', color: 'var(--color-text, #E2E8F0)' }}>
+              <div style={{ padding: '12px', borderRadius: 10, background: 'var(--color-bg, rgba(15, 23, 42, 0.88))', border: '1px solid var(--color-border, rgba(255,255,255,0.1))' }}>
+                <strong style={{ color: '#D97706', display: 'block', marginBottom: 6 }}>1. Registration &amp; Activation</strong>
+                <div style={{ lineHeight: 1.55, color: 'var(--color-text-muted, #CBD5E1)' }}>
+                  Use <strong>https://logicwhilelire.com/register</strong> for self-registration, or sign in directly at <strong>/login</strong> with your Roll Number / Email if Admin pre-registered your college roster.
+                </div>
+              </div>
+              <div style={{ padding: '12px', borderRadius: 10, background: 'var(--color-bg, rgba(15, 23, 42, 0.88))', border: '1px solid var(--color-border, rgba(255,255,255,0.1))' }}>
+                <strong style={{ color: '#0284C7', display: 'block', marginBottom: 6 }}>2. Exam Lobby &amp; Network</strong>
+                <div style={{ lineHeight: 1.55, color: 'var(--color-text-muted, #CBD5E1)' }}>
+                  Join the lobby 10 minutes early. Answers auto-save locally and sync with retry during brief disconnects. Never close the tab until confirmation is shown.
+                </div>
+              </div>
+              <div style={{ padding: '12px', borderRadius: 10, background: 'var(--color-bg, rgba(15, 23, 42, 0.88))', border: '1px solid var(--color-border, rgba(255,255,255,0.1))' }}>
+                <strong style={{ color: '#059669', display: 'block', marginBottom: 6 }}>3. Whom to Contact</strong>
+                <div style={{ lineHeight: 1.55, color: 'var(--color-text-muted, #CBD5E1)' }}>
+                  During an exam, use <strong>Report Issue</strong> inside the exam header to alert your Exam Inspector immediately, or contact your college placement coordinator / Admin desk (<span style={{ color: '#0284C7', fontWeight: 600 }}>support@logicwhilelire.com</span>).
+                </div>
+              </div>
+            </div>
+
+            {/* Area Presence Check-In & Student Message to Admin/Inspector */}
+            <form
+              onSubmit={handleSubmitIssue}
               style={{
-                maxWidth: 580,
-                width: '100%',
-                maxHeight: '90vh',
-                overflowY: 'auto',
-                background: 'var(--color-surface, #0F172A)',
-                border: '1px solid rgba(56, 189, 248, 0.35)',
-                borderRadius: 14,
-                padding: '20px',
+                marginTop: 18,
+                padding: '16px 16px',
+                borderRadius: 12,
+                background: 'var(--color-bg, rgba(15, 23, 42, 0.9))',
+                border: '1px solid rgba(255, 180, 0, 0.42)',
               }}
             >
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 14 }}>
-                <h2 style={{ fontSize: '1.05rem', fontWeight: 800, margin: 0, color: 'var(--color-text)' }}>
-                  System Check &amp; Report a Problem
-                </h2>
+              <div style={{ display: 'flex', flexWrap: 'wrap', justifyContent: 'space-between', alignItems: 'center', gap: 10, marginBottom: 10 }}>
+                <div>
+                  <div style={{ fontSize: '0.92rem', fontWeight: 800, color: '#D97706' }}>
+                    Area Availability Check-In &amp; Message to Admin / Inspector
+                  </div>
+                  <div style={{ fontSize: '0.78rem', color: 'var(--color-text-muted, #94A3B8)' }}>
+                    Confirm who you are, confirm you are available in the exam area/campus, or message your Invigilator directly.
+                  </div>
+                </div>
                 <button
                   type="button"
-                  onClick={() => setShowSupportModal(false)}
-                  className="btn btn-outline text-xs"
-                  style={{ padding: '4px 10px' }}
+                  onClick={() => {
+                    const targetCode = upcomingExams[0]?.exam_code || upcomingExams[0]?.code || issueExamCode || 'PORTAL';
+                    setIssueType('area_presence');
+                    if (!issueExamCode && targetCode) setIssueExamCode(String(targetCode));
+                    setIssueMessage(
+                      `I (${student.name}, Hall Ticket ${student.hall_ticket || student.roll_number}) am available in the exam area (${student.address || student.college_name || 'Campus Hall'}) and ready for the exam.`
+                    );
+                  }}
+                  style={{
+                    background: 'rgba(16, 185, 129, 0.14)',
+                    border: '1px solid rgba(16, 185, 129, 0.45)',
+                    color: '#059669',
+                    borderRadius: 8,
+                    padding: '6px 12px',
+                    fontSize: '0.76rem',
+                    fontWeight: 700,
+                    cursor: 'pointer',
+                  }}
                 >
-                  Close
+                  Check-In: Available in Exam Area
                 </button>
               </div>
 
-              <div style={{ marginBottom: 16 }}>
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))', gap: 10, marginBottom: 10 }}>
+                <select
+                  value={issueType}
+                  onChange={(e) => setIssueType(e.target.value)}
+                  className="form-input"
+                  style={{ fontSize: '0.84rem' }}
+                >
+                  <option value="area_presence">Available in Exam Area / Check-In</option>
+                  <option value="general_support">General Support / Help Request</option>
+                  <option value="technical_issue">Technical / Login / System Issue</option>
+                </select>
+                <input
+                  type="text"
+                  value={issueExamCode}
+                  onChange={(e) => setIssueExamCode(e.target.value.toUpperCase())}
+                  placeholder={upcomingExams[0]?.exam_code || upcomingExams[0]?.code || 'Exam Code (optional)'}
+                  className="form-input"
+                  style={{ fontSize: '0.84rem', fontFamily: 'monospace' }}
+                />
+              </div>
+
+              <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>
+                <input
+                  type="text"
+                  value={issueMessage}
+                  onChange={(e) => setIssueMessage(e.target.value)}
+                  placeholder="Write your area availability or support message for Admin & Inspector..."
+                  className="form-input"
+                  style={{ flex: '1 1 280px', fontSize: '0.86rem' }}
+                />
                 <button
-                  type="button"
-                  id="run-system-check-btn"
-                  onClick={handleRunSystemChecks}
-                  disabled={diagRunning}
+                  type="submit"
+                  disabled={sendingIssue || !issueMessage.trim()}
                   className="btn btn-primary btn-sm"
-                  style={{ fontWeight: 700 }}
+                  style={{ fontWeight: 700, padding: '8px 16px' }}
                 >
-                  {diagRunning ? 'Checking System...' : 'Run Camera, Browser & Internet Check'}
+                  {sendingIssue ? 'Sending...' : 'Send Message'}
                 </button>
-                {diagResult && (
-                  <div style={{ marginTop: 10, display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(160px, 1fr))', gap: 8, fontSize: '0.8rem' }}>
-                    <div style={{ padding: 8, borderRadius: 8, border: '1px solid var(--color-border)' }}>
-                      <div style={{ color: 'var(--color-text-muted)', fontSize: '0.7rem' }}>WEBCAM</div>
-                      <strong style={{ color: diagResult.camera.startsWith('Ready') ? '#16A34A' : '#D97706' }}>{diagResult.camera}</strong>
-                    </div>
-                    <div style={{ padding: 8, borderRadius: 8, border: '1px solid var(--color-border)' }}>
-                      <div style={{ color: 'var(--color-text-muted)', fontSize: '0.7rem' }}>BROWSER</div>
-                      <strong style={{ color: '#16A34A' }}>{diagResult.browser}</strong>
-                    </div>
-                    <div style={{ padding: 8, borderRadius: 8, border: '1px solid var(--color-border)' }}>
-                      <div style={{ color: 'var(--color-text-muted)', fontSize: '0.7rem' }}>INTERNET ({diagResult.checkedAt})</div>
-                      <strong style={{ color: diagResult.internet.startsWith('Connected') ? '#16A34A' : '#D97706' }}>{diagResult.internet}</strong>
-                    </div>
-                  </div>
-                )}
               </div>
 
-              <form onSubmit={handleSubmitIssue} style={{ borderTop: '1px solid var(--color-border)', paddingTop: 14 }}>
-                <div style={{ fontSize: '0.88rem', fontWeight: 800, color: '#D97706', marginBottom: 8 }}>
-                  Message Admin / Inspector
+              {issueFeedback && (
+                <div style={{ marginTop: 8, fontSize: '0.8rem', fontWeight: 600, color: issueFeedback.ok ? '#4ADE80' : '#F87171' }}>
+                  {issueFeedback.text}
                 </div>
-                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(160px, 1fr))', gap: 8, marginBottom: 8 }}>
-                  <select value={issueType} onChange={(e) => setIssueType(e.target.value)} className="form-input" style={{ fontSize: '0.84rem' }}>
-                    <option value="general_support">General Support / Problem</option>
-                    <option value="technical_issue">Technical / Login Issue</option>
-                    <option value="area_presence">Exam Area Check-In</option>
-                  </select>
-                  <input
-                    type="text"
-                    value={issueExamCode}
-                    onChange={(e) => setIssueExamCode(e.target.value.toUpperCase())}
-                    placeholder="Exam Code (optional)"
-                    className="form-input"
-                    style={{ fontSize: '0.84rem', fontFamily: 'monospace' }}
-                  />
-                </div>
-                <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-                  <input
-                    type="text"
-                    value={issueMessage}
-                    onChange={(e) => setIssueMessage(e.target.value)}
-                    placeholder="Describe issue for Admin & Inspector..."
-                    className="form-input"
-                    style={{ flex: '1 1 240px', fontSize: '0.86rem' }}
-                  />
-                  <button type="submit" disabled={sendingIssue || !issueMessage.trim()} className="btn btn-primary btn-sm" style={{ fontWeight: 700 }}>
-                    {sendingIssue ? 'Sending...' : 'Send Message'}
-                  </button>
-                </div>
-                {issueFeedback && (
-                  <div style={{ marginTop: 8, fontSize: '0.8rem', fontWeight: 600, color: issueFeedback.ok ? '#4ADE80' : '#F87171' }}>
-                    {issueFeedback.text}
-                  </div>
-                )}
-                {myIssues.length > 0 && (
-                  <div style={{ marginTop: 10, display: 'flex', flexDirection: 'column', gap: 6 }}>
-                    {myIssues.slice(0, 3).map((iss) => (
-                      <div key={iss.id} style={{ padding: 8, borderRadius: 8, background: 'rgba(15, 23, 42, 0.7)', border: '1px solid var(--color-border)', fontSize: '0.78rem' }}>
-                        <strong style={{ color: '#38BDF8' }}>{iss.exam_code || 'PORTAL'} · {iss.status}</strong> — {iss.details}
+              )}
+
+              {myIssues.length > 0 && (
+                <div style={{ marginTop: 12, display: 'flex', flexDirection: 'column', gap: 6 }}>
+                  {myIssues.slice(0, 4).map((iss) => (
+                    <div key={iss.id} style={{ padding: '8px 10px', borderRadius: 8, background: 'rgba(15, 23, 42, 0.75)', border: '1px solid rgba(255,255,255,0.08)', fontSize: '0.78rem', color: '#CBD5E1' }}>
+                      <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8 }}>
+                        <strong style={{ color: '#38BDF8' }}>{iss.exam_code || 'PORTAL'} · {String(iss.issue_type || 'Message').replace(/_/g, ' ')}</strong>
+                        <span style={{ color: iss.status === 'resolved' ? '#4ADE80' : '#FBBF24' }}>{iss.status === 'resolved' ? 'Resolved' : 'Sent'}</span>
                       </div>
-                    ))}
-                  </div>
-                )}
-              </form>
-            </div>
-          </div>
-        )}
+                      <div style={{ marginTop: 2 }}>{iss.details}</div>
+                      {Array.isArray(iss.replies) && iss.replies.length > 0 && (
+                        <div style={{ marginTop: 4, paddingLeft: 8, borderLeft: '2px solid #FFB400', color: '#FDE68A' }}>
+                          Staff Reply: {iss.replies[iss.replies.length - 1]?.message}
+                        </div>
+                      )}
+                    </div>
+                  ))}
+                </div>
+              )}
+            </form>
+          </section>
+        </main>
       </div>
     </AnimatedPage>
   );

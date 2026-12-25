@@ -17,8 +17,6 @@ import {
   formatDbError,
 } from '../utils/questionNormalize';
 import { buildExamSectionSummary } from '../utils/examSections';
-import { stripInternalBreakdownKeys } from '../utils/sectionShuffleAndTimers';
-import { resolveExamProctoringConfig, mergeProctoringConfigIntoSectionMeta } from '../utils/proctoringConfig';
 import { sanitizePostgrestValue } from '../utils/sanitizeFilter';
 import { getCollegeAccessOptions } from '../services/collegeAccessService';
 import { verifyOptionalAdmin, verifyOptionalStudent, timingSafeStringEqual } from '../utils/requestAuth';
@@ -1671,8 +1669,7 @@ router.get('/exam-code/:code/result', async (req: Request, res: Response) => {
         };
       });
     }
-    let examResultsPublished = false;
-    let examResultsExplicitFlag: any = undefined;
+    let examResultsPublished = true;
     try {
       const { data: exMetaRow } = await supabase
         .from('exam_codes')
@@ -1680,12 +1677,11 @@ router.get('/exam-code/:code/result', async (req: Request, res: Response) => {
         .eq('exam_code', code)
         .maybeSingle();
       if (exMetaRow && exMetaRow.results_published !== undefined && exMetaRow.results_published !== null) {
-        examResultsExplicitFlag = exMetaRow.results_published;
-        examResultsPublished = Boolean(exMetaRow.results_published === true);
+        examResultsPublished = Boolean(exMetaRow.results_published);
       }
     } catch { }
 
-    const canRevealAnswers = Boolean(adminUser);
+    const canRevealAnswers = Boolean(adminUser || (isFinishedAttempt && examResultsPublished));
     const finalAnsMap: Record<string, any> = (attempt.answers && typeof attempt.answers === 'object' && Object.keys(attempt.answers).length > 0)
       ? attempt.answers
       : ((attempt.partial_answers && typeof attempt.partial_answers === 'object') ? attempt.partial_answers : {});
@@ -1971,37 +1967,33 @@ router.get('/exam-code/:code/result', async (req: Request, res: Response) => {
       else if (vt.includes('shortcut') || vt.includes('copy') || vt.includes('paste') || vt.includes('system_key') || vt.includes('unauthorized_key')) { violationSummary.screen.restricted_shortcut += 1; violationSummary.screen.total += 1; }
     }
 
-    const shouldRedactForStudent = Boolean(!adminUser && !examResultsPublished && examResultsExplicitFlag === false);
-    const parsedEssayReasons = (attempt as any).essay_rubric_reasons || (attempt.topic_breakdown as any)?.__essay_ai?.rubricReasons || null;
-    const parsedEssayRating = (attempt as any).essay_rating || (attempt.topic_breakdown as any)?.__essay_ai?.rating || null;
-
     res.json({
       success: true,
       data: {
         status: attempt.status,
         results_published: examResultsPublished,
-        essay_rating: shouldRedactForStudent ? null : parsedEssayRating,
-        essay_eval_status: shouldRedactForStudent ? null : ((attempt as any).essay_eval_status || ((attempt as any).essay_rating ? 'completed' : null)),
-        essay_rubric_reasons: shouldRedactForStudent ? null : parsedEssayReasons,
+        essay_rating: (attempt as any).essay_rating || (attempt.topic_breakdown as any)?.__essay_ai?.rating || null,
+        essay_eval_status: (attempt as any).essay_eval_status || ((attempt as any).essay_rating ? 'completed' : null),
+        essay_rubric_reasons: (attempt as any).essay_rubric_reasons || (attempt.topic_breakdown as any)?.__essay_ai?.rubricReasons || null,
         violation_count: realViolations,
         violations: realViolations,
         violation_timeline: violationTimeline,
         violation_summary: violationSummary,
         is_terminated: isTerminated,
         termination_reason: isTerminated ? (attempt.termination_reason || attempt.override_reason || 'Proctoring security violation') : null,
-        score: shouldRedactForStudent ? null : (isTerminated ? 0 : mcqScore),
+        score: isTerminated ? 0 : mcqScore,
         totalMarks: totalMax,
-        percentage: shouldRedactForStudent ? null : (isTerminated ? 0 : overallPct),
-        correctAnswers: shouldRedactForStudent ? null : correctCnt,
-        correct_count: shouldRedactForStudent ? null : correctCnt,
-        wrongAnswers: shouldRedactForStudent ? null : wrongCnt,
-        wrong_count: shouldRedactForStudent ? null : wrongCnt,
-        unanswered: shouldRedactForStudent ? null : unansweredCnt,
+        percentage: isTerminated ? 0 : overallPct,
+        correctAnswers: correctCnt,
+        correct_count: correctCnt,
+        wrongAnswers: wrongCnt,
+        wrong_count: wrongCnt,
+        unanswered: unansweredCnt,
         timeTaken: Number(attempt.time_taken || attempt.time_taken_seconds || 0),
         section_times: sectionTimes,
-        answer_reveal_enabled: Boolean(adminUser && canRevealAnswers),
-        question_review: adminUser ? questionReview : [],
-        highlights: shouldRedactForStudent ? null : {
+        answer_reveal_enabled: canRevealAnswers,
+        question_review: questionReview,
+        highlights: {
           caliber_band: caliberBand,
           accuracy_pct: overallAccuracyPct,
           attempted_count: totalAttemptedQs,
@@ -2010,13 +2002,11 @@ router.get('/exam-code/:code/result', async (req: Request, res: Response) => {
           sections: sectionHighlights,
         },
         history: examHistory,
-        rank: shouldRedactForStudent ? null : rankNum,
+        rank: rankNum,
         totalCandidates: totalCands,
-        topicBreakdown: shouldRedactForStudent
-          ? {}
-          : stripInternalBreakdownKeys((needsRecompute && Object.keys(recomputed.topicBreakdown).length > 0) ? recomputed.topicBreakdown : (attempt.topic_breakdown || {})),
+        topicBreakdown: (needsRecompute && Object.keys(recomputed.topicBreakdown).length > 0) ? recomputed.topicBreakdown : (attempt.topic_breakdown || {}),
         qrToken: attempt.qr_token || `token_${code}_${attempt.hall_ticket_no || attempt.hall_ticket}`,
-        code_answers: shouldRedactForStudent ? {} : (adminUser ? codeAns : {}),
+        code_answers: codeAns,
         mcq_score: isTerminated ? 0 : mcqScore,
         mcq_max_score: mcqMaxMarks > 0 ? mcqMaxMarks : totalMax,
         mcq_percentage: isTerminated ? 0 : mcqPercentage,
@@ -2049,7 +2039,6 @@ router.post(
       batch_id,
       assigned_faculty_id,
       assigned_inspector_id,
-      duration_type = 'section_timers',
       duration_minutes = 60,
       total_marks = 100,
       passing_marks = 40,
@@ -2066,13 +2055,7 @@ router.post(
       watermark_opacity = 0.1,
       watermark_show_exam_code = true,
       is_leaderboard_public = true,
-      max_violations = 3,
-      grace_period_seconds = 0,
-      no_face_points = 1,
-      multi_face_points = 2,
-      look_away_warnings_per_violation = 3,
-      look_away_points = 1,
-      camera_off_suspend_seconds = 3,
+      max_violations = 5,
       section_meta = [],
       questions = [],
     } = req.body;
@@ -2099,14 +2082,6 @@ router.post(
     const resolvedWatermarkCode = watermark_show_exam_code !== undefined ? Boolean(watermark_show_exam_code) : true;
     const resolvedWatermarkOpacity = Number(watermark_opacity) > 0 && Number(watermark_opacity) <= 0.4 ? Number(watermark_opacity) : 0.1;
 
-    const sectionDurSum = Array.isArray(section_meta)
-      ? section_meta.reduce((sum: number, s: any) => sum + (Number(s?.duration_minutes) > 0 ? Number(s.duration_minutes) : 0), 0)
-      : 0;
-    const resolvedDurationMinutes =
-      duration_type !== 'overall_timer' && sectionDurSum > 0
-        ? sectionDurSum
-        : (Number(duration_minutes) > 0 ? Number(duration_minutes) : 60);
-
     const examRecord: Record<string, any> = {
       exam_code: examCodeClean,
       exam_name: exam_name.trim(),
@@ -2121,16 +2096,14 @@ router.post(
       assigned_inspector_id: assigned_inspector_id || null,
       is_locked: false,
       paper_status: assigned_faculty_id ? 'allocated' : 'active',
-      duration_minutes: resolvedDurationMinutes,
+      duration_minutes: Number(duration_minutes) || 60,
       total_marks: Number(total_marks) || 100,
       passing_percentage: passingPct,
-      start_time: start_time || new Date(Date.now() - 60000).toISOString(),
+      start_time: start_time || new Date().toISOString(),
       end_time: end_time || new Date(Date.now() + 86400000 * 30).toISOString(),
       proctoring_enabled: Boolean(is_proctored),
-      max_violations: Number(max_violations) || 3,
-      grace_period_seconds: Math.max(0, Number(grace_period_seconds) || 0),
+      max_violations: Number(max_violations) || 5,
       is_active: true,
-      results_published: false,
       total_questions: Array.isArray(questions) ? questions.length : 0,
       shuffle_questions: resolvedShuffleQuestions,
       shuffle_options: resolvedShuffleOptions,
@@ -2139,19 +2112,7 @@ router.post(
       watermark_show_exam_code: resolvedWatermarkCode,
       is_leaderboard_public: Boolean(is_leaderboard_public),
       ...(instructions ? { instructions: String(instructions) } : {}),
-      section_meta: mergeProctoringConfigIntoSectionMeta(
-        Array.isArray(section_meta) ? section_meta : [],
-        {
-          proctoring_enabled: Boolean(is_proctored),
-          max_violation_points: Number(max_violations) || 3,
-          grace_period_seconds: Math.max(0, Number(grace_period_seconds) || 0),
-          no_face_points: no_face_points !== undefined ? Number(no_face_points) : 1,
-          multi_face_points: multi_face_points !== undefined ? Number(multi_face_points) : 2,
-          look_away_warnings_per_violation: look_away_warnings_per_violation !== undefined ? Number(look_away_warnings_per_violation) : 3,
-          look_away_points: look_away_points !== undefined ? Number(look_away_points) : 1,
-          camera_off_suspend_seconds: camera_off_suspend_seconds !== undefined ? Number(camera_off_suspend_seconds) : 3,
-        }
-      ),
+      ...(Array.isArray(section_meta) && section_meta.length > 0 ? { section_meta } : {}),
     };
 
     // Build and validate all question rows BEFORE touching the database
@@ -2655,13 +2616,12 @@ router.get(
       const { getAuthoritativeExamClock, touchActiveExamClient } = await import('../services/socketService');
       const fallbackDur = Math.max(60, Number(exam?.duration_minutes || 60) * 60);
       let extraExtSec = 0;
-      let attemptStartMs: number | null = null;
 
       let syncedSections: any = null;
       let sessionEvicted = false;
       if (attemptId || hallTicket) {
         try {
-          let attQuery = supabase.from('exam_code_attempts').select('id, section_timers, hall_ticket_no, session_token, status, time_extended_seconds, start_time').eq('exam_code', code);
+          let attQuery = supabase.from('exam_code_attempts').select('id, section_timers, hall_ticket_no, session_token, status, time_extended_seconds').eq('exam_code', code);
           if (attemptId) {
             attQuery = attQuery.eq('id', attemptId);
           } else if (hallTicket) {
@@ -2670,10 +2630,6 @@ router.get(
           const { data: att } = await attQuery.order('created_at', { ascending: false }).limit(1).maybeSingle();
           if (att) {
             extraExtSec = Math.max(0, Number(att.time_extended_seconds || 0));
-            if (att.start_time) {
-              const parsedAttStart = new Date(att.start_time).getTime();
-              if (Number.isFinite(parsedAttStart)) attemptStartMs = parsedAttStart;
-            }
             if (att.session_token && providedToken && String(att.session_token) !== providedToken) {
               sessionEvicted = true;
             } else {
@@ -2686,23 +2642,10 @@ router.get(
                 sessionToken: providedToken || undefined,
               });
             }
-            const nowClockMs = Date.now();
-            const examStartedMs = exam?.started_at ? new Date(exam.started_at).getTime() : NaN;
-            const maxWindowMs = (fallbackDur + extraExtSec) * 1000;
-            const validExamStartMs = Number.isFinite(examStartedMs) && (nowClockMs - examStartedMs) >= 0 && (nowClockMs - examStartedMs) < maxWindowMs
-              ? examStartedMs
-              : null;
-            const validAttemptStartMs = attemptStartMs && (nowClockMs - attemptStartMs) >= 0 && (nowClockMs - attemptStartMs) < maxWindowMs
-              ? attemptStartMs
-              : null;
-            const fallbackStartClockMs =
-              (validAttemptStartMs && (!validExamStartMs || validAttemptStartMs > validExamStartMs))
-                ? validAttemptStartMs
-                : (validExamStartMs ?? attemptStartMs);
             const clockPreview = getAuthoritativeExamClock(
               code,
               fallbackDur,
-              fallbackStartClockMs,
+              exam?.started_at ? new Date(exam.started_at).getTime() : null,
               extraExtSec
             );
             const qs = await getQuestionsForExamCached(code);
@@ -2727,23 +2670,10 @@ router.get(
         } catch { /* non-blocking section sync */ }
       }
 
-      const nowFinalMs = Date.now();
-      const examFinalStartedMs = exam?.started_at ? new Date(exam.started_at).getTime() : NaN;
-      const finalWindowMs = (fallbackDur + extraExtSec) * 1000;
-      const validFinalExamMs = Number.isFinite(examFinalStartedMs) && (nowFinalMs - examFinalStartedMs) >= 0 && (nowFinalMs - examFinalStartedMs) < finalWindowMs
-        ? examFinalStartedMs
-        : null;
-      const validFinalAttemptMs = attemptStartMs && (nowFinalMs - attemptStartMs) >= 0 && (nowFinalMs - attemptStartMs) < finalWindowMs
-        ? attemptStartMs
-        : null;
-      const finalFallbackStartMs =
-        (validFinalAttemptMs && (!validFinalExamMs || validFinalAttemptMs > validFinalExamMs))
-          ? validFinalAttemptMs
-          : (validFinalExamMs ?? attemptStartMs);
       const clock = getAuthoritativeExamClock(
         code,
         fallbackDur,
-        finalFallbackStartMs,
+        exam?.started_at ? new Date(exam.started_at).getTime() : null,
         extraExtSec
       );
 
@@ -2776,14 +2706,13 @@ router.post(
         });
       }
 
-      const nowIso = new Date().toISOString();
       try {
         if (action === 'lobby') {
           await supabase.from('exam_codes').update({ is_active: true, is_launched: false }).eq('exam_code', code);
         } else if (action === 'resume') {
           await supabase.from('exam_codes').update({ is_active: true, is_launched: true }).eq('exam_code', code);
         } else if (action === 'stop') {
-          await supabase.from('exam_codes').update({ is_launched: false, is_active: false, end_time: nowIso }).eq('exam_code', code);
+          await supabase.from('exam_codes').update({ is_launched: false }).eq('exam_code', code);
         }
       } catch {
         // Non-fatal DB sync notice
@@ -2795,13 +2724,6 @@ router.post(
         code,
         action as 'lobby' | 'pause' | 'resume' | 'stop'
       );
-
-      // Immediately generate reports & finalize open attempts when admin stops the exam
-      if (action === 'stop') {
-        import('../services/autoSubmitService')
-          .then(({ autoSubmitExpiredExamCodeAttempts }) => autoSubmitExpiredExamCodeAttempts(nowIso))
-          .catch(() => {});
-      }
 
       return res.json({
         success: true,
@@ -2903,14 +2825,14 @@ router.get('/v1/exams/:examCode/lobby-stats', async (req: Request, res: Response
             .eq('exam_code', code),
           supabase
             .from('exam_codes')
-            .select('id, college_id, exam_code, exam_name, subject, total_questions, total_marks, duration_minutes, start_time, is_active, is_launched, started_at, server_start_time, branch, passout_year, section_id, section_ids, passing_percentage, proctoring_enabled, max_violations, grace_period_seconds, section_meta')
+            .select('id, college_id, exam_code, exam_name, subject, total_questions, total_marks, duration_minutes, start_time, is_active, is_launched, started_at, server_start_time, branch, passout_year, section_id, section_ids, passing_percentage')
             .eq('exam_code', code)
             .maybeSingle(),
           supabase
             .from('exam_code_attempts')
             .select('hall_ticket_no, student_name, status, override_reason, start_time, created_at')
             .eq('exam_code', code)
-            .in('status', ['waiting_verification', 'in_lobby', 'waiting'])
+            .in('status', ['waiting_verification', 'in_lobby', 'waiting', 'released'])
             .order('created_at', { ascending: false })
             .limit(500),
           supabase
@@ -2990,28 +2912,13 @@ router.get('/v1/exams/:examCode/lobby-stats', async (req: Request, res: Response
       }
     }
 
-    // Merge live socket waiting students with DB waiting rows (exclude released/active/submitted students)
-    const dbNonWaitingHts = new Set<string>();
-    try {
-      const { data: nonWaitRows } = await supabase
-        .from('exam_code_attempts')
-        .select('hall_ticket_no, status')
-        .eq('exam_code', code)
-        .not('status', 'in', '("waiting_verification","in_lobby","waiting")');
-      for (const r of nonWaitRows || []) {
-        const ht = String((r as any).hall_ticket_no || '').toUpperCase().trim();
-        if (ht) dbNonWaitingHts.add(ht);
-      }
-    } catch { }
-
+    // Merge live socket waiting students with DB waiting rows (deduplicated by hall ticket)
     const mergedMap = new Map<string, LobbyDbCacheEntry['dbWaitingList'][number]>();
     for (const item of dbWaitingList) {
       if (item.hall_ticket_no) mergedMap.set(item.hall_ticket_no, item);
     }
     for (const item of socketWaiting) {
-      if (item.hall_ticket_no && !dbNonWaitingHts.has(item.hall_ticket_no)) {
-        mergedMap.set(item.hall_ticket_no, item);
-      }
+      if (item.hall_ticket_no) mergedMap.set(item.hall_ticket_no, item);
     }
     const waitingList = Array.from(mergedMap.values());
 
@@ -3052,9 +2959,6 @@ router.get('/v1/exams/:examCode/lobby-stats', async (req: Request, res: Response
       total_questions: totalActualQ || (examRowData as any)?.total_questions || 0,
       total_marks: totalActualMarks || (examRowData as any)?.total_marks || 100,
       passing_percentage: (examRowData as any)?.passing_percentage || 40,
-      proctoring_enabled: (examRowData as any)?.proctoring_enabled !== false,
-      max_violations: Number((examRowData as any)?.max_violations) > 0 ? Number((examRowData as any).max_violations) : 3,
-      proctoring_config: resolveExamProctoringConfig(examRowData as any),
       branch: (examRowData as any)?.branch || 'CSE',
       passout_year: (examRowData as any)?.passout_year || 2026,
       sections: targetSections,

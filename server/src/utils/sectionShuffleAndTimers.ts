@@ -106,7 +106,6 @@ export function shuffleQuestionsWithinSections<T extends Record<string, any>>(
 
   if (Array.isArray(sectionMeta)) {
     for (const m of sectionMeta) {
-      if (!m || (m as any).type === '__proctoring_config' || m.name === '__proctoring_config') continue;
       const lbl = String(m?.name || m?.title || '').trim();
       if (lbl) registerSec(lbl, true);
     }
@@ -455,75 +454,3 @@ export function syncServerSectionTimers(
     ...(prevMeta ? { __meta: prevMeta } : {}),
   };
 }
-
-/**
- * Removes internal server metadata (__meta.question_order / option_orders) before returning section_timers to students.
- */
-export function stripSectionTimersForClient<T extends Record<string, any> | null | undefined>(timers: T): T {
-  if (!timers || typeof timers !== 'object') return timers;
-  const clone: Record<string, any> = { ...timers };
-  delete clone.__meta;
-  return clone as T;
-}
-
-/**
- * Strips internal __* metadata keys from topic_breakdown before sending to students.
- */
-export function stripInternalBreakdownKeys(raw: any): Record<string, any> {
-  if (!raw || typeof raw !== 'object') return {};
-  const cleaned: Record<string, any> = {};
-  for (const [k, v] of Object.entries(raw)) {
-    if (!k || k.startsWith('__')) continue;
-    cleaned[k] = v;
-  }
-  return cleaned;
-}
-
-/**
- * Sanitizes an attempt row for client resume payloads so option_orders, __meta, and internal grading keys never leak.
- */
-export function sanitizeAttemptForStudentClient<T extends Record<string, any> | null | undefined>(attempt: T): T {
-  if (!attempt || typeof attempt !== 'object') return attempt;
-  const safe: Record<string, any> = { ...attempt };
-  delete safe.option_orders;
-  delete safe.question_order;
-  if (safe.section_timers) {
-    safe.section_timers = stripSectionTimersForClient(safe.section_timers);
-  }
-  if (safe.topic_breakdown) {
-    safe.topic_breakdown = stripInternalBreakdownKeys(safe.topic_breakdown);
-  }
-  return safe as T;
-}
-
-/**
- * Filters a question array to ONLY the currently active section (SEC-2 per-section delivery).
- */
-export function filterQuestionsForActiveSection<T extends Record<string, any>>(
-  questions: T[],
-  activeSection: string | null | undefined,
-): T[] {
-  const list = Array.isArray(questions) ? questions : [];
-  if (list.length === 0) return [];
-  const target = String(activeSection || '').trim().toLowerCase();
-  if (!target) {
-    const firstSec = resolveQuestionSectionName(list[0]).toLowerCase();
-    return list.filter((q) => resolveQuestionSectionName(q).toLowerCase() === firstSec);
-  }
-  const filtered = list.filter((q) => resolveQuestionSectionName(q).toLowerCase() === target);
-  return filtered.length > 0 ? filtered : list;
-}
-
-/**
- * Removes sensitive/admin-only keys from exam metadata before sending to student clients.
- */
-export function sanitizeExamForStudentClient(exam: Record<string, any> | null | undefined): Record<string, any> {
-  if (!exam || typeof exam !== 'object') return {};
-  const safe: Record<string, any> = { ...exam };
-  delete safe.created_by;
-  delete safe.questions;
-  delete safe.answer_reveal_enabled;
-  delete safe.access_key;
-  return safe;
-}
-

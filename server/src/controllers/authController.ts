@@ -411,11 +411,11 @@ export async function verifyRegistrationOtp(req: Request, res: Response): Promis
     return;
   }
 
-  const { data: emailMatches } = await supabase
+  const { data: student } = await supabase
     .from('students')
     .select('*')
-    .eq('email', normalizedEmail);
-  const student = (emailMatches || []).find((s: any) => s.is_archived !== true) || null;
+    .eq('email', normalizedEmail)
+    .maybeSingle();
 
   if (!student) {
     res.status(404).json({ success: false, error: 'No student registration found with that email address.' });
@@ -559,11 +559,11 @@ export async function resendRegistrationOtp(req: Request, res: Response): Promis
     return;
   }
 
-  const { data: resendMatches } = await supabase
+  const { data: student } = await supabase
     .from('students')
     .select('*')
-    .eq('email', normalizedEmail);
-  const student = (resendMatches || []).find((s: any) => s.is_archived !== true) || null;
+    .eq('email', normalizedEmail)
+    .maybeSingle();
 
   if (!student) {
     res.status(404).json({ success: false, error: 'No registration found with that email address.' });
@@ -634,28 +634,37 @@ export async function studentLogin(req: Request, res: Response): Promise<void> {
     return;
   }
 
-  // Find by email or roll_number/hall_ticket (case-insensitive, excluding archived rows)
+  // Find by email or roll_number/hall_ticket (case-insensitive) using safe .limit(1)
   let student: any = null;
   const { data: byEmail } = await supabase
     .from('students')
     .select('*')
-    .ilike('email', rawLogin);
-  student = (byEmail || []).find((s: any) => s.is_archived !== true) || null;
+    .ilike('email', rawLogin)
+    .limit(1);
+  if (byEmail && byEmail.length > 0) {
+    student = byEmail[0];
+  }
 
   if (!student) {
     const { data: byRoll } = await supabase
       .from('students')
       .select('*')
-      .ilike('roll_number', rawLogin);
-    student = (byRoll || []).find((s: any) => s.is_archived !== true) || null;
+      .ilike('roll_number', rawLogin)
+      .limit(1);
+    if (byRoll && byRoll.length > 0) {
+      student = byRoll[0];
+    }
   }
 
   if (!student) {
     const { data: byHallTicket } = await supabase
       .from('students')
       .select('*')
-      .ilike('hall_ticket', rawLogin);
-    student = (byHallTicket || []).find((s: any) => s.is_archived !== true) || null;
+      .ilike('hall_ticket', rawLogin)
+      .limit(1);
+    if (byHallTicket && byHallTicket.length > 0) {
+      student = byHallTicket[0];
+    }
   }
 
   // If not found in students, check student_roster: never allow roll-number-only login; require OTP/password setup
@@ -697,11 +706,10 @@ export async function studentLogin(req: Request, res: Response): Promise<void> {
     const collegeAccess = await getCollegeAccessOptions(student.college_id);
     if (collegeAccess.direct_login_enabled && (collegeAccess.auto_verify_on_login || collegeAccess.skip_email_otp_gate)) {
       student.is_verified = true;
-      student.is_active = true;
       try {
         await supabase
           .from('students')
-          .update({ is_verified: true, is_active: true, updated_at: new Date().toISOString() })
+          .update({ is_verified: true, updated_at: new Date().toISOString() })
           .eq('id', student.id);
       } catch {
         // Non-blocking auto-verification update
@@ -955,56 +963,23 @@ export async function getStudentDashboard(req: Request, res: Response): Promise<
     student = await hydrateStudentTargeting(student, supabase);
   }
 
-  // Prepare candidate identifiers upfront so all 4 independent dashboard queries run concurrently
-  const rollNumber = sanitizePostgrestValue((student.roll_number || student.hall_ticket || '').toUpperCase());
-  const safeStudentEmail = sanitizePostgrestValue(student.email);
-  const safeStudentId = sanitizePostgrestValue(student.id);
-  const htOrFilter = [
-    rollNumber ? `hall_ticket_no.ilike.${rollNumber}` : null,
-    rollNumber ? `hall_ticket.ilike.${rollNumber}` : null,
-    safeStudentId ? `student_id.eq.${safeStudentId}` : null,
-  ].filter(Boolean).join(',') || `hall_ticket_no.ilike.${rollNumber}`;
+  // 1. Fetch upcoming exams matching student targeting (Zero exposure for untargeted students)
+  const { data: allExamCodes } = await supabase
+    .from('exam_codes')
+    .select('*, college:college_id(college_name, college_code)')
+    .eq('is_active', true);
 
-  const [
-    { data: allExamCodes },
-    { data: allExams },
-    { data: allParticipants },
-    ecQueryRes,
-  ] = await Promise.all([
-    supabase
-      .from('exam_codes')
-      .select('*, college:college_id(college_name, college_code)')
-      .eq('is_active', true),
-    supabase
-      .from('exams')
-      .select('id, title, exam_code, branch, passout_year, section_id, section_ids, batch_id, duration_minutes, start_time, end_time, college_id, is_active, is_launched, is_leaderboard_public')
-      .eq('is_active', true),
-    supabase
-      .from('participants')
-      .select('id, exam_id, hall_ticket, email')
-      .or(`email.eq.${safeStudentEmail},hall_ticket.eq.${rollNumber}`),
-    supabase
-      .from('exam_code_attempts')
-      .select('id, exam_code, hall_ticket_no, hall_ticket, student_id, score, max_score, correct_count, wrong_count, unanswered_count, violation_count, answers, partial_answers, code_answers, option_orders, section_timers, topic_breakdown, status, essay_rating, essay_eval_status, start_time, created_at, submitted_at, end_time, time_taken_seconds, exam_codes:exam_code(exam_code, exam_name, subject, duration_minutes, end_time, is_active, is_launched, results_published)')
-      .or(htOrFilter),
-  ]);
+  const { data: allExams } = await supabase
+    .from('exams')
+    .select('id, title, exam_code, branch, passout_year, section_id, section_ids, batch_id, duration_minutes, start_time, end_time, college_id, is_active, is_launched, is_leaderboard_public')
+    .eq('is_active', true);
 
   const { getExamStartedState } = await import('../services/socketService');
-  const nowWindowMs = Date.now();
-  const isInsideScheduledWindow = (item: any, liveStarted: boolean): boolean => {
-    const startMs = item?.start_time ? new Date(item.start_time).getTime() : NaN;
-    const endMs = item?.end_time ? new Date(item.end_time).getTime() : NaN;
-    if (Number.isFinite(endMs) && nowWindowMs > endMs) return false;
-    if (Number.isFinite(startMs) && nowWindowMs < startMs && !liveStarted) return false;
-    return true;
-  };
 
   const eligibleCodes = (allExamCodes || [])
     .filter((ec: any) => {
-      if (!isStudentEligibleForExam(student, ec)) return false;
-      const ecCode = String(ec.exam_code || '').trim().toUpperCase();
-      const liveStarted = Boolean(ec.is_launched || getExamStartedState(ecCode));
-      return isInsideScheduledWindow(ec, liveStarted);
+      // Must be eligible for student's section & cohort
+      return isStudentEligibleForExam(student, ec);
     })
     .map((ec: any) => {
       const ecCode = String(ec.exam_code || '').trim().toUpperCase();
@@ -1029,12 +1004,7 @@ export async function getStudentDashboard(req: Request, res: Response): Promise<
   const studentCollegeId = String(student.college_id || '');
   const eligibleExams = (allExams || [])
     .filter((exam: any) => {
-      if (!(isStudentEligibleForExam(student, exam) && (!exam.college_id || String(exam.college_id) === studentCollegeId))) {
-        return false;
-      }
-      const derivedCode = (exam.exam_code || `LW-${String(exam.id || '').slice(0, 6)}`).trim().toUpperCase();
-      const liveStarted = Boolean(exam.is_launched || getExamStartedState(derivedCode));
-      return isInsideScheduledWindow(exam, liveStarted);
+      return isStudentEligibleForExam(student, exam) && (!exam.college_id || String(exam.college_id) === studentCollegeId);
     })
     .map((exam: any) => {
       const derivedCode = (exam.exam_code || `LW-${String(exam.id || '').slice(0, 6)}`).trim().toUpperCase();
@@ -1074,10 +1044,17 @@ export async function getStudentDashboard(req: Request, res: Response): Promise<
       if (Number.isFinite(aTime) && Number.isFinite(bTime) && aTime !== bTime) {
         return aTime - bTime;
       }
-      return String(a.title || '').localeCompare(String(a.title || ''));
+      return String(a.title || '').localeCompare(String(b.title || ''));
     });
 
   // 2. Fetch past results (from both participants & exam_code_attempts)
+  const rollNumber = sanitizePostgrestValue((student.roll_number || student.hall_ticket || '').toUpperCase());
+  const safeStudentEmail = sanitizePostgrestValue(student.email);
+  const { data: allParticipants } = await supabase
+    .from('participants')
+    .select('id, exam_id, hall_ticket, email')
+    .or(`email.eq.${safeStudentEmail},hall_ticket.eq.${rollNumber}`);
+
   const participantIds = (allParticipants || []).map((p: any) => p.id);
 
   let pastResults: any[] = [];
@@ -1094,13 +1071,26 @@ export async function getStudentDashboard(req: Request, res: Response): Promise<
         ...r,
         exam_id: part?.exam_id,
         exam_title: exam?.title || 'Assessment',
-        results_published: Boolean((exam as any)?.results_published === true),
         percentage: r.max_score > 0 ? Math.round((r.total_score / r.max_score) * 100) : r.normalized_score || 0,
       };
     });
   }
 
+  // 2b. Also fetch ALL exam_code_attempts (unfinished + submitted + terminated)
+  // Note: production `exam_code_attempts` uses `start_time` / `created_at` (no `started_at` column).
+  const safeStudentId = sanitizePostgrestValue(student.id);
+  const htOrFilter = [
+    rollNumber ? `hall_ticket_no.ilike.${rollNumber}` : null,
+    rollNumber ? `hall_ticket.ilike.${rollNumber}` : null,
+    safeStudentId ? `student_id.eq.${safeStudentId}` : null,
+  ].filter(Boolean).join(',') || `hall_ticket_no.ilike.${rollNumber}`;
+
   let ecAttempts: any[] | null = null;
+  const ecQueryRes = await supabase
+    .from('exam_code_attempts')
+    .select('id, exam_code, hall_ticket_no, hall_ticket, student_id, score, max_score, correct_count, wrong_count, unanswered_count, violation_count, answers, partial_answers, code_answers, option_orders, section_timers, topic_breakdown, status, essay_rating, essay_eval_status, start_time, created_at, submitted_at, end_time, time_taken_seconds, exam_codes:exam_code(exam_code, exam_name, subject, duration_minutes, end_time, is_active, is_launched, results_published)')
+    .or(htOrFilter);
+
   if (ecQueryRes.error) {
     console.warn('[getStudentDashboard] primary exam_code_attempts query warning, falling back to select(*):', ecQueryRes.error.message);
     const fallbackRes = await supabase
@@ -1312,46 +1302,30 @@ export async function getStudentDashboard(req: Request, res: Response): Promise<
         if (recomputed.maxScore > 0) maxVal = recomputed.maxScore;
       }
     }
-    const ecJoinedRaw = Array.isArray(ec.exam_codes) ? ec.exam_codes[0] : ec.exam_codes;
-    const ecMetaResolved: any = (ecJoinedRaw && typeof ecJoinedRaw === 'object' ? ecJoinedRaw : null) || ecMetaByCode.get(String(ec.exam_code || '').trim().toUpperCase()) || null;
-    const ecName = ecMetaResolved?.exam_name || ec.exam_code;
-    const ecPublished = Boolean(ecMetaResolved?.results_published === true);
-    const shouldRedactDashScores = Boolean(ecMetaResolved?.results_published === false);
+    const ecName = (ec.exam_codes as any)?.exam_name || ec.exam_code;
+    const ecPublished = (ec.exam_codes as any)?.results_published !== false;
     const counts = realCountsMap.get(String(ec.id)) || {
       correct_count: Number(ec.correct_count ?? 0),
       wrong_count: Number(ec.wrong_count ?? 0),
       unanswered: Number((ec as any).unanswered ?? 0),
     };
     const secTimes = extractPerSectionTimes(ec.section_timers || ec.topic_breakdown?.__section_timers);
-    const sectionReport = shouldRedactDashScores
-      ? []
-      : Object.entries((ec.topic_breakdown && typeof ec.topic_breakdown === 'object') ? ec.topic_breakdown : {})
-          .filter(([secName, stats]: [string, any]) => secName && !secName.startsWith('__') && stats && typeof stats === 'object')
-          .map(([secName, stats]: [string, any]) => ({
-            section: secName,
-            score: Number(stats?.score ?? 0),
-            max_marks: Number(stats?.maxScore ?? stats?.max_score ?? 0),
-            correct: Number(stats?.correct ?? 0),
-            wrong: Number(stats?.wrong ?? 0),
-            skipped: Number(stats?.skipped ?? stats?.unanswered ?? 0),
-          }));
     pastResults.push({
       id: ec.id,
       exam_id: ec.exam_code,
       exam_code: ec.exam_code,
       exam_title: ecName,
-      total_score: shouldRedactDashScores ? null : scoreVal,
+      total_score: scoreVal,
       max_score: maxVal,
-      percentage: shouldRedactDashScores ? null : (maxVal > 0 ? Math.round((scoreVal / maxVal) * 100) : 0),
+      percentage: maxVal > 0 ? Math.round((scoreVal / maxVal) * 100) : 0,
       status: ec.status || 'completed',
       results_published: ecPublished,
-      essay_rating: shouldRedactDashScores ? null : (ec.essay_rating || ec.topic_breakdown?.__essay_ai?.rating || null),
-      correct_count: shouldRedactDashScores ? null : (counts.correct_count ?? correctCnt),
-      wrong_count: shouldRedactDashScores ? null : (counts.wrong_count ?? wrongCnt),
-      unanswered: shouldRedactDashScores ? null : ((ec as any).unanswered_count ?? ec.topic_breakdown?.__counts?.unanswered ?? counts.unanswered ?? 0),
+      essay_rating: ec.essay_rating || ec.topic_breakdown?.__essay_ai?.rating || null,
+      correct_count: counts.correct_count ?? correctCnt,
+      wrong_count: counts.wrong_count ?? wrongCnt,
+      unanswered: (ec as any).unanswered_count ?? ec.topic_breakdown?.__counts?.unanswered ?? counts.unanswered ?? 0,
       violation_count: Number((ec as any).violation_count || 0),
       section_times: secTimes,
-      section_report: sectionReport,
       time_taken_seconds: Number(ec.time_taken_seconds) || 0,
       graded_at: ec.submitted_at || ec.end_time || ec.start_time || ec.created_at,
     });
@@ -1359,7 +1333,7 @@ export async function getStudentDashboard(req: Request, res: Response): Promise<
 
   // 3. Calculate real Institutional (College) & Global Standing across results + exam_code_attempts
   const [{ data: allResults }, { data: allEcAtts }, { data: collegeStudents }] = await Promise.all([
-    supabase.from('results').select('id, participant_id, total_score, score, max_score, normalized_score'),
+    supabase.from('results').select('id, participant_id, total_score, max_score, normalized_score'),
     supabase
       .from('exam_code_attempts')
       .select('hall_ticket_no, hall_ticket, student_id, score, max_score, status')
@@ -1369,19 +1343,17 @@ export async function getStudentDashboard(req: Request, res: Response): Promise<
       : Promise.resolve({ data: [] as any[] }),
   ]);
 
-  const publishedPastResults = pastResults.filter((r) => r.results_published === true);
-  const studentAvgPct = publishedPastResults.length > 0
-    ? Math.round(publishedPastResults.reduce((acc, r) => acc + (Number(r.percentage) || 0), 0) / publishedPastResults.length)
+  const studentAvgPct = pastResults.length > 0
+    ? Math.round(pastResults.reduce((acc, r) => acc + (Number(r.percentage) || 0), 0) / pastResults.length)
     : 0;
-  const studentTotalScore = publishedPastResults.reduce((acc, r) => acc + (r.normalized_score || r.total_score || 0), 0);
-  const avgScore = publishedPastResults.length > 0 ? Math.round(studentTotalScore / publishedPastResults.length) : 0;
+  const studentTotalScore = pastResults.reduce((acc, r) => acc + (r.normalized_score || r.total_score || 0), 0);
+  const avgScore = pastResults.length > 0 ? Math.round(studentTotalScore / pastResults.length) : 0;
 
   // Aggregate per-student normalized percentage across all live exam_code_attempts + results
   const peerScoresByKey = new Map<string, { sumPct: number; count: number }>();
   for (const r of allResults || []) {
     const key = `res:${r.participant_id || r.id}`;
-    const rawRScore = Number((r as any).total_score ?? (r as any).score ?? 0);
-    const pct = Number(r.max_score) > 0 ? (rawRScore / Number(r.max_score)) * 100 : Number(r.normalized_score || rawRScore || 0);
+    const pct = Number(r.max_score) > 0 ? (Number(r.total_score || 0) / Number(r.max_score)) * 100 : Number(r.normalized_score || r.total_score || 0);
     const cur = peerScoresByKey.get(key) || { sumPct: 0, count: 0 };
     cur.sumPct += Math.max(0, Math.min(100, pct));
     cur.count += 1;
@@ -1441,7 +1413,7 @@ export async function getStudentDashboard(req: Request, res: Response): Promise<
       if (colRow?.college_name) resolvedCollegeName = colRow.college_name;
     } catch { }
   }
-  const resolvedBranch = student.branch_code || student.branch || student.department || '';
+  const resolvedBranch = student.branch || student.department || '';
   const resolvedCourse = student.course || inferCourseLabel(resolvedBranch);
   const resolvedPassingYear = student.year_of_passing || student.passout_year || student.batch || '';
 
@@ -1467,13 +1439,13 @@ export async function getStudentDashboard(req: Request, res: Response): Promise<
     in_progress_attempts: inProgressAttempts,
     past_results: pastResults,
     rank: {
-      college_rank: publishedPastResults.length > 0 ? collegeRank : null,
+      college_rank: pastResults.length > 0 ? collegeRank : null,
       college_total_students: collegeTotalStudents,
-      overall_rank: publishedPastResults.length > 0 ? globalRank : null,
+      overall_rank: pastResults.length > 0 ? globalRank : null,
       total_students: totalStudents,
-      average_score: publishedPastResults.length > 0 ? studentAvgPct : null,
-      raw_average_score: publishedPastResults.length > 0 ? avgScore : null,
-      percentile: publishedPastResults.length > 0 ? percentile : null,
+      average_score: pastResults.length > 0 ? studentAvgPct : null,
+      raw_average_score: pastResults.length > 0 ? avgScore : null,
+      percentile: pastResults.length > 0 ? percentile : null,
       exams_completed: pastResults.length,
     },
   });
@@ -1624,7 +1596,7 @@ export async function getStudentInstitutionalReport(req: Request, res: Response)
     let ecAttempts: any[] | null = null;
     const ecRepRes = await supabase
       .from('exam_code_attempts')
-      .select('id, exam_code, hall_ticket_no, score, max_score, correct_count, wrong_count, unanswered_count, answers, partial_answers, code_answers, option_orders, section_timers, topic_breakdown, status, start_time, created_at, end_time, submitted_at, time_taken_seconds, exam_codes:exam_code(exam_code, exam_name, subject, duration_minutes, results_published)')
+      .select('id, exam_code, hall_ticket_no, score, max_score, correct_count, wrong_count, unanswered_count, answers, partial_answers, code_answers, option_orders, section_timers, topic_breakdown, status, start_time, created_at, end_time, submitted_at, time_taken_seconds, exam_codes:exam_code(exam_code, exam_name, subject, duration_minutes)')
       .or(reportFilter);
     if (ecRepRes.error) {
       console.warn('[getStudentInstitutionalReport] primary attempts query warning, falling back:', ecRepRes.error.message);
@@ -1634,37 +1606,13 @@ export async function getStudentInstitutionalReport(req: Request, res: Response)
       ecAttempts = ecRepRes.data || [];
     }
 
-    const repPublishedByCode = new Map<string, boolean>();
-    const repAttemptCodes = Array.from(new Set((ecAttempts || []).map((a: any) => String(a.exam_code || '').trim().toUpperCase()).filter(Boolean)));
-    if (repAttemptCodes.length > 0) {
-      try {
-        const { data: repExamRows } = await supabase
-          .from('exam_codes')
-          .select('exam_code, results_published')
-          .in('exam_code', repAttemptCodes);
-        for (const rEx of repExamRows || []) {
-          const k = String(rEx.exam_code || '').trim().toUpperCase();
-          if (k) repPublishedByCode.set(k, Boolean(rEx.results_published === true));
-        }
-      } catch { }
-    }
-    const isReportAttemptPublished = (ecRow: any): boolean => {
-      if (adminUser) return true;
-      const joined = Array.isArray(ecRow?.exam_codes) ? ecRow.exam_codes[0] : ecRow?.exam_codes;
-      if (joined && joined.results_published !== undefined && joined.results_published !== null) {
-        return Boolean(joined.results_published === true);
-      }
-      const codeKey = String(ecRow?.exam_code || '').trim().toUpperCase();
-      return Boolean(repPublishedByCode.get(codeKey) === true);
-    };
-
     // 2. Fetch participants & results
     const { data: participants } = await supabase
       .from('participants')
-      .select('id, exam_id, enrolled_at, exams(id, title, duration_minutes, results_published), results(id, total_score, max_score, correct_count, wrong_count, time_taken_seconds, topic_breakdown, graded_at)')
+      .select('id, exam_id, enrolled_at, exams(id, title, duration_minutes), results(id, total_score, max_score, correct_count, wrong_count, time_taken_seconds, topic_breakdown, graded_at)')
       .or(`hall_ticket.ilike.${hallTicket},email.ilike.${safeReportEmail}`);
 
-    const allCompletedEcAttemptsRaw = (ecAttempts || [])
+    const completedEcAttempts = (ecAttempts || [])
       .filter((a: any) =>
         [
           'submitted',
@@ -1683,14 +1631,7 @@ export async function getStudentInstitutionalReport(req: Request, res: Response)
         const tb = new Date(b.submitted_at || b.end_time || b.start_time || b.created_at || 0).getTime();
         return ta - tb;
       });
-    const completedEcAttempts = adminUser
-      ? allCompletedEcAttemptsRaw
-      : allCompletedEcAttemptsRaw.filter((a: any) => isReportAttemptPublished(a));
-    const participantResults = adminUser
-      ? (participants || []).flatMap((p: any) => p.results || [])
-      : (participants || [])
-          .filter((p: any) => Boolean((Array.isArray(p.exams) ? p.exams[0] : p.exams)?.results_published === true))
-          .flatMap((p: any) => p.results || []);
+    const participantResults = (participants || []).flatMap((p: any) => p.results || []);
 
     let allCompletedResults: any[] = [];
     const ecAttemptIds = completedEcAttempts.map((a: any) => a.id);
@@ -1699,7 +1640,7 @@ export async function getStudentInstitutionalReport(req: Request, res: Response)
     if (ecAttemptIds.length > 0) {
       const { data: rData } = await supabase
         .from('results')
-        .select('id, attempt_id, total_score, score, max_score, percentage, correct_count, wrong_count, time_taken_seconds, topic_breakdown, graded_at')
+        .select('id, attempt_id, total_score, max_score, percentage, correct_count, wrong_count, time_taken_seconds, topic_breakdown, graded_at')
         .in('attempt_id', ecAttemptIds);
       for (const rRow of rData || []) {
         if (rRow?.attempt_id) rByAttemptId.set(String(rRow.attempt_id), rRow);
@@ -1709,7 +1650,7 @@ export async function getStudentInstitutionalReport(req: Request, res: Response)
     for (const ec of completedEcAttempts) {
       const existingR = rByAttemptId.get(String(ec.id));
       const countsEntry = reportCountsMap.get(String(ec.id));
-      let s = existingR ? Number((existingR as any).total_score ?? (existingR as any).score ?? ec.score ?? 0) || 0 : Number(ec.score) || 0;
+      let s = existingR ? Number(existingR.total_score) || 0 : Number(ec.score) || 0;
       let m = existingR ? Number(existingR.max_score) || 0 : Number(ec.max_score) || 100;
       let cc = existingR ? Number(existingR.correct_count ?? 0) : Number(countsEntry?.correct_count ?? ec.correct_count ?? 0);
       let wc = existingR ? Number(existingR.wrong_count ?? 0) : Number(countsEntry?.wrong_count ?? ec.wrong_count ?? 0);
@@ -2037,15 +1978,8 @@ export async function getStudentInstitutionalReport(req: Request, res: Response)
       sectionBreakdown,
       topicBreakdown: hasAttempts && Object.keys(aggregatedTopics).length > 0 ? aggregatedTopics : null,
       diagnostic,
-      pending_publish_count: Math.max(0, allCompletedEcAttemptsRaw.length - completedEcAttempts.length),
-      attempts: adminUser
-        ? (ecAttempts || [])
-        : (ecAttempts || []).map((a: any) =>
-            isReportAttemptPublished(a)
-              ? a
-              : { id: a.id, exam_code: a.exam_code, status: a.status, results_published: false, submitted_at: a.submitted_at, start_time: a.start_time, time_taken_seconds: a.time_taken_seconds }
-          ),
-      participants: adminUser ? (participants || []) : [],
+      attempts: ecAttempts || [],
+      participants: participants || [],
     });
   } catch (err: any) {
     res.status(500).json({ success: false, error: err?.message || 'Failed to fetch student report' });

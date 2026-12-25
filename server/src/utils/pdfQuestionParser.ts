@@ -3,7 +3,6 @@ import zlib from 'zlib';
 export interface ParsedPdfQuestionRow {
   'Question Type': string;
   Section: string;
-  'Section Duration'?: number;
   Topic: string;
   Question: string;
   'Option A': string;
@@ -267,7 +266,6 @@ export function parsePdfQuestions(buffer: Buffer): ParsedPdfQuestionRow[] {
 
   const rows: ParsedPdfQuestionRow[] = [];
   let currentSection = 'General';
-  let currentDuration: number | undefined = undefined;
   let current: {
     num?: number;
     type: string;
@@ -316,7 +314,6 @@ export function parsePdfQuestions(buffer: Buffer): ParsedPdfQuestionRow[] {
     rows.push({
       'Question Type': isEssay ? 'Essay' : isCoding ? 'Coding' : current.type,
       Section: current.section || 'General',
-      ...(currentDuration && currentDuration > 0 ? { 'Section Duration': currentDuration } : {}),
       Topic: current.section || 'General',
       Question: qText,
       'Option A': isEssay ? 'Essay Response' : current.options.A.trim(),
@@ -340,29 +337,20 @@ export function parsePdfQuestions(buffer: Buffer): ParsedPdfQuestionRow[] {
     // Skip page headers/footers
     if (/^LogicWhile\s*LiRE\s+•/i.test(line) || /^Page\s+\d+\s+of\s+\d+/i.test(line)) continue;
 
-    // Section heading detection (e.g. "01 Reasoning Ability (15 Qs • 15 Marks • 25 min)" or "Section 1: Aptitude")
+    // Section heading detection (e.g. "01 Reasoning Ability (15 Qs • 15 Marks)" or "Section 1: Aptitude")
     const labeledSec = line.match(/^Section\s+(\d{1,2})\s*[:.-]\s*([A-Za-z][A-Za-z0-9\s&/+-]{2,45})$/i);
     const secMatch = line.match(/^((?:\d{1,2}\s+|Section\s+\d+[:.\s-]*)[A-Za-z][A-Za-z0-9\s&/+-]{2,45}?)(?:\s*\(\d+\s*Q|\s*$)/i);
     if (labeledSec && !/^Q\d+/i.test(line) && !/Marks:/i.test(line)) {
       commitCurrent();
       currentSection = `${String(Number(labeledSec[1])).padStart(2, '0')} ${labeledSec[2].trim()}`;
-      const durM = line.match(/(\d+)\s+min/i);
-      currentDuration = durM ? Number(durM[1]) : undefined;
       continue;
     }
     if (secMatch && !/^Q\d+/i.test(line) && !/^[A-E][.)]\s/.test(line) && !/Marks:/i.test(line)) {
       if (/\(\d+\s*Qs?\b|^Section\s+\d+/i.test(line) || /^\d{2}\s+[A-Z]/.test(line)) {
         commitCurrent();
         currentSection = secMatch[1].trim();
-        const durM = line.match(/(\d+)\s+min/i);
-        currentDuration = durM ? Number(durM[1]) : undefined;
         continue;
       }
-    }
-    const standaloneDur = !current ? line.match(/(\d+)\s+questions?(?:\s*[•|]\s*\d+(?:\.\d+)?\s*marks?)?.*?(\d+)\s+min/i) : null;
-    if (standaloneDur) {
-      currentDuration = Number(standaloneDur[2]) || currentDuration;
-      continue;
     }
 
     // Question start: "Q1. [MCQ] • 1 Mark • Easy" or "Q1. Question text..." or "Question 1"
@@ -430,14 +418,14 @@ export function parsePdfQuestions(buffer: Buffer): ParsedPdfQuestionRow[] {
       continue;
     }
 
-    // Two or more options on same line: "A. foo   B. bar   C. baz   D. qux"
-    const inlineOptMatches = [...line.matchAll(/(?:^|\s{2,}|\t)(?:Option\s+)?\(?([A-Ea-e])\)?[.):]\s*([^\n]+?)(?=(?:(?:\s{2,}|\t)(?:Option\s+)?\(?[A-Ea-e]\)?[.):]\s)|$)/g)];
-    if (inlineOptMatches.length > 1) {
-      for (const om of inlineOptMatches) {
-        const key = om[1].toUpperCase() as 'A' | 'B' | 'C' | 'D' | 'E';
-        current.options[key] = om[2].trim();
-        lastOpt = key;
-      }
+    // Two options on same line: "A. foo   B. bar" or "C. baz   D. qux"
+    const twoOptMatch = line.match(/^([A-D])[.)]\s+(.+?)\s{2,}([B-E])[.)]\s+(.+)$/i);
+    if (twoOptMatch) {
+      const k1 = twoOptMatch[1].toUpperCase() as 'A' | 'B' | 'C' | 'D' | 'E';
+      const k2 = twoOptMatch[3].toUpperCase() as 'A' | 'B' | 'C' | 'D' | 'E';
+      current.options[k1] = twoOptMatch[2].trim();
+      current.options[k2] = twoOptMatch[4].trim();
+      lastOpt = k2;
       continue;
     }
 

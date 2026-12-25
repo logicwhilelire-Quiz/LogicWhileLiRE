@@ -29,7 +29,7 @@ interface ExamQuestionCardProps {
 }
 
 function detectLanguage(code: string): string {
-  if (/(?:^|\n)\s*(?:Set\s+[a-zA-Z_]\w*\s*=|Declare\s+[a-zA-Z_]|Integer\s+[a-zA-Z_]|Function\s+[a-zA-Z_]\w*\s*\(|Procedure\s+[a-zA-Z_]|End\s+(?:If|For|While|Function|Procedure))\b/i.test(code)) return 'Pseudocode'
+  if (/(?:^|\n)\s*(?:Set\s+[a-zA-Z_]\w*\s*=|Declare\s+[a-zA-Z_]|Integer\s+[a-zA-Z_]|End\s+(?:If|For|While))\b/i.test(code)) return 'Pseudocode'
   if (/\b(def\s+|elif\b|print\(|len\(|range\(|__init__|import\s+numpy)\b/.test(code)) return 'Python'
   if (/\b(console\.log|const\s+|let\s+|function\s*\(|=>)\b/.test(code)) return 'JavaScript'
   if (/\b(public\s+static|System\.out\.println)\b/.test(code)) return 'Java'
@@ -40,21 +40,19 @@ function detectLanguage(code: string): string {
 
 function isPseudocodeStartLine(line: string): boolean {
   const t = line.trim()
-  if (/^(?:Function|Procedure|Algorithm|Subroutine)\s+[a-zA-Z_]\w*\s*\(/i.test(t)) return true
-  if (/^Set\s+[a-zA-Z_]\w*(?:\s*\[[^\]]+\])?\s*(?:,\s*[a-zA-Z_]\w*\s*)*=/i.test(t)) return true
+  if (/^Set\s+[a-zA-Z_]\w*\s*(?:,\s*[a-zA-Z_]\w*\s*)*=/i.test(t)) return true
   if (/^(?:Declare|Integer|Float|Boolean|String)\s+[a-zA-Z_]\w*(?:\s*[,=]|$)/i.test(t)) return true
-  if (/^(?:For|While)\s+[a-zA-Z_]\w*\s*=|\bEnd\s+(?:Function|Procedure|If|For|While)\b/i.test(t)) return true
-  if (/^(?:Print|Display|Output|Return)\s+[a-zA-Z_"\d(']/i.test(t) && !/^(?:Display|Print|Output|Return)\s+(?:the|a|an|this|that|your|all|each|how|what)\b/i.test(t) && !/[.!?]$/.test(t)) return true
+  if (/^(?:Print|Display|Output)\s+[a-zA-Z_"\d(']/i.test(t) && !/^(?:Display|Print|Output)\s+(?:the|a|an|this|that|your|all|each|how|what)\b/i.test(t) && !/[.!?]$/.test(t)) return true
   return false
 }
 
 function looksLikeCode(str: string): boolean {
   if (!str || str.trim().length < 6) return false
   const codePatterns = [
-    /\b(def|class|function|var|let|const|import|from|while|for|if|elif|else|return|print)\b/i,
+    /\b(def|class|function|var|let|const|import|from|while|for|if|elif|else|return|print)\b/,
     /[a-zA-Z_]\w*\s*=[^=]/,
-    /(?:^|\n)\s*(?:Function|Procedure|Set|Declare|End\s+(?:Function|If|For|While))\b/i,
-    /(?:^|\n)\s*(?:Display|Output|Return)\s+[a-zA-Z_(\d]/i,
+    /(?:^|\n)\s*Set\s+[a-zA-Z_]\w*\s*=/i,
+    /(?:^|\n)\s*(?:Display|Output)\s+[a-zA-Z_]\w*(?:\s*,\s*[a-zA-Z_]\w*)*\s*$/im,
     /(\[.*\]|\{.*\}|\(.*\))\s*$/,
     /\/\/|#include|#define|#\s*/,
     /\b(int|float|void|public|static|bool|char)\s+/,
@@ -75,11 +73,21 @@ interface ParsedContent {
   language: string
 }
 
-function extractCodeFromText(normalizedText: string): ParsedContent {
+function parseQuestionContent(text: string, starterCode?: string | null): ParsedContent {
+  if (starterCode && starterCode.trim()) {
+    let cleanPrompt = text.replace(starterCode, '').trim()
+    cleanPrompt = cleanPrompt.replace(/```[a-z]*\s*[\s\S]*?```/gi, '').trim()
+    return {
+      promptText: cleanPrompt || text,
+      codeSnippet: starterCode.trim(),
+      language: detectLanguage(starterCode),
+    }
+  }
+
   // Check markdown code blocks: ```lang ... ```
-  const fenceMatch = normalizedText.match(/```([a-zA-Z0-9_-]*)\n?([\s\S]*?)```/)
+  const fenceMatch = text.match(/```([a-zA-Z0-9_-]*)\r?\n?([\s\S]*?)```/)
   if (fenceMatch) {
-    const prompt = normalizedText.replace(fenceMatch[0], '').trim()
+    const prompt = text.replace(fenceMatch[0], '').trim()
     return {
       promptText: prompt,
       codeSnippet: fenceMatch[2].trim(),
@@ -87,26 +95,8 @@ function extractCodeFromText(normalizedText: string): ParsedContent {
     }
   }
 
-  // Scan line-by-line first when an explicit code/pseudocode declaration starts earlier than blank lines
-  const lines = normalizedText.split('\n')
-  for (let i = 1; i < lines.length; i++) {
-    const candidateCode = lines.slice(i).join('\n').trim()
-    const line = lines[i].trim()
-    if (
-      (/^(def\s+|class\s+|function\s+|let\s+|const\s+|var\s+|import\s+|from\s+|#include|int\s+|void\s+|public\s+|[a-zA-Z_]\w*\s*=[^=]|while\s+|for\s+|if\s+)/i.test(line) ||
-        isPseudocodeStartLine(line)) &&
-      looksLikeCode(candidateCode)
-    ) {
-      return {
-        promptText: lines.slice(0, i).join('\n').trim(),
-        codeSnippet: candidateCode,
-        language: detectLanguage(candidateCode),
-      }
-    }
-  }
-
   // Check double newline split
-  const splitDouble = normalizedText.split(/\n\s*\n/)
+  const splitDouble = text.split(/\n\s*\n/)
   if (splitDouble.length >= 2) {
     const candidateCode = splitDouble.slice(1).join('\n\n').trim()
     if (looksLikeCode(candidateCode)) {
@@ -118,62 +108,29 @@ function extractCodeFromText(normalizedText: string): ParsedContent {
     }
   }
 
+  // Check single newline split by scanning for the first code statement line
+  const lines = text.split('\n')
+  for (let i = 1; i < lines.length; i++) {
+    const candidateCode = lines.slice(i).join('\n').trim()
+    const line = lines[i].trim()
+    if (
+      (/^(def\s+|class\s+|function\s+|let\s+|const\s+|var\s+|import\s+|from\s+|#include|int\s+|void\s+|public\s+|[a-zA-Z_]\w*\s*=[^=]|while\s+|for\s+|if\s+)/.test(line) ||
+        isPseudocodeStartLine(line)) &&
+      looksLikeCode(candidateCode)
+    ) {
+      return {
+        promptText: lines.slice(0, i).join('\n').trim(),
+        codeSnippet: candidateCode,
+        language: detectLanguage(candidateCode),
+      }
+    }
+  }
+
   return {
-    promptText: normalizedText,
+    promptText: text,
     codeSnippet: null,
     language: 'plaintext',
   }
-}
-
-function parseQuestionContent(text: string, starterCode?: string | null): ParsedContent {
-  const normalizedText = String(text || '').replace(/\r\n/g, '\n')
-  const normalizedStarter = String(starterCode || '').replace(/\r\n/g, '\n').trim()
-  const extracted = extractCodeFromText(normalizedText)
-
-  if (normalizedStarter) {
-    const collapseWs = (s: string) => s.replace(/\s+/g, ' ').trim()
-    const starterCollapsed = collapseWs(normalizedStarter)
-    const extractedCollapsed = extracted.codeSnippet ? collapseWs(extracted.codeSnippet) : ''
-
-    // If question text already includes the full snippet (e.g., Function header + Set A...),
-    // keep the fuller code snippet cleanly separated from the prose prompt so nothing repeats.
-    if (extracted.codeSnippet && starterCollapsed && (
-      extractedCollapsed.includes(starterCollapsed) ||
-      starterCollapsed.includes(extractedCollapsed)
-    )) {
-      const bestCode =
-        extracted.codeSnippet.length >= normalizedStarter.length
-          ? extracted.codeSnippet
-          : normalizedStarter
-      return {
-        promptText: extracted.promptText || normalizedText,
-        codeSnippet: bestCode,
-        language: detectLanguage(bestCode),
-      }
-    }
-
-    let cleanPrompt = normalizedText.replace(normalizedStarter, '').trim()
-    cleanPrompt = cleanPrompt.replace(/```[a-z]*\s*[\s\S]*?```/gi, '').trim()
-    if (cleanPrompt === normalizedText.trim() && starterCollapsed) {
-      // Fallback: match starter code even if indentation/spaces inside lines differ
-      const escapedPattern = normalizedStarter
-        .split(/\s+/)
-        .filter(Boolean)
-        .map((tok) => tok.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'))
-        .join('\\s+')
-      if (escapedPattern) {
-        cleanPrompt = cleanPrompt.replace(new RegExp(escapedPattern, 'i'), '').trim()
-      }
-    }
-    const cleanExtracted = extractCodeFromText(cleanPrompt)
-    return {
-      promptText: cleanExtracted.promptText || cleanPrompt || normalizedText,
-      codeSnippet: normalizedStarter,
-      language: detectLanguage(normalizedStarter),
-    }
-  }
-
-  return extracted
 }
 
 function formatCodeLine(line: string) {
@@ -428,13 +385,13 @@ const ExamQuestionCardInner = function ExamQuestionCard({
   const LABELS = ['A', 'B', 'C', 'D']
 
   return (
-    <div style={{ position: 'relative', width: '100%', minWidth: 0, maxWidth: '100%' }}>
+    <div style={{ position: 'relative', width: '100%' }}>
       <motion.div
         key={question.id}
         initial={{ opacity: 0.92, x: direction === 'next' ? 8 : -8 }}
         animate={{ opacity: 1, x: 0 }}
         transition={{ duration: 0.14, ease: [0.16, 1, 0.3, 1] }}
-        style={{ width: '100%', minWidth: 0, maxWidth: '100%' }}
+        style={{ width: '100%' }}
       >
           <div
             className="question-card"
@@ -446,9 +403,6 @@ const ExamQuestionCardInner = function ExamQuestionCard({
               boxShadow: '0 14px 36px rgba(0, 0, 0, 0.42), inset 0 1px 0 rgba(255, 255, 255, 0.12)',
               position: 'relative',
               width: '100%',
-              minWidth: 0,
-              maxWidth: '100%',
-              overflowX: 'hidden',
               boxSizing: 'border-box',
             }}
           >
@@ -561,8 +515,6 @@ const ExamQuestionCardInner = function ExamQuestionCard({
               style={{
                 maxHeight: question.type === 'code' ? 230 : 210,
                 overflowY: 'auto',
-                overflowX: 'hidden',
-                minWidth: 0,
                 paddingRight: 4,
                 marginBottom: parsed.codeSnippet ? 10 : 14,
               }}
@@ -578,8 +530,8 @@ const ExamQuestionCardInner = function ExamQuestionCard({
                   fontFamily: 'var(--font-body, "Inter", sans-serif)',
                   WebkitFontSmoothing: 'antialiased',
                   whiteSpace: 'pre-wrap',
-                  wordBreak: 'break-word',
-                  overflowWrap: 'anywhere',
+                  wordBreak: 'normal',
+                  overflowWrap: 'break-word',
                 }}
               >
                 {parsed.promptText}
@@ -627,7 +579,6 @@ const ExamQuestionCardInner = function ExamQuestionCard({
             {question.type === 'essay' ? (
               (() => {
                 const words = essayValue.trim() ? essayValue.trim().split(/\s+/).filter(Boolean).length : 0;
-                const paragraphs = essayValue.trim() ? essayValue.trim().split(/\n\s*\n/).filter(Boolean).length : 0;
                 const minW = question.word_limit_min ?? 150;
                 const maxW = question.word_limit_max ?? 200;
                 const inRange = words >= minW && (maxW <= 0 || words <= maxW);
@@ -658,19 +609,7 @@ const ExamQuestionCardInner = function ExamQuestionCard({
                 };
 
                 return (
-                  <div
-                    style={{
-                      marginTop: 8,
-                      display: 'flex',
-                      flexDirection: 'column',
-                      gap: 10,
-                      padding: 14,
-                      borderRadius: 14,
-                      background: 'rgba(15, 23, 42, 0.58)',
-                      border: '1px solid rgba(255, 255, 255, 0.12)',
-                      backdropFilter: 'blur(14px)',
-                    }}
-                  >
+                  <div style={{ marginTop: 8, display: 'flex', flexDirection: 'column', gap: 10 }}>
                     <div
                       style={{
                         display: 'flex',
@@ -678,37 +617,22 @@ const ExamQuestionCardInner = function ExamQuestionCard({
                         alignItems: 'center',
                         flexWrap: 'wrap',
                         gap: 8,
-                        padding: '9px 12px',
-                        borderRadius: 10,
+                        padding: '8px 12px',
+                        borderRadius: 8,
                         background: belowMin
                           ? 'rgba(245, 158, 11, 0.12)'
                           : atMax
                           ? 'rgba(239, 68, 68, 0.12)'
                           : inRange
                           ? 'rgba(16, 185, 129, 0.12)'
-                          : 'rgba(255, 180, 0, 0.1)',
-                        border: `1px solid ${belowMin ? 'rgba(245, 158, 11, 0.4)' : atMax ? 'rgba(239, 68, 68, 0.45)' : inRange ? 'rgba(16, 185, 129, 0.45)' : 'rgba(255, 180, 0, 0.32)'}`,
+                          : 'rgba(245, 158, 11, 0.1)',
+                        border: `1px solid ${belowMin ? 'rgba(245, 158, 11, 0.4)' : atMax ? 'rgba(239, 68, 68, 0.45)' : inRange ? 'rgba(16, 185, 129, 0.45)' : 'rgba(245, 158, 11, 0.32)'}`,
                         fontSize: '0.78rem',
                       }}
                     >
-                      <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-                        <span style={{ color: '#FFB400', fontWeight: 800 }}>
-                          Essay Writing {minW > 0 && maxW > 0 ? `(${minW}–${maxW} words)` : ''}
-                        </span>
-                        <span
-                          style={{
-                            fontSize: '0.68rem',
-                            fontWeight: 700,
-                            padding: '2px 8px',
-                            borderRadius: 999,
-                            background: 'rgba(255, 122, 0, 0.16)',
-                            border: '1px solid rgba(255, 122, 0, 0.35)',
-                            color: '#FFBA69',
-                          }}
-                        >
-                          AI Rubric Evaluated · Marks NA
-                        </span>
-                      </div>
+                      <span style={{ color: '#FDE68A', fontWeight: 700 }}>
+                        English Writing Response {minW > 0 && maxW > 0 ? `(Min: ${minW} · Max: ${maxW} words enforced)` : ''}
+                      </span>
                       <span
                         data-testid="essay-word-counter"
                         style={{
@@ -717,7 +641,7 @@ const ExamQuestionCardInner = function ExamQuestionCard({
                           color: atMax ? '#F87171' : inRange ? '#34D399' : '#38BDF8',
                         }}
                       >
-                        {words}/{maxW > 0 ? maxW : '∞'} words · {paragraphs} {paragraphs === 1 ? 'para' : 'paras'} · {essayValue.length} chars
+                        {words}/{maxW > 0 ? maxW : '∞'} words · {essayValue.length} chars
                       </span>
                     </div>
                     {maxW > 0 && (
@@ -732,26 +656,16 @@ const ExamQuestionCardInner = function ExamQuestionCard({
                         />
                       </div>
                     )}
-                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 6, fontSize: '0.73rem' }}>
-                      <span style={{ color: '#94A3B8' }}>
-                        Evaluated on: Relevance, Structure, Grammar, Vocabulary &amp; Word Count
-                      </span>
-                      {belowMin && (
-                        <span style={{ color: '#FBBF24', fontWeight: 700 }}>
-                          Write at least {minW - words} more word{minW - words === 1 ? '' : 's'} ({words}/{minW})
-                        </span>
-                      )}
-                      {inRange && (
-                        <span style={{ color: '#34D399', fontWeight: 700 }}>
-                          Optimal length reached ({words} words)
-                        </span>
-                      )}
-                      {atMax && (
-                        <span style={{ color: '#FCA5A5', fontWeight: 700 }}>
-                          Maximum limit of {maxW} words reached
-                        </span>
-                      )}
-                    </div>
+                    {belowMin && (
+                      <div style={{ fontSize: '0.73rem', color: '#FBBF24', fontWeight: 600 }}>
+                        Minimum requirement: write at least {minW - words} more word{minW - words === 1 ? '' : 's'} ({words}/{minW}).
+                      </div>
+                    )}
+                    {atMax && (
+                      <div style={{ fontSize: '0.73rem', color: '#FCA5A5', fontWeight: 600 }}>
+                        Maximum limit of {maxW} words reached (additional words are automatically prevented).
+                      </div>
+                    )}
                     {essayBlockNotice && (
                       <div
                         data-testid="essay-paste-blocked-warning"

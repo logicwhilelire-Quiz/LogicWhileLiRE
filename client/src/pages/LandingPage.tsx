@@ -95,13 +95,6 @@ export default function LandingPage() {
   const [quickHallTicket, setQuickHallTicket] = useState('');
   const [selectedStaffRole, setSelectedStaffRole] = useState<'admin' | 'inspector' | 'faculty'>('admin');
   const [engineHealth, setEngineHealth] = useState<'checking' | 'online' | 'standby'>('checking');
-  const [isStudentSession] = useState<boolean>(() => {
-    try {
-      return Boolean(localStorage.getItem('student_token') && localStorage.getItem('student_user'));
-    } catch {
-      return false;
-    }
-  });
 
   useEffect(() => {
     const controller = new AbortController();
@@ -553,13 +546,13 @@ export default function LandingPage() {
                   Student Portal
                 </h3>
                 <p style={{ margin: 0, fontSize: '0.88rem', lineHeight: 1.6, color: 'var(--color-text-muted)' }}>
-                  Sign in with your Roll Number &amp; password to view allocated exams, enter the synchronized waiting lobby, complete section-timed papers, and review verified scores.
+                  Sign in with your Roll Number &amp; password to view allocated exams, enter the synchronized waiting lobby, complete section-timed papers, and download verified scorecards.
                 </p>
               </div>
 
               <div style={{ position: 'relative', zIndex: 1, display: 'flex', flexDirection: 'column', gap: 10, marginTop: 22 }}>
                 <Link
-                  to={isStudentSession ? '/student/dashboard' : '/login'}
+                  to="/login"
                   id="landing-student-login-btn"
                   style={{
                     display: 'flex',
@@ -576,7 +569,7 @@ export default function LandingPage() {
                     boxShadow: '0 8px 22px rgba(255, 122, 0, 0.28)',
                   }}
                 >
-                  {isStudentSession ? 'Open Student Dashboard →' : 'Student Sign In →'}
+                  Student Sign In →
                 </Link>
                 <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
                   <Link
@@ -619,8 +612,8 @@ export default function LandingPage() {
               </div>
             </div>
 
-            {/* RIGHT GLASS MODULE: UNIFIED STAFF PORTAL (hidden when student session is active) */}
-            {!isStudentSession && (() => {
+            {/* RIGHT GLASS MODULE: UNIFIED STAFF PORTAL (Admin | Inspector | Faculty) */}
+            {(() => {
               const activeRole = STAFF_ROLES.find((r) => r.id === selectedStaffRole) || STAFF_ROLES[0];
               return (
                 <div
