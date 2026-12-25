@@ -466,9 +466,11 @@ export default function InstructorConsolePage() {
           }
           if (Array.isArray(snapRes.data.attempts)) {
             const attMap: Record<string, { id: string; status: string; active_section?: string | null; completed_sections?: number; total_sections?: number; answered_count?: number }> = {};
+            const nameByHt: Record<string, string> = {};
             for (const att of snapRes.data.attempts) {
               const htKey = String(att.hall_ticket || "").toUpperCase().trim();
               if (htKey && att.id) {
+                nameByHt[htKey] = String(att.name || htKey);
                 attMap[htKey] = {
                   id: String(att.id),
                   status: String(att.status || ""),
@@ -480,6 +482,24 @@ export default function InstructorConsolePage() {
               }
             }
             setAttemptsByRoll(attMap);
+            if (Array.isArray(snapRes.data.violations) && snapRes.data.violations.length > 0) {
+              const hydratedViolations: ViolationEvent[] = snapRes.data.violations.map((v: any) => {
+                const htKey = String(v.candidate_id || "").toUpperCase().trim();
+                return {
+                  id: String(v.id || `${htKey}_${v.created_at || ""}`),
+                  hallTicket: htKey,
+                  studentName: nameByHt[htKey] || htKey,
+                  violationType: String(v.event_type || "violation"),
+                  strikeCount: Number(v.metadata?.count || 1),
+                  timestamp: v.created_at ? new Date(v.created_at).toLocaleTimeString() : new Date().toLocaleTimeString(),
+                  details: String(v.metadata?.message || "Integrity policy violation"),
+                };
+              });
+              setViolationsList((prev) => {
+                const seen = new Set(hydratedViolations.map((x) => x.id));
+                return [...prev.filter((x) => !seen.has(x.id)), ...hydratedViolations].slice(0, 100);
+              });
+            }
           }
         }
       })

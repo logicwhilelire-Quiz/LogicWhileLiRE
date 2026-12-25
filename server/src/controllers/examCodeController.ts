@@ -5116,14 +5116,19 @@ export async function getExamCodeLeaderboard(req: Request, res: Response): Promi
     return;
   }
   const isStaff = true;
-  const isPublished = false;
-
   const scopedCacheKey = `${cacheKey}:${isStaff ? 'staff' : 'public'}`;
   const cached = leaderboardCache.get(scopedCacheKey);
   if (cached && Date.now() - cached.timestamp < LEADERBOARD_CACHE_TTL_MS) {
     res.json(cached.payload);
     return;
   }
+
+  const { data: metaRow } = await supabase
+    .from('exam_codes')
+    .select('is_leaderboard_public')
+    .eq('exam_code', cacheKey)
+    .maybeSingle();
+  const isPublished = metaRow ? metaRow.is_leaderboard_public !== false : false;
 
   const { data, error } = await supabase
     .from('exam_code_attempts')
