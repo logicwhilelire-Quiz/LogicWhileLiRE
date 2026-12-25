@@ -1323,6 +1323,18 @@ export async function getStudentDashboard(req: Request, res: Response): Promise<
       unanswered: Number((ec as any).unanswered ?? 0),
     };
     const secTimes = extractPerSectionTimes(ec.section_timers || ec.topic_breakdown?.__section_timers);
+    const sectionReport = shouldRedactDashScores
+      ? []
+      : Object.entries((ec.topic_breakdown && typeof ec.topic_breakdown === 'object') ? ec.topic_breakdown : {})
+          .filter(([secName, stats]: [string, any]) => secName && !secName.startsWith('__') && stats && typeof stats === 'object')
+          .map(([secName, stats]: [string, any]) => ({
+            section: secName,
+            score: Number(stats?.score ?? 0),
+            max_marks: Number(stats?.maxScore ?? stats?.max_score ?? 0),
+            correct: Number(stats?.correct ?? 0),
+            wrong: Number(stats?.wrong ?? 0),
+            skipped: Number(stats?.skipped ?? stats?.unanswered ?? 0),
+          }));
     pastResults.push({
       id: ec.id,
       exam_id: ec.exam_code,
@@ -1339,6 +1351,7 @@ export async function getStudentDashboard(req: Request, res: Response): Promise<
       unanswered: shouldRedactDashScores ? null : ((ec as any).unanswered_count ?? ec.topic_breakdown?.__counts?.unanswered ?? counts.unanswered ?? 0),
       violation_count: Number((ec as any).violation_count || 0),
       section_times: secTimes,
+      section_report: sectionReport,
       time_taken_seconds: Number(ec.time_taken_seconds) || 0,
       graded_at: ec.submitted_at || ec.end_time || ec.start_time || ec.created_at,
     });
@@ -1428,7 +1441,7 @@ export async function getStudentDashboard(req: Request, res: Response): Promise<
       if (colRow?.college_name) resolvedCollegeName = colRow.college_name;
     } catch { }
   }
-  const resolvedBranch = student.branch || student.department || '';
+  const resolvedBranch = student.branch_code || student.branch || student.department || '';
   const resolvedCourse = student.course || inferCourseLabel(resolvedBranch);
   const resolvedPassingYear = student.year_of_passing || student.passout_year || student.batch || '';
 

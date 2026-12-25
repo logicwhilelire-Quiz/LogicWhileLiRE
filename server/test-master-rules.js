@@ -610,7 +610,27 @@ async function main() {
     assert.ok(csvText.includes('24MTC00012') && csvText.includes('Not Attended'), 'ADM-4: Absent student must be marked Not Attended in export');
     console.log('  ✅ [ADM-1..ADM-6] CRUD, archive protection, student edit change log & attended/absent filtered exports verified');
 
-    console.log('\n🎉 ALL PHASE 1–5 MASTER RULES TESTS PASSED!\n');
+    // ────────────────────────────────────────────────────────────────────────
+    // PHASE 6: STUDENT DASHBOARD RANKING & SECTION-WISE PAST RESULTS (STU-1..2)
+    // ────────────────────────────────────────────────────────────────────────
+    await requestJson(
+      baseUrl,
+      'PATCH',
+      `/api/admin/exam-codes/${secExamCode}/settings`,
+      { results_published: true },
+      { Authorization: `Bearer ${adminToken}` }
+    );
+    const stuDash = await requestJson(baseUrl, 'GET', '/api/student/dashboard', null, { Authorization: `Bearer ${stuAToken}` });
+    assert.strictEqual(stuDash.status, 200);
+    assert.ok(stuDash.data.student.hall_ticket === '24MTC00011' && stuDash.data.student.branch === 'CSE');
+    assert.strictEqual(Array.isArray(stuDash.data.rank?.peers), false, 'STU-1: Ranking must not expose peer names/scores');
+    const secPast = (stuDash.data.past_results || []).find((r) => String(r.exam_code).toUpperCase() === secExamCode);
+    assert.ok(secPast, 'STU-2: Published exam must appear in past_results');
+    assert.ok(Array.isArray(secPast.section_report), 'STU-2: Each past result includes section_report');
+    assert.ok(!JSON.stringify(secPast).includes('correct_answer') && !JSON.stringify(secPast).includes('question_text'), 'STU-2: Never expose questions or answers in past results');
+    console.log('  ✅ [STU-1..STU-2] Student dashboard own rank, profile & section-wise report verified cleanly');
+
+    console.log('\n🎉 ALL PHASE 1–6 MASTER RULES TESTS PASSED!\n');
   } finally {
     await new Promise((resolve) => server.close(resolve));
     if (httpServer && httpServer.listening) {
