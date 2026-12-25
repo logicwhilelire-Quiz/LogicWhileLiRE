@@ -937,7 +937,7 @@ export default function StudentDashboardPage() {
               </div>
             </div>
 
-            <div style={{ display: 'flex', alignItems: 'baseline', gap: 18 }}>
+            <div style={{ display: 'flex', alignItems: 'baseline', gap: 22, flexWrap: 'wrap' }}>
               <div>
                 <span style={{ fontSize: '0.72rem', fontWeight: 700, color: '#D97706', textTransform: 'uppercase', display: 'block' }}>
                   Your Rank
@@ -946,6 +946,27 @@ export default function StudentDashboardPage() {
                   {pastResults.some((r) => r.results_published === true) && rank?.college_rank
                     ? `#${rank.college_rank}`
                     : '—'}
+                </strong>
+              </div>
+              <div>
+                <span style={{ fontSize: '0.72rem', fontWeight: 700, color: '#10B981', textTransform: 'uppercase', display: 'block' }}>
+                  Average Score
+                </span>
+                <strong style={{ fontSize: '1.35rem', fontWeight: 800, color: '#10B981' }}>
+                  {(() => {
+                    const pub = pastResults.filter((r) => r.results_published === true);
+                    if (pub.length === 0) return '—';
+                    const avg = Math.round(pub.reduce((s, r) => s + Number(r.percentage || 0), 0) / pub.length);
+                    return `${avg}%`;
+                  })()}
+                </strong>
+              </div>
+              <div>
+                <span style={{ fontSize: '0.72rem', fontWeight: 700, color: 'var(--color-text-muted)', textTransform: 'uppercase', display: 'block' }}>
+                  Assessments Taken
+                </span>
+                <strong style={{ fontSize: '1.35rem', fontWeight: 800, color: 'var(--color-text)' }}>
+                  {pastResults.length}
                 </strong>
               </div>
               <div>

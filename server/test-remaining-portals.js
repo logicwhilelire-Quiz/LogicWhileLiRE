@@ -187,6 +187,34 @@ async function run() {
     });
     assert.strictEqual(wizRes.status, 200, 'Exam creation must succeed');
 
+    // Dual-Timer Verification: overall_timer with upper duration_minutes=3 overrides uploaded 10m section timing cleanly
+    const timerWizRes = await fetch(`${baseUrl}/api/admin/create-exam-wizard`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${adminToken}` },
+      body: JSON.stringify({
+        college_id: 970,
+        branch: 'CSE',
+        passout_year: 2028,
+        section_ids: ['A'],
+        exam_name: 'Dual Timer Reconciliation Test',
+        code: 'GR-REM-TIME3',
+        subject: 'Technical Ability',
+        duration_type: 'overall_timer',
+        duration_minutes: 3,
+        total_marks: 10,
+        passing_marks: 4,
+        section_meta: [{ name: '02 Technical Ability', type: 'mcq', marks: 10, duration_minutes: 10 }],
+        questions: [
+          { question_text: 'Timer Test Q1?', option_a: '1', option_b: '2', option_c: '3', option_d: '4', correct_answer: 'B', marks: 10, section: '02 Technical Ability', question_type: 'mcq' },
+        ],
+      }),
+    });
+    assert.strictEqual(timerWizRes.status, 200, 'Dual-timer exam creation must succeed');
+    const { data: timerRow } = await supabase.from('exam_codes').select('duration_minutes, section_meta').eq('exam_code', 'GR-REM-TIME3').maybeSingle();
+    assert.strictEqual(Number(timerRow?.duration_minutes), 3, 'overall_timer duration_minutes=3 must win over 10m section default');
+    const sec0 = Array.isArray(timerRow?.section_meta) ? timerRow.section_meta.find((m) => m.name === '02 Technical Ability') : null;
+    assert.strictEqual(Number(sec0?.duration_minutes), 3, 'Single section duration must scale to match overall_timer=3');
+
     await supabase.from('exam_code_attempts').insert({
       id: 'att-rem-sub1',
       exam_code: examCode,
@@ -307,6 +335,7 @@ async function run() {
     assert.ok(/LogicWhile\s*LiRE/i.test(dashTxt) || hasBrandAria > 0, 'Student dashboard must show LogicWhile LiRE branding');
     assert.ok(dashTxt.includes('24REM0001'), 'Student dashboard must show hall ticket');
     assert.ok(/Upcoming/i.test(dashTxt), 'Student dashboard must show Upcoming exams section');
+    assert.ok(/Average Score/i.test(dashTxt) && /Assessments Taken/i.test(dashTxt), 'Student dashboard must display Average Score and Assessments Taken');
     assert.ok(!dashTxt.includes('SECRET_ONLY_ADMIN_KEY'), 'SEC-1: Question text must NEVER appear on Student Dashboard');
     assert.ok(!/Download Question Paper/i.test(dashTxt), 'SEC-3: Download Question Paper must NEVER appear');
 

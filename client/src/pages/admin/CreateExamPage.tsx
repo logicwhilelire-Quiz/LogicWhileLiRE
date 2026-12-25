@@ -1242,10 +1242,42 @@ function Step5QuestionPaper({
               type="number"
               className="form-input"
               value={form.duration_minutes}
-              onChange={e => setForm(p => ({ ...p, duration_minutes: Math.max(1, Number(e.target.value) || 1) }))}
+              onChange={e => {
+                const nextTotal = Math.max(1, Number(e.target.value) || 1);
+                setForm(p => {
+                  const secs = p.section_meta || [];
+                  if ((p.duration_type || 'section_timers') === 'section_timers' && secs.length === 1) {
+                    return {
+                      ...p,
+                      duration_minutes: nextTotal,
+                      section_meta: [{ ...secs[0], duration_minutes: nextTotal }],
+                    };
+                  }
+                  if ((p.duration_type || 'section_timers') === 'section_timers' && secs.length > 1) {
+                    const prevSum = secs.reduce((acc, s) => acc + Math.max(1, Number(s.duration_minutes || 10)), 0) || secs.length * 10;
+                    const scaled = secs.map((s, idx) => {
+                      const ratio = Math.max(1, Number(s.duration_minutes || 10)) / prevSum;
+                      const m = Math.max(1, Math.round(nextTotal * ratio));
+                      return idx === secs.length - 1 ? { ...s, duration_minutes: m } : { ...s, duration_minutes: m };
+                    });
+                    const scaledSum = scaled.reduce((acc, s) => acc + s.duration_minutes, 0);
+                    if (scaled.length > 0 && scaledSum !== nextTotal) {
+                      const diff = nextTotal - scaledSum;
+                      scaled[0] = { ...scaled[0], duration_minutes: Math.max(1, scaled[0].duration_minutes + diff) };
+                    }
+                    return { ...p, duration_minutes: nextTotal, section_meta: scaled };
+                  }
+                  return { ...p, duration_minutes: nextTotal };
+                });
+              }}
               min={1}
               max={360}
             />
+            <div style={{ fontSize: '0.68rem', color: '#94A3B8', marginTop: 4 }}>
+              {(form.duration_type || 'section_timers') === 'overall_timer'
+                ? 'Overall mode: This total duration governs the entire exam clock.'
+                : 'Section mode: Syncs cleanly with section timings below.'}
+            </div>
           </div>
 
           <div>
@@ -1511,11 +1543,16 @@ function Step5QuestionPaper({
                       className="form-input"
                       value={sec.duration_minutes ?? 10}
                       onChange={(e) => {
-                        const dVal = Math.max(1, Number(e.target.value) || 10)
-                        setForm(p => ({
-                          ...p,
-                          section_meta: (p.section_meta || []).map((item, i) => i === idx ? { ...item, duration_minutes: dVal } : item),
-                        }))
+                        const dVal = Math.max(1, Number(e.target.value) || 1)
+                        setForm(p => {
+                          const nextMeta = (p.section_meta || []).map((item, i) => i === idx ? { ...item, duration_minutes: dVal } : item)
+                          const nextSum = nextMeta.reduce((acc, m) => acc + Math.max(1, Number(m.duration_minutes || 10)), 0)
+                          return {
+                            ...p,
+                            section_meta: nextMeta,
+                            ...((p.duration_type || 'section_timers') === 'section_timers' ? { duration_minutes: nextSum } : {}),
+                          }
+                        })
                       }}
                       style={{ width: 46, padding: '2px 4px', fontSize: '0.72rem' }}
                     />
@@ -1547,7 +1584,9 @@ function Step5QuestionPaper({
               <div style={{ fontSize: '0.78rem', fontWeight: 800, color: '#38BDF8', letterSpacing: '0.03em' }}>
                 Section Timer Control
                 <span style={{ marginLeft: 8, fontWeight: 500, color: '#94A3B8', fontSize: '0.72rem' }}>
-                  (Section timers only &bull; auto-advances at 00:00)
+                  {(form.duration_type || 'section_timers') === 'overall_timer'
+                    ? `(Overall Single-Exam Timer = ${form.duration_minutes}m governs the entire exam)`
+                    : '(Section timers only • auto-advances at 00:00)'}
                 </span>
               </div>
               <button
@@ -1602,12 +1641,17 @@ function Step5QuestionPaper({
                             aria-label={`Section timer minutes for ${sec.name}`}
                             onChange={(e) => {
                               const newMin = Math.max(1, Number(e.target.value) || 1)
-                              setForm(p => ({
-                                ...p,
-                                section_meta: (p.section_meta || []).map((item, i) =>
+                              setForm(p => {
+                                const nextMeta = (p.section_meta || []).map((item, i) =>
                                   i === idx ? { ...item, duration_minutes: newMin } : item
-                                ),
-                              }))
+                                )
+                                const nextSum = nextMeta.reduce((acc, m) => acc + Math.max(1, Number(m.duration_minutes || 10)), 0)
+                                return {
+                                  ...p,
+                                  section_meta: nextMeta,
+                                  ...((p.duration_type || 'section_timers') === 'section_timers' ? { duration_minutes: nextSum } : {}),
+                                }
+                              })
                             }}
                             style={{ width: 76, padding: '2px 6px', fontSize: '0.73rem' }}
                           />

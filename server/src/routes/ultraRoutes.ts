@@ -2099,13 +2099,30 @@ router.post(
     const resolvedWatermarkCode = watermark_show_exam_code !== undefined ? Boolean(watermark_show_exam_code) : true;
     const resolvedWatermarkOpacity = Number(watermark_opacity) > 0 && Number(watermark_opacity) <= 0.4 ? Number(watermark_opacity) : 0.1;
 
+    const normalizedDurationType = duration_type === 'overall_timer' ? 'overall_timer' : 'section_timers';
     const sectionDurSum = Array.isArray(section_meta)
       ? section_meta.reduce((sum: number, s: any) => sum + (Number(s?.duration_minutes) > 0 ? Number(s.duration_minutes) : 0), 0)
       : 0;
+    const requestedDurationMinutes = Number(duration_minutes) > 0 ? Number(duration_minutes) : 0;
     const resolvedDurationMinutes =
-      duration_type !== 'overall_timer' && sectionDurSum > 0
+      normalizedDurationType !== 'overall_timer' && sectionDurSum > 0
         ? sectionDurSum
-        : (Number(duration_minutes) > 0 ? Number(duration_minutes) : 60);
+        : (requestedDurationMinutes > 0 ? requestedDurationMinutes : 60);
+
+    // When overall_timer is chosen with an explicit upper limit shorter than uploaded section durations, scale sections to fit cleanly
+    const normalizedSectionMeta = Array.isArray(section_meta)
+      ? section_meta.map((s: any, idx: number, arr: any[]) => {
+          if (normalizedDurationType === 'overall_timer' && sectionDurSum > 0 && sectionDurSum !== resolvedDurationMinutes) {
+            const rawMin = Math.max(1, Number(s?.duration_minutes || 10));
+            const scaled = Math.max(0.5, Number(((rawMin / sectionDurSum) * resolvedDurationMinutes).toFixed(2)));
+            if (idx === arr.length - 1 && arr.length === 1) {
+              return { ...s, duration_minutes: resolvedDurationMinutes };
+            }
+            return { ...s, duration_minutes: scaled };
+          }
+          return s;
+        })
+      : [];
 
     const examRecord: Record<string, any> = {
       exam_code: examCodeClean,
@@ -2140,7 +2157,7 @@ router.post(
       is_leaderboard_public: Boolean(is_leaderboard_public),
       ...(instructions ? { instructions: String(instructions) } : {}),
       section_meta: mergeProctoringConfigIntoSectionMeta(
-        Array.isArray(section_meta) ? section_meta : [],
+        normalizedSectionMeta,
         {
           proctoring_enabled: Boolean(is_proctored),
           max_violation_points: Number(max_violations) || 3,
@@ -2150,6 +2167,7 @@ router.post(
           look_away_warnings_per_violation: look_away_warnings_per_violation !== undefined ? Number(look_away_warnings_per_violation) : 3,
           look_away_points: look_away_points !== undefined ? Number(look_away_points) : 1,
           camera_off_suspend_seconds: camera_off_suspend_seconds !== undefined ? Number(camera_off_suspend_seconds) : 3,
+          duration_type: normalizedDurationType,
         }
       ),
     };

@@ -2430,7 +2430,14 @@ export default function QuizPage() {
       const prev = faceAnomalyStartRef.current
       if (!prev || prev.status !== status) {
         faceAnomalyStartRef.current = { status, startedAt: now, lastLoggedAt: 0 }
-        if (status === 'multiple' || status === 'no_face' || status === 'looking_away' || status === 'camera_movement') {
+        if (
+          status === 'multiple' ||
+          status === 'no_face' ||
+          status === 'looking_away' ||
+          status === 'camera_movement' ||
+          status === 'camera_disabled' ||
+          status === 'camera_covered'
+        ) {
           setShowProctoringAlert(true)
         }
         if (persistMs > 0) return
@@ -3996,14 +4003,28 @@ export default function QuizPage() {
 
       {/* ─── PROCTORING ALERT (WITH FACE MESSAGE + WARNING COUNTER) ─── */}
       <AnimatePresence>
-        {(session?.proctoringEnabled !== false && (showProctoringAlert || faceStatus === 'no_face' || faceStatus === 'multiple' || faceStatus === 'looking_away' || faceStatus === 'camera_movement')) && !isTerminated && !submitting && !hasExitedExam && (
+        {(session?.proctoringEnabled !== false && (
+          showProctoringAlert ||
+          faceStatus === 'no_face' ||
+          faceStatus === 'multiple' ||
+          faceStatus === 'looking_away' ||
+          faceStatus === 'camera_movement' ||
+          faceStatus === 'camera_covered' ||
+          faceStatus === 'camera_disabled'
+        )) && !isTerminated && !submitting && !hasExitedExam && (
           <motion.div
             initial={{ opacity: 0, x: 24 }}
             animate={{ opacity: 1, x: 0 }}
             exit={{ opacity: 0, x: 24 }}
             style={{
               position: 'fixed', bottom: 20, right: 24, zIndex: 200,
-              background: faceStatus === 'multiple' || faceStatus === 'camera_movement' ? 'rgba(239,68,68,0.94)' : 'rgba(245,158,11,0.95)',
+              background:
+                faceStatus === 'multiple' ||
+                faceStatus === 'camera_movement' ||
+                faceStatus === 'camera_covered' ||
+                faceStatus === 'camera_disabled'
+                  ? 'rgba(239,68,68,0.95)'
+                  : 'rgba(245,158,11,0.95)',
               borderRadius: 'var(--radius-md)', padding: '12px 18px',
               fontSize: '0.86rem', fontWeight: 700, color: '#fff',
               boxShadow: '0 6px 24px rgba(239,68,68,0.34)',
@@ -4015,13 +4036,17 @@ export default function QuizPage() {
           >
             <IconAlert size={18} color="#fff" />
             <span>
-              {faceStatus === 'multiple'
-                ? `Multiple faces detected in frame (Strike ${violationCount}/${session?.violationThreshold || 5})`
-                : faceStatus === 'camera_movement'
-                  ? `Excessive camera/head movement detected! Keep camera steady (Strikes: ${violationCount}/${session?.violationThreshold || 5})`
-                  : faceStatus === 'no_face'
-                    ? `Warning: Person not visible in camera! Keep your face centered inside the webcam box (Strikes: ${violationCount}/${session?.violationThreshold || 5})`
-                    : `Focus Reminder: Please look at the exam screen (Advisory warning — no strike)`}
+              {faceStatus === 'camera_covered'
+                ? 'WARNING: Camera lens appears covered! Uncover your webcam immediately or exam will auto-suspend.'
+                : faceStatus === 'camera_disabled'
+                  ? 'WARNING: Camera disconnected or turned off! Restore camera immediately or exam will auto-suspend.'
+                  : faceStatus === 'multiple'
+                    ? `WARNING: Multiple faces detected in frame (Violation ${violationCount}/${session?.violationThreshold || 3})`
+                    : faceStatus === 'camera_movement'
+                      ? `WARNING: Excessive camera/head movement detected! Keep camera steady (Violations: ${violationCount}/${session?.violationThreshold || 3})`
+                      : faceStatus === 'no_face'
+                        ? `WARNING: No person visible in camera! Keep your face centered or Violation ${Math.min((session?.violationThreshold || 3), violationCount + 1)} will count (Violations: ${violationCount}/${session?.violationThreshold || 3})`
+                        : `Look-away warning — keep focus on screen (every ${session?.proctoringConfig?.look_away_warnings_per_violation || 3} warnings = 1 violation pt)`}
             </span>
           </motion.div>
         )}

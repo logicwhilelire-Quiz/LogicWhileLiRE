@@ -8,6 +8,7 @@ export interface ExamProctoringConfig {
   look_away_points: number;
   camera_off_suspend_seconds: number;
   grace_period_seconds: number;
+  duration_type?: 'section_timers' | 'overall_timer';
 }
 
 export const DEFAULT_PROCTORING_CONFIG: ExamProctoringConfig = {
@@ -98,6 +99,7 @@ export function resolveExamProctoringConfig(exam: Record<string, any> | null | u
       DEFAULT_PROCTORING_CONFIG.grace_period_seconds,
       600,
     ),
+    duration_type: metaCfg.duration_type === 'overall_timer' ? 'overall_timer' : 'section_timers',
   };
 }
 
