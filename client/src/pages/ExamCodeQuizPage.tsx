@@ -144,6 +144,57 @@ function shuffleForStudent<T>(array: T[], seed: string): T[] {
   return result
 }
 
+function normalizeExamApiQuestions(rawList: unknown[], hallTicket: string, isServerShuffled: boolean): ExamQuestion[] {
+  const mapped: ExamQuestion[] = (rawList || []).map((raw: unknown) => {
+    const q = (raw || {}) as Record<string, unknown>
+    const rawT = String(q.question_type || q.type || 'mcq').toLowerCase()
+    const normalizedType: ExamQuestion['type'] =
+      rawT === 'coding' || rawT === 'code'
+        ? 'code'
+        : rawT === 'essay' || rawT === 'writing'
+        ? 'essay'
+        : rawT === 'diagram'
+        ? 'diagram'
+        : rawT === 'aptitude'
+        ? 'aptitude'
+        : 'mcq'
+    const tags = Array.isArray(q.tags) ? q.tags.map(String) : []
+    const tagDiagram = tags.find(t => t.startsWith('diagram:'))?.slice(8)
+    const diagramUrl = (q.diagram_url || q.image_url || tagDiagram) as string | undefined
+    return {
+      id: String(q.id),
+      text: (q.question_text || q.text || q.question) as string,
+      options: normalizedType === 'essay' ? [] : ((q.options as string[]) || [q.option_a, q.option_b, q.option_c, q.option_d].filter(Boolean) as string[]),
+      option_ids: Array.isArray(q.option_ids) ? (q.option_ids as string[]) : undefined,
+      option_items: Array.isArray(q.option_items) ? (q.option_items as Array<{ id: string; text: string }>) : undefined,
+      type: normalizedType,
+      marks: normalizedType === 'essay' ? 0 : ((q.marks as number) || 1),
+      word_limit_min: typeof q.word_limit_min === 'number' ? q.word_limit_min : undefined,
+      word_limit_max: typeof q.word_limit_max === 'number' ? q.word_limit_max : undefined,
+      difficulty: (q.difficulty as string) || 'Medium',
+      topic: (q.topic as string) || 'General',
+      section: (q.section as string) || (q.module_name as string) || (q.topic as string) || 'General',
+      module_name: (q.module_name as string) || undefined,
+      starter_code: (q.starter_code || q.code) as string | undefined,
+      code: (q.code || q.starter_code) as string | undefined,
+      diagram_url: diagramUrl,
+      image_url: diagramUrl,
+      test_cases: (q.test_cases as ExamQuestion['test_cases']) || [],
+    }
+  })
+
+  if (isServerShuffled) return mapped
+  return mapped.map(q => {
+    if (q.options && q.options.length > 1 && q.type !== 'code') {
+      return {
+        ...q,
+        options: shuffleForStudent(q.options, `${hallTicket}_${q.id}_opts`),
+      }
+    }
+    return q
+  })
+}
+
 export default function QuizPage() {
   const { examCode } = useParams<{ examCode: string }>()
   const navigate = useNavigate()
@@ -303,7 +354,6 @@ export default function QuizPage() {
   const sectionTimersRef = useRef<Record<string, { remaining: number; total: number; expired: boolean; status?: 'pending' | 'active' | 'locked' | 'completed' }>>({})
   const sectionEpochRef = useRef(0)
   const [sectionLockNotice, setSectionLockNotice] = useState('')
-  const [sectionGuideModal, setSectionGuideModal] = useState<{ sectionName: string; instructions?: string; questionsCount?: number; marks?: number; durationMinutes?: number } | null>(null)
   const [pendingAdvanceSection, setPendingAdvanceSection] = useState<string | null>(null)
   const sectionAdvancingRef = useRef(false)
   const [lastAutoSavedAt, setLastAutoSavedAt] = useState<string>('')
@@ -426,57 +476,8 @@ export default function QuizPage() {
         } catch { }
       }
       const exam = data.exam || data.data
-      const questions: ExamQuestion[] = (data.questions || []).map((q: Record<string, unknown>) => {
-        const rawT = String(q.question_type || q.type || 'mcq').toLowerCase()
-        const normalizedType: ExamQuestion['type'] =
-          rawT === 'coding' || rawT === 'code'
-            ? 'code'
-            : rawT === 'essay' || rawT === 'writing'
-            ? 'essay'
-            : rawT === 'diagram'
-            ? 'diagram'
-            : rawT === 'aptitude'
-            ? 'aptitude'
-            : 'mcq'
-        const tags = Array.isArray(q.tags) ? q.tags.map(String) : []
-        const tagDiagram = tags.find(t => t.startsWith('diagram:'))?.slice(8)
-        const diagramUrl = (q.diagram_url || q.image_url || tagDiagram) as string | undefined
-        return {
-          id: String(q.id),
-          text: (q.question_text || q.text || q.question) as string,
-          options: normalizedType === 'essay' ? [] : ((q.options as string[]) || [q.option_a, q.option_b, q.option_c, q.option_d].filter(Boolean) as string[]),
-          option_ids: Array.isArray(q.option_ids) ? (q.option_ids as string[]) : undefined,
-          option_items: Array.isArray(q.option_items) ? (q.option_items as Array<{ id: string; text: string }>) : undefined,
-          type: normalizedType,
-          marks: normalizedType === 'essay' ? 0 : ((q.marks as number) || 1),
-          word_limit_min: typeof q.word_limit_min === 'number' ? q.word_limit_min : undefined,
-          word_limit_max: typeof q.word_limit_max === 'number' ? q.word_limit_max : undefined,
-          difficulty: (q.difficulty as string) || 'Medium',
-          topic: (q.topic as string) || 'General',
-          section: (q.section as string) || (q.module_name as string) || (q.topic as string) || 'General',
-          module_name: (q.module_name as string) || undefined,
-          starter_code: (q.starter_code || q.code) as string | undefined,
-          code: (q.code || q.starter_code) as string | undefined,
-          diagram_url: diagramUrl,
-          image_url: diagramUrl,
-          test_cases: (q.test_cases as ExamQuestion['test_cases']) || [],
-        }
-      })
-
-      // If the server has already deterministically shuffled questions and options for this candidate,
-      // use them directly to guarantee 100% accurate option key evaluation mapping!
       const isServerShuffled = Boolean(data.server_shuffled || data.questions_shuffled || (data as any).options_shuffled)
-      const randomizedQuestions: ExamQuestion[] = isServerShuffled
-        ? questions
-        : questions.map(q => {
-          if (q.options && q.options.length > 1 && q.type !== 'code') {
-            return {
-              ...q,
-              options: shuffleForStudent(q.options, `${hallTicket}_${q.id}_opts`),
-            }
-          }
-          return q
-        })
+      const randomizedQuestions = normalizeExamApiQuestions(data.questions || [], hallTicket, isServerShuffled)
 
       if (data.server_time) {
         serverClockOffsetRef.current = Number(data.server_time) - Date.now()
@@ -619,7 +620,11 @@ export default function QuizPage() {
             }
           }
         }
-        const secEntriesInit = Array.from(secGroupsInit.entries())
+        const secEntriesInit: Array<[string, number]> = serverSecMap && Object.keys(serverSecMap).length > 0
+          ? Object.entries(serverSecMap)
+              .sort(([, a]: any, [, b]: any) => Number(a?.order ?? 999) - Number(b?.order ?? 999))
+              .map(([secName]) => [secName, secGroupsInit.get(secName) || 1])
+          : Array.from(secGroupsInit.entries())
         const totalQ = randomizedQuestions.length || 1
         secEntriesInit.forEach(([secName, qCount], secIdx) => {
           const srv = serverSecMap?.[secName]
@@ -660,24 +665,6 @@ export default function QuizPage() {
         if (firstActiveIdx >= 0) {
           currentQRef.current = firstActiveIdx
           setCurrentQ(firstActiveIdx)
-          const firstSecName = (randomizedQuestions[firstActiveIdx].section || randomizedQuestions[firstActiveIdx].module_name || randomizedQuestions[firstActiveIdx].topic || 'General').trim() || 'General'
-          const firstSm = (exam?.section_summary || []).find((m: any) => String(m?.name || m?.title || '').trim().toLowerCase() === firstSecName.toLowerCase())
-          if (secEntriesInit.length > 1) {
-            const firstSecQs = randomizedQuestions.filter((q: any) => ((q.section || q.module_name || q.topic || 'General').trim() || 'General').toLowerCase() === firstSecName.toLowerCase())
-            const firstSecMarksFallback = firstSecQs.reduce((sum: number, q: any) => {
-              const qt = String(q?.question_type || q?.type || '').toLowerCase()
-              if (qt === 'essay' || qt === 'subjective') return sum
-              const m = Number(q?.marks ?? q?.max_marks ?? 0)
-              return sum + (Number.isFinite(m) && m > 0 ? m : 0)
-            }, 0)
-            setSectionGuideModal({
-              sectionName: firstSecName,
-              instructions: firstSm?.instructions,
-              questionsCount: secGroupsInit.get(firstSecName) || firstSm?.total_questions || firstSecQs.length,
-              marks: (firstSm?.total_marks && firstSm.total_marks > 0) ? firstSm.total_marks : firstSecMarksFallback,
-              durationMinutes: firstSm?.duration_minutes,
-            })
-          }
         }
       } catch { }
 
@@ -2337,30 +2324,24 @@ export default function QuizPage() {
                       latestHandleSubmitRef.current()
                       return
                     }
+                    let mergedQuestions = latestSess.questions
+                    if (Array.isArray(advData.questions) && advData.questions.length > 0) {
+                      const incoming = normalizeExamApiQuestions(advData.questions, hallTicket, true)
+                      const seenIds = new Set(incoming.map((q) => String(q.id)))
+                      mergedQuestions = [...mergedQuestions.filter((q) => !seenIds.has(String(q.id))), ...incoming]
+                      const nextSess = { ...latestSess, questions: mergedQuestions }
+                      sessionRef.current = nextSess
+                      setSession(nextSess)
+                    }
                     const targetActive = String(advData.active_section || '').trim().toLowerCase()
                     if (targetActive && targetActive !== curSec.toLowerCase()) {
-                      const nextIdx = latestSess.questions.findIndex((q) => {
+                      const nextIdx = mergedQuestions.findIndex((q) => {
                         const sl = ((q.section || q.module_name || q.topic || 'General').trim() || 'General').toLowerCase()
                         return sl === targetActive
                       })
                       if (nextIdx >= 0) {
                         currentQRef.current = nextIdx
                         setCurrentQ(nextIdx)
-                        const nextSm = (latestSess.sectionSummary || []).find((m) => String(m?.name || m?.title || '').trim().toLowerCase() === targetActive)
-                        const nextSecQs = latestSess.questions.filter((q) => ((q.section || q.module_name || q.topic || 'General').trim() || 'General').toLowerCase() === targetActive)
-                        const nextSecMarksFallback = nextSecQs.reduce((sum, q: any) => {
-                          const qt = String(q?.question_type || q?.type || '').toLowerCase()
-                          if (qt === 'essay' || qt === 'subjective') return sum
-                          const m = Number(q?.marks ?? q?.max_marks ?? 0)
-                          return sum + (Number.isFinite(m) && m > 0 ? m : 0)
-                        }, 0)
-                        setSectionGuideModal({
-                          sectionName: String(advData.active_section),
-                          instructions: nextSm?.instructions,
-                          questionsCount: nextSm?.total_questions || nextSecQs.length,
-                          marks: (nextSm?.total_marks && nextSm.total_marks > 0) ? nextSm.total_marks : nextSecMarksFallback,
-                          durationMinutes: nextSm?.duration_minutes,
-                        })
                         return
                       }
                     }
@@ -2374,25 +2355,10 @@ export default function QuizPage() {
                 if (nextIdx >= 0) {
                   const nextQ = latestSess.questions[nextIdx]
                   const nextSecName = (nextQ.section || nextQ.module_name || nextQ.topic || 'General').trim() || 'General'
-                  const nextSm = (latestSess.sectionSummary || []).find((m) => String(m?.name || m?.title || '').trim().toLowerCase() === nextSecName.toLowerCase())
                   const remFallback = updatedMap[nextSecName]?.remaining || 600
                   sectionDeadlineMsRef.current[nextSecName] = Date.now() + serverClockOffsetRef.current + remFallback * 1000
                   currentQRef.current = nextIdx
                   setCurrentQ(nextIdx)
-                  const nextSecQs = latestSess.questions.filter((q) => ((q.section || q.module_name || q.topic || 'General').trim() || 'General').toLowerCase() === nextSecName.toLowerCase())
-                  const nextSecMarksFallback = nextSecQs.reduce((sum, q: any) => {
-                    const qt = String(q?.question_type || q?.type || '').toLowerCase()
-                    if (qt === 'essay' || qt === 'subjective') return sum
-                    const m = Number(q?.marks ?? q?.max_marks ?? 0)
-                    return sum + (Number.isFinite(m) && m > 0 ? m : 0)
-                  }, 0)
-                  setSectionGuideModal({
-                    sectionName: nextSecName,
-                    instructions: nextSm?.instructions,
-                    questionsCount: nextSm?.total_questions || nextSecQs.length,
-                    marks: (nextSm?.total_marks && nextSm.total_marks > 0) ? nextSm.total_marks : nextSecMarksFallback,
-                    durationMinutes: nextSm?.duration_minutes,
-                  })
                 } else {
                   latestHandleSubmitRef.current()
                 }
@@ -2736,26 +2702,20 @@ export default function QuizPage() {
           setShowSubmitModal(true)
           return
         }
+        let nextQuestions = session.questions
+        if (Array.isArray(advData.questions) && advData.questions.length > 0) {
+          const incoming = normalizeExamApiQuestions(advData.questions, hallTicket, true)
+          const seenIds = new Set(incoming.map((q) => String(q.id)))
+          nextQuestions = [...nextQuestions.filter((q) => !seenIds.has(String(q.id))), ...incoming]
+          const nextSess = { ...session, questions: nextQuestions }
+          sessionRef.current = nextSess
+          setSession(nextSess)
+        }
         const targetActive = String(advData.active_section || '').trim().toLowerCase()
-        const nextIdx = session.questions.findIndex((q) => getSectionLabelForQuestion(q).trim().toLowerCase() === targetActive)
+        const nextIdx = nextQuestions.findIndex((q) => getSectionLabelForQuestion(q).trim().toLowerCase() === targetActive)
         if (nextIdx >= 0) {
           currentQRef.current = nextIdx
           setCurrentQ(nextIdx)
-          const nextSm = (session.sectionSummary || []).find((m) => String(m?.name || m?.title || '').trim().toLowerCase() === String(targetActive).toLowerCase())
-          const nextSecQs = session.questions.filter((q) => ((q.section || q.module_name || q.topic || 'General').trim() || 'General').toLowerCase() === String(targetActive).toLowerCase())
-          const nextSecMarksFallback = nextSecQs.reduce((sum, q: any) => {
-            const qt = String(q?.question_type || q?.type || '').toLowerCase()
-            if (qt === 'essay' || qt === 'subjective') return sum
-            const m = Number(q?.marks ?? q?.max_marks ?? 0)
-            return sum + (Number.isFinite(m) && m > 0 ? m : 0)
-          }, 0)
-          setSectionGuideModal({
-            sectionName: String(advData.active_section || targetActive),
-            instructions: nextSm?.instructions,
-            questionsCount: nextSm?.total_questions || nextSecQs.length,
-            marks: (nextSm?.total_marks && nextSm.total_marks > 0) ? nextSm.total_marks : nextSecMarksFallback,
-            durationMinutes: nextSm?.duration_minutes,
-          })
         }
       }
     } catch {
@@ -3222,12 +3182,33 @@ export default function QuizPage() {
   // Shared Section Grouping + Details Helpers (consistent across MCQ & Coding sections)
   const sectionGroups = (() => {
     const secMap = new Map<string, { indices: number[]; marks: number; mcq: number; code: number; apt: number; essay: number }>()
+    for (const sm of session.sectionSummary || []) {
+      const secLabel = String(sm.name || sm.title || '').trim()
+      if (secLabel && !secMap.has(secLabel)) {
+        secMap.set(secLabel, {
+          indices: [],
+          marks: Number(sm.total_marks || 0),
+          mcq: String(sm.type || '').toLowerCase() === 'mcq' ? Number(sm.total_questions || 0) : 0,
+          code: String(sm.type || '').toLowerCase() === 'code' ? Number(sm.total_questions || 0) : 0,
+          apt: String(sm.type || '').toLowerCase() === 'aptitude' ? Number(sm.total_questions || 0) : 0,
+          essay: String(sm.type || '').toLowerCase() === 'essay' ? Number(sm.total_questions || 0) : 0,
+        })
+      }
+    }
     session.questions.forEach((q, idx) => {
       const secLabel = (q.section || q.module_name || q.topic || 'General').trim() || 'General'
       if (!secMap.has(secLabel)) {
         secMap.set(secLabel, { indices: [], marks: 0, mcq: 0, code: 0, apt: 0, essay: 0 })
       }
       const bucket = secMap.get(secLabel)!
+      if (bucket.indices.length === 0 && bucket.marks > 0 && (session.sectionSummary || []).some((sm) => String(sm.name || sm.title || '').trim() === secLabel)) {
+        // Keep metadata counts clean without double-counting when populating indices
+        bucket.mcq = 0
+        bucket.code = 0
+        bucket.apt = 0
+        bucket.essay = 0
+        bucket.marks = 0
+      }
       bucket.indices.push(idx)
       bucket.marks += q.type === 'essay' ? 0 : (Number(q.marks) || 1)
       if (q.type === 'code') bucket.code += 1
@@ -3415,62 +3396,6 @@ export default function QuizPage() {
         opacity={session.watermarkOpacity}
         showExamCode={session.watermarkShowExamCode !== false}
       />
-
-      {/* ── Pre-Section Guide Banner / Overlay ── */}
-      {sectionGuideModal && (
-        <div
-          style={{
-            position: 'fixed',
-            inset: 0,
-            zIndex: 9400,
-            background: 'rgba(6, 10, 22, 0.85)',
-            backdropFilter: 'blur(8px)',
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'center',
-            padding: 20,
-          }}
-        >
-          <div
-            style={{
-              maxWidth: 480,
-              width: '100%',
-              background: '#0F172A',
-              border: '1.5px solid rgba(234, 168, 18, 0.45)',
-              borderRadius: 16,
-              padding: '24px 22px',
-              color: '#F8FAFC',
-              boxShadow: '0 24px 60px rgba(0,0,0,0.7)',
-            }}
-          >
-            <div style={{ fontSize: '0.72rem', fontWeight: 800, color: '#FDE047', textTransform: 'uppercase', letterSpacing: '0.08em', marginBottom: 6 }}>
-              Section Guide — Timed Assessment
-            </div>
-            <h3 style={{ margin: '0 0 10px', fontSize: '1.22rem', fontWeight: 800 }}>
-              {sectionGuideModal.sectionName}
-            </h3>
-            <p style={{ margin: '0 0 14px', fontSize: '0.86rem', color: '#CBD5E1', lineHeight: 1.5 }}>
-              {sectionGuideModal.instructions || 'Answer carefully within this section countdown. When the timer reaches zero, answers save automatically and this section locks.'}
-            </p>
-            <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', marginBottom: 18, fontSize: '0.76rem', color: '#94A3B8' }}>
-              {sectionGuideModal.questionsCount ? <span>• Questions: <strong style={{ color: '#fff' }}>{sectionGuideModal.questionsCount}</strong></span> : null}
-              <span>• Marks: <strong style={{ color: '#fff' }}>{sectionGuideModal.marks && sectionGuideModal.marks > 0 ? sectionGuideModal.marks : 'NA'}</strong></span>
-              {sectionGuideModal.durationMinutes ? <span>• Time: <strong style={{ color: '#FDE047' }}>{sectionGuideModal.durationMinutes} min</strong></span> : null}
-            </div>
-            <button
-              type="button"
-              className="btn btn-primary"
-              onClick={() => {
-                handleReturnToFullscreen();
-                setSectionGuideModal(null);
-              }}
-              style={{ width: '100%', fontWeight: 800, padding: '10px 18px' }}
-            >
-              Begin Section &rarr;
-            </button>
-          </div>
-        </div>
-      )}
 
       {/* ─── EXAM HEADER (SINGLE COMPACT LINE: TITLE + TIMER + STATUS + SUBMIT) ─── */}
       <div
@@ -4995,7 +4920,7 @@ export default function QuizPage() {
 
       {/* ─── FULLSCREEN ENFORCEMENT OVERLAY (1.1) ─── */}
       <FullscreenEnforcementOverlay
-        isOpen={(!isFullscreen || showFullscreenOverlay) && !sectionGuideModal && !pendingAdvanceSection && !submitting && !isTerminated}
+        isOpen={(!isFullscreen || showFullscreenOverlay) && !pendingAdvanceSection && !submitting && !isTerminated}
         exitCount={fullscreenExitCount}
         maxExits={session?.violationThreshold || 5}
         countdownSeconds={fullscreenExitCount > 0 ? 10 : 0}

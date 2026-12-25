@@ -17,6 +17,7 @@ import {
   formatDbError,
 } from '../utils/questionNormalize';
 import { buildExamSectionSummary } from '../utils/examSections';
+import { stripInternalBreakdownKeys } from '../utils/sectionShuffleAndTimers';
 import { resolveExamProctoringConfig, mergeProctoringConfigIntoSectionMeta } from '../utils/proctoringConfig';
 import { sanitizePostgrestValue } from '../utils/sanitizeFilter';
 import { getCollegeAccessOptions } from '../services/collegeAccessService';
@@ -2011,9 +2012,11 @@ router.get('/exam-code/:code/result', async (req: Request, res: Response) => {
         history: examHistory,
         rank: shouldRedactForStudent ? null : rankNum,
         totalCandidates: totalCands,
-        topicBreakdown: (needsRecompute && Object.keys(recomputed.topicBreakdown).length > 0) ? recomputed.topicBreakdown : (attempt.topic_breakdown || {}),
+        topicBreakdown: shouldRedactForStudent
+          ? {}
+          : stripInternalBreakdownKeys((needsRecompute && Object.keys(recomputed.topicBreakdown).length > 0) ? recomputed.topicBreakdown : (attempt.topic_breakdown || {})),
         qrToken: attempt.qr_token || `token_${code}_${attempt.hall_ticket_no || attempt.hall_ticket}`,
-        code_answers: codeAns,
+        code_answers: shouldRedactForStudent ? {} : (adminUser ? codeAns : {}),
         mcq_score: isTerminated ? 0 : mcqScore,
         mcq_max_score: mcqMaxMarks > 0 ? mcqMaxMarks : totalMax,
         mcq_percentage: isTerminated ? 0 : mcqPercentage,

@@ -664,8 +664,9 @@ async function runTests() {
     assert.strictEqual(startSess2.status, 200);
     const qList2 = startSess2.body?.questions || [];
 
-    assert.strictEqual(qList1.length, 3, 'Student 1 receives 3 questions');
-    assert.strictEqual(qList2.length, 3, 'Student 2 receives 3 questions');
+    assert.strictEqual(startSess1.body?.exam?.total_questions, 3, 'Exam total_questions metadata is 3');
+    assert.strictEqual(qList1.length, 1, 'SEC-2: Student 1 receives only active Section A question initially');
+    assert.strictEqual(qList2.length, 1, 'SEC-2: Student 2 receives only active Section A question initially');
 
     // Check Question Secrecy: correct_answer or correct_option must NEVER be exposed
     for (const q of qList1) {
@@ -707,15 +708,8 @@ async function runTests() {
     const sessionToken1 = entryRes.body?.session_token;
     assert.ok(attemptId1 && sessionToken1, 'Attempt ID and session token must be returned');
 
-    // Question 1: QuickSort time complexity -> Master answer is 'A' ('O(N log N)')
-    // Question 2: TCP layer -> Master answer is 'B' ('Transport Layer')
-    // Question 3: Idempotent method -> Master answer is 'C' ('PUT')
-
-    // Find the questions by text so we are immune to question shuffling per student
     const qQuick = qList1.find((q) => (q.question || q.question_text || '').includes('QuickSort'));
-    const qTcp = qList1.find((q) => (q.question || q.question_text || '').includes('TCP'));
-    const qHttp = qList1.find((q) => (q.question || q.question_text || '').includes('idempotent') || (q.question || q.question_text || '').includes('HTTP'));
-    assert.ok(qQuick && qTcp && qHttp, 'All questions should be present in student question list');
+    assert.ok(qQuick, 'Active Section A QuickSort question should be present');
 
     // Test per-question autosave to database:
     // Student answers Q1 with text "O(N log N)" (Correct -> +2 marks)
@@ -740,11 +734,6 @@ async function runTests() {
     assert.ok(resumeRes.body?.partial_answers[qQuick.id], 'Saved answer restored from DB');
     pass(13, 'Saved answers accurately restored from DB on resume/refresh');
 
-    // Now submit attempt:
-    // Q1: Correct ("O(N log N)") -> Marks: +2
-    // Q2: WRONG ("Application Layer") -> Marks: -0.25 (penalty)
-    // Q3: Unattempted -> 0
-    // Net expected score: 2 - 0.25 = 1.75
     // Verify early student submit is strictly blocked while section timer is active (409 SECTION_TIMER_ACTIVE)
     const earlySubmitRes = await request('POST', `/api/exam-code/${testExamCode}/submit`, {
       examCode: testExamCode,
@@ -752,7 +741,6 @@ async function runTests() {
       session_token: sessionToken1,
       answers: {
         [qQuick.id]: 'O(N log N)',
-        [qTcp.id]: 'Application Layer', // Wrong! Master is 'Transport Layer'
       },
       timeTakenSeconds: 120,
     });
@@ -763,6 +751,18 @@ async function runTests() {
     await supabaseDb.from('exam_codes').update({ strict_section_lock: false, results_published: true }).eq('exam_code', testExamCode);
     const { invalidateExamCaches } = require('./dist/controllers/examCodeController');
     invalidateExamCaches(testExamCode);
+
+    const secAdvRes = await request('POST', `/api/exam-code/${testExamCode}/section-advance`, {
+      examCode: testExamCode,
+      attemptId: attemptId1,
+      session_token: sessionToken1,
+      fromSection: 'Section A - Algorithms',
+    });
+    assert.strictEqual(secAdvRes.status, 200, 'Section advance should return Section B questions');
+    const secBList = secAdvRes.body?.questions || [];
+    const qTcp = secBList.find((q) => (q.question || q.question_text || '').includes('TCP'));
+    const qHttp = secBList.find((q) => (q.question || q.question_text || '').includes('idempotent') || (q.question || q.question_text || '').includes('HTTP'));
+    assert.ok(qTcp && qHttp, 'Section B questions should be unlocked after section-advance');
 
     const submitRes = await request('POST', `/api/exam-code/${testExamCode}/submit`, {
       examCode: testExamCode,

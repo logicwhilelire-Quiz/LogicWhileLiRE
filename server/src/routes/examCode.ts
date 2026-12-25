@@ -61,6 +61,9 @@ import {
   shuffleQuestionsWithinSections,
   shuffleOptionsWithPinning,
   syncServerSectionTimers,
+  stripSectionTimersForClient,
+  filterQuestionsForActiveSection,
+  sanitizeExamForStudentClient,
 } from '../utils/sectionShuffleAndTimers';
 import {
   verifyExamEntry,
@@ -542,6 +545,9 @@ const handleExamCodeStart = async (req: any, res: any) => {
       }
     }
 
+    const activeFormattedQuestions = filterQuestionsForActiveSection(formattedQuestions, syncedSectionTimers.active_section);
+    const safeExamMeta = sanitizeExamForStudentClient(exam);
+
     return res.json({
       success: true,
       server_shuffled: shouldShuffleQuestions || shouldShuffleOptions,
@@ -555,13 +561,13 @@ const handleExamCodeStart = async (req: any, res: any) => {
       stopped: startClock.stopped,
       server_clock: startClock,
       time_extended_seconds: existingExtendedSec,
-      section_timers: syncedSectionTimers,
+      section_timers: stripSectionTimersForClient(syncedSectionTimers),
       active_section: syncedSectionTimers.active_section,
       attempt_id: activeAttemptId,
       session_token: freshSessionToken,
       sessionId: `sess_${effectiveCode}_${hallTicket}_${nowMs}`,
       exam: {
-        ...(exam || {}),
+        ...safeExamMeta,
         exam_code: effectiveCode,
         exam_name: exam?.exam_name || exam?.name || effectiveCode,
         subject: exam?.subject || 'Assessment',
@@ -587,7 +593,7 @@ const handleExamCodeStart = async (req: any, res: any) => {
         section_meta: Array.isArray(exam?.section_meta) ? exam.section_meta : [],
         section_summary: sectionSummary,
       },
-      questions: formattedQuestions,
+      questions: activeFormattedQuestions,
     });
   } catch (err) {
     return res.status(500).json({ success: false, error: 'Failed to start session' });

@@ -37,6 +37,9 @@ import {
   shuffleOptionsWithPinning,
   syncServerSectionTimers,
   resolveQuestionSectionName,
+  stripSectionTimersForClient,
+  sanitizeAttemptForStudentClient,
+  filterQuestionsForActiveSection,
 } from '../utils/sectionShuffleAndTimers';
 import { enforceLiveExamConfirmation } from '../utils/liveExamGuard';
 import {
@@ -2793,6 +2796,103 @@ export async function verifyExamEntry(req: Request, res: Response): Promise<void
 // ─────────────────────────────────────────────
 
 /**
+ * Formats and deterministically shuffles candidate questions with zero answer/explanation leaks
+ * and computes per-student option_id -> master key mappings.
+ */
+export function buildFormattedStudentQuestions(params: {
+  orderedQuestions: any[];
+  effectiveCode: string;
+  canonicalCandidate: string;
+  exam: any;
+  persistedOptionOrders?: Record<string, any> | null;
+}): {
+  sanitizedQuestions: any[];
+  optionOrdersMap: Record<string, Record<string, string>>;
+} {
+  const { orderedQuestions, effectiveCode, canonicalCandidate, exam, persistedOptionOrders } = params;
+  const studentIdentifier = `${canonicalCandidate}_${effectiveCode}`;
+  const optionOrdersMap: Record<string, Record<string, string>> = {};
+  const shouldShuffleOptions = (exam as any)?.shuffle_options !== false;
+
+  const sanitizedQuestions = orderedQuestions.map((q: any) => {
+    const studentSeed = `${studentIdentifier}_${q.id}`;
+    const opts = [
+      { key: 'A', text: q.option_a },
+      { key: 'B', text: q.option_b },
+      { key: 'C', text: q.option_c },
+      { key: 'D', text: q.option_d },
+    ].filter((o) => o.text !== undefined && o.text !== null && String(o.text).trim().length > 0);
+
+    const shuffledOpts = shouldShuffleOptions
+      ? shuffleOptionsWithPinning(opts, q.pinned_options, studentSeed)
+      : opts;
+    const persistedQMap = persistedOptionOrders?.[String(q.id)];
+    const reversePersistedKeyToOptId: Record<string, string> = {};
+    if (persistedQMap && typeof persistedQMap === 'object') {
+      for (const [optId, masterKey] of Object.entries(persistedQMap)) {
+        reversePersistedKeyToOptId[String(masterKey)] = String(optId);
+      }
+    }
+    const qOptMap: Record<string, string> = {};
+    for (const o of shuffledOpts) {
+      const optId = reversePersistedKeyToOptId[o.key] || makeOptionId(effectiveCode, canonicalCandidate, String(q.id), o.key);
+      qOptMap[optId] = o.key;
+    }
+    optionOrdersMap[String(q.id)] = qOptMap;
+    const { correct_answer, correct_option, explanation, ...safeQ } = q;
+    const rawTypeLower = String(q.question_type || q.type || '').toLowerCase();
+    const isEssayType = rawTypeLower === 'essay' || rawTypeLower === 'writing' || rawTypeLower === 'subjective' || rawTypeLower === 'descriptive';
+    const rawType = isEssayType
+      ? 'essay'
+      : (rawTypeLower === 'coding' || rawTypeLower === 'code' || q.test_cases?.length || q.starter_code)
+        ? 'code'
+        : rawTypeLower === 'aptitude'
+          ? 'aptitude'
+          : 'mcq';
+
+    const diagramTag = Array.isArray(q.tags)
+      ? q.tags.find((t: any) => String(t).startsWith('diagram:'))
+      : null;
+    const resolvedDiagramUrl = q.diagram_url || q.image_url || (diagramTag ? String(diagramTag).slice('diagram:'.length) : null);
+
+    // Mask expected_output on hidden test cases to protect problem integrity
+    const candidateTestCases = Array.isArray(q.test_cases)
+      ? q.test_cases.map((tc: any, tcIdx: number) => ({
+        id: tc.id || `tc_${tcIdx + 1}`,
+        input_text: tc.input_text ?? tc.input ?? '',
+        expected_output: tc.is_hidden ? undefined : (tc.expected_output ?? tc.output ?? ''),
+        is_hidden: Boolean(tc.is_hidden),
+        marks: Number(tc.marks || 1),
+      }))
+      : [];
+
+    return {
+      ...safeQ,
+      diagram_url: resolvedDiagramUrl,
+      image_url: resolvedDiagramUrl,
+      question_type: rawType,
+      type: rawType,
+      test_cases: candidateTestCases,
+      options: (rawType === 'code' || rawType === 'essay') ? [] : shuffledOpts.map((o) => o.text),
+      option_ids: (rawType === 'code' || rawType === 'essay') ? [] : shuffledOpts.map((o) => reversePersistedKeyToOptId[o.key] || makeOptionId(effectiveCode, canonicalCandidate, String(q.id), o.key)),
+      option_items: (rawType === 'code' || rawType === 'essay') ? [] : shuffledOpts.map((o) => ({
+        id: reversePersistedKeyToOptId[o.key] || makeOptionId(effectiveCode, canonicalCandidate, String(q.id), o.key),
+        text: o.text,
+      })),
+      option_a: (rawType === 'code' || rawType === 'essay') ? null : (shuffledOpts[0]?.text ?? null),
+      option_b: (rawType === 'code' || rawType === 'essay') ? null : (shuffledOpts[1]?.text ?? null),
+      option_c: (rawType === 'code' || rawType === 'essay') ? null : (shuffledOpts[2]?.text ?? null),
+      option_d: (rawType === 'code' || rawType === 'essay') ? null : (shuffledOpts[3]?.text ?? null),
+      word_limit_min: q.word_limit_min ?? (rawType === 'essay' ? 150 : undefined),
+      word_limit_max: q.word_limit_max ?? (rawType === 'essay' ? 200 : undefined),
+      penalty: Number(q.penalty ?? q.negative_marks ?? 0),
+    };
+  });
+
+  return { sanitizedQuestions, optionOrdersMap };
+}
+
+/**
  * GET /api/exam-code/:code/questions
  * Returns questions (WITHOUT correct_answer) for an active exam
  */
@@ -2912,84 +3012,16 @@ export async function getExamCodeQuestions(req: Request, res: Response): Promise
     shouldShuffleQuestions,
   );
 
-  // Question secrecy guard & per-student option shuffling with admin option pinning:
-  const optionOrdersMap: Record<string, Record<string, string>> = {};
-  const sanitizedQuestions = orderedQuestions.map((q: any) => {
-    const studentSeed = `${studentIdentifier}_${q.id}`;
-    const opts = [
-      { key: 'A', text: q.option_a },
-      { key: 'B', text: q.option_b },
-      { key: 'C', text: q.option_c },
-      { key: 'D', text: q.option_d },
-    ].filter((o) => o.text !== undefined && o.text !== null && String(o.text).trim().length > 0);
-
-    const shouldShuffleOptions = (exam as any)?.shuffle_options !== false;
-    const shuffledOpts = shouldShuffleOptions
-      ? shuffleOptionsWithPinning(opts, q.pinned_options, studentSeed)
-      : opts;
-    const persistedQMap =
-      activeAttemptRecord?.option_orders?.[String(q.id)] ||
-      persistedTimers?.__meta?.option_orders?.[String(q.id)];
-    const reversePersistedKeyToOptId: Record<string, string> = {};
-    if (persistedQMap && typeof persistedQMap === 'object') {
-      for (const [optId, masterKey] of Object.entries(persistedQMap)) {
-        reversePersistedKeyToOptId[String(masterKey)] = String(optId);
-      }
-    }
-    const qOptMap: Record<string, string> = {};
-    for (const o of shuffledOpts) {
-      const optId = reversePersistedKeyToOptId[o.key] || makeOptionId(effectiveCode, canonicalCandidate, String(q.id), o.key);
-      qOptMap[optId] = o.key;
-    }
-    optionOrdersMap[String(q.id)] = qOptMap;
-    const { correct_answer, correct_option, explanation, ...safeQ } = q;
-    const rawTypeLower = String(q.question_type || q.type || '').toLowerCase();
-    const isEssayType = rawTypeLower === 'essay' || rawTypeLower === 'writing' || rawTypeLower === 'subjective' || rawTypeLower === 'descriptive';
-    const rawType = isEssayType
-      ? 'essay'
-      : (rawTypeLower === 'coding' || rawTypeLower === 'code' || q.test_cases?.length || q.starter_code)
-        ? 'code'
-        : rawTypeLower === 'aptitude'
-          ? 'aptitude'
-          : 'mcq';
-
-    const diagramTag = Array.isArray(q.tags)
-      ? q.tags.find((t: any) => String(t).startsWith('diagram:'))
-      : null;
-    const resolvedDiagramUrl = q.diagram_url || q.image_url || (diagramTag ? String(diagramTag).slice('diagram:'.length) : null);
-
-    // Mask expected_output on hidden test cases to protect problem integrity
-    const candidateTestCases = Array.isArray(q.test_cases)
-      ? q.test_cases.map((tc: any, tcIdx: number) => ({
-        id: tc.id || `tc_${tcIdx + 1}`,
-        input_text: tc.input_text ?? tc.input ?? '',
-        expected_output: tc.is_hidden ? undefined : (tc.expected_output ?? tc.output ?? ''),
-        is_hidden: Boolean(tc.is_hidden),
-        marks: Number(tc.marks || 1),
-      }))
-      : [];
-
-    return {
-      ...safeQ,
-      diagram_url: resolvedDiagramUrl,
-      image_url: resolvedDiagramUrl,
-      question_type: rawType,
-      type: rawType,
-      test_cases: candidateTestCases,
-      options: (rawType === 'code' || rawType === 'essay') ? [] : shuffledOpts.map((o) => o.text),
-      option_ids: (rawType === 'code' || rawType === 'essay') ? [] : shuffledOpts.map((o) => reversePersistedKeyToOptId[o.key] || makeOptionId(effectiveCode, canonicalCandidate, String(q.id), o.key)),
-      option_items: (rawType === 'code' || rawType === 'essay') ? [] : shuffledOpts.map((o) => ({
-        id: reversePersistedKeyToOptId[o.key] || makeOptionId(effectiveCode, canonicalCandidate, String(q.id), o.key),
-        text: o.text,
-      })),
-      option_a: (rawType === 'code' || rawType === 'essay') ? null : (shuffledOpts[0]?.text ?? null),
-      option_b: (rawType === 'code' || rawType === 'essay') ? null : (shuffledOpts[1]?.text ?? null),
-      option_c: (rawType === 'code' || rawType === 'essay') ? null : (shuffledOpts[2]?.text ?? null),
-      option_d: (rawType === 'code' || rawType === 'essay') ? null : (shuffledOpts[3]?.text ?? null),
-      word_limit_min: q.word_limit_min ?? (rawType === 'essay' ? 150 : undefined),
-      word_limit_max: q.word_limit_max ?? (rawType === 'essay' ? 200 : undefined),
-      penalty: Number(q.penalty ?? q.negative_marks ?? 0),
-    };
+  const persistedOptionOrdersMap =
+    activeAttemptRecord?.option_orders ||
+    persistedTimers?.__meta?.option_orders ||
+    null;
+  const { sanitizedQuestions, optionOrdersMap } = buildFormattedStudentQuestions({
+    orderedQuestions,
+    effectiveCode,
+    canonicalCandidate,
+    exam,
+    persistedOptionOrders: persistedOptionOrdersMap,
   });
 
     const sectionSummary = buildExamSectionSummary(sanitizedQuestions, exam?.section_meta);
@@ -3044,20 +3076,21 @@ export async function getExamCodeQuestions(req: Request, res: Response): Promise
       } catch { /* best-effort persist */ }
     }
 
+    const activeQuestions = filterQuestionsForActiveSection(sanitizedQuestions, syncedTimers.active_section);
     res.json({
       success: true,
       server_shuffled: shouldShuffleQuestions || ((exam as any)?.shuffle_options !== false),
       questions_shuffled: shouldShuffleQuestions,
       options_shuffled: (exam as any)?.shuffle_options !== false,
       section_summary: sectionSummary,
-      section_timers: syncedTimers,
+      section_timers: stripSectionTimersForClient(syncedTimers),
       active_section: syncedTimers.active_section,
       server_clock: examClock,
       remaining_seconds: examClock.remaining_seconds,
       adjusted_end_time_ms: examClock.adjusted_end_time_ms,
       paused: examClock.paused,
       stopped: examClock.stopped,
-      questions: sanitizedQuestions,
+      questions: activeQuestions,
       total: sanitizedQuestions.length,
     });
 }
@@ -4797,11 +4830,11 @@ export async function getExamCodeResumeState(req: Request, res: Response): Promi
 
   res.json({
     success: true,
-    attempt,
+    attempt: sanitizeAttemptForStudentClient(attempt),
     answers: attempt.partial_answers || {},
     partial_answers: attempt.partial_answers || {},
     code_answers: attempt.code_answers || {},
-    section_timers: syncedTimersForResume,
+    section_timers: stripSectionTimersForClient(syncedTimersForResume),
     active_section: syncedTimersForResume?.active_section || null,
     server_clock: examClockResume,
     remaining_seconds: examClockResume.remaining_seconds,
@@ -4929,12 +4962,23 @@ export async function advanceExamSection(req: Request, res: Response): Promise<v
         })
         .eq('id', attempt.id);
     } catch { /* non-blocking race sync */ }
+    const { sanitizedQuestions: raceSanitized } = buildFormattedStudentQuestions({
+      orderedQuestions,
+      effectiveCode: code,
+      canonicalCandidate,
+      exam,
+      persistedOptionOrders: attempt.option_orders || preCheckTimers.__meta?.option_orders || null,
+    });
+    const raceActiveQuestions = preCheckTimers.all_expired
+      ? []
+      : filterQuestionsForActiveSection(raceSanitized, preCheckTimers.active_section);
     res.json({
       success: true,
       already_advanced: true,
-      section_timers: preCheckTimers,
+      section_timers: stripSectionTimersForClient(preCheckTimers),
       active_section: preCheckTimers.active_section,
       all_expired: preCheckTimers.all_expired,
+      questions: raceActiveQuestions,
     });
     return;
   }
@@ -5010,11 +5054,23 @@ export async function advanceExamSection(req: Request, res: Response): Promise<v
       .eq('id', attempt.id);
   }
 
+  const { sanitizedQuestions: advSanitized } = buildFormattedStudentQuestions({
+    orderedQuestions,
+    effectiveCode: code,
+    canonicalCandidate,
+    exam,
+    persistedOptionOrders: attempt.option_orders || updatedTimers.__meta?.option_orders || null,
+  });
+  const advActiveQuestions = updatedTimers.all_expired
+    ? []
+    : filterQuestionsForActiveSection(advSanitized, updatedTimers.active_section);
+
   res.json({
     success: true,
-    section_timers: updatedTimers,
+    section_timers: stripSectionTimersForClient(updatedTimers),
     active_section: updatedTimers.active_section,
     all_expired: updatedTimers.all_expired,
+    questions: advActiveQuestions,
   });
 }
 

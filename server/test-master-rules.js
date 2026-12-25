@@ -250,7 +250,186 @@ async function main() {
     assert.strictEqual(graceViol.data.violation_count, 0);
     console.log('  ✅ [CAM-2] Per-exam grace_period_seconds prevents penalty inside grace window');
 
-    console.log('\n🎉 ALL PHASE 1 MASTER RULES TESTS PASSED!\n');
+    // ────────────────────────────────────────────────────────────────────────
+    // PHASE 2: QUESTION PAPER SECURITY, RBAC & ISOLATION (SEC-1..SEC-5)
+    // ────────────────────────────────────────────────────────────────────────
+    const secExamCode = 'GR-SEC-M2';
+    const secWiz = await requestJson(
+      baseUrl,
+      'POST',
+      '/api/admin/create-exam-wizard',
+      {
+        college_id: 995,
+        branch: 'CSE',
+        passout_year: 2028,
+        section_ids: ['A'],
+        exam_name: 'Phase 2 Security Exam',
+        code: secExamCode,
+        subject: 'Algorithms',
+        duration_minutes: 20,
+        total_marks: 2,
+        is_proctored: false,
+        section_meta: [
+          { name: '01 First Section', type: 'mcq', marks: 1, duration_minutes: 10 },
+          { name: '02 Locked Future Section', type: 'mcq', marks: 1, duration_minutes: 10 },
+        ],
+        questions: [
+          {
+            question_text: 'Active sec Q1?',
+            option_a: 'Alpha',
+            option_b: 'Beta',
+            option_c: 'Gamma',
+            option_d: 'Delta',
+            correct_answer: 'B',
+            explanation: 'Secret reasoning 1',
+            marks: 1,
+            section: '01 First Section',
+            question_type: 'mcq',
+          },
+          {
+            question_text: 'Future sec Q2?',
+            option_a: 'One',
+            option_b: 'Two',
+            option_c: 'Three',
+            option_d: 'Four',
+            correct_answer: 'C',
+            explanation: 'Secret reasoning 2',
+            marks: 1,
+            section: '02 Locked Future Section',
+            question_type: 'mcq',
+          },
+        ],
+      },
+      { Authorization: `Bearer ${adminToken}` }
+    );
+    assert.strictEqual(secWiz.status, 200);
+
+    await supabase.from('students').insert([
+      {
+        id: '00000000-0000-4000-8000-000000002001',
+        name: 'Sec Student A',
+        hall_ticket: '24MTC00011',
+        roll_number: '24MTC00011',
+        email: 'secA@test.edu',
+        college_id: 995,
+        branch_code: 'CSE',
+        section: 'A',
+        year_of_passing: 2028,
+        is_verified: true,
+        is_active: true,
+      },
+      {
+        id: '00000000-0000-4000-8000-000000002002',
+        name: 'Sec Student B',
+        hall_ticket: '24MTC00012',
+        roll_number: '24MTC00012',
+        email: 'secB@test.edu',
+        college_id: 995,
+        branch_code: 'CSE',
+        section: 'A',
+        year_of_passing: 2028,
+        is_verified: true,
+        is_active: true,
+      },
+    ]);
+
+    const stuAToken = jwt.sign(
+      { studentId: '00000000-0000-4000-8000-000000002001', hallTicket: '24MTC00011', role: 'student' },
+      process.env.JWT_SECRET,
+      { expiresIn: '2h' }
+    );
+    const stuBToken = jwt.sign(
+      { studentId: '00000000-0000-4000-8000-000000002002', hallTicket: '24MTC00012', role: 'student' },
+      process.env.JWT_SECRET,
+      { expiresIn: '2h' }
+    );
+
+    // Launch exam
+    const launchSec = await requestJson(baseUrl, 'POST', `/api/v1/exams/${secExamCode}/start`, { duration_seconds: 1200 }, { Authorization: `Bearer ${adminToken}` });
+    assert.strictEqual(launchSec.status, 200);
+
+    const vSec = await requestJson(baseUrl, 'POST', '/api/verify-exam-entry', { hallTicket: '24MTC00011', examCode: secExamCode, device_id: 'dev-sec-a' }, { Authorization: `Bearer ${stuAToken}` });
+    assert.strictEqual(vSec.status, 200);
+
+    const sSec = await requestJson(baseUrl, 'GET', `/api/exam-code/${secExamCode}/start?hallTicket=24MTC00011&session_token=${encodeURIComponent(vSec.data.session_token)}&device_id=dev-sec-a`);
+    assert.strictEqual(sSec.status, 200);
+    // SEC-2: Only section 1 delivered
+    assert.strictEqual(sSec.data.questions.length, 1, 'SEC-2: /start delivers ONLY active section question');
+    assert.strictEqual(sSec.data.questions[0].section, '01 First Section');
+    assert.strictEqual(sSec.data.exam.total_questions, 2, 'Total exam question count metadata still accurate');
+
+    // SEC-1: Zero correct_answer, explanation, __meta, or option_orders anywhere in start/resume/questions
+    const qStartJson = JSON.stringify(sSec.data);
+    assert.ok(!qStartJson.includes('correct_answer') && !qStartJson.includes('explanation') && !qStartJson.includes('option_orders') && !qStartJson.includes('__meta'), 'SEC-1: Start response must not contain answer keys or internal maps');
+
+    const resSec = await requestJson(baseUrl, 'GET', `/api/exam-code/${secExamCode}/resume-state?attemptId=${vSec.data.attempt_id}&session_token=${encodeURIComponent(vSec.data.session_token)}&candidateId=24MTC00011`);
+    assert.strictEqual(resSec.status, 200);
+    const resStr = JSON.stringify(resSec.data);
+    assert.ok(!resStr.includes('option_orders') && !resStr.includes('__meta'), 'SEC-1: Resume state must strip option_orders and __meta');
+
+    // Expire Section 1 -> section-advance unlocks ONLY Section 2
+    const { data: attSec } = await supabase.from('exam_code_attempts').select('section_timers').eq('id', vSec.data.attempt_id).maybeSingle();
+    const expiredSecTimers = JSON.parse(JSON.stringify(attSec.section_timers));
+    expiredSecTimers.sections['01 First Section'].started_at_ms = Date.now() - 620 * 1000;
+    expiredSecTimers.sections['01 First Section'].remaining_seconds = 0;
+    await supabase.from('exam_code_attempts').update({ section_timers: expiredSecTimers }).eq('id', vSec.data.attempt_id);
+
+    const advSec = await requestJson(baseUrl, 'POST', `/api/exam-code/${secExamCode}/section-advance`, {
+      attemptId: vSec.data.attempt_id,
+      session_token: vSec.data.session_token,
+      fromSection: '01 First Section',
+    });
+    assert.strictEqual(advSec.status, 200, `Expected 200 on advance, got ${advSec.status}: ${JSON.stringify(advSec.data)}`);
+    assert.strictEqual(advSec.data.active_section, '02 Locked Future Section');
+    assert.strictEqual(advSec.data.questions.length, 1);
+    assert.strictEqual(advSec.data.questions[0].section, '02 Locked Future Section');
+    assert.ok(!JSON.stringify(advSec.data).includes('correct_answer') && !JSON.stringify(advSec.data).includes('explanation'));
+
+    // Expire Section 2 before final submit
+    const { data: attSec2 } = await supabase.from('exam_code_attempts').select('section_timers').eq('id', vSec.data.attempt_id).maybeSingle();
+    const expiredSecTimers2 = JSON.parse(JSON.stringify(attSec2.section_timers));
+    expiredSecTimers2.sections['02 Locked Future Section'].started_at_ms = Date.now() - 620 * 1000;
+    expiredSecTimers2.sections['02 Locked Future Section'].remaining_seconds = 0;
+    await supabase.from('exam_code_attempts').update({ section_timers: expiredSecTimers2 }).eq('id', vSec.data.attempt_id);
+
+    // Submit and verify SEC-3 (no student review) & SEC-1 (no answer leak)
+    const subSec = await requestJson(baseUrl, 'POST', `/api/exam-code/${secExamCode}/submit`, {
+      attemptId: vSec.data.attempt_id,
+      candidateId: '24MTC00011',
+      session_token: sSec.data.session_token || vSec.data.session_token,
+      answers: { [sSec.data.questions[0].id]: sSec.data.questions[0].option_ids[0] },
+    });
+    assert.strictEqual(subSec.status, 200, `Expected 200 on submit, got ${subSec.status}: ${JSON.stringify(subSec.data)}`);
+    assert.strictEqual(subSec.data.result.answer_reveal_enabled, false);
+    assert.deepStrictEqual(subSec.data.result.question_review, []);
+
+    const stuResult = await requestJson(baseUrl, 'GET', `/api/exam-code/${secExamCode}/result?hallTicket=24MTC00011`, null, { Authorization: `Bearer ${stuAToken}` });
+    assert.strictEqual(stuResult.status, 200);
+    assert.strictEqual(stuResult.data.data.answer_reveal_enabled, false);
+    assert.deepStrictEqual(stuResult.data.data.question_review, []);
+    assert.ok(!JSON.stringify(stuResult.data).includes('correct_answer') && !JSON.stringify(stuResult.data).includes('Secret reasoning'));
+
+    // SEC-1 on sector evaluate
+    const sectorEval = await requestJson(baseUrl, 'POST', '/api/v1/sectors/sector-quant/evaluate', { answers: { [sSec.data.questions[0].id]: 'B' } });
+    assert.strictEqual(sectorEval.status, 200);
+    assert.ok(!JSON.stringify(sectorEval.data.review || []).includes('correct_answer'), 'SEC-1: Sector evaluate must not leak correct_answer');
+
+    // SEC-4: Student token blocked from admin routes (401/403, never 200)
+    const adm1 = await requestJson(baseUrl, 'GET', '/api/admin/exam-codes', null, { Authorization: `Bearer ${stuAToken}` });
+    const adm2 = await requestJson(baseUrl, 'GET', `/api/admin/export-excel/${secExamCode}`, null, { Authorization: `Bearer ${stuAToken}` });
+    const adm3 = await requestJson(baseUrl, 'POST', '/api/admin/students/bulk-delete', { ids: ['x'] }, { Authorization: `Bearer ${stuAToken}` });
+    assert.ok([401, 403].includes(adm1.status), `Student must be rejected on /api/admin/exam-codes, got ${adm1.status}`);
+    assert.ok([401, 403].includes(adm2.status), `Student must be rejected on /api/admin/export-excel, got ${adm2.status}`);
+    assert.ok([401, 403].includes(adm3.status), `Student must be rejected on /api/admin/students/bulk-delete, got ${adm3.status}`);
+
+    // SEC-5: Student B cannot view Student A report or result
+    const crossRep = await requestJson(baseUrl, 'GET', '/api/student/report/24MTC00011', null, { Authorization: `Bearer ${stuBToken}` });
+    const crossRes = await requestJson(baseUrl, 'GET', `/api/exam-code/${secExamCode}/result?hallTicket=24MTC00011`, null, { Authorization: `Bearer ${stuBToken}` });
+    assert.strictEqual(crossRep.status, 403, 'SEC-5: Cross-student report read must return 403');
+    assert.strictEqual(crossRes.status, 403, 'SEC-5: Cross-student result read must return 403');
+    console.log('  ✅ [SEC-1..SEC-5] Paper secrecy, per-section delivery, zero review/key leaks, RBAC & cross-student isolation verified');
+
+    console.log('\n🎉 ALL PHASE 1–2 MASTER RULES TESTS PASSED!\n');
   } finally {
     await new Promise((resolve) => server.close(resolve));
     if (httpServer && httpServer.listening) {
