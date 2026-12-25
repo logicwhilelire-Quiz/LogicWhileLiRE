@@ -283,6 +283,7 @@ export default function QuizPage() {
   const debounceSyncTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   const currentQRef = useRef<number>(0)
   const [hasExitedExam, setHasExitedExam] = useState(false)
+  const [camRetryKey, setCamRetryKey] = useState(0)
   const lastEscapeAtRef = useRef<number>(0)
   const lastFocusViolationAtRef = useRef<number>(0)
   const wasFocusedOrVisibleRef = useRef<boolean>(true)
@@ -3512,7 +3513,7 @@ export default function QuizPage() {
             {session?.proctoringEnabled !== false ? (
               <>
                 <Suspense fallback={<div style={{ width: 142, height: 64, borderRadius: 8, background: 'rgba(15, 23, 42, 0.85)', border: '1px solid rgba(56, 189, 248, 0.28)', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: '0.62rem', color: '#94A3B8' }}>Cam loading…</div>}>
-                  <ExamFaceMonitor onStatusChange={handleFaceStatus} shape="card" width={142} height={64} active={!isTerminated && !submitting && !hasExitedExam} />
+                  <ExamFaceMonitor onStatusChange={handleFaceStatus} shape="card" width={142} height={64} active={!isTerminated && !submitting && !hasExitedExam} retryKey={camRetryKey} />
                 </Suspense>
                 <span
                   style={{
@@ -3971,6 +3972,7 @@ export default function QuizPage() {
                   if (navigator?.mediaDevices?.getUserMedia) {
                     const testS = await navigator.mediaDevices.getUserMedia({ video: true, audio: false })
                     testS.getTracks().forEach((t) => t.stop())
+                    setCamRetryKey((k) => k + 1)
                     setFaceStatus('loading')
                   }
                 } catch { /* remains blocked until camera enabled */ }

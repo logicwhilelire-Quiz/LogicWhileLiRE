@@ -33,6 +33,7 @@ interface ExamFaceMonitorProps {
   shape?: 'circle' | 'card'
   className?: string
   active?: boolean
+  retryKey?: number
 }
 
 /**
@@ -47,6 +48,7 @@ export default function ExamFaceMonitor({
   shape = 'circle',
   className = '',
   active = true,
+  retryKey = 0,
 }: ExamFaceMonitorProps) {
   const videoRef = useRef<HTMLVideoElement>(null)
   const canvasRef = useRef<HTMLCanvasElement>(null)
@@ -173,35 +175,63 @@ export default function ExamFaceMonitor({
       }
     }
 
-    const init = async () => {
+    const init = async (hasRetried = false) => {
       try {
-        const stream = await navigator.mediaDevices.getUserMedia({
-          video: { width: { ideal: 480 }, height: { ideal: 360 }, facingMode: 'user' },
-        })
+        if (!cancelled) setStatus('loading')
+        let stream: MediaStream
+        try {
+          stream = await navigator.mediaDevices.getUserMedia({
+            video: { width: { ideal: 480 }, height: { ideal: 360 }, facingMode: 'user' },
+          })
+        } catch (err: any) {
+          if (!cancelled && !hasRetried && err?.name !== 'NotAllowedError' && err?.name !== 'PermissionDeniedError') {
+            await new Promise((r) => setTimeout(r, 350))
+            if (!cancelled) return init(true)
+          }
+          throw err
+        }
         if (cancelled) {
           stream.getTracks().forEach((t) => t.stop())
           return
         }
         streamRef.current = stream
+        const acquiredAt = Date.now()
         const videoTrack = stream.getVideoTracks()[0]
-        if (videoTrack) {
-          videoTrack.onended = () => {
+        const attachTrackHandlers = (vt: MediaStreamTrack | undefined) => {
+          if (!vt) return
+          vt.onended = () => {
+            if (cancelled) return
+            const rw = videoRef.current?.videoWidth || 0
+            // Retry once if a webcam ends transiently right after startup before delivering a real frame (e.g. Instructions check release race)
+            if (!hasRetried && rw <= 2 && Date.now() - acquiredAt < 2500) {
+              setTimeout(() => {
+                if (!cancelled) void init(true)
+              }, 350)
+              return
+            }
+            setStatus('camera_disabled')
+          }
+          vt.onmute = () => {
             if (!cancelled) setStatus('camera_disabled')
           }
-          videoTrack.onmute = () => {
-            if (!cancelled) setStatus('camera_disabled')
-          }
-          videoTrack.onunmute = () => {
+          vt.onunmute = () => {
             if (!cancelled) {
               darkFramesRef.current = 0
               setStatus('loading')
             }
           }
         }
+        attachTrackHandlers(videoTrack)
 
         if (videoRef.current) {
           videoRef.current.srcObject = stream
-          await videoRef.current.play()
+          await videoRef.current.play().catch(() => { })
+        }
+
+        // Wait briefly for slow cameras whose first track ends during startup before starting MediaPipe loop
+        if (videoTrack && videoTrack.readyState !== 'live' && !hasRetried) {
+          await new Promise((r) => setTimeout(r, 350))
+          if (!cancelled) return init(true)
         }
 
         let mpDetectorReady = false
@@ -362,7 +392,7 @@ export default function ExamFaceMonitor({
       cancelled = true
       stopStreamNow()
     }
-  }, [renderW, renderH, active])
+  }, [renderW, renderH, active, retryKey])
 
   const cfg = getStatusConfig(status)
 
