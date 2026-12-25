@@ -1833,7 +1833,7 @@ export default function QuizPage() {
           studentExtendedSecondsRef.current = Math.max(0, Number(ts.time_extended_seconds))
         }
 
-        if (typeof ts.server_now_ms === 'number' && rttMs <= 4000) {
+        if (typeof ts.server_now_ms === 'number' && rttMs <= 1500) {
           serverClockOffsetRef.current = ts.server_now_ms + Math.round(rttMs / 2) - reqEndMs
         }
         const nowSynced = reqEndMs + serverClockOffsetRef.current
@@ -1841,12 +1841,12 @@ export default function QuizPage() {
         if (typeof ts.remaining_seconds === 'number') {
           const srvRem = Math.max(0, Number(ts.remaining_seconds))
           const prevDisplayed = timeLeftRef.current
-          if (typeof ts.adjusted_end_time_ms === 'number' && Number(ts.adjusted_end_time_ms) > 0) {
-            endTimeMsRef.current = Number(ts.adjusted_end_time_ms)
-          } else {
-            endTimeMsRef.current = nowSynced + srvRem * 1000
-          }
-          if (!prevDisplayed || srvPaused || srvRem === 0 || Math.abs(prevDisplayed - srvRem) >= 2) {
+          if (!prevDisplayed || endTimeMsRef.current <= 0 || srvPaused || srvRem === 0 || Math.abs(prevDisplayed - srvRem) >= 5) {
+            if (typeof ts.adjusted_end_time_ms === 'number' && Number(ts.adjusted_end_time_ms) > 0) {
+              endTimeMsRef.current = Number(ts.adjusted_end_time_ms)
+            } else {
+              endTimeMsRef.current = nowSynced + srvRem * 1000
+            }
             setTimeLeft(srvRem)
             timeLeftRef.current = srvRem
           }
@@ -1866,7 +1866,7 @@ export default function QuizPage() {
             const prevSec = sectionTimersRef.current[sn]
             const statusChanged = !prevSec || prevSec.status !== st || prevSec.expired !== exp
             const driftSecs = prevSec ? Math.abs(prevSec.remaining - srvSecRem) : 99
-            if (statusChanged || driftSecs >= 2 || srvPaused || srvSecRem === 0) {
+            if (statusChanged || driftSecs >= 5 || srvPaused || srvSecRem === 0 || !nextDeadlines[sn]) {
               sectionChanged = true
               nextMap[sn] = {
                 remaining: srvSecRem,
@@ -2141,7 +2141,7 @@ export default function QuizPage() {
             endTimeMsRef.current = Number(tick.adjusted_end_time_ms) + studentExtendedSecondsRef.current * 1000
           }
           setTimeLeft((prev) => {
-            if (Math.abs(prev - srvRem) >= 2 || srvRem === 0 || Boolean(tick?.paused)) {
+            if (Math.abs(prev - srvRem) >= 5 || srvRem === 0 || Boolean(tick?.paused)) {
               timeLeftRef.current = srvRem
               return srvRem
             }
@@ -3589,21 +3589,21 @@ export default function QuizPage() {
               style={{
                 display: 'inline-flex',
                 alignItems: 'center',
-                gap: 4,
+                gap: 6,
                 fontSize: '0.69rem',
                 fontWeight: 800,
                 color: violationCount > 0 ? '#FCA5A5' : '#7DD3FC',
                 fontFamily: 'monospace',
               }}
-              title="Look-away warnings (every 3 = 1 violation pt) & Violation points (max 3)"
+              title="Digit 1: Camera screen-focus warnings; Digit 2: Proctoring violations (multi-face, no-face >3s, screen exit, camera covered/off)"
             >
               {violationCount > 0 ? <IconAlert size={11} color="#F87171" /> : <IconShield size={11} color="#38BDF8" />}
-              <span>
-                {(() => {
-                  const perV = session?.proctoringConfig?.look_away_warnings_per_violation || 3
-                  const wPart = cameraWarningCount > 0 ? `W${((cameraWarningCount - 1) % perV) + 1}/${perV} · ` : ''
-                  return `${wPart}Pts ${violationCount}/${session?.violationThreshold || 3}`
-                })()}
+              <span data-testid="camera-warning-digit" style={{ color: cameraWarningCount > 0 ? '#FDE047' : '#94A3B8' }}>
+                Warn: {cameraWarningCount}/{session?.proctoringConfig?.look_away_warnings_per_violation || 3}
+              </span>
+              <span style={{ color: 'rgba(148, 163, 184, 0.4)' }}>&bull;</span>
+              <span data-testid="camera-violation-digit">
+                Violations: {violationCount}/{session?.violationThreshold || 3}
               </span>
             </span>
 

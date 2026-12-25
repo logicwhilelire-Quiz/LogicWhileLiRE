@@ -41,7 +41,7 @@ export default function InstitutionalStudentReportPage() {
   const [selectedExamCode, setSelectedExamCode] = useState<string>(initialExamCode)
   const [reportData, setReportData] = useState<any>(null)
   const [authNotice, setAuthNotice] = useState<string | null>(null)
-  const [activeTab, setActiveTab] = useState<'section_analysis' | 'comparison' | 'time_analysis' | 'progress' | 'activity'>('section_analysis')
+  const [activeTab, setActiveTab] = useState<'section_analysis' | 'comparison' | 'progress' | 'activity'>('section_analysis')
   const loadedKeyRef = useRef<string>('')
 
   useEffect(() => {
@@ -474,9 +474,8 @@ export default function InstitutionalStudentReportPage() {
           {[
             { id: 'section_analysis', label: '1. Section-Wise Analysis' },
             { id: 'comparison', label: '2. Cohort Comparison' },
-            ...(isStaffViewer ? [{ id: 'time_analysis', label: '3. Time Analysis' }] : []),
-            { id: 'progress', label: 'Multi-Assessment Progress' },
-            { id: 'activity', label: 'Enrollment & Integrity' },
+            { id: 'progress', label: '3. Multi-Assessment Progress' },
+            { id: 'activity', label: '4. Assessment Summary' },
           ].map((t) => (
             <button
               key={t.id}
@@ -705,40 +704,7 @@ export default function InstitutionalStudentReportPage() {
           </div>
         )}
 
-        {/* TAB 3: TIME ANALYSIS */}
-        {activeTab === 'time_analysis' && isStaffViewer && (
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 24 }}>
-            {hasAttempts ? (
-              <div style={{ background: 'rgba(8, 18, 50, 0.85)', border: '1px solid rgba(255, 180, 0, 0.2)', borderRadius: 12, padding: 24 }}>
-                <div style={{ fontSize: '0.88rem', fontWeight: 700, color: '#FFF', marginBottom: 14 }}>
-                  Recorded Exam Time Utilization
-                </div>
-                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: 16 }}>
-                  <div style={{ background: '#050B22', borderRadius: 10, padding: 16, border: '1px solid rgba(255, 122, 0, 0.3)' }}>
-                    <div style={{ fontSize: '0.72rem', color: '#FDBA74', fontWeight: 700, textTransform: 'uppercase' }}>Time Taken</div>
-                    <div style={{ fontSize: '1.5rem', fontWeight: 900, color: '#FF7A00', marginTop: 4 }}>{studentMeta.timeTakenMinutes} min</div>
-                  </div>
-                  <div style={{ background: '#050B22', borderRadius: 10, padding: 16, border: '1px solid rgba(255, 180, 0, 0.3)' }}>
-                    <div style={{ fontSize: '0.72rem', color: '#FFD000', fontWeight: 700, textTransform: 'uppercase' }}>Latest Exam</div>
-                    <div style={{ fontSize: '1.1rem', fontWeight: 800, color: '#FFF', marginTop: 6 }}>{studentMeta.testId}</div>
-                  </div>
-                </div>
-              </div>
-            ) : (
-              <div style={{ background: 'rgba(8, 18, 50, 0.85)', border: '1px solid rgba(255, 180, 0, 0.2)', borderRadius: 12, padding: 32, textAlign: 'center' }}>
-                <IconClock size={34} color="#FF7A00" />
-                <h3 style={{ fontSize: '1.1rem', fontWeight: 800, color: '#FFF', margin: '12px 0 6px' }}>
-                  No Time Telemetry Recorded
-                </h3>
-                <p style={{ margin: '0 auto', maxWidth: 460, fontSize: '0.84rem', color: '#94A3B8', lineHeight: 1.55 }}>
-                  Server-authoritative completion duration and pacing metrics will be recorded automatically when the candidate completes their first live assessment.
-                </p>
-              </div>
-            )}
-          </div>
-        )}
-
-        {/* TAB 4: MULTI-ASSESSMENT PROGRESS */}
+        {/* TAB 3: MULTI-ASSESSMENT PROGRESS */}
         {activeTab === 'progress' && (
           <div style={{ display: 'flex', flexDirection: 'column', gap: 24 }}>
             {hasAttempts && assessmentHistory.length > 0 ? (

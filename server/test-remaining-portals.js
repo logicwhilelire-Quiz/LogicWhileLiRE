@@ -344,7 +344,24 @@ async function run() {
     const repTxt = await stuPage.evaluate(() => document.body.innerText);
     assert.ok(repTxt.includes('24REM0001'), 'Institutional student report renders candidate details');
     assert.ok(!repTxt.includes('SECRET_ONLY_ADMIN_KEY'), 'SEC-1: Institutional report must never expose raw question text/answers');
-    console.log('  ✅ [Student Portal & Report] Dashboard security, 2-col layout & Institutional Report verified (zero leaked Q/A)');
+    assert.ok(!/Time Analysis|Per-Section Time Taken/i.test(repTxt), 'Institutional student report must not display Time Taken tabs');
+
+    // Navigate to ResultECPage BEFORE admin publishes: verify pending gate & zero Time Taken / Answers
+    await stuPage.goto(`${baseUrl}/result-ec/${examCode}`, { waitUntil: 'domcontentloaded' });
+    await stuPage.waitForTimeout(800);
+    const pendingTxt = await stuPage.evaluate(() => document.body.innerText);
+    assert.ok(pendingTxt.includes(examCode) && /pending|recorded safely/i.test(pendingTxt), 'Unpublished ResultECPage must show pending gate');
+    assert.ok(!/Time Taken|Complete Answer Sheet|Official Exam Key/i.test(pendingTxt), 'Unpublished ResultECPage must not show Time Taken or Answer Sheet');
+
+    // Now simulate Admin releasing results -> reload ResultECPage and verify Score, Correct, Wrong, Skipped & zero Answer Sheet / Time Taken / Integrity
+    await supabase.from('exam_codes').update({ results_published: true }).eq('exam_code', examCode);
+    await stuPage.reload({ waitUntil: 'domcontentloaded' });
+    await stuPage.waitForTimeout(900);
+    const resTxt = await stuPage.evaluate(() => document.body.innerText);
+    assert.ok(resTxt.includes(examCode), 'ResultECPage must show exam code');
+    assert.ok(/Score/i.test(resTxt) && /Correct/i.test(resTxt) && /Wrong/i.test(resTxt) && /Skipped/i.test(resTxt), 'ResultECPage must show Score, Correct, Wrong, and Skipped');
+    assert.ok(!/Complete Answer Sheet|Official Exam Key|Time Taken|Per-Section Time Taken|Integrity Index/i.test(resTxt), 'ResultECPage must NEVER display Complete Answer Sheet, Official Key, Time Taken, or Integrity Index');
+    console.log('  ✅ [Student Portal & Report] Dashboard security, ResultECPage (Admin gate + Score/Correct/Wrong/Skipped, zero Answers/Time/Integrity) & Report verified');
     await stuCtx.close();
 
     // ─── 6. Admin Portal: Staff Management CRUD + Sessions/Reports/Leaderboard/ExamPapers ───
