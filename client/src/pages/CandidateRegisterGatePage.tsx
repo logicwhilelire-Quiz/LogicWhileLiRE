@@ -11,6 +11,7 @@ import {
   DEFAULT_SECTION_PRESETS,
   getBranchesForCourse,
   formatBatchRange,
+  buildSectionChoices,
 } from '../constants/academicCatalog';
 
 interface DynamicCollege {
@@ -214,28 +215,27 @@ export default function CandidateRegisterGatePage() {
 
   // Sections strictly controlled by Admin hierarchy + editable catalog (filtered by college, course & branch)
   const sectionGroups = (() => {
-    const selectedBranchObj = allBranches.find(
-      (b) =>
-        String(b.code || '').toUpperCase() === String(form.branch_code || '').toUpperCase() &&
-        (!b.college_id || !form.college_id || String(b.college_id) === String(form.college_id))
-    );
+    const hasCourseFilter = Boolean(selectedCourse && selectedCourse !== 'ALL');
+    const hasBranchFilter = Boolean(form.branch_code);
     const matchingCohortIds = new Set(
       allBranches
         .filter(
           (b) =>
             (!form.college_id || !b.college_id || String(b.college_id) === String(form.college_id)) &&
-            (!selectedCourse || selectedCourse === 'ALL' || !b.degree || b.degree.toLowerCase() === selectedCourse.toLowerCase()) &&
-            (!form.branch_code || String(b.code || '').toUpperCase() === String(form.branch_code || '').toUpperCase())
+            (!hasCourseFilter || !b.degree || b.degree.toLowerCase() === selectedCourse.toLowerCase()) &&
+            (!hasBranchFilter || String(b.code || '').toUpperCase() === String(form.branch_code || '').toUpperCase())
         )
         .map((b) => String(b.id))
     );
-    const collegeSecs = allSections.filter((sec) => {
-      if (form.college_id && sec.college_id && String(sec.college_id) !== String(form.college_id)) return false;
-      if (sec.cohort_id && matchingCohortIds.size > 0 && !matchingCohortIds.has(String(sec.cohort_id))) {
-        return selectedBranchObj ? String(sec.cohort_id) === String(selectedBranchObj.id) : false;
-      }
-      return Boolean(sec.college_id && form.college_id && String(sec.college_id) === String(form.college_id));
-    });
+
+    const collegeScopedSecs = allSections.filter(
+      (sec) => sec.college_id && form.college_id && String(sec.college_id) === String(form.college_id)
+    );
+    const cohortMatchedSecs = collegeScopedSecs.filter(
+      (sec) => sec.cohort_id && matchingCohortIds.has(String(sec.cohort_id))
+    );
+    const collegeWideSecs = collegeScopedSecs.filter((sec) => !sec.cohort_id);
+
     const dedupe = (items: string[]) => {
       const seen = new Set<string>();
       return items.filter((v) => {
@@ -247,14 +247,23 @@ export default function CandidateRegisterGatePage() {
       });
     };
 
-    const configured = dedupe(collegeSecs.map((s) => String(s.name || '').trim()));
+    const configured = dedupe(
+      (cohortMatchedSecs.length > 0 ? cohortMatchedSecs : collegeWideSecs).map((s) => String(s.name || '').trim())
+    );
     const adminBase = dedupe(
       adminCatalogSections.length > 0
         ? adminCatalogSections
         : allSections.filter((s) => !s.college_id).map((s) => String(s.name || '').trim())
     );
     const fallbackSecs = adminBase.length > 0 ? adminBase : dedupe(DEFAULT_SECTION_PRESETS);
-    const unified = configured.length > 0 ? dedupe([...configured, ...fallbackSecs]) : fallbackSecs;
+
+    // If Admin configured college/cohort sections, show those exact scoped sections;
+    // otherwise generate branch/course-prefixed defaults so options update cleanly per selection.
+    const branchKey = form.branch_code || (hasCourseFilter ? selectedCourse.replace(/[^A-Za-z0-9]/g, '') : '');
+    const dynamicFallback = branchKey
+      ? dedupe([...buildSectionChoices([], branchKey), ...fallbackSecs])
+      : fallbackSecs;
+    const unified = configured.length > 0 ? configured : dynamicFallback;
 
     return {
       configured: unified,
