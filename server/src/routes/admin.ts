@@ -116,6 +116,7 @@ import {
   applyQuestionPaperToExam,
 } from '../controllers/questionPaperController';
 import { exportSavedQuestionPaper } from '../controllers/examPaperExportController';
+import { getStudentDataQualityReport } from '../controllers/candidateController';
 import { getLeaderboard } from '../controllers/adminController';
 import {
   listAcademicYears,
@@ -352,6 +353,7 @@ router.patch(
 );
 
 // ——— Student & Candidate Master Controls ———
+router.get('/students/data-quality-report', requireRole('super_admin', 'admin', 'inspector'), getStudentDataQualityReport);
 router.patch('/students/:id/block', requireRole('super_admin'), auditLog('BLOCK_STUDENT', 'students'), toggleStudentBlock);
 router.post('/students/:id/regenerate-gate-pass', requireRole('super_admin'), auditLog('REGENERATE_GATE_PASS', 'students'), regenerateStudentGatePass);
 

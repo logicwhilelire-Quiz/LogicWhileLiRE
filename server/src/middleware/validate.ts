@@ -311,11 +311,12 @@ export const candidateRegisterSchema = z
       .transform((val) => val.charAt(0).toUpperCase() + val.slice(1)),
     college_id: z.string().trim().min(1, 'College affiliation is required'),
     college_name: z.string().trim().optional(),
+    course: z.string().trim().optional(),
     year_of_passing: z
       .union([z.number(), z.string()])
       .transform((val) => Number(val))
-      .refine((val) => [2027, 2028, 2029, 2030].includes(val), {
-        message: 'Year of passing must be one of 2027, 2028, 2029, 2030',
+      .refine((val) => Number.isInteger(val) && val >= 1990 && val <= 2045, {
+        message: 'Passing year must be a valid year between 1990 and 2045',
       }),
     roll_number: z
       .string()
@@ -335,6 +336,7 @@ export const candidateRegisterSchema = z
       .regex(/^[A-Za-z0-9\s_-]+$/, 'Section contains invalid characters')
       .transform((val) => val.toUpperCase()),
     batch: z.string().optional(),
+    address: z.string().trim().optional(),
     email: z
       .string()
       .trim()

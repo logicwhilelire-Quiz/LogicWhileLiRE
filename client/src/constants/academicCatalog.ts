@@ -2,6 +2,7 @@ export interface CourseOption {
   value: string;
   label: string;
   fullName: string;
+  durationYears: number;
   defaultBranches: string[];
 }
 
@@ -16,66 +17,77 @@ export const COURSE_OPTIONS: CourseOption[] = [
     value: 'B.Tech',
     label: 'B.Tech',
     fullName: 'Bachelor of Technology',
+    durationYears: 4,
     defaultBranches: ['CSE', 'CSM', 'CSD', 'CSC', 'CSBS', 'IT', 'ECE', 'EEE', 'MECH', 'CIVIL', 'AI&DS', 'AI&ML'],
   },
   {
     value: 'B.E.',
     label: 'B.E.',
     fullName: 'Bachelor of Engineering',
+    durationYears: 4,
     defaultBranches: ['CSE', 'CSM', 'CSD', 'IT', 'ECE', 'EEE', 'MECH', 'CIVIL', 'AI&DS'],
   },
   {
     value: 'M.Tech',
     label: 'M.Tech',
     fullName: 'Master of Technology',
+    durationYears: 2,
     defaultBranches: ['CSE', 'AI&ML', 'DS', 'VLSI', 'POWER', 'STRUCTURAL', 'ECE'],
   },
   {
     value: 'MCA',
     label: 'MCA',
     fullName: 'Master of Computer Applications',
+    durationYears: 2,
     defaultBranches: ['MCA', 'CSE', 'AI&DS', 'CLOUD'],
   },
   {
     value: 'BCA',
     label: 'BCA',
     fullName: 'Bachelor of Computer Applications',
+    durationYears: 3,
     defaultBranches: ['BCA', 'CS', 'AI&DS', 'CLOUD'],
   },
   {
     value: 'B.Sc',
     label: 'B.Sc',
     fullName: 'Bachelor of Science',
+    durationYears: 3,
     defaultBranches: ['BSC-CS', 'BSC-DS', 'BSC-IT', 'BSC-MATH'],
   },
   {
     value: 'M.Sc',
     label: 'M.Sc',
     fullName: 'Master of Science',
+    durationYears: 2,
     defaultBranches: ['MSC-CS', 'MSC-DS', 'MSC-IT'],
   },
   {
     value: 'MBA',
     label: 'MBA',
     fullName: 'Master of Business Administration',
+    durationYears: 2,
     defaultBranches: ['MBA', 'FINANCE', 'HR', 'ANALYTICS', 'MARKETING'],
   },
   {
     value: 'BBA',
     label: 'BBA',
     fullName: 'Bachelor of Business Administration',
+    durationYears: 3,
     defaultBranches: ['BBA', 'ANALYTICS', 'FINANCE'],
   },
   {
     value: 'B.Com',
     label: 'B.Com',
     fullName: 'Bachelor of Commerce',
+    durationYears: 3,
     defaultBranches: ['BCOM', 'BCOM-CA'],
   },
   {
     value: 'Diploma',
     label: 'Diploma / Polytechnic',
     fullName: 'Diploma in Engineering',
+    durationYears: 3,
     defaultBranches: ['DCSE', 'DECE', 'DEEE', 'DMECH', 'DCIVIL'],
   },
 ];
@@ -138,6 +150,18 @@ export function getCourseOption(courseCode?: string | null): CourseOption | unde
   if (!courseCode) return undefined;
   const target = courseCode.trim().toLowerCase();
   return COURSE_OPTIONS.find((c) => c.value.toLowerCase() === target || c.label.toLowerCase() === target);
+}
+
+export function getCourseDurationYears(courseCode?: string | null): number {
+  const opt = getCourseOption(courseCode);
+  return opt?.durationYears || 4;
+}
+
+export function formatBatchRange(passingYear: number | string, courseCode?: string | null): string {
+  const yr = Number(passingYear);
+  if (!Number.isFinite(yr) || yr < 1990) return String(passingYear || '');
+  const span = getCourseDurationYears(courseCode);
+  return `${yr - span}–${yr}`;
 }
 
 export function getBranchesForCourse(courseCode?: string | null): BranchOption[] {

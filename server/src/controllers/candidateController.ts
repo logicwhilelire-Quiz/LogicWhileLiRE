@@ -243,11 +243,15 @@ export async function registerCandidate(req: Request, res: Response): Promise<vo
     };
     const token = jwtSecret ? jwt.sign(payload, jwtSecret, { expiresIn: STUDENT_JWT_EXPIRY }) : '';
     setStudentCookie(res, token);
+    const safeCand = { ...newCandidate };
+    delete (safeCand as any).password_hash;
+    delete (safeCand as any).verification_otp;
+    delete (safeCand as any).verification_token;
     res.status(201).json({
       success: true,
       message: 'Candidate registered and activated successfully',
       token,
-      candidate: { ...newCandidate, is_verified: true, is_active: true },
+      candidate: { ...safeCand, is_verified: true, is_active: true },
     });
     return;
   }
@@ -318,4 +322,74 @@ export async function getLobbyStatus(req: Request, res: Response): Promise<void>
     },
     timestamp: new Date().toISOString(),
   });
+}
+
+/**
+ * GET /api/admin/students/data-quality-report
+ * Read-only audit reporting duplicate (college_id, hall_ticket) and invalid/incomplete student rows (REG-6).
+ */
+export async function getStudentDataQualityReport(_req: Request, res: Response): Promise<void> {
+  try {
+    const { data: rows, error } = await supabase
+      .from('students')
+      .select('id, name, first_name, last_name, college_id, college_name, course, branch_code, section, year_of_passing, roll_number, hall_ticket, email, is_archived, is_active');
+
+    if (error) {
+      res.status(500).json({ success: false, error: error.message });
+      return;
+    }
+
+    const activeRows = (rows || []).filter((r: any) => r.is_archived !== true);
+    const seenPairs = new Map<string, any[]>();
+    const badHallTickets: any[] = [];
+    const missingHierarchy: any[] = [];
+
+    for (const st of activeRows) {
+      const ht = String(st.hall_ticket || st.roll_number || '').trim().toUpperCase();
+      const cid = String(st.college_id ?? '').trim();
+      const pairKey = `${cid}::${ht}`;
+      if (cid && ht) {
+        const group = seenPairs.get(pairKey) || [];
+        group.push({ id: st.id, name: st.name, hall_ticket: ht, college_id: cid, email: st.email });
+        seenPairs.set(pairKey, group);
+      }
+      if (!/^[A-Z0-9]{10}$/.test(ht)) {
+        badHallTickets.push({ id: st.id, name: st.name, hall_ticket: ht || null, college_id: cid || null });
+      }
+      if (!cid || !st.branch_code || !st.section || !st.year_of_passing) {
+        missingHierarchy.push({
+          id: st.id,
+          name: st.name,
+          hall_ticket: ht || null,
+          missing: [
+            !cid ? 'college_id' : null,
+            !st.branch_code ? 'branch_code' : null,
+            !st.section ? 'section' : null,
+            !st.year_of_passing ? 'year_of_passing' : null,
+          ].filter(Boolean),
+        });
+      }
+    }
+
+    const duplicatePairs: Array<{ college_id: string; hall_ticket: string; count: number; rows: any[] }> = [];
+    for (const [k, group] of seenPairs.entries()) {
+      if (group.length > 1) {
+        const [cid, ht] = k.split('::');
+        duplicatePairs.push({ college_id: cid, hall_ticket: ht, count: group.length, rows: group });
+      }
+    }
+
+    res.json({
+      success: true,
+      total_active_students: activeRows.length,
+      duplicate_college_hall_ticket_count: duplicatePairs.length,
+      bad_hall_ticket_count: badHallTickets.length,
+      missing_hierarchy_count: missingHierarchy.length,
+      duplicate_college_hall_tickets: duplicatePairs,
+      bad_hall_tickets: badHallTickets,
+      missing_hierarchy: missingHierarchy,
+    });
+  } catch (err: any) {
+    res.status(500).json({ success: false, error: err?.message || 'Failed to generate data quality report' });
+  }
 }

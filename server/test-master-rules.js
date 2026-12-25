@@ -501,7 +501,75 @@ async function main() {
     assert.deepStrictEqual(sDynRefresh.data.questions.map((q) => q.options), sDyn.data.questions.map((q) => q.options), 'EX-3: Refresh preserves exact option order');
     console.log('  ✅ [EX-1..EX-5] IST window enforcement, dynamic sections, refresh-stable shuffle verified');
 
-    console.log('\n🎉 ALL PHASE 1–3 MASTER RULES TESTS PASSED!\n');
+    // ────────────────────────────────────────────────────────────────────────
+    // PHASE 4: REGISTRATION & STUDENT DATA QUALITY (REG-1..REG-7)
+    // ────────────────────────────────────────────────────────────────────────
+    const metaRes = await requestJson(baseUrl, 'GET', '/api/v1/assessment/metadata');
+    assert.strictEqual(metaRes.status, 200);
+    assert.ok(Array.isArray(metaRes.data.courses) && metaRes.data.courses.includes('B.Tech'), 'REG-2/4: Admin courses list present');
+    assert.ok(Array.isArray(metaRes.data.sections) && metaRes.data.sections.length >= 4, 'REG-4: Admin-managed sections present');
+
+    const regValid = await requestJson(baseUrl, 'POST', '/api/v1/assessment/register-candidate?skip_otp=true', {
+      first_name: 'Kiran',
+      last_name: 'Kumar',
+      roll_number: '24MTC00091',
+      college_id: '995',
+      college_name: 'Master Test College',
+      course: 'B.Tech',
+      branch_code: 'CSE',
+      section: 'A',
+      year_of_passing: 2028,
+      email: 'kiran.m4@test.edu',
+      contact_number: '9876543210',
+      password: 'Password@123',
+      confirm_password: 'Password@123',
+    });
+    assert.strictEqual(regValid.status, 201, `REG-1/5/6 valid register failed: ${JSON.stringify(regValid.data)}`);
+    assert.strictEqual(regValid.data.candidate?.password_hash, undefined, 'Password hash must never reach client');
+
+    // Duplicate (college_id, hall_ticket) must reject with 409
+    const regDup = await requestJson(baseUrl, 'POST', '/api/v1/assessment/register-candidate?skip_otp=true', {
+      first_name: 'Dup',
+      last_name: 'User',
+      roll_number: '24MTC00091',
+      college_id: '995',
+      course: 'B.Tech',
+      branch_code: 'CSE',
+      section: 'A',
+      year_of_passing: 2028,
+      email: 'kiran.dup@test.edu',
+      contact_number: '9876543211',
+      password: 'Password@123',
+      confirm_password: 'Password@123',
+    });
+    assert.strictEqual(regDup.status, 409, 'REG-6: Duplicate college + hall ticket must be rejected with 409');
+
+    // Report existing bad/duplicate records read-only
+    await supabase.from('students').insert({
+      id: '00000000-0000-4000-8000-000000009901',
+      name: 'Bad Record Row',
+      hall_ticket: 'BAD',
+      roll_number: 'BAD',
+      college_id: 995,
+      email: 'badrec@test.edu',
+      is_archived: false,
+      is_active: true,
+    });
+    const dqRes = await requestJson(baseUrl, 'GET', '/api/admin/students/data-quality-report', null, { Authorization: `Bearer ${adminToken}` });
+    assert.strictEqual(dqRes.status, 200);
+    assert.ok(dqRes.data.bad_hall_ticket_count >= 1, 'REG-6: Bad hall ticket records must be reported read-only');
+    assert.ok(dqRes.data.missing_hierarchy_count >= 1, 'REG-6: Missing hierarchy fields must be reported read-only');
+    const dqBlocked = await requestJson(baseUrl, 'GET', '/api/admin/students/data-quality-report', null, { Authorization: `Bearer ${stuAToken}` });
+    assert.ok([401, 403].includes(dqBlocked.status), 'REG-6 report is admin-only');
+
+    // REG-7: Student cannot edit profile via student endpoints; forgot-password remains open
+    const tryEditProfile = await requestJson(baseUrl, 'PATCH', '/api/student/me', { name: 'Hacked' }, { Authorization: `Bearer ${stuAToken}` });
+    assert.ok([403, 404, 405].includes(tryEditProfile.status), 'REG-7: Student profile must not be editable by student');
+    const forgotRes = await requestJson(baseUrl, 'POST', '/api/auth/forgot-password', { email: 'kiran.m4@test.edu' });
+    assert.strictEqual(forgotRes.status, 200, 'REG-7: Forgot password must continue working');
+    console.log('  ✅ [REG-1..REG-7] Registration validation, duplicate check, data quality report & locked student profile verified');
+
+    console.log('\n🎉 ALL PHASE 1–4 MASTER RULES TESTS PASSED!\n');
   } finally {
     await new Promise((resolve) => server.close(resolve));
     if (httpServer && httpServer.listening) {

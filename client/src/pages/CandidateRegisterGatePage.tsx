@@ -10,6 +10,7 @@ import {
   COURSE_OPTIONS,
   DEFAULT_SECTION_PRESETS,
   getBranchesForCourse,
+  formatBatchRange,
 } from '../constants/academicCatalog';
 
 interface DynamicCollege {
@@ -211,11 +212,30 @@ export default function CandidateRegisterGatePage() {
     return Array.from(set).sort((a, b) => a - b);
   })();
 
-  // Sections strictly controlled by Admin hierarchy + editable catalog
+  // Sections strictly controlled by Admin hierarchy + editable catalog (filtered by college, course & branch)
   const sectionGroups = (() => {
-    const collegeSecs = allSections.filter(
-      (sec) => sec.college_id && form.college_id && String(sec.college_id) === String(form.college_id)
+    const selectedBranchObj = allBranches.find(
+      (b) =>
+        String(b.code || '').toUpperCase() === String(form.branch_code || '').toUpperCase() &&
+        (!b.college_id || !form.college_id || String(b.college_id) === String(form.college_id))
     );
+    const matchingCohortIds = new Set(
+      allBranches
+        .filter(
+          (b) =>
+            (!form.college_id || !b.college_id || String(b.college_id) === String(form.college_id)) &&
+            (!selectedCourse || selectedCourse === 'ALL' || !b.degree || b.degree.toLowerCase() === selectedCourse.toLowerCase()) &&
+            (!form.branch_code || String(b.code || '').toUpperCase() === String(form.branch_code || '').toUpperCase())
+        )
+        .map((b) => String(b.id))
+    );
+    const collegeSecs = allSections.filter((sec) => {
+      if (form.college_id && sec.college_id && String(sec.college_id) !== String(form.college_id)) return false;
+      if (sec.cohort_id && matchingCohortIds.size > 0 && !matchingCohortIds.has(String(sec.cohort_id))) {
+        return selectedBranchObj ? String(sec.cohort_id) === String(selectedBranchObj.id) : false;
+      }
+      return Boolean(sec.college_id && form.college_id && String(sec.college_id) === String(form.college_id));
+    });
     const dedupe = (items: string[]) => {
       const seen = new Set<string>();
       return items.filter((v) => {
@@ -272,20 +292,13 @@ export default function CandidateRegisterGatePage() {
   const handleCollegeChange = (e: React.ChangeEvent<HTMLSelectElement>) => {
     const selectedId = e.target.value;
     const found = colleges.find((c) => String(c.id) === selectedId);
-    const matchingBranches = allBranches.filter(
-      (b) => !b.college_id || String(b.college_id) === String(selectedId)
-    );
-    const collegeSecs = allSections
-      .filter((sec) => sec.college_id && String(sec.college_id) === String(selectedId))
-      .map((sec) => String(sec.name || '').trim())
-      .filter(Boolean);
-    const nextBranch = matchingBranches[0]?.code || form.branch_code;
+    // REG-3: Changing parent College clears old child values (Branch, Section) cleanly
     setForm((prev) => ({
       ...prev,
       college_id: selectedId,
       college_name: found ? found.name : selectedId,
-      branch_code: nextBranch,
-      section: collegeSecs[0] || DEFAULT_SECTION_PRESETS[0] || prev.section,
+      branch_code: '',
+      section: '',
     }));
   };
 
@@ -324,9 +337,6 @@ export default function CandidateRegisterGatePage() {
     }
     if (!form.contact_number || form.contact_number.length !== 10) {
       errs.contact_number = 'Valid 10-digit mobile contact number is required.';
-    }
-    if (!form.address || form.address.trim().length < 4) {
-      errs.address = 'Student address / campus area is required (e.g. City, Block or Hostel).';
     }
     if (!passwordChecks.length || !passwordChecks.uppercase || !passwordChecks.number || !passwordChecks.special) {
       errs.password = 'Password must meet all complexity requirements.';
@@ -816,7 +826,7 @@ export default function CandidateRegisterGatePage() {
                 <div style={{ marginTop: 16 }}>
                   <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 6 }}>
                     <label style={{ display: 'block', fontSize: '0.82rem', fontWeight: 700, color: '#334155', margin: 0 }}>
-                      ROLL NUMBER / HALL TICKET NO (10 CHARS) <span style={{ color: '#EF4444' }}>*</span>
+                      HALL TICKET NUMBER (10 CHARS) <span style={{ color: '#EF4444' }}>*</span>
                     </label>
                     <span style={{ fontSize: '0.72rem', fontWeight: 700, color: form.roll_number.length === 10 ? '#059669' : '#64748B' }}>
                       {form.roll_number.length}/10
@@ -855,7 +865,7 @@ export default function CandidateRegisterGatePage() {
                   {/* College Select */}
                   <div>
                     <label style={{ display: 'block', fontSize: '0.82rem', fontWeight: 700, color: '#334155', marginBottom: 6 }}>
-                      COLLEGE / CAMPUS AFFILIATION <span style={{ color: '#EF4444' }}>*</span>
+                      COLLEGE <span style={{ color: '#EF4444' }}>*</span>
                     </label>
                     <select
                       id="gate-college"
@@ -881,11 +891,11 @@ export default function CandidateRegisterGatePage() {
                     </select>
                   </div>
 
-                  {/* Course, Branch, Batch, Section 2x2 Grid */}
+                  {/* Course, Branch, Section, Passing Year (REG-1 exact order) */}
                   <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(280px, 1fr))', gap: 16 }}>
                     <div>
                       <label style={{ display: 'block', fontSize: '0.82rem', fontWeight: 700, color: '#334155', marginBottom: 6 }}>
-                        COURSE / PROGRAM <span style={{ color: '#EF4444' }}>*</span>
+                        COURSE <span style={{ color: '#EF4444' }}>*</span>
                       </label>
                       <select
                         id="gate-course"
@@ -893,14 +903,8 @@ export default function CandidateRegisterGatePage() {
                         onChange={(e) => {
                           const nextCourse = e.target.value;
                           setSelectedCourse(nextCourse);
-                          const matching = allBranches.filter(
-                            (b) =>
-                              nextCourse === 'ALL' ||
-                              String(b.degree || '').toLowerCase() === nextCourse.toLowerCase()
-                          );
-                          const fallbackMatching = getBranchesForCourse(nextCourse);
-                          const nextBranch = matching[0]?.code || fallbackMatching[0]?.code || form.branch_code;
-                          setForm((prev) => ({ ...prev, branch_code: nextBranch }));
+                          // REG-3: Changing Course clears old Branch & Section child values immediately
+                          setForm((prev) => ({ ...prev, branch_code: '', section: '' }));
                         }}
                         style={{
                           width: '100%',
@@ -913,7 +917,7 @@ export default function CandidateRegisterGatePage() {
                           boxSizing: 'border-box',
                         }}
                       >
-                        <option value="ALL">All Programs</option>
+                        <option value="ALL">All Courses</option>
                         {adminCourses.map((courseVal) => {
                           const meta = COURSE_OPTIONS.find((c) => c.value.toLowerCase() === courseVal.toLowerCase());
                           return (
@@ -927,12 +931,12 @@ export default function CandidateRegisterGatePage() {
 
                     <div>
                       <label style={{ display: 'block', fontSize: '0.82rem', fontWeight: 700, color: '#334155', marginBottom: 6 }}>
-                        BRANCH / COHORT <span style={{ color: '#EF4444' }}>*</span>
+                        BRANCH <span style={{ color: '#EF4444' }}>*</span>
                       </label>
                       <select
                         id="gate-branch"
                         value={form.branch_code}
-                        onChange={(e) => setForm((prev) => ({ ...prev, branch_code: e.target.value }))}
+                        onChange={(e) => setForm((prev) => ({ ...prev, branch_code: e.target.value, section: '' }))}
                         required
                         style={{
                           width: '100%',
@@ -945,15 +949,12 @@ export default function CandidateRegisterGatePage() {
                           boxSizing: 'border-box',
                         }}
                       >
-                        {availableBranches.length > 0 ? (
-                          availableBranches.map((br) => (
-                            <option key={br.id || br.code} value={br.code}>
-                              {br.label || br.code}
-                            </option>
-                          ))
-                        ) : (
-                          <option value="CSE">Computer Science & Engineering (CSE)</option>
-                        )}
+                        <option value="">-- Select Branch --</option>
+                        {availableBranches.map((br) => (
+                          <option key={br.id || br.code} value={br.code}>
+                            {br.label || br.code}
+                          </option>
+                        ))}
                       </select>
                       {errors.branch_code && (
                         <span style={{ color: '#EF4444', fontSize: '0.74rem' }}>{errors.branch_code}</span>
@@ -962,7 +963,39 @@ export default function CandidateRegisterGatePage() {
 
                     <div>
                       <label style={{ display: 'block', fontSize: '0.82rem', fontWeight: 700, color: '#334155', marginBottom: 6 }}>
-                        YEAR OF PASSING (BATCH) <span style={{ color: '#EF4444' }}>*</span>
+                        SECTION <span style={{ color: '#EF4444' }}>*</span>
+                      </label>
+                      <select
+                        id="gate-section"
+                        value={form.section}
+                        onChange={(e) => setForm((prev) => ({ ...prev, section: e.target.value }))}
+                        required
+                        style={{
+                          width: '100%',
+                          padding: '10px 14px',
+                          borderRadius: 6,
+                          border: errors.section ? '1.5px solid #EF4444' : '1px solid #CBD5E1',
+                          backgroundColor: '#FFFFFF',
+                          color: '#0F172A',
+                          fontSize: '0.92rem',
+                          boxSizing: 'border-box',
+                        }}
+                      >
+                        <option value="">-- Select Section --</option>
+                        {sectionGroups.all.map((sec) => (
+                          <option key={`sec-${sec}`} value={sec}>
+                            {sec.length === 1 ? `Section ${sec}` : sec}
+                          </option>
+                        ))}
+                      </select>
+                      {errors.section && (
+                        <span style={{ color: '#EF4444', fontSize: '0.74rem' }}>{errors.section}</span>
+                      )}
+                    </div>
+
+                    <div>
+                      <label style={{ display: 'block', fontSize: '0.82rem', fontWeight: 700, color: '#334155', marginBottom: 6 }}>
+                        PASSING YEAR (BATCH) <span style={{ color: '#EF4444' }}>*</span>
                       </label>
                       <select
                         id="gate-batch"
@@ -989,7 +1022,7 @@ export default function CandidateRegisterGatePage() {
                       >
                         {passingYearOptions.map((yr) => (
                           <option key={yr} value={String(yr)}>
-                            {yr}
+                            {formatBatchRange(yr, selectedCourse)}
                           </option>
                         ))}
                         <option value="CUSTOM">Other / Custom Passing Year…</option>
@@ -1017,34 +1050,6 @@ export default function CandidateRegisterGatePage() {
                           }}
                         />
                       )}
-                    </div>
-
-                    <div>
-                      <label style={{ display: 'block', fontSize: '0.82rem', fontWeight: 700, color: '#334155', marginBottom: 6 }}>
-                        COLLEGE SECTION <span style={{ color: '#EF4444' }}>*</span>
-                      </label>
-                      <select
-                        id="gate-section"
-                        value={form.section}
-                        onChange={(e) => setForm((prev) => ({ ...prev, section: e.target.value }))}
-                        required
-                        style={{
-                          width: '100%',
-                          padding: '10px 14px',
-                          borderRadius: 6,
-                          border: '1px solid #CBD5E1',
-                          backgroundColor: '#FFFFFF',
-                          color: '#0F172A',
-                          fontSize: '0.92rem',
-                          boxSizing: 'border-box',
-                        }}
-                      >
-                        {sectionGroups.all.map((sec) => (
-                          <option key={`sec-${sec}`} value={sec}>
-                            {sec.length === 1 ? `Section ${sec}` : sec}
-                          </option>
-                        ))}
-                      </select>
                     </div>
                   </div>
                 </div>
@@ -1108,29 +1113,6 @@ export default function CandidateRegisterGatePage() {
                     />
                     {errors.contact_number && <span style={{ color: '#EF4444', fontSize: '0.74rem' }}>{errors.contact_number}</span>}
                   </div>
-                </div>
-
-                <div style={{ marginBottom: 16 }}>
-                  <label style={{ display: 'block', fontSize: '0.82rem', fontWeight: 700, color: '#334155', marginBottom: 6 }}>
-                    STUDENT ADDRESS / EXAM AREA <span style={{ color: '#EF4444' }}>*</span>
-                  </label>
-                  <input
-                    id="gate-address"
-                    type="text"
-                    required
-                    value={form.address}
-                    onChange={(e) => setForm((prev) => ({ ...prev, address: e.target.value }))}
-                    placeholder="e.g. Vijayawada · Campus Block B / City & Area"
-                    style={{
-                      width: '100%',
-                      padding: '10px 14px',
-                      borderRadius: 6,
-                      border: errors.address ? '1.5px solid #EF4444' : '1px solid #CBD5E1',
-                      fontSize: '0.92rem',
-                      boxSizing: 'border-box',
-                    }}
-                  />
-                  {errors.address && <span style={{ color: '#EF4444', fontSize: '0.74rem' }}>{errors.address}</span>}
                 </div>
 
                 <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(240px, 1fr))', gap: 16 }}>
