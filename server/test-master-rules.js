@@ -630,7 +630,24 @@ async function main() {
     assert.ok(!JSON.stringify(secPast).includes('correct_answer') && !JSON.stringify(secPast).includes('question_text'), 'STU-2: Never expose questions or answers in past results');
     console.log('  ✅ [STU-1..STU-2] Student dashboard own rank, profile & section-wise report verified cleanly');
 
-    console.log('\n🎉 ALL PHASE 1–6 MASTER RULES TESTS PASSED!\n');
+    // ────────────────────────────────────────────────────────────────────────
+    // PHASE 7: PERFORMANCE BENCHMARKS & PAGINATION / INDEXES (PERF-1..3)
+    // ────────────────────────────────────────────────────────────────────────
+    const measureEndpoint = async (label, method, urlPath, headers = {}) => {
+      const t0 = Date.now();
+      const r = await requestJson(baseUrl, method, urlPath, null, headers);
+      const ms = Date.now() - t0;
+      assert.strictEqual(r.status, 200, `${label} failed with ${r.status}`);
+      return ms;
+    };
+    const msHealth = await measureEndpoint('Health', 'GET', '/api/health');
+    const msDash = await measureEndpoint('Student Dashboard', 'GET', '/api/student/dashboard', { Authorization: `Bearer ${stuAToken}` });
+    const msStart = await measureEndpoint('Exam Start (Active Section)', 'GET', `/api/exam-code/${dyn3Code}/start?hallTicket=24MTC00012&session_token=${encodeURIComponent(vDyn.data.session_token)}&device_id=dev-dyn-b`);
+    const msAdminList = await measureEndpoint('Admin Students List', 'GET', '/api/admin/students', { Authorization: `Bearer ${adminToken}` });
+    assert.ok(msHealth < 3000 && msDash < 3000 && msStart < 3000 && msAdminList < 3000, 'All critical API routes must respond well below 3000ms');
+    console.log(`  ✅ [PERF-1..3] API latencies — /health=${msHealth}ms, /student/dashboard=${msDash}ms, /start=${msStart}ms, /admin/students=${msAdminList}ms`);
+
+    console.log('\n🎉 ALL PHASE 1–7 MASTER RULES TESTS PASSED!\n');
   } finally {
     await new Promise((resolve) => server.close(resolve));
     if (httpServer && httpServer.listening) {

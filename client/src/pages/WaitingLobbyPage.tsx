@@ -147,6 +147,8 @@ export default function WaitingLobbyPage() {
   const [showProctorDesk, setShowProctorDesk] = useState(false);
   const [camCheckStatus, setCamCheckStatus] = useState<'pending' | 'checking' | 'verified' | 'denied'>('pending');
   const [camCheckError, setCamCheckError] = useState('');
+  const [lobbyProctoringEnabled, setLobbyProctoringEnabled] = useState<boolean | null>(null);
+  const camInitStartedRef = useRef(false);
   const [facePreload, setFacePreload] = useState<FacePreloadProgress>({
     status: 'idle',
     percent: 0,
@@ -274,8 +276,17 @@ export default function WaitingLobbyPage() {
   };
 
   useEffect(() => {
-    runLobbyCameraCheck();
-    runFaceModelPreload();
+    // Only request camera & preload MediaPipe face model once exam confirms camera proctoring is enabled (CAM-9 / PERF-2)
+    if (lobbyProctoringEnabled === true && !camInitStartedRef.current) {
+      camInitStartedRef.current = true;
+      runLobbyCameraCheck();
+      runFaceModelPreload();
+    } else if (lobbyProctoringEnabled === false) {
+      stopLobbyCameraPreview();
+    }
+  }, [lobbyProctoringEnabled, contestId]);
+
+  useEffect(() => {
     return () => {
       stopLobbyCameraPreview();
     };
@@ -371,6 +382,8 @@ export default function WaitingLobbyPage() {
         const res = await getExamLobbyStats(contestId);
         const d = res.data;
         if (!isMounted) return;
+        const procEnabled = (d as any)?.proctoring_enabled !== false;
+        setLobbyProctoringEnabled(procEnabled);
         if (Array.isArray(d?.waiting_students) && d.waiting_students.length > 0) {
           setParticipants(d.waiting_students);
         }
@@ -1283,7 +1296,9 @@ export default function WaitingLobbyPage() {
                 {[
                   { ok: true, label: "100% Identity Uniqueness confirmed" },
                   { ok: connected, label: `WebSocket Gateway ${connected ? `connected (${latency ?? "-"}ms)` : "reconnecting..."}` },
-                  { ok: camCheckStatus === 'verified', label: camCheckStatus === 'verified' ? "Webcam Full-Frame Device Check passed" : camCheckStatus === 'checking' ? "Requesting webcam permission..." : "Webcam check required before exam launch" },
+                  lobbyProctoringEnabled === false
+                    ? { ok: true, label: "Camera Off Mode — No Webcam Required" }
+                    : { ok: camCheckStatus === 'verified', label: camCheckStatus === 'verified' ? "Webcam Full-Frame Device Check passed" : camCheckStatus === 'checking' ? "Requesting webcam permission..." : "Webcam check required before exam launch" },
                   { ok: true, label: "Single-session browser mutex active" },
                   { ok: true, label: "Dynamic question & option SWAP randomized" },
                 ].map((item, i) => (
@@ -1295,6 +1310,11 @@ export default function WaitingLobbyPage() {
                   </div>
                 ))}
               </div>
+              {lobbyProctoringEnabled === false ? (
+                <div style={{ marginTop: 12, paddingTop: 12, borderTop: "1px solid var(--color-border)", fontSize: "0.78rem", color: "#34D399", fontWeight: 700 }}>
+                  Camera proctoring is OFF for this exam. No camera permission or face model download required.
+                </div>
+              ) : (
               <div style={{ marginTop: 12, paddingTop: 12, borderTop: "1px solid var(--color-border)" }}>
                 <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 8 }}>
                   <span style={{ fontSize: "0.72rem", fontWeight: 800, color: camCheckStatus === 'verified' ? 'var(--lw-emerald-text, #34D399)' : '#DC2626', textTransform: 'uppercase' }}>
@@ -1409,6 +1429,7 @@ export default function WaitingLobbyPage() {
                   )}
                 </div>
               </div>
+              )}
             </div>
           </div>
 

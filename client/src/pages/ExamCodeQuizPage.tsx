@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback, useRef } from 'react'
+import { useState, useEffect, useCallback, useRef, lazy, Suspense } from 'react'
 import { useParams, useNavigate, useLocation } from 'react-router-dom'
 import { motion, AnimatePresence } from 'framer-motion'
 import axios from 'axios'
@@ -7,9 +7,10 @@ import { API_BASE_URL, SOCKET_URL } from '../lib/config'
 import { getClientDeviceId, getClientTabId, setStoredTabToken } from '../lib/deviceIdentity'
 import { supabase } from '../lib/supabaseClient'
 import ExamQuestionCard from '../components/exam/ExamQuestionCard'
-import ExamCodeEditor from '../components/exam/ExamCodeEditor'
-import ExamFaceMonitor from '../components/exam/ExamFaceMonitor'
 import ExamTimerProgress from '../components/exam/ExamTimerProgress'
+
+const ExamCodeEditor = lazy(() => import('../components/exam/ExamCodeEditor'))
+const ExamFaceMonitor = lazy(() => import('../components/exam/ExamFaceMonitor'))
 import BrandLogo from '../components/BrandLogo'
 import ThemeToggle from '../components/ui/ThemeToggle'
 import LogicWhileLiRELoader from '../components/LogicWhileLiRELoader'
@@ -3510,7 +3511,9 @@ export default function QuizPage() {
           <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 3 }}>
             {session?.proctoringEnabled !== false ? (
               <>
-                <ExamFaceMonitor onStatusChange={handleFaceStatus} shape="card" width={142} height={64} active={!isTerminated && !submitting && !hasExitedExam} />
+                <Suspense fallback={<div style={{ width: 142, height: 64, borderRadius: 8, background: 'rgba(15, 23, 42, 0.85)', border: '1px solid rgba(56, 189, 248, 0.28)', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: '0.62rem', color: '#94A3B8' }}>Cam loading…</div>}>
+                  <ExamFaceMonitor onStatusChange={handleFaceStatus} shape="card" width={142} height={64} active={!isTerminated && !submitting && !hasExitedExam} />
+                </Suspense>
                 <span
                   style={{
                     fontSize: '0.6rem',
@@ -4387,23 +4390,25 @@ export default function QuizPage() {
                   <IconFileText size={15} color="#38BDF8" />
                   <span><strong>Manual Evaluation:</strong> Coding solutions are submitted for instructor manual review and are not included in the instant live MCQ auto-grade.</span>
                 </div>
-                <ExamCodeEditor
-                  key={currentQuestion.id}
-                  value={codeAnswers[currentQuestion.id] || ''}
-                  onChange={handleCodeAnswer}
-                  height={405}
-                  questionId={String(currentQuestion.id)}
-                  examCode={examCode}
-                  sessionToken={sessionTokenRef.current}
-                  testCases={currentQuestion.test_cases || []}
-                  onRunComplete={result => {
-                    setRunResult({ output: result.output, error: result.stderr })
-                    if (result.passed && result.passed > 0) {
-                      // Mark as answered
-                      handleCodeAnswer(codeAnswers[currentQuestion.id] || '')
-                    }
-                  }}
-                />
+                <Suspense fallback={<div style={{ height: 405, borderRadius: 10, background: 'rgba(15, 23, 42, 0.8)', border: '1px solid rgba(56, 189, 248, 0.25)', display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#94A3B8', fontSize: '0.85rem' }}>Loading code editor…</div>}>
+                  <ExamCodeEditor
+                    key={currentQuestion.id}
+                    value={codeAnswers[currentQuestion.id] || ''}
+                    onChange={handleCodeAnswer}
+                    height={405}
+                    questionId={String(currentQuestion.id)}
+                    examCode={examCode}
+                    sessionToken={sessionTokenRef.current}
+                    testCases={currentQuestion.test_cases || []}
+                    onRunComplete={result => {
+                      setRunResult({ output: result.output, error: result.stderr })
+                      if (result.passed && result.passed > 0) {
+                        // Mark as answered
+                        handleCodeAnswer(codeAnswers[currentQuestion.id] || '')
+                      }
+                    }}
+                  />
+                </Suspense>
 
                 {/* Navigation for coding mode */}
                 <div style={{ display: 'flex', justifyContent: 'space-between', gap: 10 }}>
