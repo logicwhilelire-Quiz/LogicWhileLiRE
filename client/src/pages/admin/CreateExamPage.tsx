@@ -131,6 +131,12 @@ export interface ExamMeta {
   watermark_opacity: number
   is_leaderboard_public: boolean
   max_violations: number
+  grace_period_seconds: number
+  no_face_points: number
+  multi_face_points: number
+  look_away_warnings_per_violation: number
+  look_away_points: number
+  camera_off_suspend_seconds: number
   section_meta?: ExamSectionMeta[]
 }
 
@@ -2181,39 +2187,90 @@ function Step5QuestionPaper({
           })}
         </div>
 
-        {/* Configurable Tab Violation Limit + Watermark Opacity */}
-        <div style={{ marginTop: 14, display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(260px, 1fr))', gap: 14 }}>
-          <div style={{ padding: '14px 16px', background: 'rgba(10, 20, 52, 0.36)', border: '1px solid var(--glass-border)', borderRadius: 14 }}>
-            <label style={{ display: 'block', fontSize: '0.74rem', fontWeight: 800, color: '#FF7A00', marginBottom: 6, textTransform: 'uppercase', letterSpacing: '0.04em' }}>
-              Maximum Tab Violations Allowed Before Auto-Lockout
+        {/* Configurable Per-Exam Proctoring Points, Warnings & Grace Time */}
+        <div style={{ marginTop: 14, display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: 12 }}>
+          <div style={{ padding: '12px 14px', background: 'rgba(10, 20, 52, 0.36)', border: '1px solid var(--glass-border)', borderRadius: 14 }}>
+            <label style={{ display: 'block', fontSize: '0.72rem', fontWeight: 800, color: '#FF7A00', marginBottom: 6, textTransform: 'uppercase', letterSpacing: '0.04em' }}>
+              Maximum Violation Points (Default: 3)
             </label>
-            <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
-              <input
-                type="number"
-                min={1}
-                max={20}
-                value={form.max_violations || 3}
-                onChange={e => setForm(p => ({ ...p, max_violations: Math.max(1, parseInt(e.target.value) || 3) }))}
-                style={{
-                  width: 82,
-                  padding: '7px 10px',
-                  borderRadius: 10,
-                  background: 'var(--glass-bg-strong)',
-                  border: '1px solid rgba(255, 122, 0, 0.45)',
-                  color: 'var(--color-text)',
-                  fontSize: '0.92rem',
-                  fontWeight: 800,
-                  textAlign: 'center',
-                }}
-              />
-              <span style={{ fontSize: '0.76rem', color: 'var(--color-text-muted)' }}>
-                Tab switches &amp; camera/fullscreen violations before auto-lockout (shown on instructions).
-              </span>
-            </div>
+            <input
+              type="number"
+              min={1}
+              max={20}
+              value={form.max_violations || 3}
+              onChange={e => setForm(p => ({ ...p, max_violations: Math.max(1, parseInt(e.target.value) || 3) }))}
+              style={{
+                width: 90,
+                padding: '7px 10px',
+                borderRadius: 10,
+                background: 'var(--glass-bg-strong)',
+                border: '1px solid rgba(255, 122, 0, 0.45)',
+                color: 'var(--color-text)',
+                fontSize: '0.92rem',
+                fontWeight: 800,
+                textAlign: 'center',
+              }}
+            />
           </div>
 
-          <div style={{ padding: '14px 16px', background: 'rgba(10, 20, 52, 0.36)', border: '1px solid var(--glass-border)', borderRadius: 14 }}>
-            <label style={{ display: 'block', fontSize: '0.74rem', fontWeight: 800, color: '#FFB400', marginBottom: 6, textTransform: 'uppercase', letterSpacing: '0.04em' }}>
+          <div style={{ padding: '12px 14px', background: 'rgba(10, 20, 52, 0.36)', border: '1px solid var(--glass-border)', borderRadius: 14 }}>
+            <label style={{ display: 'block', fontSize: '0.72rem', fontWeight: 800, color: '#38BDF8', marginBottom: 6, textTransform: 'uppercase', letterSpacing: '0.04em' }}>
+              No-Face Points (&gt;3s)
+            </label>
+            <input
+              type="number"
+              min={0}
+              max={10}
+              value={form.no_face_points ?? 1}
+              onChange={e => setForm(p => ({ ...p, no_face_points: Math.max(0, parseInt(e.target.value) || 0) }))}
+              style={{ width: 90, padding: '7px 10px', borderRadius: 10, background: 'var(--glass-bg-strong)', border: '1px solid var(--glass-border)', color: 'var(--color-text)', fontSize: '0.92rem', fontWeight: 800, textAlign: 'center' }}
+            />
+          </div>
+
+          <div style={{ padding: '12px 14px', background: 'rgba(10, 20, 52, 0.36)', border: '1px solid var(--glass-border)', borderRadius: 14 }}>
+            <label style={{ display: 'block', fontSize: '0.72rem', fontWeight: 800, color: '#EF4444', marginBottom: 6, textTransform: 'uppercase', letterSpacing: '0.04em' }}>
+              Multi-Face Points (2+ Faces)
+            </label>
+            <input
+              type="number"
+              min={0}
+              max={10}
+              value={form.multi_face_points ?? 2}
+              onChange={e => setForm(p => ({ ...p, multi_face_points: Math.max(0, parseInt(e.target.value) || 0) }))}
+              style={{ width: 90, padding: '7px 10px', borderRadius: 10, background: 'var(--glass-bg-strong)', border: '1px solid var(--glass-border)', color: 'var(--color-text)', fontSize: '0.92rem', fontWeight: 800, textAlign: 'center' }}
+            />
+          </div>
+
+          <div style={{ padding: '12px 14px', background: 'rgba(10, 20, 52, 0.36)', border: '1px solid var(--glass-border)', borderRadius: 14 }}>
+            <label style={{ display: 'block', fontSize: '0.72rem', fontWeight: 800, color: '#F59E0B', marginBottom: 6, textTransform: 'uppercase', letterSpacing: '0.04em' }}>
+              Look-Away Warnings / Violation
+            </label>
+            <input
+              type="number"
+              min={1}
+              max={10}
+              value={form.look_away_warnings_per_violation || 3}
+              onChange={e => setForm(p => ({ ...p, look_away_warnings_per_violation: Math.max(1, parseInt(e.target.value) || 3) }))}
+              style={{ width: 90, padding: '7px 10px', borderRadius: 10, background: 'var(--glass-bg-strong)', border: '1px solid var(--glass-border)', color: 'var(--color-text)', fontSize: '0.92rem', fontWeight: 800, textAlign: 'center' }}
+            />
+          </div>
+
+          <div style={{ padding: '12px 14px', background: 'rgba(10, 20, 52, 0.36)', border: '1px solid var(--glass-border)', borderRadius: 14 }}>
+            <label style={{ display: 'block', fontSize: '0.72rem', fontWeight: 800, color: '#10B981', marginBottom: 6, textTransform: 'uppercase', letterSpacing: '0.04em' }}>
+              Grace Time (Seconds)
+            </label>
+            <input
+              type="number"
+              min={0}
+              max={600}
+              value={form.grace_period_seconds ?? 0}
+              onChange={e => setForm(p => ({ ...p, grace_period_seconds: Math.max(0, parseInt(e.target.value) || 0) }))}
+              style={{ width: 90, padding: '7px 10px', borderRadius: 10, background: 'var(--glass-bg-strong)', border: '1px solid var(--glass-border)', color: 'var(--color-text)', fontSize: '0.92rem', fontWeight: 800, textAlign: 'center' }}
+            />
+          </div>
+
+          <div style={{ padding: '12px 14px', background: 'rgba(10, 20, 52, 0.36)', border: '1px solid var(--glass-border)', borderRadius: 14 }}>
+            <label style={{ display: 'block', fontSize: '0.72rem', fontWeight: 800, color: '#FFB400', marginBottom: 6, textTransform: 'uppercase', letterSpacing: '0.04em' }}>
               Diagonal Watermark Visibility ({Math.round((form.watermark_opacity || 0.1) * 100)}%)
             </label>
             <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
@@ -2477,6 +2534,12 @@ export default function CreateExamPage() {
     watermark_opacity: 0.1,
     is_leaderboard_public: false,
     max_violations: 3,
+    grace_period_seconds: 0,
+    no_face_points: 1,
+    multi_face_points: 2,
+    look_away_warnings_per_violation: 3,
+    look_away_points: 1,
+    camera_off_suspend_seconds: 3,
     section_meta: [],
   })
 
@@ -2582,6 +2645,12 @@ export default function CreateExamPage() {
         watermark_opacity: Number(form.watermark_opacity || 0.1),
         fullscreen_lock: Boolean(form.fullscreen_lock),
         tab_switch_detection: Boolean(form.tab_switch_detection),
+        grace_period_seconds: Math.max(0, Number(form.grace_period_seconds || 0)),
+        no_face_points: Math.max(0, Number(form.no_face_points ?? 1)),
+        multi_face_points: Math.max(0, Number(form.multi_face_points ?? 2)),
+        look_away_warnings_per_violation: Math.max(1, Number(form.look_away_warnings_per_violation || 3)),
+        look_away_points: Math.max(0, Number(form.look_away_points ?? 1)),
+        camera_off_suspend_seconds: Math.max(1, Number(form.camera_off_suspend_seconds || 3)),
         section_meta: form.section_meta || [],
         questions: launchQuestions,
       }

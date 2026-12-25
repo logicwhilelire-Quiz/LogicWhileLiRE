@@ -2199,7 +2199,7 @@ export default function InstructorConsolePage() {
                         currentSection: att?.active_section || undefined,
                         status: att?.status === "completed" || att?.status === "submitted"
                           ? "completed"
-                          : att?.status === "terminated_cheating" || att?.status === "terminated_violation"
+                          : att?.status === "terminated_cheating" || att?.status === "terminated_violation" || att?.status === "suspended"
                             ? "terminated"
                             : att
                               ? "active"

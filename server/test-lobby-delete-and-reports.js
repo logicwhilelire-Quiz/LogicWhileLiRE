@@ -706,14 +706,14 @@ async function main() {
     });
     const w1 = await requestJson(baseUrl, 'POST', '/api/exam-code/GR-STRIKE-3/violation', { attemptId: strikeAttemptId, violationType: 'no_face' });
     assert.strictEqual(w1.data.violation_count, 1);
-    assert.strictEqual(w1.data.terminated, false, '1st violation must only warn');
-    const w2 = await requestJson(baseUrl, 'POST', '/api/exam-code/GR-STRIKE-3/violation', { attemptId: strikeAttemptId, violationType: 'multiple_faces' });
+    assert.strictEqual(w1.data.auto_submitted, false, '1st no_face violation (+1 pt) must only warn');
+    const w2 = await requestJson(baseUrl, 'POST', '/api/exam-code/GR-STRIKE-3/violation', { attemptId: strikeAttemptId, violationType: 'no_face' });
     assert.strictEqual(w2.data.violation_count, 2);
-    assert.strictEqual(w2.data.terminated, false, '2nd violation must only warn');
-    const w3 = await requestJson(baseUrl, 'POST', '/api/exam-code/GR-STRIKE-3/violation', { attemptId: strikeAttemptId, violationType: 'no_face' });
-    assert.strictEqual(w3.data.violation_count, 3);
-    assert.strictEqual(w3.data.terminated, true, '3rd violation must terminate exam automatically');
-    console.log('  ✅ [12] Scheduled-time visibility gating & 2-warning / 3rd-strike auto-termination verified');
+    assert.strictEqual(w2.data.auto_submitted, false, '2nd no_face violation (+1 pt) must only warn');
+    const w3 = await requestJson(baseUrl, 'POST', '/api/exam-code/GR-STRIKE-3/violation', { attemptId: strikeAttemptId, violationType: 'multiple_faces' });
+    assert.strictEqual(w3.data.violation_count, 4);
+    assert.strictEqual(w3.data.auto_submitted, true, 'Reaching max points (>=3) must auto-submit exam with saved answers');
+    console.log('  ✅ [12] Scheduled-time visibility gating & point-based auto-submit enforcement verified');
 
     console.log('\n🎉 ALL 12 LOBBY, HALL TICKET, DELETE, REGISTRATION, TIMER & PROCTORING TESTS PASSED!\n');
   } finally {

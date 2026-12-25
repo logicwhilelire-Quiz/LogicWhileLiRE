@@ -259,11 +259,13 @@ const handleExamCodeStart = async (req: any, res: any) => {
             code: 'ALREADY_ATTEMPTED',
           });
         }
-        if (['terminated', 'Terminated - violation', 'terminated_cheating', 'terminated_violation', 'blocked', 'rejected'].includes(attemptRecord.status)) {
+        if (['terminated', 'Terminated - violation', 'terminated_cheating', 'terminated_violation', 'suspended', 'blocked', 'rejected'].includes(attemptRecord.status)) {
           return res.status(403).json({
             success: false,
-            error: `Your examination attempt is ${attemptRecord.status} and cannot be resumed.`,
-            code: 'ATTEMPT_BLOCKED',
+            error: attemptRecord.status === 'suspended'
+              ? 'Your examination attempt was suspended due to camera obstruction or disconnection. Only an administrator or inspector can restart your attempt.'
+              : `Your examination attempt is ${attemptRecord.status} and cannot be resumed.`,
+            code: attemptRecord.status === 'suspended' ? 'ATTEMPT_SUSPENDED' : 'ATTEMPT_BLOCKED',
           });
         }
         if (attemptRecord.status === 'waiting_verification' || attemptRecord.status === 'in_lobby') {
@@ -577,6 +579,7 @@ const handleExamCodeStart = async (req: any, res: any) => {
         started_at: new Date(officialStartTime).toISOString(),
         end_time: endTimeIso,
         max_violations: Number(exam?.max_violations) > 0 ? Number(exam.max_violations) : 3,
+        proctoring_config: (await import('../utils/proctoringConfig')).resolveExamProctoringConfig(exam),
         watermark_opacity: Number(exam?.watermark_opacity) > 0 ? Number(exam.watermark_opacity) : 0.08,
         violation_action: exam?.violation_action || 'terminate',
         camera_persistence_seconds: Number(exam?.camera_persistence_seconds) > 0 ? Number(exam.camera_persistence_seconds) : 4,

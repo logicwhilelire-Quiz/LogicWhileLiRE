@@ -204,6 +204,7 @@ export default function ExamFaceMonitor({
           await videoRef.current.play()
         }
 
+        let mpDetectorReady = false
         try {
           const vision = await getVisionWasm()
           mpDetector = await MpFaceDetector.createFromOptions(vision, {
@@ -213,6 +214,7 @@ export default function ExamFaceMonitor({
             runningMode: 'VIDEO',
             minDetectionConfidence: 0.45,
           })
+          mpDetectorReady = true
         } catch (detErr) {
           console.error('[ExamFaceMonitor] Bundled MediaPipe FaceDetector failed to load:', detErr)
           if (!cancelled) setStatus('detector_error')
@@ -231,7 +233,7 @@ export default function ExamFaceMonitor({
           frameRef.current++
           const now = Date.now()
 
-          if (now - lastSampleTimeRef.current >= 450) {
+          if (mpDetectorReady && now - lastSampleTimeRef.current >= 450) {
             lastSampleTimeRef.current = now
 
             const currentTrack = streamRef.current?.getVideoTracks()[0]

@@ -39,6 +39,11 @@ import {
   resolveQuestionSectionName,
 } from '../utils/sectionShuffleAndTimers';
 import { enforceLiveExamConfirmation } from '../utils/liveExamGuard';
+import {
+  resolveExamProctoringConfig,
+  mergeProctoringConfigIntoSectionMeta,
+} from '../utils/proctoringConfig';
+import { finalizeAndScoreExamCodeAttempt } from '../services/autoSubmitService';
 import { parseDocxQuestions } from '../utils/docxQuestionParser';
 import { parsePdfQuestions } from '../utils/pdfQuestionParser';
 import {
@@ -134,7 +139,7 @@ export async function verifyAttemptToken(
     return { valid: false, evicted: false, terminated: false, attempt: null };
   }
 
-  if (['terminated', 'Terminated - violation', 'terminated_cheating', 'terminated_violation', 'completed', 'submitted'].includes(attempt.status)) {
+  if (['terminated', 'Terminated - violation', 'terminated_cheating', 'terminated_violation', 'suspended', 'auto_submitted_violation', 'completed', 'submitted'].includes(attempt.status)) {
     return { valid: false, evicted: false, terminated: true, attempt };
   }
   // If no stored token yet (legacy row) or no provided token, accept and migrate
@@ -2601,13 +2606,15 @@ export async function verifyExamEntry(req: Request, res: Response): Promise<void
       return;
     }
 
-    if (existing.status === 'blocked' || existing.status === 'rejected') {
+    if (existing.status === 'blocked' || existing.status === 'rejected' || existing.status === 'suspended') {
       res.status(403).json({
         success: false,
-        error: existing.status === 'blocked'
+        error: existing.status === 'suspended'
+          ? 'Your examination attempt was suspended due to camera obstruction or disconnection. Only an administrator or inspector can restart your attempt.'
+          : existing.status === 'blocked'
           ? 'Your examination access has been suspended/blocked by an administrator.'
           : 'Your examination entry was rejected by the invigilator.',
-        code: existing.status === 'blocked' ? 'ATTEMPT_BLOCKED' : 'ATTEMPT_REJECTED',
+        code: existing.status === 'suspended' ? 'ATTEMPT_SUSPENDED' : existing.status === 'blocked' ? 'ATTEMPT_BLOCKED' : 'ATTEMPT_REJECTED',
         status: existing.status,
       });
       return;
@@ -4012,45 +4019,95 @@ async function logExamCodeViolationLocked(req: Request, res: Response, code: str
   // 2. Fetch exam settings for configurable proctoring rules
   const { data: exam } = await supabase
     .from('exam_codes')
-    .select('max_violations, auto_terminate, grace_period_seconds, violation_action, camera_persistence_seconds, proctoring_enabled, detect_no_face, detect_multiple_faces')
+    .select('max_violations, auto_terminate, grace_period_seconds, violation_action, camera_persistence_seconds, proctoring_enabled, detect_no_face, detect_multiple_faces, section_meta')
     .eq('exam_code', attempt.exam_code)
     .maybeSingle();
 
+  const proctorCfg = resolveExamProctoringConfig(exam);
   const CAMERA_VIOLATION_TYPES = new Set(['no_face', 'multiple_faces', 'camera_disabled', 'camera_covered', 'camera_movement', 'looking_away']);
   const isCameraViolationDisabled =
-    (CAMERA_VIOLATION_TYPES.has(violationType) && (exam as any)?.proctoring_enabled === false) ||
+    (CAMERA_VIOLATION_TYPES.has(violationType) && !proctorCfg.proctoring_enabled) ||
     (violationType === 'no_face' && (exam as any)?.detect_no_face === false) ||
     (violationType === 'multiple_faces' && (exam as any)?.detect_multiple_faces === false);
 
-  const effectiveCountAsStrike = countAsStrike && !isCameraViolationDisabled;
-  const maxViolations = Number(exam?.max_violations) > 0 ? Number(exam?.max_violations) : 3;
+  const maxViolations = proctorCfg.max_violation_points;
   const violationAction = String(exam?.violation_action || (exam?.auto_terminate === false ? 'warn' : 'terminate')).toLowerCase();
   const autoTerminate = violationAction !== 'warn' && exam?.auto_terminate !== false;
-  const gracePeriodSec = Number(exam?.grace_period_seconds) || 0;
+  const gracePeriodSec = proctorCfg.grace_period_seconds;
 
-  // Check if inside grace period since attempt creation
-  const attemptStart = new Date(attempt.created_at || Date.now()).getTime();
+  // Check if inside grace period since attempt start/creation
+  const attemptStart = new Date(attempt.start_time || attempt.created_at || Date.now()).getTime();
   const elapsedSec = (Date.now() - attemptStart) / 1000;
-  const isGrace = elapsedSec < gracePeriodSec;
+  const isGrace = gracePeriodSec > 0 && elapsedSec < gracePeriodSec;
 
   const currentTimeline = Array.isArray(attempt.violation_timeline) ? attempt.violation_timeline : [];
   const clientIdemKey = typeof req.body?.idempotency_key === 'string' && req.body.idempotency_key.trim()
     ? req.body.idempotency_key.trim().slice(0, 80)
     : null;
   if (clientIdemKey && currentTimeline.some((it: any) => it?.idempotency_key === clientIdemKey)) {
+    const curPts = Number(attempt.violation_count) || 0;
+    const lookAwayCnt = currentTimeline.filter((it: any) => String(it?.type || '') === 'looking_away' && !it?.in_grace_period).length;
     res.json({
       success: true,
       duplicate: true,
-      violation_count: Number(attempt.violation_count) || 0,
-      count: Number(attempt.violation_count) || 0,
+      violation_count: curPts,
+      count: curPts,
       max_violations: maxViolations,
-      terminated: attempt.status === 'terminated_cheating' || attempt.status === 'terminated_violation',
+      remaining_points: Math.max(0, maxViolations - curPts),
+      warning_count: lookAwayCnt,
+      look_away_warnings_per_violation: proctorCfg.look_away_warnings_per_violation,
+      suspended: attempt.status === 'suspended',
+      terminated: attempt.status === 'terminated_cheating' || attempt.status === 'terminated_violation' || attempt.status === 'suspended',
       auto_submitted: attempt.status === 'auto_submitted_violation',
     });
     return;
   }
+
   const currentCount = Number(attempt.violation_count) || 0;
-  const newCount = isGrace || !effectiveCountAsStrike ? currentCount : currentCount + 1;
+  if (isCameraViolationDisabled) {
+    const lookAwayCnt = currentTimeline.filter((it: any) => String(it?.type || '') === 'looking_away' && !it?.in_grace_period).length;
+    res.json({
+      success: true,
+      ignored_camera_off: true,
+      points_added: 0,
+      violation_count: currentCount,
+      count: currentCount,
+      max_violations: maxViolations,
+      remaining_points: Math.max(0, maxViolations - currentCount),
+      warning_count: lookAwayCnt,
+      look_away_warnings_per_violation: proctorCfg.look_away_warnings_per_violation,
+      suspended: false,
+      terminated: false,
+      auto_submitted: false,
+      message: 'Camera proctoring is disabled for this exam.',
+    });
+    return;
+  }
+
+  const priorLookAwayWarnings = currentTimeline.filter((it: any) => String(it?.type || '') === 'looking_away' && !it?.in_grace_period).length;
+  const isLookingAway = violationType === 'looking_away';
+  const nextLookAwayWarnings = (!isGrace && isLookingAway) ? priorLookAwayWarnings + 1 : priorLookAwayWarnings;
+  const isImmediateSuspendCamera = !isGrace && (violationType === 'camera_covered' || violationType === 'camera_disabled');
+
+  let pointsAdded = 0;
+  if (!isGrace) {
+    if (isLookingAway) {
+      pointsAdded = (nextLookAwayWarnings % proctorCfg.look_away_warnings_per_violation === 0)
+        ? proctorCfg.look_away_points
+        : 0;
+    } else if (violationType === 'no_face') {
+      pointsAdded = proctorCfg.no_face_points;
+    } else if (violationType === 'multiple_faces') {
+      pointsAdded = proctorCfg.multi_face_points;
+    } else if (isImmediateSuspendCamera) {
+      pointsAdded = 0; // Immediate exam suspension rather than point increment
+    } else if (countAsStrike) {
+      pointsAdded = Math.max(1, Number(req.body?.points) || 1);
+    }
+  }
+
+  const effectiveCountAsStrike = pointsAdded > 0;
+  const newCount = currentCount + pointsAdded;
 
   const vItem = {
     id: crypto.randomUUID(),
@@ -4060,10 +4117,11 @@ async function logExamCodeViolationLocked(req: Request, res: Response, code: str
     timestamp: new Date().toISOString(),
     snapshot_thumb: snapshot_thumb ? String(snapshot_thumb).slice(0, 30000) : null,
     count: newCount,
+    points: pointsAdded,
     duration_seconds: req.body.duration_seconds || req.body.duration || null,
     exit_number: req.body.exitCount || req.body.exit_count || null,
     peak_db: req.body.peak_db || req.body.peakDb || null,
-    severity: effectiveCountAsStrike ? 'high' : 'low',
+    severity: isImmediateSuspendCamera || pointsAdded >= 2 ? 'critical' : effectiveCountAsStrike ? 'high' : 'low',
     count_as_strike: effectiveCountAsStrike,
     in_grace_period: isGrace,
     is_false_positive: false,
@@ -4073,36 +4131,67 @@ async function logExamCodeViolationLocked(req: Request, res: Response, code: str
 
   const isForceBreach = violationType === 'EXAM_FORCE_TERMINATED_BREACH' || req.body.is_terminated === true;
   const thresholdReached = effectiveCountAsStrike && newCount >= maxViolations;
-  const shouldTerminate = (autoTerminate && violationAction === 'terminate' && thresholdReached) || isForceBreach;
-  const shouldAutoSubmit = !shouldTerminate && violationAction === 'auto_submit' && thresholdReached;
-  const terminationReason = isForceBreach
+  const shouldSuspend = isImmediateSuspendCamera;
+  const shouldAutoSubmit = !shouldSuspend && autoTerminate && thresholdReached && !isForceBreach;
+  const shouldTerminate = !shouldSuspend && !shouldAutoSubmit && isForceBreach;
+  const terminationReason = shouldSuspend
+    ? (notes || 'Exam suspended immediately: Camera covered, turned off, or disconnected (>3s).')
+    : isForceBreach
     ? (notes || 'Lockdown security violation (minimize/blur/fullscreen exit/unallowed key)')
     : shouldAutoSubmit
-    ? `Auto-submitted after reaching ${maxViolations} violations`
+    ? `Exam closed and saved answers submitted after reaching ${maxViolations} violation points`
     : 'Exceeded maximum permitted proctoring violations';
 
   const updatedTimeline = [...currentTimeline, vItem];
 
-  await supabase
-    .from('exam_code_attempts')
-    .update({
-      violation_count: newCount,
-      violation_timeline: updatedTimeline,
-      ...(shouldTerminate ? {
-        status: 'terminated_cheating',
-        override_reason: terminationReason,
-        end_time: new Date().toISOString(),
-        session_token: null,
-      } : shouldAutoSubmit ? {
-        status: 'auto_submitted_violation',
-        override_reason: terminationReason,
-        end_time: new Date().toISOString(),
-        session_token: null,
-      } : {}),
-    })
-    .eq('id', attempt.id);
+  const latestAnswersOverlay = (req.body?.answers && typeof req.body.answers === 'object') ? req.body.answers : null;
+  const latestCodeOverlay = (req.body?.codeAnswers && typeof req.body.codeAnswers === 'object') ? req.body.codeAnswers : null;
+  const mergedAttemptForFinalize = {
+    ...attempt,
+    answers: {
+      ...((attempt.answers && typeof attempt.answers === 'object') ? attempt.answers : {}),
+      ...(latestAnswersOverlay || {}),
+    },
+    code_answers: {
+      ...((attempt.code_answers && typeof attempt.code_answers === 'object') ? attempt.code_answers : {}),
+      ...(latestCodeOverlay || {}),
+    },
+  };
 
-  if (shouldTerminate) {
+  if (shouldAutoSubmit) {
+    await finalizeAndScoreExamCodeAttempt(mergedAttemptForFinalize, {
+      status: 'auto_submitted_violation',
+      reason: terminationReason,
+      extraAttemptFields: {
+        violation_count: newCount,
+        violation_timeline: updatedTimeline,
+        session_token: null,
+      },
+    });
+  } else {
+    await supabase
+      .from('exam_code_attempts')
+      .update({
+        violation_count: newCount,
+        violation_timeline: updatedTimeline,
+        ...(latestAnswersOverlay ? { answers: mergedAttemptForFinalize.answers } : {}),
+        ...(latestCodeOverlay ? { code_answers: mergedAttemptForFinalize.code_answers } : {}),
+        ...(shouldSuspend ? {
+          status: 'suspended',
+          override_reason: terminationReason,
+          end_time: new Date().toISOString(),
+          session_token: null,
+        } : shouldTerminate ? {
+          status: 'terminated_cheating',
+          override_reason: terminationReason,
+          end_time: new Date().toISOString(),
+          session_token: null,
+        } : {}),
+      })
+      .eq('id', attempt.id);
+  }
+
+  if (shouldTerminate || shouldSuspend || shouldAutoSubmit) {
     const candId = attempt.hall_ticket_no || attempt.hall_ticket || String(attempt.id);
     try {
       await supabase.from('audit_log').insert({
@@ -4163,22 +4252,31 @@ async function logExamCodeViolationLocked(req: Request, res: Response, code: str
   res.json({
     success: true,
     violation_id: vItem.id,
+    points_added: pointsAdded,
     violation_count: newCount,
     count: newCount,
     max_violations: maxViolations,
+    remaining_points: Math.max(0, maxViolations - newCount),
+    warning_count: nextLookAwayWarnings,
+    look_away_warnings_per_violation: proctorCfg.look_away_warnings_per_violation,
     in_grace_period: isGrace,
-    terminated: shouldTerminate,
+    suspended: shouldSuspend,
+    terminated: shouldTerminate || shouldSuspend,
     auto_submitted: shouldAutoSubmit,
     violation_action: violationAction,
-    message: isForceBreach
+    message: shouldSuspend
+      ? `EXAM SUSPENDED: ${terminationReason}`
+      : isForceBreach
       ? `EXAM TERMINATED: ${terminationReason}`
       : isGrace
-        ? `Grace period active: ${notes || violationType} noted without strike.`
+        ? `Grace period active: ${notes || violationType} noted without penalty.`
         : shouldAutoSubmit
-          ? `Exam auto-submitted due to reaching ${maxViolations} violations.`
+          ? `Maximum violation points (${maxViolations}/${maxViolations}) reached. Exam closed and saved answers submitted.`
           : shouldTerminate
-            ? `Exam auto-terminated due to reaching ${maxViolations} violations.`
-            : `Warning ${newCount}/${maxViolations}: ${notes || violationType}.`,
+            ? `Exam auto-terminated due to reaching ${maxViolations} violation points.`
+            : isLookingAway && pointsAdded === 0
+              ? `Look-away warning ${((nextLookAwayWarnings - 1) % proctorCfg.look_away_warnings_per_violation) + 1}/${proctorCfg.look_away_warnings_per_violation} recorded. Remaining limit: ${Math.max(0, maxViolations - newCount)}/${maxViolations} points.`
+              : `Violation recorded (+${pointsAdded} pt${pointsAdded === 1 ? '' : 's'}). Points: ${newCount}/${maxViolations} (Remaining limit: ${Math.max(0, maxViolations - newCount)}).`,
   });
 }
 
@@ -4289,7 +4387,7 @@ export async function reviewAttemptViolation(req: Request, res: Response): Promi
   } catch { }
   let newStatus = attempt.status;
   let restored = false;
-  if (attempt.status === 'terminated_cheating' && activeCount < adminMaxViolations) {
+  if (['terminated_cheating', 'terminated_violation', 'suspended'].includes(attempt.status) && activeCount < adminMaxViolations) {
     newStatus = 'in_progress';
     restored = true;
   }
@@ -4436,7 +4534,7 @@ export async function saveExamCodeAnswer(req: Request, res: Response): Promise<v
   const saveExamClosed = Boolean(
     liveExamRow?.is_active === false ||
     (Number.isFinite(saveExamEndMs) && Date.now() > saveExamEndMs + 30_000) ||
-    ['completed', 'submitted', 'auto_submitted_expired', 'terminated_cheating'].includes(String(attempt.status || ''))
+    ['completed', 'submitted', 'auto_submitted_expired', 'auto_submitted_violation', 'suspended', 'terminated_cheating'].includes(String(attempt.status || ''))
   );
   if (saveExamClosed) {
     res.status(403).json({
@@ -7282,7 +7380,7 @@ export async function startStudentAttempt(req: Request, res: Response): Promise<
     return;
   }
 
-  if (attempt && ['blocked', 'rejected', 'terminated', 'terminated_cheating'].includes(attempt.status)) {
+  if (attempt && ['blocked', 'rejected', 'suspended', 'terminated', 'terminated_cheating'].includes(attempt.status)) {
     res.status(403).json({
       success: false,
       error: `Your examination attempt is ${attempt.status} and cannot be started.`,
@@ -8293,7 +8391,7 @@ export async function updateExamCodeSettings(req: Request, res: Response): Promi
 
   let findQ = supabase
     .from('exam_codes')
-    .select('id, exam_code, college_id, is_launched, started_at, start_time');
+    .select('id, exam_code, college_id, is_launched, started_at, start_time, section_meta, proctoring_enabled, max_violations, grace_period_seconds');
   if (isUuid(codeOrId)) {
     findQ = findQ.or(`exam_code.eq.${sanitizePostgrestValue(upperCode)},id.eq.${sanitizePostgrestValue(codeOrId)}`);
   } else {
@@ -8350,6 +8448,31 @@ export async function updateExamCodeSettings(req: Request, res: Response): Promi
     'update settings for this live exam'
   );
   if (!allowed) return;
+
+  if (
+    body.proctoring_config !== undefined ||
+    body.no_face_points !== undefined ||
+    body.multi_face_points !== undefined ||
+    body.look_away_warnings_per_violation !== undefined ||
+    body.look_away_points !== undefined ||
+    body.camera_off_suspend_seconds !== undefined ||
+    body.grace_period_seconds !== undefined ||
+    body.max_violations !== undefined ||
+    body.proctoring_enabled !== undefined
+  ) {
+    const partialProctorCfg = {
+      ...(body.proctoring_config && typeof body.proctoring_config === 'object' ? body.proctoring_config : {}),
+      ...(body.proctoring_enabled !== undefined ? { proctoring_enabled: Boolean(body.proctoring_enabled) } : {}),
+      ...(body.max_violations !== undefined ? { max_violation_points: Number(body.max_violations) } : {}),
+      ...(body.grace_period_seconds !== undefined ? { grace_period_seconds: Number(body.grace_period_seconds) } : {}),
+      ...(body.no_face_points !== undefined ? { no_face_points: Number(body.no_face_points) } : {}),
+      ...(body.multi_face_points !== undefined ? { multi_face_points: Number(body.multi_face_points) } : {}),
+      ...(body.look_away_warnings_per_violation !== undefined ? { look_away_warnings_per_violation: Number(body.look_away_warnings_per_violation) } : {}),
+      ...(body.look_away_points !== undefined ? { look_away_points: Number(body.look_away_points) } : {}),
+      ...(body.camera_off_suspend_seconds !== undefined ? { camera_off_suspend_seconds: Number(body.camera_off_suspend_seconds) } : {}),
+    };
+    ecUpdates.section_meta = mergeProctoringConfigIntoSectionMeta((existing as any).section_meta, partialProctorCfg);
+  }
 
   let workingUpdates: Record<string, any> = { ...ecUpdates };
   let { data: updated, error: updErr } = await supabase

@@ -106,6 +106,7 @@ export function shuffleQuestionsWithinSections<T extends Record<string, any>>(
 
   if (Array.isArray(sectionMeta)) {
     for (const m of sectionMeta) {
+      if (!m || (m as any).type === '__proctoring_config' || m.name === '__proctoring_config') continue;
       const lbl = String(m?.name || m?.title || '').trim();
       if (lbl) registerSec(lbl, true);
     }

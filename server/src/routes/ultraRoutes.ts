@@ -17,6 +17,7 @@ import {
   formatDbError,
 } from '../utils/questionNormalize';
 import { buildExamSectionSummary } from '../utils/examSections';
+import { resolveExamProctoringConfig, mergeProctoringConfigIntoSectionMeta } from '../utils/proctoringConfig';
 import { sanitizePostgrestValue } from '../utils/sanitizeFilter';
 import { getCollegeAccessOptions } from '../services/collegeAccessService';
 import { verifyOptionalAdmin, verifyOptionalStudent, timingSafeStringEqual } from '../utils/requestAuth';
@@ -2063,6 +2064,12 @@ router.post(
       watermark_show_exam_code = true,
       is_leaderboard_public = true,
       max_violations = 3,
+      grace_period_seconds = 0,
+      no_face_points = 1,
+      multi_face_points = 2,
+      look_away_warnings_per_violation = 3,
+      look_away_points = 1,
+      camera_off_suspend_seconds = 3,
       section_meta = [],
       questions = [],
     } = req.body;
@@ -2118,6 +2125,7 @@ router.post(
       end_time: end_time || new Date(Date.now() + 86400000 * 30).toISOString(),
       proctoring_enabled: Boolean(is_proctored),
       max_violations: Number(max_violations) || 3,
+      grace_period_seconds: Math.max(0, Number(grace_period_seconds) || 0),
       is_active: true,
       results_published: false,
       total_questions: Array.isArray(questions) ? questions.length : 0,
@@ -2128,7 +2136,19 @@ router.post(
       watermark_show_exam_code: resolvedWatermarkCode,
       is_leaderboard_public: Boolean(is_leaderboard_public),
       ...(instructions ? { instructions: String(instructions) } : {}),
-      ...(Array.isArray(section_meta) && section_meta.length > 0 ? { section_meta } : {}),
+      section_meta: mergeProctoringConfigIntoSectionMeta(
+        Array.isArray(section_meta) ? section_meta : [],
+        {
+          proctoring_enabled: Boolean(is_proctored),
+          max_violation_points: Number(max_violations) || 3,
+          grace_period_seconds: Math.max(0, Number(grace_period_seconds) || 0),
+          no_face_points: no_face_points !== undefined ? Number(no_face_points) : 1,
+          multi_face_points: multi_face_points !== undefined ? Number(multi_face_points) : 2,
+          look_away_warnings_per_violation: look_away_warnings_per_violation !== undefined ? Number(look_away_warnings_per_violation) : 3,
+          look_away_points: look_away_points !== undefined ? Number(look_away_points) : 1,
+          camera_off_suspend_seconds: camera_off_suspend_seconds !== undefined ? Number(camera_off_suspend_seconds) : 3,
+        }
+      ),
     };
 
     // Build and validate all question rows BEFORE touching the database
@@ -2880,7 +2900,7 @@ router.get('/v1/exams/:examCode/lobby-stats', async (req: Request, res: Response
             .eq('exam_code', code),
           supabase
             .from('exam_codes')
-            .select('id, college_id, exam_code, exam_name, subject, total_questions, total_marks, duration_minutes, start_time, is_active, is_launched, started_at, server_start_time, branch, passout_year, section_id, section_ids, passing_percentage, proctoring_enabled, max_violations')
+            .select('id, college_id, exam_code, exam_name, subject, total_questions, total_marks, duration_minutes, start_time, is_active, is_launched, started_at, server_start_time, branch, passout_year, section_id, section_ids, passing_percentage, proctoring_enabled, max_violations, grace_period_seconds, section_meta')
             .eq('exam_code', code)
             .maybeSingle(),
           supabase
@@ -3031,6 +3051,7 @@ router.get('/v1/exams/:examCode/lobby-stats', async (req: Request, res: Response
       passing_percentage: (examRowData as any)?.passing_percentage || 40,
       proctoring_enabled: (examRowData as any)?.proctoring_enabled !== false,
       max_violations: Number((examRowData as any)?.max_violations) > 0 ? Number((examRowData as any).max_violations) : 3,
+      proctoring_config: resolveExamProctoringConfig(examRowData as any),
       branch: (examRowData as any)?.branch || 'CSE',
       passout_year: (examRowData as any)?.passout_year || 2026,
       sections: targetSections,

@@ -103,6 +103,17 @@ interface ExamSession {
   watermarkShowExamCode?: boolean
   cameraPersistenceSeconds?: number
   violationAction?: 'terminate' | 'auto_submit' | 'warn'
+  proctoringConfig?: {
+    proctoring_enabled: boolean
+    max_violation_points: number
+    no_face_points: number
+    no_face_seconds: number
+    multi_face_points: number
+    look_away_warnings_per_violation: number
+    look_away_points: number
+    camera_off_suspend_seconds: number
+    grace_period_seconds: number
+  }
 }
 
 type FaceStatus = 'ok' | 'no_face' | 'multiple' | 'looking_away' | 'camera_movement' | 'camera_covered' | 'camera_disabled' | 'detector_error' | 'loading'
@@ -577,8 +588,9 @@ export default function QuizPage() {
         violationThreshold: Number(exam?.max_violations) || Number(exam?.violation_threshold) || adminTabLimit || 3,
         watermarkOpacity: Number(exam?.watermark_opacity) > 0 ? Number(exam.watermark_opacity) : 0.08,
         watermarkShowExamCode: exam?.watermark_show_exam_code !== false,
-        cameraPersistenceSeconds: Number(exam?.camera_persistence_seconds) >= 2 ? Number(exam.camera_persistence_seconds) : 4,
+        cameraPersistenceSeconds: Number(exam?.camera_persistence_seconds) >= 2 ? Number(exam.camera_persistence_seconds) : 3,
         violationAction: (exam?.violation_action || 'terminate') as 'terminate' | 'auto_submit' | 'warn',
+        proctoringConfig: (exam as any)?.proctoring_config || undefined,
       })
 
       if (typeof data.time_extended_seconds === 'number') {
@@ -1062,8 +1074,8 @@ export default function QuizPage() {
     }
   }, [submitting, isRetryingSubmit, examCode, hallTicket, navigate, syncPendingAnswers])
 
-  /* ── Strict Integrity Auto-Termination Handler ── */
-  const handleForceTermination = useCallback(async (reason: string) => {
+  /* ── Strict Integrity Auto-Termination / Suspension Handler ── */
+  const handleForceTermination = useCallback(async (reason: string, opts?: { skipServerSubmit?: boolean }) => {
     if (hasTerminatedRef.current || submitting) return
     hasTerminatedRef.current = true
     setIsTerminated(true)
@@ -1073,65 +1085,67 @@ export default function QuizPage() {
     stopAllMediaStreams()
     soundFx.playSecurityAlertTone()
 
-    // 1. Send immediate Realtime broadcast for invigilator alert
-    if (realtimeChannelRef.current) {
-      realtimeChannelRef.current.send({
-        type: 'broadcast',
-        event: 'student_violation',
-        payload: {
-          hallTicket,
-          eventType: 'EXAM_FORCE_TERMINATED_BREACH',
-          message: reason,
-          violationCount: (violationRef.current || 0) + 1,
-          timestamp: Date.now(),
-        },
-      })
-    }
-
-    // 2. Beacon/Post violation
-    const violationPayload = JSON.stringify({
-      candidateId: hallTicket,
-      examCode,
-      violationType: 'EXAM_FORCE_TERMINATED_BREACH',
-      notes: reason,
-      is_terminated: true,
-      auto_submitted: true,
-    })
-    if (navigator.sendBeacon) {
-      navigator.sendBeacon(`${BASE}/api/exam-code/${examCode}/violation`, new Blob([violationPayload], { type: 'application/json' }))
-    } else {
-      axios.post(`${BASE}/api/exam-code/${examCode}/violation`, JSON.parse(violationPayload)).catch(() => { })
-    }
-
-    // 3. Log critical security incident to inspector console
-    try {
-      await axios.post(`${BASE}/api/v1/inspector/report-issue`, {
-        examCode,
-        hallTicket,
-        candidateName: session?.candidateId || hallTicket,
-        issueType: 'lockdown_auto_termination',
-        severity: 'critical',
-        description: `EXAM AUTO-TERMINATED: ${reason} at ${new Date().toLocaleTimeString()}`,
-      })
-    } catch { }
-
-    // 4. Submit attempt with Terminated - violation status
-    try {
-      await axios.post(`${BASE}/api/exam-code/${examCode}/submit`, {
-        sessionId: sessionIdRef.current,
-        attemptId: attemptIdRef.current,
-        session_token: sessionTokenRef.current,
-        examCode,
-        hallTicket,
-        answers: { ...answers },
-        codeAnswers: { ...codeAnswers },
-        status: 'terminated',
-        termination_reason: reason,
-      })
-      if (examCode && hallTicket) {
-        await clearAnswerBuffer(examCode, hallTicket).catch(() => { })
+    if (!opts?.skipServerSubmit) {
+      // 1. Send immediate Realtime broadcast for invigilator alert
+      if (realtimeChannelRef.current) {
+        realtimeChannelRef.current.send({
+          type: 'broadcast',
+          event: 'student_violation',
+          payload: {
+            hallTicket,
+            eventType: 'EXAM_FORCE_TERMINATED_BREACH',
+            message: reason,
+            violationCount: (violationRef.current || 0) + 1,
+            timestamp: Date.now(),
+          },
+        })
       }
-    } catch { }
+
+      // 2. Beacon/Post violation
+      const violationPayload = JSON.stringify({
+        candidateId: hallTicket,
+        examCode,
+        violationType: 'EXAM_FORCE_TERMINATED_BREACH',
+        notes: reason,
+        is_terminated: true,
+        auto_submitted: true,
+      })
+      if (navigator.sendBeacon) {
+        navigator.sendBeacon(`${BASE}/api/exam-code/${examCode}/violation`, new Blob([violationPayload], { type: 'application/json' }))
+      } else {
+        axios.post(`${BASE}/api/exam-code/${examCode}/violation`, JSON.parse(violationPayload)).catch(() => { })
+      }
+
+      // 3. Log critical security incident to inspector console
+      try {
+        await axios.post(`${BASE}/api/v1/inspector/report-issue`, {
+          examCode,
+          hallTicket,
+          candidateName: session?.candidateId || hallTicket,
+          issueType: 'lockdown_auto_termination',
+          severity: 'critical',
+          description: `EXAM AUTO-TERMINATED: ${reason} at ${new Date().toLocaleTimeString()}`,
+        })
+      } catch { }
+
+      // 4. Submit attempt with Terminated - violation status
+      try {
+        await axios.post(`${BASE}/api/exam-code/${examCode}/submit`, {
+          sessionId: sessionIdRef.current,
+          attemptId: attemptIdRef.current,
+          session_token: sessionTokenRef.current,
+          examCode,
+          hallTicket,
+          answers: { ...answers },
+          codeAnswers: { ...codeAnswers },
+          status: 'terminated',
+          termination_reason: reason,
+        })
+        if (examCode && hallTicket) {
+          await clearAnswerBuffer(examCode, hallTicket).catch(() => { })
+        }
+      } catch { }
+    }
 
     // 5. Purge storage (Auto Logout)
     try {
@@ -1179,6 +1193,8 @@ export default function QuizPage() {
       count_as_strike: countAsStrike,
       idempotency_key: idempotencyKey,
       snapshot_thumb: snapshotThumb,
+      answers: answersRef.current,
+      codeAnswers: codeAnswersRef.current,
       duration_seconds: metadata?.duration_seconds,
       exitCount: metadata?.exitCount,
       peak_db: metadata?.peak_db,
@@ -1207,12 +1223,20 @@ export default function QuizPage() {
     }
 
     const serverCount = Number(serverData.violation_count ?? serverData.count ?? violationRef.current)
-    const maxStrikes = Number(serverData.max_violations ?? session?.violationThreshold ?? 5)
+    const maxStrikes = Number(serverData.max_violations ?? session?.violationThreshold ?? 3)
+    const remainingPts = Number(serverData.remaining_points ?? Math.max(0, maxStrikes - serverCount))
+    const serverSuspended = serverData.suspended === true
     const serverTerminated = serverData.terminated === true
     const serverAutoSubmitted = serverData.auto_submitted === true
+    const warnCount = Number(serverData.warning_count ?? 0)
+    const warnPerViol = Number(serverData.look_away_warnings_per_violation ?? session?.proctoringConfig?.look_away_warnings_per_violation ?? 3)
 
     violationRef.current = serverCount
     setViolationCount(serverCount)
+    if (warnCount > 0) {
+      cameraWarningCountRef.current = warnCount
+      setCameraWarningCount(warnCount)
+    }
 
     // Broadcast authoritative server count over Realtime WebSocket for invigilator alert
     if (realtimeChannelRef.current) {
@@ -1231,29 +1255,55 @@ export default function QuizPage() {
       })
     }
 
-    if (serverTerminated) {
+    if (serverSuspended) {
       handleForceTermination(
-        serverData.message || `Integrity threshold reached (${serverCount}/${maxStrikes} strikes): ${msg}. Exam auto-terminated.`
+        serverData.message || 'Exam suspended immediately: Camera covered, turned off, or disconnected (>3s).',
+        { skipServerSubmit: true }
       )
       return
     }
 
     if (serverAutoSubmitted) {
-      handleSubmit()
+      hasTerminatedRef.current = true
+      if (timerRef.current) clearInterval(timerRef.current)
+      stopAllMediaStreams()
+      try {
+        if (document.fullscreenElement) await document.exitFullscreen()
+      } catch { }
+      if (examCode && hallTicket) {
+        clearAnswerBuffer(examCode, hallTicket).catch(() => { })
+      }
+      navigate(`/result-ec/${examCode}`, {
+        state: { hallTicket, autoSubmittedViolation: true },
+      })
       return
     }
 
-    if (!countAsStrike) {
-      // Advisory warning only (e.g., looking_away) — never increments strikes or terminates
-      setSecurityBlockNotice(`FOCUS REMINDER (No strike): ${msg}`)
+    if (serverTerminated) {
+      handleForceTermination(
+        serverData.message || `Integrity limit reached (${serverCount}/${maxStrikes} points): ${msg}. Exam closed.`,
+        { skipServerSubmit: true }
+      )
+      return
+    }
+
+    if (serverData.points_added === 0 && !serverData.ignored_camera_off) {
+      const warnStep = warnCount > 0 ? ((warnCount - 1) % warnPerViol) + 1 : 1
+      setSecurityBlockNotice(`LOOK-AWAY WARNING ${warnStep}/${warnPerViol}: ${msg} (Remaining limit: ${remainingPts}/${maxStrikes} points)`)
+      setTimeout(() => setSecurityBlockNotice(''), 4500)
+      return
+    }
+
+    if (serverData.ignored_camera_off || !countAsStrike) {
+      setSecurityBlockNotice(`FOCUS REMINDER: ${msg} (Remaining limit: ${remainingPts}/${maxStrikes} points)`)
       setTimeout(() => setSecurityBlockNotice(''), 4000)
       return
     }
 
-    // Non-terminal strike warning confirmed by server
-    const warningTotal = Math.max(1, maxStrikes - 1)
-    setSecurityBlockNotice(`INTEGRITY WARNING ${serverCount} of ${warningTotal}: ${msg}`)
-    setViolationMsg(`Warning ${serverCount} of ${warningTotal}: ${msg}. Attention: Reaching ${maxStrikes} violations will immediately close and terminate your exam.`)
+    // Non-terminal violation point confirmed by server (CAM-6: show warning + remaining limit)
+    const ptsLabel = `${serverCount}/${maxStrikes} points (Remaining limit: ${remainingPts})`
+    setSecurityBlockNotice(`VIOLATION RECORDED (${ptsLabel}): ${msg}`)
+    setViolationMsg(`${msg} — Violation points: ${serverCount}/${maxStrikes}. Remaining limit before exam closes and submits: ${remainingPts} point(s).`)
     setShowViolationModal(true)
     soundFx.playSecurityAlertTone()
     setTimeout(() => setShowViolationModal(false), 5000)
@@ -2393,108 +2443,62 @@ export default function QuizPage() {
       }
 
       const now = Date.now()
-      // Immediate camera-off violation #1 if camera turns off/disabled after initial hardware boot, or within 1.5s if blocked on entry:
-      //   camera_disabled: 0ms if previously active (else 1500ms) -> Strike #1 logged immediately
-      //   camera_covered:  3000ms -> Strike
-      //   multiple:        4000ms -> Strike
-      //   no_face:         immediate clear Warning banner, 8000ms -> Strike
-      //   looking_away:    advisory Focus Notice ONLY (NO strike)
+      const cfg = sessionRef.current?.proctoringConfig
+      const noFaceMs = Math.max(1000, Number(cfg?.no_face_seconds ?? 3) * 1000 + 100)
+      const camOffSuspendMs = Math.max(1000, Number(cfg?.camera_off_suspend_seconds ?? 3) * 1000 + 100)
       const persistMs =
-        status === 'camera_disabled'
-          ? (cameraWasVerifiedRef.current ? 0 : 1200)
-          : status === 'camera_covered'
-          ? 2200
+        status === 'camera_disabled' || status === 'camera_covered'
+          ? camOffSuspendMs
           : status === 'camera_movement'
           ? 1800
           : status === 'multiple'
-          ? 2500
+          ? 1000
           : status === 'no_face'
-          ? 5000
+          ? noFaceMs
           : status === 'looking_away'
-          ? 5000
-          : 5000
-      const cooldownMs =
-        status === 'looking_away'
-          ? 20000
-          : status === 'camera_movement'
-          ? 10000
-          : status === 'camera_covered' || status === 'camera_disabled'
-          ? 12000
-          : 15000
+          ? 1500
+          : 3100
+
       const prev = faceAnomalyStartRef.current
       if (!prev || prev.status !== status) {
         faceAnomalyStartRef.current = { status, startedAt: now, lastLoggedAt: 0 }
-        // Immediate non-punitive warning banner when person is not visible / multiple faces / camera movement / looking away
         if (status === 'multiple' || status === 'no_face' || status === 'looking_away' || status === 'camera_movement') {
           setShowProctoringAlert(true)
         }
         if (persistMs > 0) return
       }
 
-      // Only escalate once sustained for >= persistMs (and respect cooldown)
       if (sessionRef.current?.proctoringEnabled === false) return
       const anchor = faceAnomalyStartRef.current || { status, startedAt: now, lastLoggedAt: 0 }
-      if (now - anchor.startedAt < persistMs || (anchor.lastLoggedAt > 0 && now - anchor.lastLoggedAt < cooldownMs)) {
+      // CAM-4: Count one continuous incident ONCE; it must end (status === 'ok') before counting again.
+      if (anchor.lastLoggedAt > 0 || now - anchor.startedAt < persistMs) {
         return
       }
       faceAnomalyStartRef.current = { ...anchor, lastLoggedAt: now }
 
-      const triggerCameraWarningOrStrike = (vType: string, labelMsg: string) => {
-        const nextWarnTotal = cameraWarningCountRef.current + 1
-        cameraWarningCountRef.current = nextWarnTotal
-        setCameraWarningCount(nextWarnTotal)
-        const inCycle = ((nextWarnTotal - 1) % 5) + 1
-        const isFifthStrike = inCycle === 5
-        logViolation(
-          vType,
-          isFifthStrike
-            ? `Camera Warning 5/5 reached (${labelMsg}) — counted as 1 Violation`
-            : `Camera Warning ${inCycle}/5 (${labelMsg}) — 5 warnings = 1 Violation`,
-          { countAsStrike: isFifthStrike }
-        )
-        setShowProctoringAlert(true)
-      }
-
       if (status === 'camera_covered') {
-        triggerCameraWarningOrStrike('camera_covered', 'Camera blocked or covered')
+        logViolation('camera_covered', 'Camera covered continuously (>3s) — exam suspended immediately')
+        setShowProctoringAlert(true)
       } else if (status === 'camera_disabled') {
-        triggerCameraWarningOrStrike('camera_disabled', 'Camera turned off or disconnected')
+        logViolation('camera_disabled', 'Camera turned off or disconnected (>3s) — exam suspended immediately')
+        setShowProctoringAlert(true)
       } else if (status === 'camera_movement') {
         logViolation('camera_movement', 'Excessive camera or head movement detected — keep camera steady and face centered', { countAsStrike: false })
         setShowProctoringAlert(true)
         setTimeout(() => setShowProctoringAlert(false), 3500)
       } else if (status === 'multiple') {
-        triggerCameraWarningOrStrike('multiple_faces', 'Multi-face / double face detected')
+        logViolation('multiple_faces', 'Two or more faces detected in camera frame')
+        setShowProctoringAlert(true)
       } else if (status === 'no_face') {
-        triggerCameraWarningOrStrike('no_face', 'No person detected in camera frame')
+        logViolation('no_face', 'No face detected in camera frame for more than 3 seconds')
+        setShowProctoringAlert(true)
       } else if (status === 'looking_away') {
-        logViolation('looking_away', 'Looking away from exam screen continuously (advisory warning only)', { countAsStrike: false })
+        logViolation('looking_away', 'Looking away from exam screen')
         setShowProctoringAlert(true)
         setTimeout(() => setShowProctoringAlert(false), 3500)
       }
     }, 0)
   }, [logViolation])
-
-  // Continuous watchdog: if camera remains covered/disabled for 12s+, record escalating strikes up to admin threshold
-  useEffect(() => {
-    if (!session || isInWaitingList || isTerminated || submitting) return
-    if (faceStatus !== 'camera_covered' && faceStatus !== 'camera_disabled') return
-    const watchdog = setInterval(() => {
-      const nextWarnTotal = cameraWarningCountRef.current + 1
-      cameraWarningCountRef.current = nextWarnTotal
-      setCameraWarningCount(nextWarnTotal)
-      const inCycle = ((nextWarnTotal - 1) % 5) + 1
-      const isFifthStrike = inCycle === 5
-      logViolation(
-        faceStatus,
-        faceStatus === 'camera_covered'
-          ? `Camera Warning ${inCycle}/5 (Camera obstruction persisted) — 5 warnings = 1 Violation`
-          : `Camera Warning ${inCycle}/5 (Webcam disabled) — 5 warnings = 1 Violation`,
-        { countAsStrike: isFifthStrike }
-      )
-    }, 12000)
-    return () => clearInterval(watchdog)
-  }, [session, isInWaitingList, isTerminated, submitting, faceStatus, logViolation])
 
   const handleReturnToFullscreen = useCallback(async () => {
     try {
@@ -3655,10 +3659,16 @@ export default function QuizPage() {
                 color: violationCount > 0 ? '#FCA5A5' : '#7DD3FC',
                 fontFamily: 'monospace',
               }}
-              title="Camera warnings (5 = 1 violation) & Violation count (max 3)"
+              title="Look-away warnings (every 3 = 1 violation pt) & Violation points (max 3)"
             >
               {violationCount > 0 ? <IconAlert size={11} color="#F87171" /> : <IconShield size={11} color="#38BDF8" />}
-              <span>{cameraWarningCount > 0 ? `W${cameraWarningCount % 5 || 5}/5 · ` : ''}V {violationCount}/{session?.violationThreshold || 3}</span>
+              <span>
+                {(() => {
+                  const perV = session?.proctoringConfig?.look_away_warnings_per_violation || 3
+                  const wPart = cameraWarningCount > 0 ? `W${((cameraWarningCount - 1) % perV) + 1}/${perV} · ` : ''
+                  return `${wPart}Pts ${violationCount}/${session?.violationThreshold || 3}`
+                })()}
+              </span>
             </span>
 
             <span style={{ color: 'rgba(148, 163, 184, 0.35)', fontSize: '0.7rem' }}>|</span>

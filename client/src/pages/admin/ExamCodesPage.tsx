@@ -138,6 +138,10 @@ export default function ExamCodesPage() {
     watermark_show_exam_code: boolean;
     violation_action: 'terminate' | 'auto_submit' | 'warn';
     camera_persistence_seconds: number;
+    grace_period_seconds: number;
+    no_face_points: number;
+    multi_face_points: number;
+    look_away_warnings_per_violation: number;
   } | null>(null);
   const [editSaving, setEditSaving] = useState(false);
   const [liveConfirm, setLiveConfirm] = useState<{
@@ -304,6 +308,10 @@ export default function ExamCodesPage() {
           watermark_show_exam_code: editingCode.watermark_show_exam_code !== false,
           violation_action: editingCode.violation_action || 'terminate',
           camera_persistence_seconds: Number(editingCode.camera_persistence_seconds || 4),
+          grace_period_seconds: Math.max(0, Number(editingCode.grace_period_seconds || 0)),
+          no_face_points: Math.max(0, Number(editingCode.no_face_points ?? 1)),
+          multi_face_points: Math.max(0, Number(editingCode.multi_face_points ?? 2)),
+          look_away_warnings_per_violation: Math.max(1, Number(editingCode.look_away_warnings_per_violation || 3)),
           ...(confirmLiveExam ? { confirm_live_exam: true } : {}),
         },
       });
@@ -694,6 +702,10 @@ export default function ExamCodesPage() {
                             watermark_show_exam_code: (ec as any).watermark_show_exam_code !== false,
                             violation_action: ((ec as any).violation_action || 'terminate') as 'terminate' | 'auto_submit' | 'warn',
                             camera_persistence_seconds: Number((ec as any).camera_persistence_seconds || 4),
+                            grace_period_seconds: Number((ec as any).grace_period_seconds || 0),
+                            no_face_points: Number((ec as any).no_face_points ?? 1),
+                            multi_face_points: Number((ec as any).multi_face_points ?? 2),
+                            look_away_warnings_per_violation: Number((ec as any).look_away_warnings_per_violation || 3),
                             ...(targetSection ? { _focusSection: targetSection } : {}),
                           } as any);
                           const downloadAllocationSheet = async (targetSection: string) => {
@@ -904,6 +916,10 @@ export default function ExamCodesPage() {
                             watermark_show_exam_code: (ec as any).watermark_show_exam_code !== false,
                             violation_action: ((ec as any).violation_action || 'terminate') as 'terminate' | 'auto_submit' | 'warn',
                             camera_persistence_seconds: Number((ec as any).camera_persistence_seconds || 4),
+                            grace_period_seconds: Number((ec as any).grace_period_seconds || 0),
+                            no_face_points: Number((ec as any).no_face_points ?? 1),
+                            multi_face_points: Number((ec as any).multi_face_points ?? 2),
+                            look_away_warnings_per_violation: Number((ec as any).look_away_warnings_per_violation || 3),
                           })} title="Edit Exam Details" style={{ display: 'inline-flex', alignItems: 'center', gap: 4, borderColor: 'rgba(234,179,8,0.35)', color: '#FBBF24' }}>
                             <IconEdit size={13} />
                             <span>Edit</span>
@@ -1382,6 +1398,53 @@ export default function ExamCodesPage() {
                     onChange={e => setEditingCode({ ...editingCode, camera_persistence_seconds: Math.max(2, Number(e.target.value) || 4) })}
                   />
                 </div>
+                <div className="form-group" style={{ margin: 0 }}>
+                  <label className="form-label">Grace Time (s)</label>
+                  <input
+                    className="form-input"
+                    type="number"
+                    min={0}
+                    max={600}
+                    value={editingCode.grace_period_seconds ?? 0}
+                    onChange={e => setEditingCode({ ...editingCode, grace_period_seconds: Math.max(0, Number(e.target.value) || 0) })}
+                  />
+                </div>
+                <div className="form-group" style={{ margin: 0 }}>
+                  <label className="form-label">No-Face / Multi-Face Pts</label>
+                  <div style={{ display: 'flex', gap: 6 }}>
+                    <input
+                      className="form-input"
+                      type="number"
+                      min={0}
+                      max={10}
+                      title="No-Face points (>3s)"
+                      value={editingCode.no_face_points ?? 1}
+                      onChange={e => setEditingCode({ ...editingCode, no_face_points: Math.max(0, Number(e.target.value) || 0) })}
+                    />
+                    <input
+                      className="form-input"
+                      type="number"
+                      min={0}
+                      max={10}
+                      title="Multi-Face points"
+                      value={editingCode.multi_face_points ?? 2}
+                      onChange={e => setEditingCode({ ...editingCode, multi_face_points: Math.max(0, Number(e.target.value) || 0) })}
+                    />
+                  </div>
+                </div>
+                <div className="form-group" style={{ margin: 0 }}>
+                  <label className="form-label">Look-Away Warns / Pt</label>
+                  <input
+                    className="form-input"
+                    type="number"
+                    min={1}
+                    max={10}
+                    value={editingCode.look_away_warnings_per_violation || 3}
+                    onChange={e => setEditingCode({ ...editingCode, look_away_warnings_per_violation: Math.max(1, Number(e.target.value) || 3) })}
+                  />
+                </div>
+              </div>
+              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
                 <div className="form-group" style={{ margin: 0 }}>
                   <label className="form-label">Watermark Opacity ({Math.round(editingCode.watermark_opacity * 100)}%)</label>
                   <input
