@@ -36,6 +36,16 @@ interface ExamOption {
   results_published?: boolean;
 }
 
+interface SectionBreakdownEntry {
+  section: string;
+  correct: number;
+  wrong: number;
+  skipped: number;
+  total: number;
+  marks: number;
+  max_marks: number;
+}
+
 interface ResultItem {
   id: string;
   attempt_id?: string;
@@ -53,9 +63,16 @@ interface ResultItem {
   override_reason?: string | null;
   final_score: number;
   max_score: number;
+  percentage?: number;
+  correct_count?: number;
+  wrong_count?: number;
+  skipped_count?: number;
+  section_breakdown?: SectionBreakdownEntry[];
+  essay_rating?: string | { score: number; verdict?: string; evaluated?: boolean } | null;
+  attendance?: 'Attended' | 'Not Attended';
   time_seconds: number;
   violations: number;
-  status: 'passed' | 'failed' | 'in_progress' | 'terminated_cheating' | string;
+  status: 'passed' | 'failed' | 'in_progress' | 'terminated_cheating' | 'not_attended' | string;
   created_at?: string;
   end_time?: string;
 }
@@ -67,6 +84,8 @@ interface ExamStats {
   total_violations: number;
   results_published: boolean;
   total_candidates: number;
+  attended_count?: number;
+  absent_count?: number;
 }
 
 export default function ResultControl() {
@@ -95,8 +114,6 @@ export default function ResultControl() {
   const [resultsPublished, setResultsPublished] = useState(false);
   const [leaderboardPublished, setLeaderboardPublished] = useState(true);
   const [togglingLeaderboardPub, setTogglingLeaderboardPub] = useState(false);
-  const [answerRevealEnabled, setAnswerRevealEnabled] = useState(false);
-  const [togglingAnswerReveal, setTogglingAnswerReveal] = useState(false);
   const [leaderboardFrozen, setLeaderboardFrozen] = useState(false);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -264,7 +281,6 @@ export default function ResultControl() {
           setStats(res.data.stats);
           setResultsPublished(Boolean(res.data.stats.results_published));
           setLeaderboardPublished(res.data.stats.is_leaderboard_public !== false);
-          setAnswerRevealEnabled(Boolean(res.data.stats.show_answers_in_review));
         }
       }
     } catch (err: any) {
@@ -286,31 +302,6 @@ export default function ResultControl() {
     setSelectedExam(newCode);
     setActionMsg('');
     fetchResults(newCode);
-  };
-
-  const handleToggleAnswerReveal = async () => {
-    if (!selectedExam || selectedExam === 'ALL') {
-      showResultFeedback('Please select a specific exam code to toggle student answer reveal.', 'error');
-      return;
-    }
-    setTogglingAnswerReveal(true);
-    setActionMsg('');
-    try {
-      const nextState = !answerRevealEnabled;
-      const res = await api.patch(
-        `${API_BASE_URL}/api/admin/exam-codes/${encodeURIComponent(selectedExam)}/settings`,
-        { show_answers_in_review: nextState },
-        { headers: getAuthHeaders(), withCredentials: true }
-      );
-      if (res.data?.success) {
-        setAnswerRevealEnabled(nextState);
-        showResultFeedback(nextState ? `Answer reveal enabled in student review for ${selectedExam}.` : `Answer reveal hidden in student review for ${selectedExam}.`, 'success');
-      }
-    } catch (err: any) {
-      showResultFeedback(extractErrorMessage(err, 'Could not toggle answer reveal. Refresh and try again.'), 'error');
-    } finally {
-      setTogglingAnswerReveal(false);
-    }
   };
 
   const handleToggleLeaderboardPublish = async () => {
@@ -600,15 +591,17 @@ export default function ResultControl() {
     branchFilter !== 'ALL' ? branchFilter : activeExamObj?.branch
   );
 
-  const maxScoreDisplay = stats.max_score || filteredResults[0]?.max_score || 0;
-  const avgScore = filteredResults.length > 0
-    ? (filteredResults.reduce((acc, r) => acc + ((r.score_override ?? r.raw_score) + r.grace_marks), 0) / filteredResults.length).toFixed(1)
+  const attendedFiltered = filteredResults.filter((r) => r.attendance !== 'Not Attended' && r.status !== 'not_attended');
+  const absentFilteredCount = filteredResults.length - attendedFiltered.length;
+  const maxScoreDisplay = stats.max_score || attendedFiltered[0]?.max_score || 0;
+  const avgScore = attendedFiltered.length > 0
+    ? (attendedFiltered.reduce((acc, r) => acc + ((r.score_override ?? r.raw_score) + r.grace_marks), 0) / attendedFiltered.length).toFixed(1)
     : stats.average_score.toFixed(1);
-  const passRate = filteredResults.length > 0
-    ? Math.round((filteredResults.filter((r) => r.status === 'passed').length / filteredResults.length) * 100)
+  const passRate = attendedFiltered.length > 0
+    ? Math.round((attendedFiltered.filter((r) => r.status === 'passed').length / attendedFiltered.length) * 100)
     : stats.pass_rate;
-  const totalViolations = filteredResults.length > 0
-    ? filteredResults.reduce((acc, r) => acc + (r.violations || 0), 0)
+  const totalViolations = attendedFiltered.length > 0
+    ? attendedFiltered.reduce((acc, r) => acc + (r.violations || 0), 0)
     : stats.total_violations;
 
   return (
@@ -639,26 +632,6 @@ export default function ResultControl() {
                 style={{ padding: '10px 18px', fontWeight: 700, borderRadius: 8, display: 'flex', alignItems: 'center', gap: 8 }}
               >
                 <IconRefresh size={14} /> {recalculating ? 'Recalculating...' : 'Recalculate All'}
-              </button>
-
-              <button
-                onClick={handleToggleAnswerReveal}
-                disabled={togglingAnswerReveal || loading || !selectedExam || selectedExam === 'ALL'}
-                className="btn"
-                style={{
-                  padding: '10px 18px',
-                  fontWeight: 700,
-                  borderRadius: 8,
-                  background: answerRevealEnabled ? 'rgba(56, 189, 248, 0.18)' : 'rgba(148, 163, 184, 0.14)',
-                  color: answerRevealEnabled ? '#38BDF8' : '#CBD5E1',
-                  border: `1px solid ${answerRevealEnabled ? 'rgba(56, 189, 248, 0.45)' : 'rgba(148, 163, 184, 0.3)'}`,
-                  display: 'flex',
-                  alignItems: 'center',
-                  gap: 8,
-                  cursor: 'pointer',
-                }}
-              >
-                {answerRevealEnabled ? 'Answer Reveal: ON' : 'Answer Reveal: OFF'}
               </button>
 
               <button
@@ -903,7 +876,9 @@ export default function ResultControl() {
               <div style={{ fontSize: '1.9rem', fontWeight: 800, color: 'var(--color-primary, #38BDF8)', marginTop: 4 }}>
                 {avgScore} / {maxScoreDisplay}
               </div>
-              <div style={{ fontSize: '0.75rem', color: 'var(--color-text-faint)', marginTop: 2 }}>Normalized across {filteredResults.length} candidate(s)</div>
+              <div style={{ fontSize: '0.75rem', color: 'var(--color-text-faint)', marginTop: 2 }}>
+                {attendedFiltered.length} attended{absentFilteredCount > 0 ? ` • ${absentFilteredCount} not attended` : ''}
+              </div>
             </div>
 
             <div className="card" style={{ padding: '18px 22px', borderRadius: 10, background: 'rgba(11, 18, 38, 0.7)', border: '1px solid var(--color-border)' }}>
@@ -970,6 +945,7 @@ export default function ResultControl() {
                 <option value="failed">Failed</option>
                 <option value="in_progress">In Progress</option>
                 <option value="terminated_cheating">Terminated</option>
+                <option value="not_attended">Not Attended</option>
               </select>
             )}
           />
@@ -1041,15 +1017,20 @@ export default function ResultControl() {
                     <th style={{ padding: '12px 18px', textAlign: 'left', color: 'var(--color-text-faint)', fontWeight: 600 }}>Auto-Graded</th>
                     <th style={{ padding: '12px 18px', textAlign: 'left', color: 'var(--color-text-faint)', fontWeight: 600 }}>Grace</th>
                     <th style={{ padding: '12px 18px', textAlign: 'left', color: 'var(--color-text-faint)', fontWeight: 600 }}>Final Score</th>
+                    <th style={{ padding: '12px 18px', textAlign: 'left', color: 'var(--color-text-faint)', fontWeight: 600 }}>Section Marks &amp; Accuracy</th>
                     <th style={{ padding: '12px 18px', textAlign: 'left', color: 'var(--color-text-faint)', fontWeight: 600 }}>Status</th>
                     <th style={{ padding: '12px 18px', textAlign: 'right', color: 'var(--color-text-faint)', fontWeight: 600 }}>Admin Adjustments</th>
                   </tr>
                 </thead>
                 <tbody>
                   {paginatedResults.map((r) => {
+                    const isAbsent = r.attendance === 'Not Attended' || r.status === 'not_attended';
                     const finalScore = (r.score_override ?? r.raw_score) + r.grace_marks;
+                    const pctDisplay = typeof r.percentage === 'number'
+                      ? r.percentage
+                      : (r.max_score > 0 ? Math.round((finalScore / r.max_score) * 100) : 0);
                     return (
-                      <tr key={r.id} style={{ borderBottom: '1px solid rgba(255,255,255,0.04)' }}>
+                      <tr key={r.id} style={{ borderBottom: '1px solid rgba(255,255,255,0.04)', opacity: isAbsent ? 0.78 : 1 }}>
                         <td style={{ padding: '14px 18px' }}>
                           <div style={{ fontWeight: 700, color: '#FFFFFF' }}>{r.name}</div>
                           <div style={{ fontSize: '0.74rem', fontFamily: 'var(--font-mono, monospace)', color: 'var(--color-primary, #38BDF8)' }}>
@@ -1070,21 +1051,80 @@ export default function ResultControl() {
                           </span>
                         </td>
                         <td style={{ padding: '14px 18px', color: 'var(--color-text-muted)' }}>
-                          <div>{r.raw_score} / {r.max_score}</div>
-                          <div style={{ fontSize: '0.7rem', color: '#10B981', fontWeight: 600 }}>Auto-graded</div>
+                          {isAbsent ? (
+                            <span style={{ fontSize: '0.75rem', color: 'var(--color-text-faint)' }}>—</span>
+                          ) : (
+                            <>
+                              <div>{r.raw_score} / {r.max_score}</div>
+                              <div style={{ fontSize: '0.7rem', color: '#10B981', fontWeight: 600 }}>Auto-graded</div>
+                            </>
+                          )}
                         </td>
                         <td style={{ padding: '14px 18px' }}>
-                          <span style={{ color: r.grace_marks > 0 ? '#10B981' : 'var(--color-text-faint)', fontWeight: 700 }}>
-                            +{r.grace_marks}
+                          <span style={{ color: !isAbsent && r.grace_marks > 0 ? '#10B981' : 'var(--color-text-faint)', fontWeight: 700 }}>
+                            {isAbsent ? '—' : `+${r.grace_marks}`}
                           </span>
                         </td>
                         <td style={{ padding: '14px 18px' }}>
-                          <strong style={{ fontSize: '1.05rem', color: '#FFFFFF' }}>
-                            {finalScore} / {r.max_score}
-                          </strong>
-                          {r.score_override !== undefined && (
-                            <div style={{ fontSize: '0.7rem', color: '#F59E0B' }}>
-                              Overridden {r.override_reason ? `(${r.override_reason})` : ''}
+                          {isAbsent ? (
+                            <span style={{ fontSize: '0.8rem', color: '#94A3B8', fontWeight: 600 }}>Not Attempted</span>
+                          ) : (
+                            <>
+                              <strong style={{ fontSize: '1.05rem', color: '#FFFFFF' }}>
+                                {finalScore} / {r.max_score}
+                              </strong>
+                              <span style={{ marginLeft: 6, fontSize: '0.75rem', color: '#38BDF8', fontWeight: 700 }}>
+                                ({pctDisplay}%)
+                              </span>
+                              {r.score_override !== undefined && (
+                                <div style={{ fontSize: '0.7rem', color: '#F59E0B' }}>
+                                  Overridden {r.override_reason ? `(${r.override_reason})` : ''}
+                                </div>
+                              )}
+                            </>
+                          )}
+                        </td>
+                        <td style={{ padding: '14px 18px', maxWidth: 260 }}>
+                          {isAbsent ? (
+                            <span style={{ fontSize: '0.74rem', color: '#94A3B8' }}>Eligible candidate did not submit</span>
+                          ) : (
+                            <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+                              {(r.correct_count !== undefined || r.wrong_count !== undefined) && (
+                                <div style={{ fontSize: '0.73rem', color: '#CBD5E1', fontWeight: 600 }}>
+                                  <span style={{ color: '#34D399' }}>C:{r.correct_count ?? 0}</span>
+                                  {' • '}
+                                  <span style={{ color: '#F87171' }}>W:{r.wrong_count ?? 0}</span>
+                                  {' • '}
+                                  <span style={{ color: '#94A3B8' }}>S:{r.skipped_count ?? 0}</span>
+                                  {r.essay_rating && (
+                                    <span style={{ marginLeft: 6, color: '#F9A8D4' }}>
+                                      • Essay AI: {typeof r.essay_rating === 'string' ? r.essay_rating : `${r.essay_rating.score}/10`}
+                                    </span>
+                                  )}
+                                </div>
+                              )}
+                              {Array.isArray(r.section_breakdown) && r.section_breakdown.length > 0 ? (
+                                <div style={{ display: 'flex', flexWrap: 'wrap', gap: 4 }}>
+                                  {r.section_breakdown.map((sec) => (
+                                    <span
+                                      key={sec.section}
+                                      style={{
+                                        fontSize: '0.68rem',
+                                        padding: '2px 6px',
+                                        borderRadius: 4,
+                                        background: 'rgba(56, 189, 248, 0.1)',
+                                        border: '1px solid rgba(56, 189, 248, 0.22)',
+                                        color: '#BAE6FD',
+                                        whiteSpace: 'nowrap',
+                                      }}
+                                    >
+                                      {sec.section}: {sec.marks}/{sec.max_marks}
+                                    </span>
+                                  ))}
+                                </div>
+                              ) : (
+                                <span style={{ fontSize: '0.7rem', color: 'var(--color-text-faint)' }}>Overall section summary</span>
+                              )}
                             </div>
                           )}
                         </td>
@@ -1095,19 +1135,23 @@ export default function ResultControl() {
                               borderRadius: 4,
                               fontSize: '0.72rem',
                               fontWeight: 700,
-                              background: r.status === 'passed'
+                              background: isAbsent
+                                ? 'rgba(148, 163, 184, 0.15)'
+                                : r.status === 'passed'
                                 ? 'rgba(16, 185, 129, 0.15)'
                                 : r.status === 'in_progress'
                                 ? 'rgba(56, 189, 248, 0.15)'
                                 : 'rgba(239, 68, 68, 0.15)',
-                              color: r.status === 'passed'
+                              color: isAbsent
+                                ? '#CBD5E1'
+                                : r.status === 'passed'
                                 ? '#10B981'
                                 : r.status === 'in_progress'
                                 ? '#38BDF8'
                                 : '#EF4444',
                             }}
                           >
-                            {r.status.toUpperCase()}
+                            {isAbsent ? 'NOT ATTENDED' : r.status.toUpperCase()}
                           </span>
                           {r.violations > 0 && (
                             <div style={{ fontSize: '0.7rem', color: '#EF4444', marginTop: 2, display: 'inline-flex', alignItems: 'center', gap: 3 }}>
@@ -1116,15 +1160,17 @@ export default function ResultControl() {
                           )}
                         </td>
                         <td style={{ padding: '14px 18px', textAlign: 'right' }}>
-                          <div style={{ display: 'inline-flex', gap: 6 }}>
-                            <button
-                              onClick={() => openStudentAnswerSheet(r)}
-                              className="btn btn-ghost btn-sm"
-                              style={{ fontSize: '0.75rem', border: '1px solid rgba(56, 189, 248, 0.4)', color: '#38BDF8' }}
-                              title="Inspect Question-by-Question Answer Sheet (Correct vs Wrong)"
-                            >
-                              Answer Sheet
-                            </button>
+                          <div style={{ display: 'inline-flex', gap: 6, flexWrap: 'wrap', justifyContent: 'flex-end' }}>
+                            {!isAbsent && (
+                              <button
+                                onClick={() => openStudentAnswerSheet(r)}
+                                className="btn btn-ghost btn-sm"
+                                style={{ fontSize: '0.75rem', border: '1px solid rgba(56, 189, 248, 0.4)', color: '#38BDF8' }}
+                                title="Inspect Question-by-Question Answer Sheet (Correct vs Wrong)"
+                              >
+                                Answer Sheet
+                              </button>
+                            )}
                             <button
                               onClick={() => navigate(`/reports/student/${encodeURIComponent(r.hall_ticket)}`)}
                               className="btn btn-ghost btn-sm"
@@ -1133,29 +1179,33 @@ export default function ResultControl() {
                             >
                               Dossier
                             </button>
-                            <button
-                              onClick={() => openManualEvaluate(r)}
-                              className="btn btn-sm"
-                              style={{ fontSize: '0.75rem', background: 'rgba(236, 72, 153, 0.16)', border: '1px solid rgba(236, 72, 153, 0.4)', color: '#F9A8D4' }}
-                              title="Manually grade Essay & Coding answers with marks and remarks"
-                            >
-                              Evaluate
-                            </button>
-                            <button
-                              onClick={() => handleAddGrace(r, 2)}
-                              className="btn btn-ghost btn-sm"
-                              style={{ fontSize: '0.75rem', border: '1px solid var(--color-border)' }}
-                              title="Add 2 Grace Marks"
-                            >
-                              +2 Grace
-                            </button>
-                            <button
-                              onClick={() => handleOverrideScore(r)}
-                              className="btn btn-sm"
-                              style={{ fontSize: '0.75rem', background: 'rgba(43, 127, 255, 0.15)', color: 'var(--color-primary, #38BDF8)' }}
-                            >
-                              Override
-                            </button>
+                            {!isAbsent && (
+                              <>
+                                <button
+                                  onClick={() => openManualEvaluate(r)}
+                                  className="btn btn-sm"
+                                  style={{ fontSize: '0.75rem', background: 'rgba(236, 72, 153, 0.16)', border: '1px solid rgba(236, 72, 153, 0.4)', color: '#F9A8D4' }}
+                                  title="Manually grade Essay & Coding answers with marks and remarks"
+                                >
+                                  Evaluate
+                                </button>
+                                <button
+                                  onClick={() => handleAddGrace(r, 2)}
+                                  className="btn btn-ghost btn-sm"
+                                  style={{ fontSize: '0.75rem', border: '1px solid var(--color-border)' }}
+                                  title="Add 2 Grace Marks"
+                                >
+                                  +2 Grace
+                                </button>
+                                <button
+                                  onClick={() => handleOverrideScore(r)}
+                                  className="btn btn-sm"
+                                  style={{ fontSize: '0.75rem', background: 'rgba(43, 127, 255, 0.15)', color: 'var(--color-primary, #38BDF8)' }}
+                                >
+                                  Override
+                                </button>
+                              </>
+                            )}
                           </div>
                         </td>
                       </tr>
