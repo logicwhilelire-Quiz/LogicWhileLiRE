@@ -8527,7 +8527,7 @@ export async function updateExamCodeSettings(req: Request, res: Response): Promi
 
   let findQ = supabase
     .from('exam_codes')
-    .select('id, exam_code, college_id, is_launched, started_at, start_time, section_meta, proctoring_enabled, max_violations, grace_period_seconds');
+    .select('*');
   if (isUuid(codeOrId)) {
     findQ = findQ.or(`exam_code.eq.${sanitizePostgrestValue(upperCode)},id.eq.${sanitizePostgrestValue(codeOrId)}`);
   } else {
@@ -8548,7 +8548,8 @@ export async function updateExamCodeSettings(req: Request, res: Response): Promi
     return;
   }
 
-  // Enforce before-start vs after-start editing boundaries (structural fields locked once started)
+  // Enforce before-start vs after-start editing boundaries (structural fields locked once started,
+  // but identical/unchanged echoed values from edit forms are ignored so live operational updates succeed)
   const startedState = getExamStartedState(existing.exam_code);
   const examHasStarted = Boolean(existing.is_launched || existing.started_at || startedState?.server_start_time);
   const postStartLockedFields = new Set([
@@ -8564,8 +8565,36 @@ export async function updateExamCodeSettings(req: Request, res: Response): Promi
     'course',
     'start_time',
   ]);
+  const isLockedFieldChanged = (k: string, incomingVal: any): boolean => {
+    const prevVal = (existing as any)[k];
+    if (k === 'section_ids') {
+      const normArr = (v: any) =>
+        (Array.isArray(v) ? v : [])
+          .map((x) => String(x || '').trim().toUpperCase())
+          .filter(Boolean)
+          .sort();
+      return JSON.stringify(normArr(incomingVal)) !== JSON.stringify(normArr(prevVal));
+    }
+    if (k === 'duration_minutes' || k === 'passing_percentage' || k === 'negative_marking' || k === 'passout_year') {
+      if ((incomingVal === null || incomingVal === undefined || incomingVal === '') && (prevVal === null || prevVal === undefined || prevVal === '')) return false;
+      return Number(incomingVal ?? 0) !== Number(prevVal ?? 0);
+    }
+    if (k === 'shuffle_questions' || k === 'shuffle_options') {
+      return Boolean(incomingVal) !== Boolean(prevVal);
+    }
+    if (k === 'start_time') {
+      if (!incomingVal && !prevVal) return false;
+      const tNew = new Date(incomingVal).getTime();
+      const tOld = new Date(prevVal).getTime();
+      if (Number.isFinite(tNew) && Number.isFinite(tOld)) return Math.abs(tNew - tOld) > 1000;
+      return String(incomingVal || '') !== String(prevVal || '');
+    }
+    return String(incomingVal ?? '').trim().toUpperCase() !== String(prevVal ?? '').trim().toUpperCase();
+  };
   if (examHasStarted) {
-    const blockedEdited = Object.keys(ecUpdates).filter((k) => postStartLockedFields.has(k));
+    const blockedEdited = Object.keys(ecUpdates).filter(
+      (k) => postStartLockedFields.has(k) && isLockedFieldChanged(k, ecUpdates[k])
+    );
     if (blockedEdited.length > 0) {
       res.status(400).json({
         success: false,
@@ -8574,6 +8603,9 @@ export async function updateExamCodeSettings(req: Request, res: Response): Promi
         error: `Exam has already started. Structural field(s) (${blockedEdited.join(', ')}) cannot be modified live; only safe operational settings are editable.`,
       });
       return;
+    }
+    for (const k of postStartLockedFields) {
+      delete ecUpdates[k];
     }
   }
 

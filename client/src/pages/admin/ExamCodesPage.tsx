@@ -146,7 +146,11 @@ export default function ExamCodesPage() {
     no_face_points: number;
     multi_face_points: number;
     look_away_warnings_per_violation: number;
+    college_id?: number | string | null;
+    is_launched?: boolean;
+    _focusSection?: string;
   } | null>(null);
+  const [editCustomSection, setEditCustomSection] = useState('');
   const [editSaving, setEditSaving] = useState(false);
   const [liveConfirm, setLiveConfirm] = useState<{
     actionTitle: string;
@@ -718,6 +722,8 @@ export default function ExamCodesPage() {
                             no_face_points: Number((ec as any).proctoring_config?.no_face_points ?? (ec as any).no_face_points ?? 1),
                             multi_face_points: Number((ec as any).proctoring_config?.multi_face_points ?? (ec as any).multi_face_points ?? 2),
                             look_away_warnings_per_violation: Number((ec as any).proctoring_config?.look_away_warnings_per_violation ?? (ec as any).look_away_warnings_per_violation ?? 3),
+                            college_id: (ec as any).college_id ?? null,
+                            is_launched: Boolean(ec.is_launched),
                             ...(targetSection ? { _focusSection: targetSection } : {}),
                           } as any);
                           const downloadAllocationSheet = async (targetSection: string) => {
@@ -936,6 +942,8 @@ export default function ExamCodesPage() {
                             no_face_points: Number((ec as any).proctoring_config?.no_face_points ?? (ec as any).no_face_points ?? 1),
                             multi_face_points: Number((ec as any).proctoring_config?.multi_face_points ?? (ec as any).multi_face_points ?? 2),
                             look_away_warnings_per_violation: Number((ec as any).proctoring_config?.look_away_warnings_per_violation ?? (ec as any).look_away_warnings_per_violation ?? 3),
+                            college_id: (ec as any).college_id ?? null,
+                            is_launched: Boolean(ec.is_launched),
                           })} title="Edit Exam Details" style={{ display: 'inline-flex', alignItems: 'center', gap: 4, borderColor: 'rgba(234,179,8,0.35)', color: '#FBBF24' }}>
                             <IconEdit size={13} />
                             <span>Edit</span>
@@ -1356,7 +1364,7 @@ export default function ExamCodesPage() {
       {/* Edit Exam Code Modal */}
       {editingCode && (
         <div className="modal-overlay" onClick={() => !editSaving && setEditingCode(null)}>
-          <div className="modal" data-testid="edit-exam-code-modal" style={{ maxWidth: 540 }} onClick={e => e.stopPropagation()}>
+          <div className="modal" data-testid="edit-exam-code-modal" style={{ maxWidth: 580, maxHeight: '90vh', overflowY: 'auto' }} onClick={e => e.stopPropagation()}>
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 14 }}>
               <h3 style={{ margin: 0, fontWeight: 800 }}>Edit Exam — {editingCode.exam_code}</h3>
               <button type="button" className="btn btn-ghost btn-sm" onClick={() => setEditingCode(null)}><IconCross size={16} /></button>
@@ -1389,6 +1397,86 @@ export default function ExamCodesPage() {
                   <label className="form-label">Max Strikes</label>
                   <input className="form-input" type="number" min={1} value={editingCode.max_violations} onChange={e => setEditingCode({ ...editingCode, max_violations: Number(e.target.value) })} />
                 </div>
+              </div>
+              {/* Editable Target Section Allocations */}
+              <div className="form-group" style={{ margin: 0, padding: '10px 12px', borderRadius: 10, background: 'rgba(15, 23, 42, 0.72)', border: '1px solid rgba(168, 85, 247, 0.28)' }}>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 6, flexWrap: 'wrap', gap: 6 }}>
+                  <label className="form-label" style={{ margin: 0, color: '#C084FC' }}>
+                    Allocated Section(s) {editingCode._focusSection ? `(Focused: ${editingCode._focusSection})` : ''}
+                  </label>
+                  <span style={{ fontSize: '0.7rem', color: '#94A3B8' }}>
+                    {editingCode.section_ids.length > 0 ? `${editingCode.section_ids.length} selected` : 'All Sections'}
+                  </span>
+                </div>
+                {(() => {
+                  const colSectionRows = hierarchySections.filter(
+                    (s: any) => !editingCode.college_id || String(s.college_id) === String(editingCode.college_id)
+                  );
+                  const baseOpts = buildSectionChoices(colSectionRows, editingCode.branch || undefined);
+                  const allOpts = Array.from(new Set([...baseOpts, ...editingCode.section_ids]));
+                  return (
+                    <>
+                      <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, marginBottom: 8 }}>
+                        {allOpts.map((sec) => {
+                          const active = editingCode.section_ids.some((x) => x.toUpperCase() === sec.toUpperCase());
+                          const isFocused = editingCode._focusSection && editingCode._focusSection.toUpperCase() === sec.toUpperCase();
+                          return (
+                            <button
+                              key={`edit-sec-${sec}`}
+                              type="button"
+                              onClick={() => {
+                                const exists = editingCode.section_ids.some((x) => x.toUpperCase() === sec.toUpperCase());
+                                const next = exists
+                                  ? editingCode.section_ids.filter((x) => x.toUpperCase() !== sec.toUpperCase())
+                                  : [...editingCode.section_ids, sec];
+                                setEditingCode({ ...editingCode, section_ids: next });
+                              }}
+                              style={{
+                                padding: '4px 10px',
+                                borderRadius: 6,
+                                fontSize: '0.76rem',
+                                fontWeight: active ? 700 : 500,
+                                cursor: 'pointer',
+                                background: active ? 'rgba(168, 85, 247, 0.28)' : '#1E293B',
+                                color: active ? '#F3E8FF' : '#94A3B8',
+                                border: isFocused
+                                  ? '1.5px solid #FBBF24'
+                                  : active
+                                    ? '1px solid #A855F7'
+                                    : '1px solid rgba(255,255,255,0.1)',
+                              }}
+                            >
+                              {active ? `✓ ${sec}` : sec}
+                            </button>
+                          );
+                        })}
+                      </div>
+                      <div style={{ display: 'flex', gap: 6 }}>
+                        <input
+                          className="form-input form-input-sm"
+                          placeholder="Add custom section (e.g. CSE-E)"
+                          value={editCustomSection}
+                          onChange={(e) => setEditCustomSection(e.target.value.toUpperCase())}
+                          style={{ flex: 1 }}
+                        />
+                        <button
+                          type="button"
+                          className="btn btn-secondary btn-sm"
+                          onClick={() => {
+                            const val = editCustomSection.trim().toUpperCase();
+                            if (!val) return;
+                            if (!editingCode.section_ids.some((x) => x.toUpperCase() === val)) {
+                              setEditingCode({ ...editingCode, section_ids: [...editingCode.section_ids, val] });
+                            }
+                            setEditCustomSection('');
+                          }}
+                        >
+                          Add
+                        </button>
+                      </div>
+                    </>
+                  );
+                })()}
               </div>
               <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: 10 }}>
                 <div className="form-group" style={{ margin: 0 }}>

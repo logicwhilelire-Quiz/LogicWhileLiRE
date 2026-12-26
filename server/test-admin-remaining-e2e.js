@@ -271,7 +271,10 @@ const { getAdminJwtSecret } = require('./dist/middleware/adminAuth');
     await page.goto(`${baseUrl}/admin/students`, { waitUntil: 'domcontentloaded' });
     await page.waitForTimeout(600);
     await page.locator('input[type="file"]').first().setInputFiles(studentsCsvPath);
-    await page.waitForTimeout(1000);
+    await page.waitForFunction(
+      () => document.body.innerText.includes('24BULK0001') && document.body.innerText.includes('24BULK0002'),
+      { timeout: 10000 }
+    );
     const rosterTxt = await page.evaluate(() => document.body.innerText);
     assert.ok(rosterTxt.includes('24BULK0001') && rosterTxt.includes('24BULK0002'), 'Bulk imported students must appear in StudentControl');
 

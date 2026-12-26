@@ -40,7 +40,41 @@ import { recordAuditLog } from '../middleware/auditLog';
 import { isStrongPassword } from '../middleware/validate';
 import { broadcastExamStarted, resetExamStartedState, stopLeaderboardStream } from '../services/socketService';
 import { enforceLiveExamConfirmation } from '../utils/liveExamGuard';
-import { parseOptionalDateString, parseOptionalInt } from '../utils/questionNormalize';
+import {
+  parseOptionalDateString,
+  parseOptionalInt,
+  isDbColumnMissingError,
+  extractMissingDbColumn,
+  formatUserDbError,
+  isDbValueTooLongError,
+} from '../utils/questionNormalize';
+
+async function adaptiveRowUpdate(
+  table: string,
+  id: string | number,
+  initialPayload: Record<string, any>,
+  fallbackStripCols: string[] = []
+): Promise<{ data: any; error: any }> {
+  const working: Record<string, any> = { ...initialPayload };
+  let res = await supabase.from(table).update(working).eq('id', id).select().maybeSingle();
+  for (let pass = 0; pass < 8 && res.error && isDbColumnMissingError(res.error); pass++) {
+    const offendingCol = extractMissingDbColumn(res.error);
+    if (offendingCol && working[offendingCol] !== undefined) {
+      delete working[offendingCol];
+    } else {
+      let strippedAny = false;
+      for (const col of fallbackStripCols) {
+        if (col in working) {
+          delete working[col];
+          strippedAny = true;
+        }
+      }
+      if (!strippedAny) break;
+    }
+    res = await supabase.from(table).update(working).eq('id', id).select().maybeSingle();
+  }
+  return res;
+}
 
 async function applyArchiveUpdate(
   table: 'academic_years' | 'cohorts' | 'sections' | 'batches' | 'students',
@@ -187,14 +221,16 @@ export async function updateAcademicYear(req: Request, res: Response): Promise<v
   }
   if (is_active !== undefined) updatePayload.is_active = Boolean(is_active);
 
-  const { data, error } = await supabase
-    .from('academic_years')
-    .update(updatePayload)
-    .eq('id', id)
-    .select()
-    .single();
+  const { data, error } = await adaptiveRowUpdate('academic_years', id, updatePayload, ['year_name', 'start_date', 'end_date', 'is_active']);
 
-  if (error || !data) {
+  if (error) {
+    res.status(isDbValueTooLongError(error) ? 400 : 500).json({
+      success: false,
+      error: formatUserDbError(error, 'Failed to update academic year'),
+    });
+    return;
+  }
+  if (!data) {
     res.status(404).json({ success: false, error: 'Academic year not found' });
     return;
   }
@@ -442,8 +478,15 @@ export async function updateCohort(req: Request, res: Response): Promise<void> {
   if (branch !== undefined) updatePayload.branch = String(branch).trim().toUpperCase();
   if (is_active !== undefined) updatePayload.is_active = Boolean(is_active);
 
-  const { data, error } = await supabase.from('cohorts').update(updatePayload).eq('id', id).select().single();
-  if (error || !data) {
+  const { data, error } = await adaptiveRowUpdate('cohorts', id, updatePayload, ['year_of_passing', 'yop', 'degree', 'branch', 'updated_at']);
+  if (error) {
+    res.status(isDbValueTooLongError(error) ? 400 : 500).json({
+      success: false,
+      error: formatUserDbError(error, 'Failed to update department / cohort'),
+    });
+    return;
+  }
+  if (!data) {
     res.status(404).json({ success: false, error: 'Cohort not found' });
     return;
   }
@@ -662,7 +705,7 @@ export async function createSection(req: Request, res: Response): Promise<void> 
 
 export async function updateSection(req: Request, res: Response): Promise<void> {
   const { id } = req.params;
-  const { name, section_name, is_active } = req.body;
+  const { name, section_name, room_number, capacity, cohort_id, academic_year_id, is_active } = req.body;
 
   const { data: existingSec } = await supabase.from('sections').select('*').eq('id', id).maybeSingle();
   if (!existingSec) {
@@ -682,20 +725,70 @@ export async function updateSection(req: Request, res: Response): Promise<void> 
   );
   if (!allowed) return;
 
-  const updatePayload: Record<string, unknown> = {};
+  const updatePayload: Record<string, unknown> = {
+    updated_at: new Date().toISOString(),
+  };
+  let nextFormattedName: string | null = null;
   const effectiveName = name !== undefined ? name : section_name;
   if (effectiveName !== undefined) {
     const formatted = String(effectiveName).trim().toUpperCase();
+    if (!formatted) {
+      res.status(400).json({ success: false, error: 'Section name cannot be empty.' });
+      return;
+    }
+    nextFormattedName = formatted;
     updatePayload.name = formatted;
     updatePayload.section_name = formatted;
   }
+  if (room_number !== undefined) {
+    updatePayload.room_number = room_number === null || String(room_number).trim() === '' ? null : String(room_number).trim();
+  }
+  if (capacity !== undefined) {
+    const parsedCap = parseOptionalInt(capacity);
+    if (parsedCap === null) {
+      updatePayload.capacity = 60;
+    } else if (Number.isNaN(parsedCap) || parsedCap! <= 0) {
+      res.status(400).json({ success: false, error: 'Section capacity must be a positive whole number.' });
+      return;
+    } else {
+      updatePayload.capacity = parsedCap;
+    }
+  }
+  if (cohort_id !== undefined && String(cohort_id).trim()) {
+    updatePayload.cohort_id = String(cohort_id).trim();
+  }
+  if (academic_year_id !== undefined) {
+    updatePayload.academic_year_id = academic_year_id ? String(academic_year_id).trim() : null;
+  }
   if (is_active !== undefined) updatePayload.is_active = Boolean(is_active);
 
-  const { data, error } = await supabase.from('sections').update(updatePayload).eq('id', id).select().single();
-  if (error || !data) {
+  const { data, error } = await adaptiveRowUpdate('sections', String(id), updatePayload, [
+    'section_name',
+    'room_number',
+    'capacity',
+    'updated_at',
+    'is_active',
+  ]);
+  if (error) {
+    res.status(isDbValueTooLongError(error) ? 400 : 500).json({
+      success: false,
+      error: formatUserDbError(error, 'Failed to update section details'),
+    });
+    return;
+  }
+  if (!data) {
     res.status(404).json({ success: false, error: 'Section not found' });
     return;
   }
+
+  // Cascade updated section label to students linked by section_id (best-effort)
+  const prevSecName = String(existingSec.section_name || existingSec.name || '').trim().toUpperCase();
+  if (nextFormattedName && nextFormattedName !== prevSecName) {
+    try {
+      await supabase.from('students').update({ section: nextFormattedName }).eq('section_id', String(id));
+    } catch { /* non-blocking student label sync */ }
+  }
+
   invalidateHierarchyOverviewCache();
   res.json({
     success: true,
@@ -902,7 +995,7 @@ export async function createBatch(req: Request, res: Response): Promise<void> {
 
 export async function updateBatch(req: Request, res: Response): Promise<void> {
   const { id } = req.params;
-  const { name, batch_name, capacity, is_active } = req.body;
+  const { name, batch_name, capacity, max_capacity, is_active } = req.body;
 
   const { data: existingBat } = await supabase.from('batches').select('*').eq('id', id).maybeSingle();
   if (!existingBat) {
@@ -918,24 +1011,45 @@ export async function updateBatch(req: Request, res: Response): Promise<void> {
   );
   if (!allowed) return;
 
-  const updatePayload: Record<string, unknown> = {};
+  const updatePayload: Record<string, unknown> = {
+    updated_at: new Date().toISOString(),
+  };
   const effectiveName = name !== undefined ? name : batch_name;
-  if (effectiveName !== undefined) updatePayload.name = String(effectiveName).trim();
-  if (capacity !== undefined) {
-    const parsedCap = parseOptionalInt(capacity);
+  if (effectiveName !== undefined) {
+    const trimmed = String(effectiveName).trim();
+    updatePayload.name = trimmed;
+    updatePayload.batch_name = trimmed;
+  }
+  const effectiveCap = max_capacity !== undefined ? max_capacity : capacity;
+  if (effectiveCap !== undefined) {
+    const parsedCap = parseOptionalInt(effectiveCap);
     if (parsedCap === null) {
+      updatePayload.max_capacity = 40;
       updatePayload.capacity = 40;
     } else if (Number.isNaN(parsedCap) || parsedCap! <= 0) {
       res.status(400).json({ success: false, error: 'Batch capacity must be a positive whole number.' });
       return;
     } else {
+      updatePayload.max_capacity = parsedCap;
       updatePayload.capacity = parsedCap;
     }
   }
   if (is_active !== undefined) updatePayload.is_active = Boolean(is_active);
 
-  const { data, error } = await supabase.from('batches').update(updatePayload).eq('id', id).select().single();
-  if (error || !data) {
+  const { data, error } = await adaptiveRowUpdate('batches', String(id), updatePayload, [
+    'batch_name',
+    'max_capacity',
+    'capacity',
+    'updated_at',
+  ]);
+  if (error) {
+    res.status(isDbValueTooLongError(error) ? 400 : 500).json({
+      success: false,
+      error: formatUserDbError(error, 'Failed to update batch'),
+    });
+    return;
+  }
+  if (!data) {
     res.status(404).json({ success: false, error: 'Batch not found' });
     return;
   }
@@ -945,6 +1059,7 @@ export async function updateBatch(req: Request, res: Response): Promise<void> {
     batch: {
       ...data,
       batch_name: data.name || data.batch_name,
+      capacity: data.capacity ?? data.max_capacity ?? 40,
     },
   });
 }
@@ -3493,8 +3608,33 @@ export async function updateStudent(req: Request, res: Response): Promise<void> 
   if (updates.roll_number && !updates.hall_ticket) updates.hall_ticket = updates.roll_number;
   if (updates.hall_ticket && !updates.roll_number) updates.roll_number = updates.hall_ticket;
   if (updates.email) updates.email = String(updates.email).trim().toLowerCase();
+  if (updates.phone !== undefined) {
+    const cleanPhone = updates.phone === null || String(updates.phone).trim() === '' ? null : String(updates.phone).trim();
+    if (updates.contact_number === undefined) updates.contact_number = cleanPhone;
+    if (updates.mobile === undefined) updates.mobile = cleanPhone;
+    delete updates.phone;
+  }
   if (updates.branch !== undefined) {
     updates.branch_code = String(updates.branch).trim().toUpperCase();
+    delete updates.branch;
+  }
+  if (updates.section !== undefined) {
+    updates.section = String(updates.section).trim().toUpperCase();
+    if (updates.section_id === undefined) {
+      const targetCollegeId = updates.college_id ?? existingStu.college_id;
+      if (targetCollegeId && updates.section) {
+        try {
+          const { data: matchedSec } = await supabase
+            .from('sections')
+            .select('id')
+            .eq('college_id', String(targetCollegeId))
+            .or(`name.ilike.${sanitizePostgrestValue(updates.section)},section_name.ilike.${sanitizePostgrestValue(updates.section)}`)
+            .limit(1)
+            .maybeSingle();
+          updates.section_id = matchedSec?.id || null;
+        } catch { /* non-blocking lookup */ }
+      }
+    }
   }
   if (updates.passout_year !== undefined) {
     updates.year_of_passing = Number(updates.passout_year);
@@ -3510,15 +3650,23 @@ export async function updateStudent(req: Request, res: Response): Promise<void> 
     }
   }
 
-  const { data: student, error } = await supabase
-    .from('students')
-    .update(updates)
-    .eq('id', id)
-    .select()
-    .single();
+  const { data: student, error } = await adaptiveRowUpdate('students', String(id), updates, [
+    'allowed_attempts',
+    'extra_time_mins',
+    'mobile',
+    'course',
+    'updated_at',
+  ]);
 
-  if (error || !student) {
-    res.status(404).json({ success: false, error: error?.message || 'Student not found' });
+  if (error) {
+    res.status(isDbValueTooLongError(error) || String(error.code || '') === '23505' ? 400 : 500).json({
+      success: false,
+      error: formatUserDbError(error, 'Failed to update student details'),
+    });
+    return;
+  }
+  if (!student) {
+    res.status(404).json({ success: false, error: 'Student not found' });
     return;
   }
 

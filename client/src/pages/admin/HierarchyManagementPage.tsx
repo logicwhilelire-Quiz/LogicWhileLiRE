@@ -113,6 +113,7 @@ export default function HierarchyManagementPage() {
     branch?: string;
     yop?: number;
     capacity?: number;
+    room_number?: string;
   } | null>(null);
   const [viewingStudent, setViewingStudent] = useState<HierarchyStudent | null>(null);
   const [editingStudent, setEditingStudent] = useState<{
@@ -122,6 +123,8 @@ export default function HierarchyManagementPage() {
     email: string;
     phone: string;
     branch: string;
+    section: string;
+    batch: string;
     passout_year: number;
   } | null>(null);
   const [liveConfirm, setLiveConfirm] = useState<{
@@ -527,6 +530,8 @@ export default function HierarchyManagementPage() {
         await updateSection(editingNode.id, {
           name: editingNode.name.trim(),
           section_name: editingNode.name.trim(),
+          ...(editingNode.room_number !== undefined ? { room_number: editingNode.room_number.trim() } : {}),
+          ...(editingNode.capacity !== undefined ? { capacity: Number(editingNode.capacity || 60) } : {}),
           ...extra,
         } as any);
         if (selectedCohortId) await loadSectionsForCohort(selectedCohortId);
@@ -603,6 +608,8 @@ export default function HierarchyManagementPage() {
         email: editingStudent.email.trim().toLowerCase(),
         phone: editingStudent.phone.trim(),
         branch: editingStudent.branch.trim().toUpperCase(),
+        section: editingStudent.section.trim().toUpperCase(),
+        batch: editingStudent.batch.trim(),
         passout_year: Number(editingStudent.passout_year),
         ...(confirmLiveExam ? { confirm_live_exam: true } : {}),
       });
@@ -1253,7 +1260,7 @@ export default function HierarchyManagementPage() {
                     {isSuperAdmin && (
                       <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
                         <button type="button" title="View Section" onClick={() => setViewingNode({ kind: 'section', item: s })} style={{ background: 'none', border: 'none', color: '#38BDF8', cursor: 'pointer', padding: 2 }}><IconEye size={13} /></button>
-                        <button type="button" title="Edit Section" onClick={() => setEditingNode({ kind: 'section', id: s.id, name: s.section_name || s.name || '' })} style={{ background: 'none', border: 'none', color: '#FBBF24', cursor: 'pointer', padding: 2 }}><IconEdit size={13} /></button>
+                        <button type="button" title="Edit Section" onClick={() => setEditingNode({ kind: 'section', id: s.id, name: s.section_name || s.name || '', room_number: (s as any).room_number || '', capacity: Number((s as any).capacity || 60) })} style={{ background: 'none', border: 'none', color: '#FBBF24', cursor: 'pointer', padding: 2 }}><IconEdit size={13} /></button>
                         <button type="button" title={s.is_archived ? 'Restore Section' : 'Archive Section'} onClick={() => handleArchiveNode('section', s, !s.is_archived)} style={{ background: 'none', border: 'none', color: s.is_archived ? '#34D399' : '#FB923C', fontSize: '0.68rem', fontWeight: 700, cursor: 'pointer', padding: '1px 4px' }}>{s.is_archived ? 'Rest' : 'Arch'}</button>
                         <button type="button" title="Delete Section" onClick={() => setDeleteTarget({ kind: 'section', id: String(s.id), name: s.section_name || s.name || String(s.id) })} style={{ background: 'none', border: 'none', color: '#F87171', cursor: 'pointer', padding: 2 }}><IconTrash size={13} /></button>
                       </div>
@@ -1505,6 +1512,8 @@ export default function HierarchyManagementPage() {
                                   email: st.email || '',
                                   phone: st.phone || (st as any).contact_number || '',
                                   branch: (st as any).branch || (st as any).branch_code || 'CSE',
+                                  section: String((st as any).section || 'A'),
+                                  batch: String((st as any).batch || 'Batch 1'),
                                   passout_year: Number((st as any).passout_year || (st as any).year_of_passing || 2026),
                                 })}
                                 style={{
@@ -2220,6 +2229,30 @@ export default function HierarchyManagementPage() {
                       </div>
                     </div>
                   )}
+                  {editingNode.kind === 'section' && (
+                    <div style={{ display: 'grid', gridTemplateColumns: '1fr 0.8fr', gap: 8 }}>
+                      <div>
+                        <label style={{ display: 'block', fontSize: '0.78rem', color: 'var(--color-text-muted)', marginBottom: 4 }}>Room / Lab Number</label>
+                        <input
+                          type="text"
+                          value={editingNode.room_number || ''}
+                          onChange={(e) => setEditingNode({ ...editingNode, room_number: e.target.value })}
+                          placeholder="e.g. Block-A 204"
+                          style={{ width: '100%', padding: 8, borderRadius: 8, background: '#1E293B', color: '#FFF', border: '1px solid var(--color-border)' }}
+                        />
+                      </div>
+                      <div>
+                        <label style={{ display: 'block', fontSize: '0.78rem', color: 'var(--color-text-muted)', marginBottom: 4 }}>Capacity</label>
+                        <input
+                          type="number"
+                          min={1}
+                          value={editingNode.capacity || 60}
+                          onChange={(e) => setEditingNode({ ...editingNode, capacity: Number(e.target.value) })}
+                          style={{ width: '100%', padding: 8, borderRadius: 8, background: '#1E293B', color: '#FFF', border: '1px solid var(--color-border)' }}
+                        />
+                      </div>
+                    </div>
+                  )}
                   {editingNode.kind === 'batch' && (
                     <div>
                       <label style={{ display: 'block', fontSize: '0.8rem', color: 'var(--color-text-muted)', marginBottom: 4 }}>Capacity</label>
@@ -2269,8 +2302,30 @@ export default function HierarchyManagementPage() {
                   <input type="email" placeholder="Email" value={editingStudent.email} onChange={(e) => setEditingStudent({ ...editingStudent, email: e.target.value })} style={{ width: '100%', padding: 10, borderRadius: 8, background: '#1E293B', color: '#FFF', border: '1px solid var(--color-border)' }} />
                   <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 0.8fr', gap: 8 }}>
                     <input type="text" placeholder="Phone" value={editingStudent.phone} onChange={(e) => setEditingStudent({ ...editingStudent, phone: e.target.value })} style={{ width: '100%', padding: 10, borderRadius: 8, background: '#1E293B', color: '#FFF', border: '1px solid var(--color-border)' }} />
-                    <input type="text" placeholder="Branch" value={editingStudent.branch} onChange={(e) => setEditingStudent({ ...editingStudent, branch: e.target.value })} style={{ width: '100%', padding: 10, borderRadius: 8, background: '#1E293B', color: '#FFF', border: '1px solid var(--color-border)' }} />
+                    <input type="text" placeholder="Branch" value={editingStudent.branch} onChange={(e) => setEditingStudent({ ...editingStudent, branch: e.target.value.toUpperCase() })} style={{ width: '100%', padding: 10, borderRadius: 8, background: '#1E293B', color: '#FFF', border: '1px solid var(--color-border)' }} />
                     <input type="number" placeholder="YOP" value={editingStudent.passout_year} onChange={(e) => setEditingStudent({ ...editingStudent, passout_year: Number(e.target.value) })} style={{ width: '100%', padding: 10, borderRadius: 8, background: '#1E293B', color: '#FFF', border: '1px solid var(--color-border)' }} />
+                  </div>
+                  <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8 }}>
+                    <div>
+                      <label style={{ display: 'block', fontSize: '0.74rem', color: '#94A3B8', marginBottom: 4 }}>Section</label>
+                      <input
+                        type="text"
+                        placeholder="e.g. A, B, CSE-A"
+                        value={editingStudent.section}
+                        onChange={(e) => setEditingStudent({ ...editingStudent, section: e.target.value.toUpperCase() })}
+                        style={{ width: '100%', padding: 10, borderRadius: 8, background: '#1E293B', color: '#FFF', border: '1px solid var(--color-border)' }}
+                      />
+                    </div>
+                    <div>
+                      <label style={{ display: 'block', fontSize: '0.74rem', color: '#94A3B8', marginBottom: 4 }}>Batch</label>
+                      <input
+                        type="text"
+                        placeholder="Batch 1"
+                        value={editingStudent.batch}
+                        onChange={(e) => setEditingStudent({ ...editingStudent, batch: e.target.value })}
+                        style={{ width: '100%', padding: 10, borderRadius: 8, background: '#1E293B', color: '#FFF', border: '1px solid var(--color-border)' }}
+                      />
+                    </div>
                   </div>
                 </div>
                 <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 10 }}>
