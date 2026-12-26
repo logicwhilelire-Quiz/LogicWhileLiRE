@@ -1691,9 +1691,22 @@ export async function createStudent(req: Request, res: Response): Promise<void> 
     updated_at: new Date().toISOString(),
   };
 
-  const { data: created, error } = await supabase.from('students').insert(newStudent).select().single();
-  if (error) {
-    res.status(500).json({ success: false, error: error.message });
+  let insertPayload: Record<string, any> = { ...newStudent };
+  let { data: created, error } = await supabase.from('students').insert(insertPayload).select().maybeSingle();
+  for (let pass = 0; pass < 6 && error && isDbColumnMissingError(error); pass++) {
+    const offending = extractMissingDbColumn(error);
+    if (offending && offending in insertPayload) {
+      delete insertPayload[offending];
+    } else {
+      delete insertPayload.mobile;
+      delete insertPayload.year_of_passing;
+    }
+    const retry = await supabase.from('students').insert(insertPayload).select().maybeSingle();
+    created = retry.data;
+    error = retry.error;
+  }
+  if (error || !created) {
+    res.status(500).json({ success: false, error: formatUserDbError(error, 'Failed to create student record') });
     return;
   }
 

@@ -1295,27 +1295,33 @@ export default function StudentControl() {
           </div>
 
           {/* Feedback & Notice Banner */}
-          {uploadMsg && (
-            <div
-              style={{
-                marginBottom: 20,
-                padding: '14px 18px',
-                borderRadius: 12,
-                background: 'linear-gradient(135deg, rgba(16, 185, 129, 0.2) 0%, rgba(56, 189, 248, 0.15) 100%)',
-                border: '1.5px solid rgba(16, 185, 129, 0.5)',
-                color: '#34d399',
-                fontWeight: 700,
-                display: 'flex',
-                alignItems: 'center',
-                gap: 12,
-                boxShadow: '0 8px 24px rgba(16, 185, 129, 0.25)',
-              }}
-            >
-              <IconFlash size={18} color="#10B981" />
-              <div style={{ flex: 1, fontSize: '0.92rem' }}>{uploadMsg}</div>
-              <button type="button" onClick={() => setUploadMsg('')} style={{ background: "transparent", border: "none", color: "#94a3b8", cursor: "pointer", display: "inline-flex", alignItems: "center" }} aria-label="Close"><IconCross size={15} color="#94A3B8" /></button>
-            </div>
-          )}
+          {uploadMsg && (() => {
+            const isErr = /\[(FAILED|ERROR|VALIDATION)\]/i.test(uploadMsg) || /^failed/i.test(uploadMsg);
+            return (
+              <div
+                role="status"
+                style={{
+                  marginBottom: 20,
+                  padding: '14px 18px',
+                  borderRadius: 12,
+                  background: isErr
+                    ? 'linear-gradient(135deg, rgba(239, 68, 68, 0.2) 0%, rgba(185, 28, 28, 0.14) 100%)'
+                    : 'linear-gradient(135deg, rgba(16, 185, 129, 0.2) 0%, rgba(56, 189, 248, 0.15) 100%)',
+                  border: isErr ? '1.5px solid rgba(239, 68, 68, 0.55)' : '1.5px solid rgba(16, 185, 129, 0.5)',
+                  color: isErr ? '#FCA5A5' : '#34d399',
+                  fontWeight: 700,
+                  display: 'flex',
+                  alignItems: 'center',
+                  gap: 12,
+                  boxShadow: isErr ? '0 8px 24px rgba(239, 68, 68, 0.22)' : '0 8px 24px rgba(16, 185, 129, 0.25)',
+                }}
+              >
+                <IconFlash size={18} color={isErr ? '#F87171' : '#10B981'} />
+                <div style={{ flex: 1, fontSize: '0.92rem' }}>{uploadMsg}</div>
+                <button type="button" onClick={() => setUploadMsg('')} style={{ background: "transparent", border: "none", color: "#94a3b8", cursor: "pointer", display: "inline-flex", alignItems: "center" }} aria-label="Close"><IconCross size={15} color="#94A3B8" /></button>
+              </div>
+            );
+          })()}
 
           {/* ELEVATED CANDIDATE CLEARANCE & DATA REDUNDANCY CENTER */}
           {(() => {
@@ -1582,23 +1588,6 @@ export default function StudentControl() {
               <strong>Strict Administrator Governance Active:</strong> Candidate registration is 100% responsible only to the Administrator. Candidates cannot log in or participate in exams until cleared by the Administrator. All data is backed up with 1-click redundant exports.
             </div>
           </div>
-
-          {uploadMsg && (
-            <div
-              style={{
-                padding: '12px 16px',
-                borderRadius: 8,
-                background: 'rgba(16, 185, 129, 0.12)',
-                border: '1px solid rgba(16, 185, 129, 0.4)',
-                color: '#34D399',
-                fontSize: '0.86rem',
-                fontWeight: 600,
-                marginBottom: 20,
-              }}
-            >
-              <span style={{ display: "inline-flex", alignItems: "center", gap: 6 }}><IconCheck size={14} color="#34D399" /><span>{uploadMsg}</span></span>
-            </div>
-          )}
 
           {/* Dynamic Roster & Hierarchy Intelligence Strip */}
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(170px, 1fr))', gap: 12, marginBottom: 20 }}>
@@ -3151,7 +3140,17 @@ export default function StudentControl() {
                     <div>
                       <label className="form-label">Section</label>
                       <select className="form-input" value={editingStudent.section} onChange={(e) => setEditingStudent({ ...editingStudent, section: e.target.value })}>
-                        {Array.from(new Set([editingStudent.section, ...catalog.sections].filter(Boolean))).map((sec) => (
+                        {Array.from(
+                          new Set(
+                            [
+                              editingStudent.section,
+                              ...hierarchySections
+                                .filter((s: any) => !editingStudent.college_id || String(s.college_id) === String(editingStudent.college_id))
+                                .map((s: any) => String(s.section_name || s.name || '').trim().toUpperCase()),
+                              ...catalog.sections,
+                            ].filter(Boolean)
+                          )
+                        ).map((sec) => (
                           <option key={sec} value={sec}>{sec}</option>
                         ))}
                       </select>

@@ -168,7 +168,7 @@ const { getAdminJwtSecret } = require('./dist/middleware/adminAuth');
       localStorage.setItem('admin_user', JSON.stringify({ username: 'pwadmin', role: 'super_admin', email: 'admin@logicwhilelire.com' }));
     }, adminToken);
     await page.goto(`${baseUrl}/admin/dashboard`, { waitUntil: 'domcontentloaded' });
-    await page.waitForTimeout(500);
+    await page.waitForSelector('aside button', { timeout: 10000 });
 
     // 1. Click all visible Sidebar Navigation buttons
     const sidebarLabels = [
@@ -435,8 +435,14 @@ const { getAdminJwtSecret } = require('./dist/middleware/adminAuth');
       record('Admin Results', 'Click Results Refresh/Export button', 'PASS');
     }
 
+    const failedChecks = results.filter((r) => r.status !== 'PASS');
+    assert.strictEqual(
+      failedChecks.length,
+      0,
+      `Failed checks: ${failedChecks.map((f) => `${f.area}: ${f.step} (${f.detail})`).join('; ')}`
+    );
     assert.strictEqual(consoleErrs.length, 0, `Uncaught page errors: ${consoleErrs.join(' | ')}`);
-    console.log(`\n🎉 ADMIN BUTTONS & REGISTRATION CASCADE VERIFIED (${results.length} CHECKS, 0 PAGE ERRORS)!`);
+    console.log(`\n🎉 ADMIN BUTTONS & REGISTRATION CASCADE VERIFIED (${results.length} CHECKS, 0 FAIL, 0 PAGE ERRORS)!`);
   } finally {
     if (browser) await browser.close().catch(() => {});
     await new Promise((resolve) => server.close(resolve));
