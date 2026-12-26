@@ -1094,7 +1094,7 @@ export async function getStudentDashboard(req: Request, res: Response): Promise<
         ...r,
         exam_id: part?.exam_id,
         exam_title: exam?.title || 'Assessment',
-        results_published: Boolean((exam as any)?.results_published === true),
+        results_published: (exam as any)?.results_published !== false,
         percentage: r.max_score > 0 ? Math.round((r.total_score / r.max_score) * 100) : r.normalized_score || 0,
       };
     });
@@ -1315,7 +1315,7 @@ export async function getStudentDashboard(req: Request, res: Response): Promise<
     const ecJoinedRaw = Array.isArray(ec.exam_codes) ? ec.exam_codes[0] : ec.exam_codes;
     const ecMetaResolved: any = (ecJoinedRaw && typeof ecJoinedRaw === 'object' ? ecJoinedRaw : null) || ecMetaByCode.get(String(ec.exam_code || '').trim().toUpperCase()) || null;
     const ecName = ecMetaResolved?.exam_name || ec.exam_code;
-    const ecPublished = Boolean(ecMetaResolved?.results_published === true);
+    const ecPublished = ecMetaResolved ? ecMetaResolved.results_published !== false : true;
     const shouldRedactDashScores = Boolean(ecMetaResolved?.results_published === false);
     const counts = realCountsMap.get(String(ec.id)) || {
       correct_count: Number(ec.correct_count ?? 0),
@@ -1644,7 +1644,7 @@ export async function getStudentInstitutionalReport(req: Request, res: Response)
           .in('exam_code', repAttemptCodes);
         for (const rEx of repExamRows || []) {
           const k = String(rEx.exam_code || '').trim().toUpperCase();
-          if (k) repPublishedByCode.set(k, Boolean(rEx.results_published === true));
+          if (k) repPublishedByCode.set(k, rEx.results_published !== false);
         }
       } catch { }
     }
@@ -1652,10 +1652,10 @@ export async function getStudentInstitutionalReport(req: Request, res: Response)
       if (adminUser) return true;
       const joined = Array.isArray(ecRow?.exam_codes) ? ecRow.exam_codes[0] : ecRow?.exam_codes;
       if (joined && joined.results_published !== undefined && joined.results_published !== null) {
-        return Boolean(joined.results_published === true);
+        return joined.results_published !== false;
       }
       const codeKey = String(ecRow?.exam_code || '').trim().toUpperCase();
-      return Boolean(repPublishedByCode.get(codeKey) === true);
+      return repPublishedByCode.get(codeKey) !== false;
     };
 
     // 2. Fetch participants & results
@@ -1689,7 +1689,7 @@ export async function getStudentInstitutionalReport(req: Request, res: Response)
     const participantResults = adminUser
       ? (participants || []).flatMap((p: any) => p.results || [])
       : (participants || [])
-          .filter((p: any) => Boolean((Array.isArray(p.exams) ? p.exams[0] : p.exams)?.results_published === true))
+          .filter((p: any) => (Array.isArray(p.exams) ? p.exams[0] : p.exams)?.results_published !== false)
           .flatMap((p: any) => p.results || []);
 
     let allCompletedResults: any[] = [];

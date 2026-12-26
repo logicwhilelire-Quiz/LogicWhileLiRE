@@ -978,6 +978,7 @@ export async function createExam(req: Request, res: Response): Promise<void> {
       admin_email: admin_email?.trim() || null,
       is_leaderboard_public: is_leaderboard_public ?? true,
       is_active: false,
+      results_published: req.body?.results_published !== undefined ? Boolean(req.body.results_published) : true,
       created_by_staff_id: req.admin?.staff_id || null,
     })
     .select()
@@ -997,6 +998,7 @@ export async function createExam(req: Request, res: Response): Promise<void> {
       end_time: end_time || new Date(Date.now() + 30 * 24 * 60 * 60 * 1000).toISOString(),
       is_active: true,
       is_launched: true,
+      results_published: req.body?.results_published !== undefined ? Boolean(req.body.results_published) : true,
       college_id: req.admin?.college_id || 1,
       total_questions: 0,
     }, { onConflict: 'exam_code' });

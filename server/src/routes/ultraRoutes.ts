@@ -1680,7 +1680,7 @@ router.get('/exam-code/:code/result', async (req: Request, res: Response) => {
         };
       });
     }
-    let examResultsPublished = false;
+    let examResultsPublished = true;
     let examResultsExplicitFlag: any = undefined;
     try {
       const { data: exMetaRow } = await supabase
@@ -1690,7 +1690,7 @@ router.get('/exam-code/:code/result', async (req: Request, res: Response) => {
         .maybeSingle();
       if (exMetaRow && exMetaRow.results_published !== undefined && exMetaRow.results_published !== null) {
         examResultsExplicitFlag = exMetaRow.results_published;
-        examResultsPublished = Boolean(exMetaRow.results_published === true);
+        examResultsPublished = exMetaRow.results_published !== false;
       }
     } catch { }
 
@@ -2146,7 +2146,7 @@ router.post(
       max_violations: Number(max_violations) || 3,
       grace_period_seconds: Math.max(0, Number(grace_period_seconds) || 0),
       is_active: true,
-      results_published: false,
+      results_published: req.body?.results_published !== undefined ? Boolean(req.body.results_published) : true,
       total_questions: Array.isArray(questions) ? questions.length : 0,
       shuffle_questions: resolvedShuffleQuestions,
       shuffle_options: resolvedShuffleOptions,

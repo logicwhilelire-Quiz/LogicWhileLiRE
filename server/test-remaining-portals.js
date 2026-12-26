@@ -391,7 +391,7 @@ async function run() {
     await stuPage.fill('#student-login-input', '24REM0001');
     await stuPage.fill('#student-password-input', 'Password@123');
     await stuPage.click('#student-login-btn');
-    await stuPage.waitForURL('**/student/dashboard**', { timeout: 15000 });
+    await stuPage.waitForURL('**/student/dashboard**', { timeout: 15000, waitUntil: 'domcontentloaded' });
     await stuPage.waitForTimeout(900);
 
     const dashTxt = await stuPage.evaluate(() => document.body.innerText);
@@ -410,14 +410,23 @@ async function run() {
     assert.ok(!repTxt.includes('SECRET_ONLY_ADMIN_KEY'), 'SEC-1: Institutional report must never expose raw question text/answers');
     assert.ok(!/Time Analysis|Per-Section Time Taken/i.test(repTxt), 'Institutional student report must not display Time Taken tabs');
 
-    // Navigate to ResultECPage BEFORE admin publishes: verify pending gate & zero Time Taken / Answers
+    // Direct-publish default: Student immediately sees Score, Correct, Wrong & Skipped after finishing exam (no Admin publish step required)
     await stuPage.goto(`${baseUrl}/result-ec/${examCode}`, { waitUntil: 'domcontentloaded' });
     await stuPage.waitForTimeout(800);
+    const directResTxt = await stuPage.evaluate(() => document.body.innerText);
+    assert.ok(directResTxt.includes(examCode), 'ResultECPage must show exam code immediately');
+    assert.ok(/Score/i.test(directResTxt) && /Correct/i.test(directResTxt) && /Wrong/i.test(directResTxt) && /Skipped/i.test(directResTxt), 'Direct ResultECPage must show Score, Correct, Wrong, and Skipped without Admin publish step');
+    assert.ok(!/Complete Answer Sheet|Official Exam Key|Time Taken|Per-Section Time Taken|Integrity Index/i.test(directResTxt), 'ResultECPage must NEVER display Complete Answer Sheet, Official Key, Time Taken, or Integrity Index');
+
+    // If Admin explicitly hides results -> reload ResultECPage and verify pending gate & zero Time Taken / Answers
+    await supabase.from('exam_codes').update({ results_published: false }).eq('exam_code', examCode);
+    await stuPage.reload({ waitUntil: 'domcontentloaded' });
+    await stuPage.waitForTimeout(800);
     const pendingTxt = await stuPage.evaluate(() => document.body.innerText);
-    assert.ok(pendingTxt.includes(examCode) && /pending|recorded safely/i.test(pendingTxt), 'Unpublished ResultECPage must show pending gate');
+    assert.ok(pendingTxt.includes(examCode) && /pending|recorded safely/i.test(pendingTxt), 'Explicitly unpublished ResultECPage must show pending gate');
     assert.ok(!/Time Taken|Complete Answer Sheet|Official Exam Key/i.test(pendingTxt), 'Unpublished ResultECPage must not show Time Taken or Answer Sheet');
 
-    // Now simulate Admin releasing results -> reload ResultECPage and verify Score, Correct, Wrong, Skipped & zero Answer Sheet / Time Taken / Integrity
+    // Now simulate Admin releasing results again -> reload ResultECPage and verify Score returns
     await supabase.from('exam_codes').update({ results_published: true }).eq('exam_code', examCode);
     await stuPage.reload({ waitUntil: 'domcontentloaded' });
     await stuPage.waitForTimeout(900);
@@ -425,7 +434,7 @@ async function run() {
     assert.ok(resTxt.includes(examCode), 'ResultECPage must show exam code');
     assert.ok(/Score/i.test(resTxt) && /Correct/i.test(resTxt) && /Wrong/i.test(resTxt) && /Skipped/i.test(resTxt), 'ResultECPage must show Score, Correct, Wrong, and Skipped');
     assert.ok(!/Complete Answer Sheet|Official Exam Key|Time Taken|Per-Section Time Taken|Integrity Index/i.test(resTxt), 'ResultECPage must NEVER display Complete Answer Sheet, Official Key, Time Taken, or Integrity Index');
-    console.log('  ✅ [Student Portal & Report] Dashboard security, ResultECPage (Admin gate + Score/Correct/Wrong/Skipped, zero Answers/Time/Integrity) & Report verified');
+    console.log('  ✅ [Student Portal & Report] Direct auto-published scoring + Admin Hide/Release toggle + Report security verified');
     await stuCtx.close();
 
     // ─── 6. Admin Portal: Staff Management CRUD + Sessions/Reports/Leaderboard/ExamPapers ───

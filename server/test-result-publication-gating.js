@@ -98,7 +98,7 @@ function requestJson(baseUrl, method, pathUrl, body = null, headers = {}) {
       active_session_id: 'sess-pub-1',
     });
 
-    // 1. Created exam defaults to results_published: false
+    // 1. Created exam defaults to results_published: true (immediate direct student scoring without Admin publish step)
     const createRes = await requestJson(baseUrl, 'POST', '/api/admin/exam-codes', {
       college_id: 901,
       exam_name: 'ZZ-TEST Publish Gate Exam',
@@ -115,10 +115,10 @@ function requestJson(baseUrl, method, pathUrl, body = null, headers = {}) {
     const examCode = createRes.data.exam_code?.exam_code || createRes.data.examCode?.exam_code || (typeof createRes.data.exam_code === 'string' ? createRes.data.exam_code : '');
     assert.ok(examCode, 'exam_code returned');
     const { data: createdExamRow } = await supabase.from('exam_codes').select('*').eq('exam_code', examCode).maybeSingle();
-    assert.strictEqual(createdExamRow.results_published, false, 'Newly created exam MUST default results_published to false');
-    console.log('  ✅ [1] New exam defaults to results_published: false');
+    assert.strictEqual(createdExamRow.results_published, true, 'Newly created exam MUST default results_published to true for direct student scoring');
+    console.log('  ✅ [1] New exam defaults to results_published: true (direct scoring enabled)');
 
-    await supabase.from('exam_codes').update({ is_launched: true, strict_section_lock: false }).eq('exam_code', examCode);
+    await supabase.from('exam_codes').update({ is_launched: true, strict_section_lock: false, results_published: false }).eq('exam_code', examCode);
 
     const qId = 'q-pub-1';
     await supabase.from('questions_ec').insert({

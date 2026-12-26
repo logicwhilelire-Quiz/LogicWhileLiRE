@@ -1730,7 +1730,7 @@ export async function createExamCode(req: Request, res: Response): Promise<void>
     start_time,
     end_time,
     is_active: true,
-    results_published: false,
+    results_published: req.body?.results_published !== undefined ? Boolean(req.body.results_published) : true,
     created_by_staff_id: (req as any).admin?.staff_id || (req as any).admin?.sub || null,
   };
 
@@ -3234,8 +3234,8 @@ export async function submitExamCodeAttempt(req: Request, res: Response): Promis
       }
     }
     const timeVal = attempt.time_taken_seconds ?? 0;
-    const isPublishedAlready = Boolean((exam as any)?.results_published === true);
     const isHiddenAlready = (exam as any)?.results_published === false;
+    const isPublishedAlready = !isHiddenAlready;
     const pctAlready = maxVal > 0 ? Math.round((scoreVal / maxVal) * 100) : 0;
     const unansweredAlready = Number(
       attempt.unanswered_count ??
@@ -3758,7 +3758,7 @@ export async function submitExamCodeAttempt(req: Request, res: Response): Promis
     (exam as any)?.status === 'completed' ||
     (exam as any)?.status === 'ended'
   );
-  const resultsPublished = Boolean((exam as any)?.results_published);
+  const resultsPublished = (exam as any)?.results_published !== false;
   if (!(examWindowClosed && resultsPublished)) {
     answerRevealEnabled = false;
   }
