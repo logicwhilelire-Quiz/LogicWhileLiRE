@@ -15,6 +15,7 @@ import {
   normalizeQuestionType,
   extractQuestionOptions,
   normalizeCorrectAnswer,
+  resolveQuestionExpectedMasterKey,
   normalizeSpreadsheetHeader,
   readSpreadsheetRowsWithRowNumbers,
   detectZeroBasedAnswerSheet,
@@ -630,7 +631,7 @@ export async function recomputeAttemptCountsFromSavedAnswers(
         persistedOptionOrders[String(q.id)]
       );
 
-      const expectedLetter = String(q.correct_answer || 'A').trim().toUpperCase();
+      const expectedLetter = resolveQuestionExpectedMasterKey(q);
       const penalty = Number(q.penalty ?? q.negative_marks ?? 0);
 
       if (studentMasterLetter && studentMasterLetter === expectedLetter) {
@@ -3233,23 +3234,35 @@ export async function submitExamCodeAttempt(req: Request, res: Response): Promis
       }
     }
     const timeVal = attempt.time_taken_seconds ?? 0;
+    const isPublishedAlready = Boolean((exam as any)?.results_published === true);
+    const isHiddenAlready = (exam as any)?.results_published === false;
+    const pctAlready = maxVal > 0 ? Math.round((scoreVal / maxVal) * 100) : 0;
+    const unansweredAlready = Number(
+      attempt.unanswered_count ??
+      (attempt.topic_breakdown as any)?.__counts?.unanswered ??
+      0
+    );
     res.status(200).json({
       success: true,
       alreadySubmitted: true,
       status: attempt.status,
-      score: scoreVal,
+      results_published: isPublishedAlready,
+      score: isHiddenAlready ? null : scoreVal,
       totalMarks: maxVal,
-      correctCount: correctVal,
-      wrongCount: wrongVal,
+      correctCount: isHiddenAlready ? null : correctVal,
+      wrongCount: isHiddenAlready ? null : wrongVal,
       timeTakenSeconds: timeVal,
       result: {
-        score: scoreVal,
+        results_published: isPublishedAlready,
+        score: isHiddenAlready ? null : scoreVal,
         totalMarks: maxVal,
         max_score: maxVal,
-        correctAnswers: correctVal,
-        correct_count: correctVal,
-        wrongAnswers: wrongVal,
-        wrong_count: wrongVal,
+        percentage: isHiddenAlready ? null : pctAlready,
+        correctAnswers: isHiddenAlready ? null : correctVal,
+        correct_count: isHiddenAlready ? null : correctVal,
+        wrongAnswers: isHiddenAlready ? null : wrongVal,
+        wrong_count: isHiddenAlready ? null : wrongVal,
+        unanswered: isHiddenAlready ? null : unansweredAlready,
         timeTaken: timeVal,
         time_taken_seconds: timeVal,
         status: attempt.status,
@@ -3763,7 +3776,7 @@ export async function submitExamCodeAttempt(req: Request, res: Response): Promis
       c: q.option_c || '',
       d: q.option_d || '',
     };
-    const expectedKey = normalizeCorrectAnswer(q.correct_answer ?? q.correct_option ?? '', dbType);
+    const expectedKey = resolveQuestionExpectedMasterKey(q);
     let givenRaw = finalAnswers[q.id];
     if (dbType === 'coding' || dbType === 'essay') {
       const textAns = String((codeAnswers || {})[q.id] ?? givenRaw ?? '').trim();
@@ -3947,6 +3960,51 @@ export async function submitExamCodeAttempt(req: Request, res: Response): Promis
 
   const isExplicitlyHiddenOnSubmit = (exam as any)?.results_published === false;
 
+  const submitSecAgg = new Map<string, { section: string; total: number; correct: number; wrong: number; unanswered: number; score: number; max_score: number }>();
+  for (const qr of questionReview) {
+    const secKey = String((qr as any).section || 'General').trim() || 'General';
+    if (!submitSecAgg.has(secKey)) {
+      submitSecAgg.set(secKey, { section: secKey, total: 0, correct: 0, wrong: 0, unanswered: 0, score: 0, max_score: 0 });
+    }
+    const entry = submitSecAgg.get(secKey)!;
+    const qrType = String((qr as any).question_type || '').toLowerCase();
+    const isEssayQr = qrType === 'essay' || qrType === 'writing' || qrType === 'subjective';
+    const qM = isEssayQr ? 0 : (Number((qr as any).marks) > 0 ? Number((qr as any).marks) : 1);
+    entry.total += 1;
+    entry.max_score += qM;
+    if ((qr as any).status === 'correct') {
+      entry.correct += 1;
+      entry.score += Number((qr as any).earned_marks ?? qM);
+    } else if ((qr as any).status === 'wrong') {
+      entry.wrong += 1;
+      entry.score = Math.max(0, entry.score + Number((qr as any).earned_marks ?? 0));
+    } else if ((qr as any).status === 'unanswered') {
+      entry.unanswered += 1;
+    }
+  }
+  const submitSections = Array.from(submitSecAgg.values())
+    .map((s) => {
+      const attempted = s.correct + s.wrong;
+      const acc = attempted > 0 ? Math.round((s.correct / attempted) * 100) : 0;
+      const stInfo = sectionTimesSummary[s.section];
+      return { ...s, accuracy_pct: acc, order: stInfo?.order ?? Number.MAX_SAFE_INTEGER };
+    })
+    .sort((a, b) => (a.order !== b.order ? a.order - b.order : a.section.localeCompare(b.section, undefined, { numeric: true, sensitivity: 'base' })));
+  const submitRankedSecs = submitSections.filter((s) => s.max_score > 0 && (s.correct + s.wrong + s.unanswered) > 0);
+  const submitStrongest = submitRankedSecs.length > 0 ? [...submitRankedSecs].sort((a, b) => b.accuracy_pct - a.accuracy_pct)[0] : null;
+  const submitWeakest = submitRankedSecs.length > 1 ? [...submitRankedSecs].sort((a, b) => a.accuracy_pct - b.accuracy_pct)[0] : null;
+  const submitAttemptedCnt = correctCount + wrongCount;
+  const submitAccuracyPct = submitAttemptedCnt > 0 ? Math.round((correctCount / submitAttemptedCnt) * 100) : 0;
+  const submitCaliber = isTerminatedViolation
+    ? 'Disqualified (Integrity Violation)'
+    : pctValue >= 85
+      ? 'Distinction Caliber'
+      : pctValue >= 70
+        ? 'Strong Performer'
+        : pctValue >= 50
+          ? 'Developing Caliber'
+          : 'Needs Practice';
+
   return {
     statusCode: 200,
     body: {
@@ -3970,6 +4028,16 @@ export async function submitExamCodeAttempt(req: Request, res: Response): Promis
         rank: isExplicitlyHiddenOnSubmit ? null : computedRank,
         totalCandidates: totalRankedCandidates,
         passing_percentage: Number((exam as any).passing_percentage) || 40,
+        highlights: isExplicitlyHiddenOnSubmit
+          ? null
+          : {
+              caliber_band: submitCaliber,
+              accuracy_pct: submitAccuracyPct,
+              attempted_count: submitAttemptedCnt,
+              strongest_section: submitStrongest ? submitStrongest.section : null,
+              weakest_section: submitWeakest ? submitWeakest.section : null,
+              sections: submitSections,
+            },
         topicBreakdown: isExplicitlyHiddenOnSubmit ? {} : topicBreakdown,
         topic_breakdown: isExplicitlyHiddenOnSubmit ? {} : topicBreakdown,
         status: finalStatus,

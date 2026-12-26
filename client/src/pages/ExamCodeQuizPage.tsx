@@ -189,6 +189,11 @@ function normalizeExamApiQuestions(rawList: unknown[], hallTicket: string, isSer
 
   if (isServerShuffled) return mapped
   return mapped.map(q => {
+    // Never reorder options independently when server-supplied opaque option_ids are present,
+    // or displayed option text index [i] would desync from submitted option_ids[i].
+    if (Array.isArray(q.option_ids) && q.option_ids.length === (q.options?.length || 0) && q.option_ids.length > 0) {
+      return q
+    }
     if (q.options && q.options.length > 1 && q.type !== 'code') {
       return {
         ...q,

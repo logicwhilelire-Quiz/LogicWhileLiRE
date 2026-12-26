@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react'
+import { useState, useEffect, useRef } from 'react'
 import { useParams, useLocation, useNavigate, Link } from 'react-router-dom'
 import axios from 'axios'
 import { ResponsiveContainer, PieChart, Pie, Cell, Tooltip, Legend, BarChart, Bar, XAxis, YAxis, CartesianGrid } from 'recharts'
@@ -155,12 +155,24 @@ export default function ResultECPage() {
 
   const [result, setResult] = useState<ResultData | null>(incomingResult)
   const [loading, setLoading] = useState(!result)
+  const hydratedFullResultRef = useRef(false)
   const staffUser = getStaffSessionUser()
-  const isLeaderboardStaff = hasStaffToken() && ['inspector', 'admin', 'super_admin'].includes(String(staffUser.role || '').toLowerCase())
+  const hasStudentSession = Boolean(
+    localStorage.getItem('student_token') ||
+    sessionStorage.getItem('student_token') ||
+    localStorage.getItem('student_user') ||
+    rawState?.hallTicket
+  )
+  const isStaffViewer = hasStaffToken() && !hasStudentSession
+  const isLeaderboardStaff = isStaffViewer && ['inspector', 'admin', 'super_admin'].includes(String(staffUser.role || '').toLowerCase())
   const leaderboardRoute = examCode ? `/leaderboard/${examCode}` : '/leaderboard'
   const showLeaderboardBtn = Boolean(examCode && isLeaderboardStaff)
-  const isStaffViewer = hasStaffToken()
-  const isResultsPendingPublish = Boolean(result && result.results_published !== true && !isStaffViewer)
+  const hasRedactedNullScore = Boolean(
+    result &&
+    result.results_published !== true &&
+    (result.score === null || result.score === undefined)
+  )
+  const isResultsPendingPublish = Boolean(result && result.results_published !== true && (!isStaffViewer || hasRedactedNullScore))
 
   // Auto-poll briefly when essay AI evaluation is still queued ('pending')
   useEffect(() => {
@@ -199,26 +211,35 @@ export default function ResultECPage() {
   }, [examCode, hallTicket, isResultsPendingPublish, result?.essay_eval_status, isStaffViewer])
 
   useEffect(() => {
-    if (examCode && !result) {
-      if (!String(hallTicket || '').trim()) {
-        setLoading(false)
-      } else {
-        const tabSessionToken = sessionStorage.getItem(`lw_tab_token_${examCode.toUpperCase()}`) || undefined
-        const authTok = getActivePortalToken(isStaffViewer)
-        axios.get(`${BASE}/api/exam-code/${examCode}/result`, {
-          params: { hallTicket, ...(tabSessionToken ? { session_token: tabSessionToken } : {}) },
-          withCredentials: true,
-          headers: authTok ? { Authorization: `Bearer ${authTok}` } : undefined,
-        })
-          .then(r => {
-            const apiData = r.data?.data || r.data?.result || (r.data?.score !== undefined ? r.data : null)
-            if (apiData) setResult(prev => (prev ? { ...prev, ...apiData } : apiData))
-            setLoading(false)
-          })
-          .catch(() => setLoading(false))
-      }
+    const needsFullHydrate = Boolean(
+      examCode &&
+      String(hallTicket || '').trim() &&
+      (!result || (!hydratedFullResultRef.current && (
+        (isStaffViewer && result.results_published !== true && (result.score === null || result.score === undefined)) ||
+        (!isResultsPendingPublish && (!result.highlights?.sections || result.highlights.sections.length === 0))
+      )))
+    )
+    if (!examCode) return
+    if (!String(hallTicket || '').trim()) {
+      setLoading(false)
+      return
     }
-  }, [examCode, hallTicket, result, isStaffViewer])
+    if (!needsFullHydrate) return
+    hydratedFullResultRef.current = true
+    const tabSessionToken = sessionStorage.getItem(`lw_tab_token_${examCode.toUpperCase()}`) || undefined
+    const authTok = getActivePortalToken(isStaffViewer)
+    axios.get(`${BASE}/api/exam-code/${examCode}/result`, {
+      params: { hallTicket, ...(tabSessionToken ? { session_token: tabSessionToken } : {}) },
+      withCredentials: true,
+      headers: authTok ? { Authorization: `Bearer ${authTok}` } : undefined,
+    })
+      .then(r => {
+        const apiData = r.data?.data || r.data?.result || (r.data?.score !== undefined ? r.data : null)
+        if (apiData) setResult(prev => (prev ? { ...prev, ...apiData } : apiData))
+        setLoading(false)
+      })
+      .catch(() => setLoading(false))
+  }, [examCode, hallTicket, result, isStaffViewer, isResultsPendingPublish])
 
   const activeResult: ResultData = result || {
     score: 0,

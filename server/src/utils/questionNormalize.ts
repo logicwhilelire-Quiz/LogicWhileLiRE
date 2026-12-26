@@ -382,6 +382,23 @@ export function normalizeCorrectAnswer(
 }
 
 /**
+ * Resolves the expected master option letter ('A' | 'B' | 'C' | 'D') for any stored MCQ question row,
+ * handling uppercase/lowercase letters, 'Option B', 0/1-based numbers, exact option text, and legacy correct_option.
+ */
+export function resolveQuestionExpectedMasterKey(q: Record<string, any>): string {
+  if (!q || typeof q !== 'object') return 'A';
+  const raw = q.correct_answer ?? q.correct_option ?? '';
+  const trimmed = String(raw ?? '').trim();
+  if (/^[A-D]$/i.test(trimmed)) return trimmed.toUpperCase();
+
+  const { option_a, option_b, option_c, option_d } = extractQuestionOptions(q, 'mcq');
+  const opts = [option_a, option_b, option_c, option_d];
+  const zeroBased = typeof raw === 'number' || trimmed === '0';
+  const resolved = normalizeCorrectAnswer(raw, 'mcq', opts, zeroBased).trim().toUpperCase();
+  return resolved || 'A';
+}
+
+/**
  * Preserves internal line breaks, tabs, leading indentation on code lines, symbols, and long text
  * while normalizing CRLF -> LF and removing only completely empty leading/trailing blank lines.
  */

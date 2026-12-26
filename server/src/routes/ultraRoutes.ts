@@ -14,6 +14,7 @@ import {
   normalizeQuestionType,
   extractQuestionOptions,
   normalizeCorrectAnswer,
+  resolveQuestionExpectedMasterKey,
   formatDbError,
 } from '../utils/questionNormalize';
 import { buildExamSectionSummary } from '../utils/examSections';
@@ -412,8 +413,11 @@ async function executeProgram(language: string, code: string, stdin = ''): Promi
 // ─── CODE EXECUTION — Multi-tier (Local + Wandbox + Piston) ─────
 router.post('/execute', answerRateLimit, async (req: Request, res: Response) => {
   try {
-    const adminUser = verifyOptionalAdmin(req);
-    const studentUser = verifyOptionalStudent(req);
+    const bearerOnlyReq = { headers: req.headers, cookies: {} } as Request;
+    const explicitStudentBearer = verifyOptionalStudent(bearerOnlyReq);
+    const explicitAdminBearer = verifyOptionalAdmin(bearerOnlyReq);
+    const adminUser = (explicitStudentBearer && !explicitAdminBearer) ? null : verifyOptionalAdmin(req);
+    const studentUser = explicitStudentBearer || verifyOptionalStudent(req);
     const sessionToken = String(req.body?.session_token || req.headers['x-exam-session'] || '').trim();
     const reqExamCode = String(req.body?.examCode || '').toUpperCase().trim();
 
@@ -1499,8 +1503,11 @@ router.get('/exam-code/:code/result', async (req: Request, res: Response) => {
     const code = String(req.params.code || '').toUpperCase().trim();
     const htRaw = sanitizePostgrestValue(req.query.hallTicket || req.query.hall_ticket || '').toUpperCase();
     const reqSessionToken = String(req.query.session_token || req.headers['x-exam-session'] || '').trim();
-    const adminUser = verifyOptionalAdmin(req);
-    const studentUser = verifyOptionalStudent(req);
+    const bearerOnlyReq = { headers: req.headers, cookies: {} } as Request;
+    const explicitStudentBearer = verifyOptionalStudent(bearerOnlyReq);
+    const explicitAdminBearer = verifyOptionalAdmin(bearerOnlyReq);
+    const adminUser = (explicitStudentBearer && !explicitAdminBearer) ? null : verifyOptionalAdmin(req);
+    const studentUser = explicitStudentBearer || verifyOptionalStudent(req);
 
     if (!htRaw) {
       return res.status(400).json({ success: false, error: 'hallTicket is required' });
@@ -1603,8 +1610,11 @@ router.get('/exam-code/:code/result', async (req: Request, res: Response) => {
           };
         })();
 
+    const storedScore = Number(attempt.score || 0);
+    const hasAdminOverride = attempt.score_override !== null && attempt.score_override !== undefined;
     const needsRecompute = canRecomputeOnRead && (
       (storedCorrect === 0 && storedWrong === 0 && recomputed.savedAnswerCount > 0) ||
+      (!hasAdminOverride && storedScore === 0 && recomputed.score > 0) ||
       (attempt.correct_count === undefined && attempt.correct_answers === undefined)
     );
 
@@ -1613,7 +1623,6 @@ router.get('/exam-code/:code/result', async (req: Request, res: Response) => {
     const codingQList = recomputed.codingQuestions;
     const mcqMaxMarks = recomputed.mcqMaxScore;
     const hasCoding = codingQList.length > 0;
-    const storedScore = Number(attempt.score || 0);
     const mcqScore = needsRecompute && storedScore === 0 && recomputed.score > 0 ? recomputed.score : storedScore;
     const totalMax = Number(attempt.total_marks || attempt.max_score || recomputed.maxScore || mcqMaxMarks || 0);
     const mcqPercentage = mcqMaxMarks > 0 ? Math.round((mcqScore / mcqMaxMarks) * 100) : (totalMax > 0 ? Math.round((mcqScore / totalMax) * 100) : 0);
@@ -1779,20 +1788,7 @@ router.get('/exam-code/:code/result', async (req: Request, res: Response) => {
           if (byText) resolvedGiven = byText[0];
         }
 
-        const rawCorrect = String(q.correct_answer ?? q.correct_option ?? '').trim();
-        let expectedKey = rawCorrect;
-        if (/^[1-4]$/.test(expectedKey)) {
-          expectedKey = ['A', 'B', 'C', 'D'][Number(expectedKey) - 1] || expectedKey;
-        } else if (/^[a-d]$/i.test(expectedKey)) {
-          expectedKey = expectedKey.toUpperCase();
-        } else if (expectedKey) {
-          const m = expectedKey.match(/(?:option\s*)?([A-D])\b/i);
-          if (m) expectedKey = m[1].toUpperCase();
-          else {
-            const byTxt = Object.entries(optsObj).find(([, txt]) => txt.trim().toLowerCase() === expectedKey.toLowerCase());
-            if (byTxt) expectedKey = byTxt[0];
-          }
-        }
+        const expectedKey = resolveQuestionExpectedMasterKey({ ...q, options: Object.values(optsObj), option_a: optsObj.A, option_b: optsObj.B, option_c: optsObj.C, option_d: optsObj.D });
 
         const hasGiven = Boolean(resolvedGiven && optsObj[resolvedGiven] !== undefined);
         const isCorrect = hasGiven && Boolean(expectedKey) && resolvedGiven === expectedKey;

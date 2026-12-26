@@ -1227,6 +1227,11 @@ router.post('/results/recalculate', requireRole('super_admin', 'admin', 'inspect
           questions
         );
 
+        const existingTb = (att as any).topic_breakdown && typeof (att as any).topic_breakdown === 'object' ? (att as any).topic_breakdown : {};
+        const mergedTb: Record<string, any> = { ...evalSummary.topicBreakdown };
+        for (const [k, v] of Object.entries(existingTb)) {
+          if (k.startsWith('__') && !(k in mergedTb)) mergedTb[k] = v;
+        }
         await supabase
           .from('exam_code_attempts')
           .update({
@@ -1235,6 +1240,7 @@ router.post('/results/recalculate', requireRole('super_admin', 'admin', 'inspect
             correct_count: evalSummary.correctCount,
             wrong_count: evalSummary.wrongCount,
             unanswered_count: evalSummary.unansweredCount,
+            topic_breakdown: mergedTb,
             updated_at: new Date().toISOString(),
           })
           .eq('id', att.id);

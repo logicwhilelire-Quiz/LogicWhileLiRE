@@ -1,5 +1,6 @@
 import { supabase } from '../db/supabase';
 import { resolveMasterLetterForStudentAnswer, invalidateExamCaches } from '../controllers/examCodeController';
+import { resolveQuestionExpectedMasterKey } from '../utils/questionNormalize';
 import { autoSubmitSession } from './sessionService';
 import {
   runAiEvaluationHook,
@@ -116,7 +117,7 @@ export async function finalizeAndScoreExamCodeAttempt(
         canonicalCandidate,
         persistedOrder
       );
-      const expected = String(q.correct_answer || 'A').trim().toUpperCase();
+      const expected = resolveQuestionExpectedMasterKey(q);
       const penalty = Number(q.penalty ?? q.negative_marks ?? 0);
 
       if (resolvedLetter && resolvedLetter === expected) {
