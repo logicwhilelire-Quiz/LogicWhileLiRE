@@ -106,6 +106,9 @@ interface ExamSession {
   violationAction?: 'terminate' | 'auto_submit' | 'warn'
   proctoringConfig?: {
     proctoring_enabled: boolean
+    detect_no_face?: boolean
+    detect_multiple_faces?: boolean
+    detect_camera_off?: boolean
     max_violation_points: number
     no_face_points: number
     no_face_seconds: number
@@ -2412,6 +2415,29 @@ export default function QuizPage() {
 
       const now = Date.now()
       const cfg = sessionRef.current?.proctoringConfig
+      if (sessionRef.current?.proctoringEnabled === false || cfg?.proctoring_enabled === false) {
+        faceAnomalyStartRef.current = null
+        setShowProctoringAlert(false)
+        return
+      }
+      // Respect Admin-configured per-detector toggles cleanly on client
+      if (
+        (status === 'no_face' && cfg?.detect_no_face === false) ||
+        (status === 'multiple' && cfg?.detect_multiple_faces === false) ||
+        ((status === 'camera_disabled' || status === 'camera_covered') && cfg?.detect_camera_off === false)
+      ) {
+        faceAnomalyStartRef.current = null
+        setShowProctoringAlert(false)
+        return
+      }
+      // Respect opening Grace Time before flashing violation warnings or firing strikes
+      const graceSec = Number(cfg?.grace_period_seconds ?? 0)
+      if (graceSec > 0 && sessionStartedAtRef.current > 0 && now - sessionStartedAtRef.current < graceSec * 1000) {
+        faceAnomalyStartRef.current = null
+        setShowProctoringAlert(false)
+        return
+      }
+
       const noFaceMs = Math.max(1000, Number(cfg?.no_face_seconds ?? 3) * 1000 + 100)
       const camOffSuspendMs = Math.max(1000, Number(cfg?.camera_off_suspend_seconds ?? 3) * 1000 + 100)
       const persistMs =
@@ -2443,7 +2469,6 @@ export default function QuizPage() {
         if (persistMs > 0) return
       }
 
-      if (sessionRef.current?.proctoringEnabled === false) return
       const anchor = faceAnomalyStartRef.current || { status, startedAt: now, lastLoggedAt: 0 }
       // CAM-4: Count one continuous incident ONCE; it must end (status === 'ok') before counting again.
       if (anchor.lastLoggedAt > 0 || now - anchor.startedAt < persistMs) {

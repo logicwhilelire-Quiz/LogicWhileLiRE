@@ -215,6 +215,70 @@ async function run() {
     const sec0 = Array.isArray(timerRow?.section_meta) ? timerRow.section_meta.find((m) => m.name === '02 Technical Ability') : null;
     assert.strictEqual(Number(sec0?.duration_minutes), 3, 'Single section duration must scale to match overall_timer=3');
 
+    // Per-detector Camera Options Verification: detect_no_face=false & detect_camera_off=false must ignore those triggers while detect_multiple_faces=true still counts
+    const camWizRes = await fetch(`${baseUrl}/api/admin/create-exam-wizard`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${adminToken}` },
+      body: JSON.stringify({
+        college_id: 970,
+        branch: 'CSE',
+        passout_year: 2028,
+        section_ids: ['A'],
+        exam_name: 'Camera Toggles Scope Test',
+        code: 'GR-CAMOPT-TEST',
+        subject: 'Core',
+        duration_minutes: 10,
+        total_marks: 10,
+        passing_marks: 4,
+        is_proctored: true,
+        detect_no_face: false,
+        detect_multiple_faces: true,
+        detect_camera_off: false,
+        multi_face_points: 2,
+        section_meta: [{ name: '01 Core', type: 'mcq', marks: 10, duration_minutes: 10 }],
+        questions: [
+          { question_text: 'Cam Opt Q1?', option_a: '1', option_b: '2', option_c: '3', option_d: '4', correct_answer: 'B', marks: 10, section: '01 Core', question_type: 'mcq' },
+        ],
+      }),
+    });
+    assert.strictEqual(camWizRes.status, 200, 'Camera toggles exam creation must succeed');
+    const camAttToken = 'camopt-tok-970';
+    const camAttUuid = '00000000-0000-4000-8000-00000000c970';
+    await supabase.from('exam_code_attempts').insert({
+      id: camAttUuid,
+      exam_code: 'GR-CAMOPT-TEST',
+      student_id: '00000000-0000-4000-8000-00000000r970',
+      hall_ticket_no: '24REM0001',
+      student_name: 'Remaining Portal Candidate',
+      status: 'in_progress',
+      session_token: camAttToken,
+      violation_count: 0,
+      violation_timeline: [],
+      start_time: new Date().toISOString(),
+    });
+    const noFaceIgn = await fetch(`${baseUrl}/api/exam-code/GR-CAMOPT-TEST/violation`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ candidateId: '24REM0001', attemptId: camAttUuid, session_token: camAttToken, violationType: 'no_face' }),
+    });
+    const noFaceJson = await noFaceIgn.json();
+    assert.strictEqual(noFaceJson.ignored_camera_off, true, 'detect_no_face=false must ignore no_face');
+    const camCovIgn = await fetch(`${baseUrl}/api/exam-code/GR-CAMOPT-TEST/violation`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ candidateId: '24REM0001', attemptId: camAttUuid, session_token: camAttToken, violationType: 'camera_covered' }),
+    });
+    const camCovJson = await camCovIgn.json();
+    assert.strictEqual(camCovJson.ignored_camera_off, true, 'detect_camera_off=false must ignore camera_covered');
+    const multiFaceHit = await fetch(`${baseUrl}/api/exam-code/GR-CAMOPT-TEST/violation`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ candidateId: '24REM0001', attemptId: camAttUuid, session_token: camAttToken, violationType: 'multiple_faces' }),
+    });
+    const multiJson = await multiFaceHit.json();
+    assert.strictEqual(Number(multiJson.violation_count), 2, 'detect_multiple_faces=true must count multi_face_points=2');
+    console.log('  ✅ [Per-Detector Camera Toggles] detect_no_face, detect_camera_off, detect_multiple_faces enforced cleanly');
+
     await supabase.from('exam_code_attempts').insert({
       id: 'att-rem-sub1',
       exam_code: examCode,
@@ -393,8 +457,19 @@ async function run() {
     const { data: createdFac } = await supabase.from('staff').select('id').eq('email', 'portal_audit_fac@test.edu').maybeSingle();
     assert.ok(createdFac?.id, 'Created faculty must persist in DB');
 
+    // Issue JWT for newly created faculty, deactivate via UI, and confirm immediate session revocation (401)
+    const facLiveTok = jwt.sign(
+      { adminId: createdFac.id, staff_id: createdFac.id, username: 'portal_audit_fac@test.edu', email: 'portal_audit_fac@test.edu', role: 'faculty' },
+      getAdminJwtSecret(),
+      { expiresIn: '1h' }
+    );
+    const facPre = await fetch(`${baseUrl}/api/admin/questions`, { headers: { Authorization: `Bearer ${facLiveTok}` } });
+    assert.notStrictEqual(facPre.status, 401, 'Active faculty token must be accepted before deactivation');
+
     await admPage.locator(`#toggle-staff-${createdFac.id}`).click();
     await admPage.waitForTimeout(500);
+    const facRevoked = await fetch(`${baseUrl}/api/admin/questions`, { headers: { Authorization: `Bearer ${facLiveTok}` } });
+    assert.strictEqual(facRevoked.status, 401, 'Deactivated staff token must immediately return 401 STAFF_SESSION_REVOKED');
     await admPage.locator(`#delete-staff-${createdFac.id}`).click();
     await admPage.waitForTimeout(500);
     const { data: deletedFac } = await supabase.from('staff').select('id').eq('email', 'portal_audit_fac@test.edu').maybeSingle();

@@ -50,9 +50,15 @@ axios.interceptors.request.use((reqConfig) => {
     reqConfig.headers = {} as any;
   }
 
-  const staffToken = inspectorToken || adminToken || facultyToken;
   const pathname = typeof window !== 'undefined' ? window.location.pathname : '';
   const reqUrl = String(reqConfig.url || '');
+
+  const staffToken =
+    pathname.startsWith('/inspector') || pathname.startsWith('/admin/inspector') || reqUrl.includes('/inspector')
+      ? (inspectorToken || adminToken || facultyToken)
+      : pathname.startsWith('/faculty')
+      ? (facultyToken || adminToken || inspectorToken)
+      : (adminToken || inspectorToken || facultyToken);
 
   const isStaffEndpoint =
     reqUrl.includes('/api/admin') ||

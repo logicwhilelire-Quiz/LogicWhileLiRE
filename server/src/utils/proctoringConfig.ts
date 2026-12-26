@@ -1,5 +1,8 @@
 export interface ExamProctoringConfig {
   proctoring_enabled: boolean;
+  detect_no_face: boolean;
+  detect_multiple_faces: boolean;
+  detect_camera_off: boolean;
   max_violation_points: number;
   no_face_points: number;
   no_face_seconds: number;
@@ -13,6 +16,9 @@ export interface ExamProctoringConfig {
 
 export const DEFAULT_PROCTORING_CONFIG: ExamProctoringConfig = {
   proctoring_enabled: true,
+  detect_no_face: true,
+  detect_multiple_faces: true,
+  detect_camera_off: true,
   max_violation_points: 3,
   no_face_points: 1,
   no_face_seconds: 3,
@@ -55,6 +61,9 @@ export function resolveExamProctoringConfig(exam: Record<string, any> | null | u
 
   return {
     proctoring_enabled: exam?.proctoring_enabled !== false && metaCfg.proctoring_enabled !== false,
+    detect_no_face: exam?.detect_no_face !== false && metaCfg.detect_no_face !== false,
+    detect_multiple_faces: exam?.detect_multiple_faces !== false && metaCfg.detect_multiple_faces !== false,
+    detect_camera_off: exam?.detect_camera_off !== false && metaCfg.detect_camera_off !== false,
     max_violation_points: toPositiveInt(
       exam?.max_violations ?? metaCfg.max_violation_points,
       DEFAULT_PROCTORING_CONFIG.max_violation_points,

@@ -168,8 +168,8 @@ export default function ExamFaceMonitor({
         prevLumaBytesRef.current = currLuma
         const mean = sumLuma / totalPx
         const variance = Math.max(0, sumSqLuma / totalPx - mean * mean)
-        // Blocked / lens-capped / covered frame has very low brightness and flat uniform pixels
-        const isOccluded = (mean < 8 && variance < 6) || variance < 1.2
+        // Blocked / lens-capped / covered frame requires BOTH dim brightness and very low contrast
+        const isOccluded = (mean < 16 && variance < 8) || (mean < 24 && variance < 1.5)
         return { isOccluded, motionDelta }
       } catch {
         return { isOccluded: false, motionDelta: 0 }
@@ -269,12 +269,14 @@ export default function ExamFaceMonitor({
 
             const currentTrack = streamRef.current?.getVideoTracks()[0]
             if (!currentTrack || currentTrack.readyState !== 'live' || !currentTrack.enabled || currentTrack.muted) {
-              setStatus('camera_disabled')
+              if (now - acquiredAt > 3500) {
+                setStatus('camera_disabled')
+              }
             } else if (videoRef.current && videoRef.current.readyState >= 2) {
               const { isOccluded, motionDelta } = analyzeFrameLightAndMotion(videoRef.current)
-              if (isOccluded) {
+              if (isOccluded && now - acquiredAt > 4000) {
                 darkFramesRef.current += 1
-                if (darkFramesRef.current >= 4) {
+                if (darkFramesRef.current >= 5) {
                   setStatus('camera_covered')
                 }
               } else {
@@ -311,12 +313,12 @@ export default function ExamFaceMonitor({
                         const nose = kps[2]
                         const eyeDist = Math.abs((leftEye.x ?? 0) - (rightEye.x ?? 0))
                         const eyeMidX = ((rightEye.x ?? 0) + (leftEye.x ?? 0)) / 2
-                        if (eyeDist > 0.02 && Math.abs((nose.x ?? eyeMidX) - eyeMidX) > eyeDist * 0.36) {
+                        if (eyeDist > 0.02 && Math.abs((nose.x ?? eyeMidX) - eyeMidX) > eyeDist * 0.42) {
                           yawAway = true
                         }
                       }
                       const boxAway = Boolean(
-                        box && Math.abs((box.originX + box.width / 2) - vw / 2) > vw * 0.27
+                        box && Math.abs((box.originX + box.width / 2) - vw / 2) > vw * 0.34
                       )
                       // Track rapid or large camera / head movement across frames
                       let rapidMovement = motionDelta > 30

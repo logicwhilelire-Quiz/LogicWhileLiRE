@@ -666,8 +666,8 @@ router.delete('/admin/exam-codes/:id', adminAuth, requireRole('super_admin', 'in
 router.patch('/admin/exam-codes/:code/settings', adminAuth, requireRole('super_admin', 'inspector'), auditLog('UPDATE_EXAM_SETTINGS', 'exam_codes'), updateExamCodeSettings);
 router.patch('/admin/exam-codes/:code/leaderboard-publish', adminAuth, requireRole('super_admin', 'admin', 'inspector'), auditLog('TOGGLE_LEADERBOARD_PUBLISH', 'exam_codes'), toggleExamLeaderboardPublish);
 router.post('/admin/exam-codes/:code/leaderboard-publish', adminAuth, requireRole('super_admin', 'admin', 'inspector'), auditLog('TOGGLE_LEADERBOARD_PUBLISH', 'exam_codes'), toggleExamLeaderboardPublish);
-router.get('/admin/exam-codes/:id/qr', adminAuth, getExamCodeQR);
-router.get('/admin/exam-codes/:id/report', adminAuth, getExamCodeReport);
+router.get('/admin/exam-codes/:id/qr', adminAuth, requireRole('super_admin', 'admin', 'inspector', 'college_admin'), getExamCodeQR);
+router.get('/admin/exam-codes/:id/report', adminAuth, requireRole('super_admin', 'admin', 'inspector', 'faculty', 'college_admin'), getExamCodeReport);
 router.post('/admin/exam-codes/:id/allocate', adminAuth, requireRole('super_admin', 'inspector'), auditLog('ALLOCATE_PAPER', 'exam_codes'), allocateQuestionPaper);
 router.post('/admin/exam-codes/:id/lock-paper', adminAuth, requireRole('super_admin', 'inspector'), auditLog('LOCK_PAPER', 'exam_codes'), lockQuestionPaper);
 router.post('/admin/exam-codes/:id/replace-paper', adminAuth, requireRole('super_admin', 'inspector'), auditLog('REPLACE_PAPER', 'exam_codes'), replaceQuestionPaper);
@@ -705,10 +705,10 @@ router.post(
   upload.single('file'),
   validateAndPreviewQuestions
 );
-router.get('/admin/exam-codes/:code/student-preview', adminAuth, getAdminStudentPreview);
+router.get('/admin/exam-codes/:code/student-preview', adminAuth, requireRole('super_admin', 'admin', 'inspector', 'faculty'), getAdminStudentPreview);
 
 // Phase 2: Violation timeline & false-positive review
-router.get('/admin/attempts/:id/violations', adminAuth, getAttemptViolations);
+router.get('/admin/attempts/:id/violations', adminAuth, requireRole('super_admin', 'admin', 'inspector', 'college_admin'), getAttemptViolations);
 router.patch('/admin/attempts/:id/violations/:violationId/review', adminAuth, requireRole('super_admin', 'inspector'), auditLog('REVIEW_VIOLATION', 'proctor_logs'), reviewAttemptViolation);
 
 // Phase 3: Live Monitor, Analytics & Results Vault (strictly Admin & Inspector only)
@@ -720,7 +720,7 @@ router.post('/admin/attempts/:id/force-submit', adminAuth, requireRole('super_ad
 // Allow Re-Entry: reopens a wrongly-terminated attempt (super_admin only)
 // Also accessible from /api/admin/attempts/:id/allow-reentry (registered in admin.ts)
 router.post('/admin/exam-codes/:id/reevaluate', adminAuth, requireRole('super_admin', 'inspector'), auditLog('REEVALUATE_EXAM_CODE', 'exam_codes'), reevaluateExamCode);
-router.get('/admin/exam-codes/:id/analytics', adminAuth, getExamCodeAnalytics);
+router.get('/admin/exam-codes/:id/analytics', adminAuth, requireRole('super_admin', 'admin', 'inspector', 'faculty', 'college_admin'), getExamCodeAnalytics);
 router.get('/admin/exam-codes/:code/submissions', adminAuth, requireRole('super_admin', 'inspector', 'faculty'), getExamSubmissionsForEvaluation);
 router.get('/admin/exam-codes/:code/export-paper', adminAuth, requireRole('super_admin', 'admin', 'inspector', 'faculty'), exportExamCodePaperXlsx);
 router.post('/admin/exam-codes/:code/save-to-library', adminAuth, requireRole('super_admin', 'admin', 'inspector', 'faculty'), auditLog('SAVE_EXAM_PAPER_TO_LIBRARY', 'question_papers'), saveExamCodeToPaperLibrary);

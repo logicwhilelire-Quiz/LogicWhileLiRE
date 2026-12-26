@@ -4066,8 +4066,9 @@ async function logExamCodeViolationLocked(req: Request, res: Response, code: str
   const CAMERA_VIOLATION_TYPES = new Set(['no_face', 'multiple_faces', 'camera_disabled', 'camera_covered', 'camera_movement', 'looking_away']);
   const isCameraViolationDisabled =
     (CAMERA_VIOLATION_TYPES.has(violationType) && !proctorCfg.proctoring_enabled) ||
-    (violationType === 'no_face' && (exam as any)?.detect_no_face === false) ||
-    (violationType === 'multiple_faces' && (exam as any)?.detect_multiple_faces === false);
+    (violationType === 'no_face' && proctorCfg.detect_no_face === false) ||
+    (violationType === 'multiple_faces' && proctorCfg.detect_multiple_faces === false) ||
+    ((violationType === 'camera_disabled' || violationType === 'camera_covered') && proctorCfg.detect_camera_off === false);
 
   const maxViolations = proctorCfg.max_violation_points;
   const violationAction = String(exam?.violation_action || (exam?.auto_terminate === false ? 'warn' : 'terminate')).toLowerCase();
@@ -8525,11 +8526,17 @@ export async function updateExamCodeSettings(req: Request, res: Response): Promi
     body.camera_off_suspend_seconds !== undefined ||
     body.grace_period_seconds !== undefined ||
     body.max_violations !== undefined ||
-    body.proctoring_enabled !== undefined
+    body.proctoring_enabled !== undefined ||
+    body.detect_no_face !== undefined ||
+    body.detect_multiple_faces !== undefined ||
+    body.detect_camera_off !== undefined
   ) {
     const partialProctorCfg = {
       ...(body.proctoring_config && typeof body.proctoring_config === 'object' ? body.proctoring_config : {}),
       ...(body.proctoring_enabled !== undefined ? { proctoring_enabled: Boolean(body.proctoring_enabled) } : {}),
+      ...(body.detect_no_face !== undefined ? { detect_no_face: Boolean(body.detect_no_face) } : {}),
+      ...(body.detect_multiple_faces !== undefined ? { detect_multiple_faces: Boolean(body.detect_multiple_faces) } : {}),
+      ...(body.detect_camera_off !== undefined ? { detect_camera_off: Boolean(body.detect_camera_off) } : {}),
       ...(body.max_violations !== undefined ? { max_violation_points: Number(body.max_violations) } : {}),
       ...(body.grace_period_seconds !== undefined ? { grace_period_seconds: Number(body.grace_period_seconds) } : {}),
       ...(body.no_face_points !== undefined ? { no_face_points: Number(body.no_face_points) } : {}),

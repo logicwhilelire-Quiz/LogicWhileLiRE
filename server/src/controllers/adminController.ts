@@ -1,4 +1,5 @@
 import { Request, Response, RequestHandler } from 'express';
+import { revokeStaffSession, clearStaffRevocation } from '../middleware/adminAuth';
 import fs from 'fs';
 import path from 'path';
 import bcrypt from 'bcrypt';
@@ -2320,6 +2321,9 @@ export async function toggleStaffStatus(req: Request, res: Response): Promise<vo
     return;
   }
 
+  if (!targetActive) revokeStaffSession(String(id || ''));
+  else clearStaffRevocation(String(id || ''));
+
   res.json({
     success: true,
     message: `Staff member ${updated.name} has been ${targetActive ? 'activated' : 'deactivated'}`,
@@ -2896,6 +2900,9 @@ export async function updateStaff(req: Request, res: Response): Promise<void> {
     return;
   }
 
+  if (is_active === false) revokeStaffSession(String(id || ''));
+  else if (is_active === true) clearStaffRevocation(String(id || ''));
+
   res.json({ success: true, staff, message: 'Staff member updated successfully' });
 }
 
@@ -2922,6 +2929,7 @@ export async function deleteStaff(req: Request, res: Response): Promise<void> {
     return;
   }
 
+  revokeStaffSession(String(id || ''));
   res.json({ success: true, message: 'Staff member deleted successfully' });
 }
 

@@ -329,8 +329,8 @@ const { getAdminJwtSecret } = require('./dist/middleware/adminAuth');
     assert.strictEqual(pageErrors.length, 0, `Page errors occurred: ${pageErrors.join(' | ')}`);
     console.log('\n🎉 ALL REMAINING ADMIN E2E FLOWS PASSED WITH 0 PAGE ERRORS!\n');
   } finally {
-    fs.rmSync(tmpDir, { recursive: true, force: true });
     if (browser) await browser.close().catch(() => {});
+    try { fs.rmSync(tmpDir, { recursive: true, force: true }); } catch {}
     await new Promise((resolve) => server.close(resolve));
     if (httpServer && httpServer.listening) {
       await new Promise((resolve) => httpServer.close(resolve));

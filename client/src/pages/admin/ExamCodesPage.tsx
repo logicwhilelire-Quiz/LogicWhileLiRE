@@ -130,6 +130,9 @@ export default function ExamCodesPage() {
     passout_year: string;
     section_ids: string[];
     proctoring_enabled: boolean;
+    detect_no_face: boolean;
+    detect_multiple_faces: boolean;
+    detect_camera_off: boolean;
     fullscreen_lock: boolean;
     tab_switch_detection: boolean;
     negative_marking: number;
@@ -138,6 +141,7 @@ export default function ExamCodesPage() {
     watermark_show_exam_code: boolean;
     violation_action: 'terminate' | 'auto_submit' | 'warn';
     camera_persistence_seconds: number;
+    camera_off_suspend_seconds: number;
     grace_period_seconds: number;
     no_face_points: number;
     multi_face_points: number;
@@ -300,6 +304,9 @@ export default function ExamCodesPage() {
           section_ids: editingCode.section_ids,
           section_id: editingCode.section_ids[0] || null,
           proctoring_enabled: editingCode.proctoring_enabled,
+          detect_no_face: editingCode.detect_no_face !== false,
+          detect_multiple_faces: editingCode.detect_multiple_faces !== false,
+          detect_camera_off: editingCode.detect_camera_off !== false,
           fullscreen_lock: editingCode.fullscreen_lock !== false,
           tab_switch_detection: editingCode.tab_switch_detection !== false,
           negative_marking: Number(editingCode.negative_marking || 0),
@@ -308,6 +315,7 @@ export default function ExamCodesPage() {
           watermark_show_exam_code: editingCode.watermark_show_exam_code !== false,
           violation_action: editingCode.violation_action || 'terminate',
           camera_persistence_seconds: Number(editingCode.camera_persistence_seconds || 4),
+          camera_off_suspend_seconds: Math.max(1, Number(editingCode.camera_off_suspend_seconds || 3)),
           grace_period_seconds: Math.max(0, Number(editingCode.grace_period_seconds || 0)),
           no_face_points: Math.max(0, Number(editingCode.no_face_points ?? 1)),
           multi_face_points: Math.max(0, Number(editingCode.multi_face_points ?? 2)),
@@ -694,18 +702,22 @@ export default function ExamCodesPage() {
                             passout_year: ec.passout_year ? String(ec.passout_year) : '',
                             section_ids: allocatedSections,
                             proctoring_enabled: ec.proctoring_enabled !== false,
+                            detect_no_face: ((ec as any).proctoring_config?.detect_no_face ?? (ec as any).detect_no_face) !== false,
+                            detect_multiple_faces: ((ec as any).proctoring_config?.detect_multiple_faces ?? (ec as any).detect_multiple_faces) !== false,
+                            detect_camera_off: ((ec as any).proctoring_config?.detect_camera_off ?? (ec as any).detect_camera_off) !== false,
                             fullscreen_lock: (ec as any).fullscreen_lock !== false,
                             tab_switch_detection: (ec as any).tab_switch_detection !== false,
                             negative_marking: Number(ec.negative_marking || 0),
-                            max_violations: Number(ec.max_violations || 3),
+                            max_violations: Number((ec as any).proctoring_config?.max_violation_points ?? ec.max_violations ?? 3),
                             watermark_opacity: Number((ec as any).watermark_opacity || 0.08),
                             watermark_show_exam_code: (ec as any).watermark_show_exam_code !== false,
                             violation_action: ((ec as any).violation_action || 'terminate') as 'terminate' | 'auto_submit' | 'warn',
                             camera_persistence_seconds: Number((ec as any).camera_persistence_seconds || 4),
-                            grace_period_seconds: Number((ec as any).grace_period_seconds || 0),
-                            no_face_points: Number((ec as any).no_face_points ?? 1),
-                            multi_face_points: Number((ec as any).multi_face_points ?? 2),
-                            look_away_warnings_per_violation: Number((ec as any).look_away_warnings_per_violation || 3),
+                            camera_off_suspend_seconds: Number((ec as any).proctoring_config?.camera_off_suspend_seconds ?? (ec as any).camera_off_suspend_seconds ?? 3),
+                            grace_period_seconds: Number((ec as any).proctoring_config?.grace_period_seconds ?? (ec as any).grace_period_seconds ?? 0),
+                            no_face_points: Number((ec as any).proctoring_config?.no_face_points ?? (ec as any).no_face_points ?? 1),
+                            multi_face_points: Number((ec as any).proctoring_config?.multi_face_points ?? (ec as any).multi_face_points ?? 2),
+                            look_away_warnings_per_violation: Number((ec as any).proctoring_config?.look_away_warnings_per_violation ?? (ec as any).look_away_warnings_per_violation ?? 3),
                             ...(targetSection ? { _focusSection: targetSection } : {}),
                           } as any);
                           const downloadAllocationSheet = async (targetSection: string) => {
@@ -908,18 +920,22 @@ export default function ExamCodesPage() {
                             passout_year: ec.passout_year ? String(ec.passout_year) : '',
                             section_ids: Array.isArray(ec.section_ids) ? ec.section_ids : (ec.section_id ? [ec.section_id] : []),
                             proctoring_enabled: ec.proctoring_enabled !== false,
+                            detect_no_face: ((ec as any).proctoring_config?.detect_no_face ?? (ec as any).detect_no_face) !== false,
+                            detect_multiple_faces: ((ec as any).proctoring_config?.detect_multiple_faces ?? (ec as any).detect_multiple_faces) !== false,
+                            detect_camera_off: ((ec as any).proctoring_config?.detect_camera_off ?? (ec as any).detect_camera_off) !== false,
                             fullscreen_lock: (ec as any).fullscreen_lock !== false,
                             tab_switch_detection: (ec as any).tab_switch_detection !== false,
                             negative_marking: Number(ec.negative_marking || 0),
-                            max_violations: Number(ec.max_violations || 3),
+                            max_violations: Number((ec as any).proctoring_config?.max_violation_points ?? ec.max_violations ?? 3),
                             watermark_opacity: Number((ec as any).watermark_opacity || 0.08),
                             watermark_show_exam_code: (ec as any).watermark_show_exam_code !== false,
                             violation_action: ((ec as any).violation_action || 'terminate') as 'terminate' | 'auto_submit' | 'warn',
                             camera_persistence_seconds: Number((ec as any).camera_persistence_seconds || 4),
-                            grace_period_seconds: Number((ec as any).grace_period_seconds || 0),
-                            no_face_points: Number((ec as any).no_face_points ?? 1),
-                            multi_face_points: Number((ec as any).multi_face_points ?? 2),
-                            look_away_warnings_per_violation: Number((ec as any).look_away_warnings_per_violation || 3),
+                            camera_off_suspend_seconds: Number((ec as any).proctoring_config?.camera_off_suspend_seconds ?? (ec as any).camera_off_suspend_seconds ?? 3),
+                            grace_period_seconds: Number((ec as any).proctoring_config?.grace_period_seconds ?? (ec as any).grace_period_seconds ?? 0),
+                            no_face_points: Number((ec as any).proctoring_config?.no_face_points ?? (ec as any).no_face_points ?? 1),
+                            multi_face_points: Number((ec as any).proctoring_config?.multi_face_points ?? (ec as any).multi_face_points ?? 2),
+                            look_away_warnings_per_violation: Number((ec as any).proctoring_config?.look_away_warnings_per_violation ?? (ec as any).look_away_warnings_per_violation ?? 3),
                           })} title="Edit Exam Details" style={{ display: 'inline-flex', alignItems: 'center', gap: 4, borderColor: 'rgba(234,179,8,0.35)', color: '#FBBF24' }}>
                             <IconEdit size={13} />
                             <span>Edit</span>
@@ -1466,8 +1482,39 @@ export default function ExamCodesPage() {
                     onChange={e => setEditingCode({ ...editingCode, proctoring_enabled: e.target.checked })}
                     style={{ width: 15, height: 15, accentColor: '#EAA812' }}
                   />
-                  <span>Camera Violations Enabled (No Person Detection, Multi-Face Detection &amp; Camera Off)</span>
+                  <span>AI Camera Proctoring Required (Camera ON / OFF)</span>
                 </label>
+                {editingCode.proctoring_enabled !== false && (
+                  <div style={{ display: 'flex', flexWrap: 'wrap', gap: 12, paddingLeft: 22, paddingTop: 2, paddingBottom: 4 }}>
+                    <label style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: '0.8rem', color: '#CBD5E1', cursor: 'pointer' }}>
+                      <input
+                        type="checkbox"
+                        checked={editingCode.detect_no_face !== false}
+                        onChange={e => setEditingCode({ ...editingCode, detect_no_face: e.target.checked })}
+                        style={{ accentColor: '#38BDF8' }}
+                      />
+                      <span>No Person Detection</span>
+                    </label>
+                    <label style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: '0.8rem', color: '#CBD5E1', cursor: 'pointer' }}>
+                      <input
+                        type="checkbox"
+                        checked={editingCode.detect_multiple_faces !== false}
+                        onChange={e => setEditingCode({ ...editingCode, detect_multiple_faces: e.target.checked })}
+                        style={{ accentColor: '#EF4444' }}
+                      />
+                      <span>Multi-Face Detection</span>
+                    </label>
+                    <label style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: '0.8rem', color: '#CBD5E1', cursor: 'pointer' }}>
+                      <input
+                        type="checkbox"
+                        checked={editingCode.detect_camera_off !== false}
+                        onChange={e => setEditingCode({ ...editingCode, detect_camera_off: e.target.checked })}
+                        style={{ accentColor: '#F59E0B' }}
+                      />
+                      <span>Camera Off / Covered Suspend</span>
+                    </label>
+                  </div>
+                )}
                 <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: '0.84rem', color: '#E2E8F0', cursor: 'pointer' }}>
                   <input
                     type="checkbox"

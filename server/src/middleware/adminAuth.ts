@@ -36,11 +36,52 @@ declare global {
   }
 }
 
+const revokedStaffCache = new Map<string, number>();
+const activeStaffStatusCache = new Map<string, { isActive: boolean; role?: string; expiresAt: number }>();
+
 /**
- * Admin auth middleware.
- * Reads JWT from HttpOnly cookie 'admin_token' or Authorization Bearer header.
- * Uses a separate ADMIN_JWT_SECRET to prevent participant tokens
- * from being used on admin routes.
+ * Immediately revokes an active staff session ID in RAM so deactivated/deleted accounts cannot stay logged in.
+ */
+export function revokeStaffSession(staffId: string): void {
+  const key = String(staffId || '').trim();
+  if (!key) return;
+  revokedStaffCache.set(key, Date.now());
+  activeStaffStatusCache.set(key, { isActive: false, expiresAt: Date.now() + 3600_000 });
+}
+
+export function clearStaffRevocation(staffId: string): void {
+  const key = String(staffId || '').trim();
+  if (!key) return;
+  revokedStaffCache.delete(key);
+  activeStaffStatusCache.delete(key);
+}
+
+export async function isStaffTokenActive(staffId: string): Promise<boolean> {
+  const key = String(staffId || '').trim();
+  if (!key) return true;
+  if (revokedStaffCache.has(key)) return false;
+  const cached = activeStaffStatusCache.get(key);
+  if (cached && cached.expiresAt > Date.now()) {
+    return cached.isActive;
+  }
+  try {
+    const { data: row } = await supabase
+      .from('staff')
+      .select('is_active')
+      .eq('id', key)
+      .maybeSingle();
+    if (row) {
+      const active = row.is_active !== false;
+      activeStaffStatusCache.set(key, { isActive: active, expiresAt: Date.now() + 10_000 });
+      return active;
+    }
+  } catch { /* ignore transient lookup failure */ }
+  return true;
+}
+
+/**
+ * Synchronous Express middleware check + async background cache refresh so sync unit callers work
+ * AND deactivated/deleted staff accounts are rejected immediately.
  */
 export function adminAuth(req: Request, res: Response, next: NextFunction): void {
   const authHeader = req.headers.authorization;
@@ -134,6 +175,19 @@ export function adminAuth(req: Request, res: Response, next: NextFunction): void
     }
     payload.staff_id = payload.staff_id || (payload as any).id || 'st000000-0000-0000-0000-000000000001';
     payload.permissions = payload.permissions || [];
+
+    const cachedStatus = activeStaffStatusCache.get(payload.staff_id);
+    if (revokedStaffCache.has(payload.staff_id) || (cachedStatus && cachedStatus.expiresAt > Date.now() && !cachedStatus.isActive)) {
+      res.status(401).json({
+        success: false,
+        error: 'Session revoked: Staff account has been deactivated or removed.',
+        code: 'STAFF_SESSION_REVOKED',
+      });
+      return;
+    }
+    if (!cachedStatus || cachedStatus.expiresAt <= Date.now()) {
+      void isStaffTokenActive(payload.staff_id);
+    }
 
     req.admin = payload;
     next();

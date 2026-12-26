@@ -2057,6 +2057,9 @@ router.post(
       end_time,
       instructions = '',
       is_proctored = true,
+      detect_no_face = true,
+      detect_multiple_faces = true,
+      detect_camera_off = true,
       fullscreen_lock = true,
       tab_switch_detection = true,
       is_randomized = true,
@@ -2160,6 +2163,9 @@ router.post(
         normalizedSectionMeta,
         {
           proctoring_enabled: Boolean(is_proctored),
+          detect_no_face: detect_no_face !== false,
+          detect_multiple_faces: detect_multiple_faces !== false,
+          detect_camera_off: detect_camera_off !== false,
           max_violation_points: Number(max_violations) || 3,
           grace_period_seconds: Math.max(0, Number(grace_period_seconds) || 0),
           no_face_points: no_face_points !== undefined ? Number(no_face_points) : 1,
@@ -2366,27 +2372,56 @@ router.post(
         .select()
         .maybeSingle();
 
-      // Safe fallback if pre-migration remote schema lacks extended metadata columns
-      if (examError && (String(examError.code || '') === '42703' || String(examError.code || '') === 'PGRST204' || /column .* does not exist/i.test(String(examError.message || '')))) {
-        console.warn('[CreateExamWizard] Remote schema missing extended exam_codes columns — retrying compat upsert (run latest supabase/migrations to persist shuffle/watermark flags):', examError.message);
-        const {
-          instructions: _inst,
-          section_meta: _sm,
-          shuffle_questions: _sq,
-          shuffle_options: _so,
-          allow_reentry: _ar,
-          watermark_opacity: _wo,
-          watermark_show_exam_code: _wsec,
-          is_leaderboard_public: _ilp,
-          ...compatExamRecord
-        } = examRecord;
+      // Safe progressive fallback if pre-migration remote schema lacks extended metadata columns
+      // Keep section_meta (which holds proctoring config & duration_type) unless DB specifically reports section_meta missing
+      const optionalColumns = [
+        'grace_period_seconds',
+        'max_violations',
+        'instructions',
+        'shuffle_questions',
+        'shuffle_options',
+        'allow_reentry',
+        'watermark_opacity',
+        'watermark_show_exam_code',
+        'is_leaderboard_public',
+        'section_meta',
+      ];
+      let compatRecord: Record<string, any> = { ...examRecord };
+      let fallbackLoops = 0;
+      while (
+        examError &&
+        fallbackLoops < 6 &&
+        (String(examError.code || '') === '42703' || String(examError.code || '') === 'PGRST204' || /column .* does not exist/i.test(String(examError.message || '')))
+      ) {
+        fallbackLoops++;
+        const errMsg = String(examError.message || '');
+        const namedCol = optionalColumns.find((col) => errMsg.includes(col));
+        if (namedCol && namedCol in compatRecord) {
+          delete compatRecord[namedCol];
+        } else {
+          // Strip legacy non-core columns while retaining section_meta if not already failing
+          const {
+            instructions: _inst,
+            grace_period_seconds: _gp,
+            shuffle_questions: _sq,
+            shuffle_options: _so,
+            allow_reentry: _ar,
+            watermark_opacity: _wo,
+            watermark_show_exam_code: _wsec,
+            is_leaderboard_public: _ilp,
+            ...rest
+          } = compatRecord;
+          compatRecord = rest;
+        }
+        console.warn('[CreateExamWizard] Remote schema compat retry omitting missing column:', errMsg);
         const retryRes = await supabase
           .from('exam_codes')
-          .upsert(compatExamRecord, { onConflict: 'exam_code' })
+          .upsert(compatRecord, { onConflict: 'exam_code' })
           .select()
           .maybeSingle();
         savedExam = retryRes.data;
         examError = retryRes.error;
+        if (!examError || namedCol === 'section_meta') break;
       }
 
       if (examError) {

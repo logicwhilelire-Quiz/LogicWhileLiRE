@@ -841,10 +841,12 @@ export function initSocketIO(httpServer: HttpServer): IOServer {
         }
 
         const jwt = await import('jsonwebtoken');
-        const { getAdminJwtSecret } = await import('../middleware/adminAuth');
+        const { getAdminJwtSecret, isStaffTokenActive } = await import('../middleware/adminAuth');
         const decoded: any = jwt.default.verify(authTok, getAdminJwtSecret());
         const role = String(decoded?.role || '').toLowerCase();
         if (!['super_admin', 'admin', 'inspector'].includes(role)) return null;
+        const staffId = String(decoded?.staff_id || decoded?.id || '');
+        if (staffId && !(await isStaffTokenActive(staffId))) return null;
         return { role, email: decoded?.email };
       } catch {
         return null;

@@ -26,14 +26,16 @@ export function hasStaffToken(): boolean {
  */
 export function getActivePortalToken(preferStaff = false): string {
   if (typeof window === 'undefined') return '';
+  const pathname = window.location.pathname || '';
+  const adminTok = localStorage.getItem('admin_token') || sessionStorage.getItem('admin_token') || '';
+  const inspTok = localStorage.getItem('inspector_token') || sessionStorage.getItem('inspector_token') || '';
+  const facTok = localStorage.getItem('faculty_token') || sessionStorage.getItem('faculty_token') || '';
   const staffTok =
-    localStorage.getItem('admin_token') ||
-    sessionStorage.getItem('admin_token') ||
-    localStorage.getItem('inspector_token') ||
-    sessionStorage.getItem('inspector_token') ||
-    localStorage.getItem('faculty_token') ||
-    sessionStorage.getItem('faculty_token') ||
-    '';
+    pathname.startsWith('/inspector') || pathname.startsWith('/admin/inspector')
+      ? (inspTok || adminTok || facTok)
+      : pathname.startsWith('/faculty')
+      ? (facTok || adminTok || inspTok)
+      : (adminTok || inspTok || facTok);
   const studentTok =
     localStorage.getItem('student_token') ||
     sessionStorage.getItem('student_token') ||
