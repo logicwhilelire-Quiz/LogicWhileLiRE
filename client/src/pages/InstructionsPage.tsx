@@ -239,8 +239,19 @@ export default function InstructionsPage() {
       setCameraBlockedMsg('Camera API is unavailable in this browser. Use a modern Chrome or Edge browser with webcam access.');
       return false;
     }
+    const acquireOnce = () => navigator.mediaDevices.getUserMedia({ video: true });
     try {
-      const stream = await navigator.mediaDevices.getUserMedia({ video: true });
+      let stream: MediaStream;
+      try {
+        stream = await acquireOnce();
+      } catch (firstErr: any) {
+        if (firstErr?.name === 'NotAllowedError' || firstErr?.name === 'PermissionDeniedError') {
+          throw firstErr;
+        }
+        // Retry once after 400ms in case the previous page's webcam track is still releasing
+        await new Promise((r) => setTimeout(r, 400));
+        stream = await acquireOnce();
+      }
       stream.getTracks().forEach((t) => {
         try { t.stop(); } catch {}
       });

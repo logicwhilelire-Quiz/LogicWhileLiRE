@@ -167,12 +167,16 @@ export default function ResultECPage() {
   const isLeaderboardStaff = isStaffViewer && ['inspector', 'admin', 'super_admin'].includes(String(staffUser.role || '').toLowerCase())
   const leaderboardRoute = examCode ? `/leaderboard/${examCode}` : '/leaderboard'
   const showLeaderboardBtn = Boolean(examCode && isLeaderboardStaff)
+  const isExplicitlyUnpublished = Boolean(result && result.results_published === false)
   const hasRedactedNullScore = Boolean(
     result &&
     result.results_published !== true &&
     (result.score === null || result.score === undefined)
   )
-  const isResultsPendingPublish = Boolean(result && result.results_published !== true && (!isStaffViewer || hasRedactedNullScore))
+  const isResultsPendingPublish = Boolean(
+    result &&
+    (isExplicitlyUnpublished ? (!isStaffViewer || hasRedactedNullScore) : hasRedactedNullScore)
+  )
 
   // Auto-poll briefly when essay AI evaluation is still queued ('pending')
   useEffect(() => {

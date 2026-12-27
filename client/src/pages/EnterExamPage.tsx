@@ -31,6 +31,7 @@ export default function EnterExamPage() {
   const navigate = useNavigate()
   const [searchParams] = useSearchParams()
   const [hasStudentToken, setHasStudentToken] = useState<boolean>(() => Boolean(localStorage.getItem('student_token')))
+  const [cachedStudentHt, setCachedStudentHt] = useState<string>('')
   const [form, setForm] = useState<FormState>({
     examCode: (searchParams.get('code') || searchParams.get('examCode') || '').toUpperCase(),
     hallTicket: searchParams.get('hallTicket') || searchParams.get('rollNumber') || '',
@@ -76,6 +77,7 @@ export default function EnterExamPage() {
         examCode: codeFromUrl || prev.examCode,
         hallTicket: hallFromUrl || prev.hallTicket || userHall,
       }))
+      setCachedStudentHt(String(userHall || '').trim().toUpperCase())
       setHasStudentToken(Boolean(localStorage.getItem('student_token')))
     } catch {}
   }, [searchParams])
@@ -90,6 +92,10 @@ export default function EnterExamPage() {
     setTimeout(() => setShaking(false), 500)
   }
 
+  const normalizedInputHt = form.hallTicket.trim().toUpperCase()
+  const isDifferentStudentFromSession = Boolean(hasStudentToken && cachedStudentHt && normalizedInputHt && cachedStudentHt !== normalizedInputHt)
+  const requiresPassword = !hasStudentToken || isDifferentStudentFromSession
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault()
     if (!form.examCode.trim() || !form.hallTicket.trim()) {
@@ -98,7 +104,8 @@ export default function EnterExamPage() {
       return
     }
     const activeToken = localStorage.getItem('student_token')
-    if (!activeToken && !form.password) {
+    const needsAuthExchange = !activeToken || isDifferentStudentFromSession || Boolean(form.password)
+    if ((!activeToken || isDifferentStudentFromSession) && !form.password) {
       setError('Password is required to verify identity. Hall-ticket-only entry is disabled.')
       triggerShake()
       return
@@ -115,7 +122,7 @@ export default function EnterExamPage() {
     setError('')
 
     try {
-      if (!activeToken) {
+      if (needsAuthExchange) {
         const loginRes = await studentLogin({
           login: form.hallTicket.trim(),
           password: form.password,
@@ -127,6 +134,8 @@ export default function EnterExamPage() {
         }
         if (loginRes.data?.student) {
           localStorage.setItem('student_user', JSON.stringify(loginRes.data.student))
+          const loggedHt = String(loginRes.data.student.hall_ticket || loginRes.data.student.roll_number || normalizedInputHt).trim().toUpperCase()
+          setCachedStudentHt(loggedHt)
         }
       }
 
@@ -355,8 +364,8 @@ export default function EnterExamPage() {
                   <div style={{ fontSize: '0.73rem', color: 'var(--color-text-muted)', marginTop: 5 }}>Your official 10-character hall ticket / university roll number (e.g. 24HU1A05F9)</div>
                 </div>
 
-                {/* Password Verification Required when not already authenticated */}
-                {!hasStudentToken && (
+                {/* Password Verification Required when not already authenticated or switching accounts */}
+                {requiresPassword && (
                   <div>
                     <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 7 }}>
                       <label htmlFor="examEntryPassword" style={{ display: 'block', fontSize: '0.72rem', fontWeight: 800, color: 'var(--lw-gold-text, #EAA812)', textTransform: 'uppercase', letterSpacing: '0.07em', margin: 0 }}>
