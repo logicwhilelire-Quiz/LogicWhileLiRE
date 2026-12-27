@@ -167,27 +167,33 @@ export function shuffleQuestionsWithinSections<T extends Record<string, any>>(
   for (const sec of finalOrderedSecKeys) {
     const items = buckets.get(sec) || [];
     if (items.length === 0) continue;
+    // Canonical base order guarantees identical seed behavior & identity protection regardless of DB row order
+    const baseItems = [...items].sort((a, b) => {
+      const da = Number.isFinite(Number(a?.display_order)) ? Number(a.display_order) : Number.MAX_SAFE_INTEGER;
+      const db = Number.isFinite(Number(b?.display_order)) ? Number(b.display_order) : Number.MAX_SAFE_INTEGER;
+      if (da !== db) return da - db;
+      return String(a?.id || '').localeCompare(String(b?.id || ''));
+    });
     if (!shouldShuffle) {
-      const sorted = [...items].sort((a, b) => Number(a.display_order || 0) - Number(b.display_order || 0));
-      result.push(...sorted);
+      result.push(...baseItems);
     } else {
       const bucketSeed = `${seedPrefix}::sec::${sec}`;
-      let shuffledBucket = deterministicSeededShuffle(items, bucketSeed);
+      let shuffledBucket = deterministicSeededShuffle(baseItems, bucketSeed);
       // Guarantee non-identity order when >= 2 questions exist in a section, and diversify
       // starting question on small buckets (2..6 items) so two students never accidentally
       // receive the exact same question order in short sections (e.g. 3-question Reasoning).
-      if (items.length >= 2) {
-        if (items.length <= 6) {
+      if (baseItems.length >= 2) {
+        if (baseItems.length <= 6) {
           const startHash = crypto.createHash('sha256').update(`${bucketSeed}::start`).digest();
-          const startIdx = startHash.readUInt32LE(0) % items.length;
-          const chosenFirst = items[startIdx];
+          const startIdx = startHash.readUInt32LE(0) % baseItems.length;
+          const chosenFirst = baseItems[startIdx];
           const remaining = shuffledBucket.filter((q) => String(q.id) !== String(chosenFirst.id));
           shuffledBucket = [chosenFirst, ...remaining];
         }
-        const isIdentity = shuffledBucket.every((q, i) => String(q.id) === String(items[i].id));
+        const isIdentity = shuffledBucket.every((q, i) => String(q.id) === String(baseItems[i].id));
         if (isIdentity) {
           const rotHash = crypto.createHash('sha256').update(`${bucketSeed}::rot`).digest();
-          const shift = 1 + (rotHash.readUInt8(0) % (items.length - 1));
+          const shift = 1 + (rotHash.readUInt8(0) % (baseItems.length - 1));
           shuffledBucket = [...shuffledBucket.slice(shift), ...shuffledBucket.slice(0, shift)];
         }
       }

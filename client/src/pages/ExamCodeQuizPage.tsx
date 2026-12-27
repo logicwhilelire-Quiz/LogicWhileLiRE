@@ -188,20 +188,30 @@ function normalizeExamApiQuestions(rawList: unknown[], hallTicket: string, isSer
   })
 
   if (isServerShuffled) return mapped
-  return mapped.map(q => {
-    // Never reorder options independently when server-supplied opaque option_ids are present,
-    // or displayed option text index [i] would desync from submitted option_ids[i].
-    if (Array.isArray(q.option_ids) && q.option_ids.length === (q.options?.length || 0) && q.option_ids.length > 0) {
-      return q
-    }
-    if (q.options && q.options.length > 1 && q.type !== 'code') {
-      return {
-        ...q,
-        options: shuffleForStudent(q.options, `${hallTicket}_${q.id}_opts`),
+  // Fallback when server_shuffled is not set: swap questions within each section AND swap MCQ options deterministically
+  const sectionGroups = new Map<string, ExamQuestion[]>()
+  for (const q of mapped) {
+    const secKey = String(q.section || q.module_name || q.topic || 'General').trim() || 'General'
+    if (!sectionGroups.has(secKey)) sectionGroups.set(secKey, [])
+    sectionGroups.get(secKey)!.push(q)
+  }
+  const clientShuffled: ExamQuestion[] = []
+  for (const [secKey, secList] of sectionGroups.entries()) {
+    const reordered = secList.length > 1 ? shuffleForStudent(secList, `${hallTicket}_${secKey}_qorder`) : secList
+    for (const q of reordered) {
+      if (Array.isArray(q.option_ids) && q.option_ids.length === (q.options?.length || 0) && q.option_ids.length > 0) {
+        clientShuffled.push(q)
+      } else if (q.options && q.options.length > 1 && q.type !== 'code' && q.type !== 'essay') {
+        clientShuffled.push({
+          ...q,
+          options: shuffleForStudent(q.options, `${hallTicket}_${q.id}_opts`),
+        })
+      } else {
+        clientShuffled.push(q)
       }
     }
-    return q
-  })
+  }
+  return clientShuffled
 }
 
 export default function QuizPage() {

@@ -1730,15 +1730,32 @@ export async function createExamCode(req: Request, res: Response): Promise<void>
     start_time,
     end_time,
     is_active: true,
+    is_randomized: req.body?.is_randomized !== undefined ? Boolean(req.body.is_randomized) : true,
+    shuffle_questions: req.body?.shuffle_questions !== undefined ? Boolean(req.body.shuffle_questions) : true,
+    shuffle_options: req.body?.shuffle_options !== undefined ? Boolean(req.body.shuffle_options) : true,
     results_published: req.body?.results_published !== undefined ? Boolean(req.body.results_published) : true,
     created_by_staff_id: (req as any).admin?.staff_id || (req as any).admin?.sub || null,
   };
 
-  const { data, error } = await supabase
+  let { data, error } = await supabase
     .from('exam_codes')
     .insert(insertPayload)
     .select(`*, college:college_id ( college_name, college_code )`)
     .single();
+
+  if (error && isDbColumnMissingError(error)) {
+    const fallbackPayload = { ...insertPayload };
+    delete fallbackPayload.is_randomized;
+    delete fallbackPayload.shuffle_questions;
+    delete fallbackPayload.shuffle_options;
+    const retry = await supabase
+      .from('exam_codes')
+      .insert(fallbackPayload)
+      .select(`*, college:college_id ( college_name, college_code )`)
+      .single();
+    data = retry.data;
+    error = retry.error;
+  }
 
   if (error) {
     res.status(isDbValueTooLongError(error) ? 400 : 500).json({ success: false, error: formatDbError(error) });

@@ -18,7 +18,7 @@ import {
   formatDbError,
 } from '../utils/questionNormalize';
 import { buildExamSectionSummary } from '../utils/examSections';
-import { stripInternalBreakdownKeys } from '../utils/sectionShuffleAndTimers';
+import { stripInternalBreakdownKeys, shuffleQuestionsWithinSections, shuffleOptionsWithPinning } from '../utils/sectionShuffleAndTimers';
 import { resolveExamProctoringConfig, mergeProctoringConfigIntoSectionMeta } from '../utils/proctoringConfig';
 import { sanitizePostgrestValue } from '../utils/sanitizeFilter';
 import { getCollegeAccessOptions } from '../services/collegeAccessService';
@@ -1386,7 +1386,13 @@ router.get('/exam-code/:code/start', async (req: Request, res: Response) => {
     const studentIdentifier = `${hallTicket}_${code}`;
     const shouldShuffleQuestions = (exam as any)?.shuffle_questions !== false && (exam as any)?.is_randomized !== false;
     const shouldShuffleOptions = (exam as any)?.shuffle_options !== false;
-    const shuffledQuestions = shouldShuffleQuestions ? deterministicShuffle(questions, `${studentIdentifier}_qorder`) : questions;
+    const shuffledQuestions = shuffleQuestionsWithinSections(
+      questions,
+      (exam as any)?.section_meta,
+      `${studentIdentifier}_qorder`,
+      undefined,
+      shouldShuffleQuestions,
+    );
 
     const formattedQuestions = shuffledQuestions.map((q: any) => {
       const studentSeed = `${studentIdentifier}_${q.id}`;
@@ -1399,7 +1405,9 @@ router.get('/exam-code/:code/start', async (req: Request, res: Response) => {
             { key: 'D', text: q.option_d },
           ].filter((o) => o.text !== undefined && o.text !== null && String(o.text).trim().length > 0);
 
-      const shuffledOpts = shouldShuffleOptions ? deterministicShuffle(rawOpts, studentSeed) : rawOpts;
+      const shuffledOpts = shouldShuffleOptions
+        ? shuffleOptionsWithPinning(rawOpts, q.pinned_options, studentSeed)
+        : rawOpts;
 
       return {
         id: q.id,
