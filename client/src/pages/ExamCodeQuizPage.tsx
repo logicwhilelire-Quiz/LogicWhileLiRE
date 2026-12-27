@@ -953,10 +953,6 @@ export default function QuizPage() {
     if (timerRef.current) clearInterval(timerRef.current)
 
     try {
-      try {
-        await syncPendingAnswers()
-      } catch { }
-
       const curAnswers = answersRef.current || {}
       const curCodeAnswers = codeAnswersRef.current || {}
       const payload = {
@@ -972,9 +968,12 @@ export default function QuizPage() {
           : 1,
       }
 
-      // Retry queue with backoff if network drops (silent offline buffering per Rule 7)
+      // Flush any buffered offline answers best-effort in background; /submit payload carries full final answers
+      void syncPendingAnswers().catch(() => { })
+
+      // Retry queue only for transient network/5xx faults (never stall 10-15s on 4xx or already-submitted)
       let attempt = 0
-      const maxRetries = 5
+      const maxRetries = 4
       let submitSuccess = false
       let responseData: any = null
 
@@ -983,17 +982,18 @@ export default function QuizPage() {
           if (attempt > 0) {
             setIsRetryingSubmit(true)
             setSubmitRetryCount(attempt)
-            // Silent offline sync — no popups per Rule 7
           }
           const { data } = await axios.post(`${BASE}/api/exam-code/${examCode}/submit`, payload, {
-            timeout: 10000,
+            timeout: 20000,
           })
           responseData = data
           submitSuccess = true
           setIsRetryingSubmit(false)
           setSubmitNetworkErrorNotice('')
         } catch (submitErr: any) {
-          if (submitErr?.response?.status === 409 && submitErr?.response?.data?.code === 'SESSION_EVICTED') {
+          const status = submitErr?.response?.status
+          const errMsgLower = String(submitErr?.response?.data?.error || '').toLowerCase()
+          if (status === 409 && submitErr?.response?.data?.code === 'SESSION_EVICTED') {
             hasTerminatedRef.current = true
             setIsRetryingSubmit(false)
             setSubmitting(false)
@@ -1001,15 +1001,21 @@ export default function QuizPage() {
             setIsTerminated(true)
             return
           }
-          if (
-            submitErr?.response?.status === 409 &&
-            String(submitErr?.response?.data?.error || '').toLowerCase().includes('already submitted')
-          ) {
+          if (status === 409 && errMsgLower.includes('already submitted')) {
             responseData = submitErr?.response?.data || { success: true, alreadySubmitted: true }
             submitSuccess = true
             setIsRetryingSubmit(false)
             setSubmitNetworkErrorNotice('')
             break
+          }
+          if (status && status >= 400 && status < 500 && status !== 408 && status !== 429) {
+            isSubmittingRef.current = false
+            setIsRetryingSubmit(false)
+            setSubmitting(false)
+            setSubmitNetworkErrorNotice(
+              submitErr?.response?.data?.error || 'Could not finalize submission. Check your session or contact the invigilator.'
+            )
+            return
           }
           attempt++
           if (attempt >= maxRetries) {
@@ -1019,15 +1025,20 @@ export default function QuizPage() {
             setSubmitNetworkErrorNotice(`Connection lost after ${maxRetries} automatic retry attempts. All your answers are safely protected in local offline storage. Please verify your network and click 'Retry Submission Now'.`)
             return
           }
-          // Exponential backoff wait (1.5s, 3s, 5s, 8s)
-          await new Promise(res => setTimeout(res, Math.min(8000, 1500 * attempt)))
+          await new Promise(res => setTimeout(res, Math.min(4000, 1000 * attempt)))
         }
       }
 
       stopAllMediaStreams()
+      setShowFullscreenOverlay(false)
+      try {
+        if (document.fullscreenElement) {
+          void document.exitFullscreen().catch(() => { })
+        }
+      } catch { }
 
       if (examCode && hallTicket) {
-        await clearAnswerBuffer(examCode, hallTicket).catch(() => { })
+        void clearAnswerBuffer(examCode, hallTicket).catch(() => { })
       }
 
       // Dispatch official confirmation receipt email to candidate

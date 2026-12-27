@@ -3493,68 +3493,90 @@ export async function submitExamCodeAttempt(req: Request, res: Response): Promis
 
   if (updateError) { return { statusCode: 500, body: { success: false, error: updateError.message } }; }
 
-  // Record audit log entry and invalidate session for termination violations (Item 8)
-  if (isTerminatedViolation) {
-    try {
-      await supabase.from('audit_log').insert({
-        admin_id: 'system',
-        action: 'STUDENT_EXAM_TERMINATED_VIOLATION',
-        target_table: 'exam_code_attempts',
-        target_id: attempt.id,
-        payload: {
-          user_id: studentHt || 'student',
-          role: 'student',
-          target: `exam_code_attempts:${attempt.id}`,
-          exam_code: code,
-          hall_ticket: studentHt,
-          reason: terminationReason,
-          answers_saved: Object.keys(finalAnswers).length,
-          timestamp: new Date().toISOString(),
-        },
-        created_at: new Date().toISOString(),
-      });
-
-      // Invalidate student active session in database
-      if (studentHt) {
-        await supabase
-          .from('students')
-          .update({ active_session_id: null })
-          .or(`hall_ticket.eq.${studentHt},roll_number.eq.${studentHt}`);
-      }
-    } catch { }
-  }
-
-  // Persist attempt to results table for institutional record keeping
-  try {
-    const baseResultInsert: Record<string, any> = {
-      attempt_id: attempt.id,
-      exam_id: attempt.exam_code,
-      exam_code: attempt.exam_code,
-      student_id: attempt.hall_ticket_no,
-      student_name: attempt.student_name,
-      score: totalScore,
-      max_score: maxScore,
-      correct_count: correctCount,
-      wrong_count: wrongCount,
-      percentage: maxScore > 0 ? Math.round((totalScore / maxScore) * 100) : 0,
-      status: finalStatus,
-      answers: finalAnswers,
-      time_taken_seconds: serverTimeTakenSeconds,
-      submitted_at: new Date().toISOString(),
-    };
-    const { error: resErr } = await supabase.from('results').insert({ ...baseResultInsert, unanswered_count: unansweredCount });
-    if (resErr && /unanswered_count/i.test(String(resErr.message || ''))) {
-      await supabase.from('results').insert(baseResultInsert);
-    }
-  } catch { }
-
-  // Clear leaderboard & exam caches for fresh rank computation
+  // Clear leaderboard & exam caches for fresh rank computation immediately
   try {
     leaderboardCache.delete(code);
     invalidateExamCaches(effectiveCode);
   } catch { }
 
-  // Non-blocking AI essay rubric evaluation when essay question(s) exist
+  // Run secondary DB persistence & rank lookup in parallel (cutting multi-second sequential RTT delays)
+  const postPersistTasks: Promise<any>[] = [];
+
+  if (isTerminatedViolation) {
+    postPersistTasks.push(
+      Promise.resolve(
+        supabase.from('audit_log').insert({
+          admin_id: 'system',
+          action: 'STUDENT_EXAM_TERMINATED_VIOLATION',
+          target_table: 'exam_code_attempts',
+          target_id: attempt.id,
+          payload: {
+            user_id: studentHt || 'student',
+            role: 'student',
+            target: `exam_code_attempts:${attempt.id}`,
+            exam_code: code,
+            hall_ticket: studentHt,
+            reason: terminationReason,
+            answers_saved: Object.keys(finalAnswers).length,
+            timestamp: new Date().toISOString(),
+          },
+          created_at: new Date().toISOString(),
+        })
+      ).catch(() => {})
+    );
+    if (studentHt) {
+      postPersistTasks.push(
+        Promise.resolve(
+          supabase
+            .from('students')
+            .update({ active_session_id: null })
+            .or(`hall_ticket.eq.${studentHt},roll_number.eq.${studentHt}`)
+        ).catch(() => {})
+      );
+    }
+  }
+
+  postPersistTasks.push(
+    (async () => {
+      try {
+        const baseResultInsert: Record<string, any> = {
+          attempt_id: attempt.id,
+          exam_id: attempt.exam_code,
+          exam_code: attempt.exam_code,
+          student_id: attempt.hall_ticket_no,
+          student_name: attempt.student_name,
+          score: totalScore,
+          max_score: maxScore,
+          correct_count: correctCount,
+          wrong_count: wrongCount,
+          percentage: maxScore > 0 ? Math.round((totalScore / maxScore) * 100) : 0,
+          status: finalStatus,
+          answers: finalAnswers,
+          time_taken_seconds: serverTimeTakenSeconds,
+          submitted_at: new Date().toISOString(),
+        };
+        const { error: resErr } = await supabase.from('results').insert({ ...baseResultInsert, unanswered_count: unansweredCount });
+        if (resErr && /unanswered_count/i.test(String(resErr.message || ''))) {
+          await supabase.from('results').insert(baseResultInsert);
+        }
+      } catch { }
+    })()
+  );
+
+  const rankLookupPromise = (async () => {
+    try {
+      const { data: allAttempts } = await supabase
+        .from('exam_code_attempts')
+        .select('id, hall_ticket_no, student_name, score, max_score, time_taken_seconds, status')
+        .eq('exam_code', effectiveCode)
+        .in('status', ['completed', 'submitted', 'auto_submitted_expired']);
+      return Array.isArray(allAttempts) ? allAttempts : [];
+    } catch {
+      return [];
+    }
+  })();
+
+  // Cap synchronous AI essay hook to 1.5s; slow evaluations finish smoothly via background queue without stalling submit
   let essayEvaluationSummary: any = null;
   const essayQs = questions.filter((q: any) => {
     const t = String(q.question_type || q.type || '').toLowerCase();
@@ -3602,7 +3624,7 @@ export async function submitExamCodeAttempt(req: Request, res: Response): Promis
             }
             return outMap;
           })(),
-          new Promise<typeof timeoutToken>((resolve) => setTimeout(() => resolve(timeoutToken), 4500)),
+          new Promise<typeof timeoutToken>((resolve) => setTimeout(() => resolve(timeoutToken), 1500)),
         ]);
         if (raceRes !== timeoutToken) {
           const allDone = Object.values(raceRes).every((v) => !v.retryNeeded);
@@ -3734,35 +3756,32 @@ export async function submitExamCodeAttempt(req: Request, res: Response): Promis
     ? Number(timeTakenSeconds)
     : Math.max(1, Math.round((Date.now() - startTime) / 1000));
 
-  // Compute live cohort rank & top leaderboard snapshot for this attempt
+  // Resolve parallel DB sync & rank query together
+  const [, , allAttempts] = await Promise.all([
+    Promise.allSettled(postPersistTasks),
+    Promise.resolve(),
+    rankLookupPromise,
+  ]);
   let computedRank = 0;
   let totalRankedCandidates = 0;
   let topLeaderboardRows: Array<{ rank: number; name: string; hallTicket: string; score: number; maxScore: number }> = [];
-  try {
-    const { data: allAttempts } = await supabase
-      .from('exam_code_attempts')
-      .select('id, hall_ticket_no, student_name, score, max_score, time_taken_seconds, status')
-      .eq('exam_code', effectiveCode)
-      .in('status', ['completed', 'submitted', 'auto_submitted_expired']);
-
-    if (Array.isArray(allAttempts) && allAttempts.length > 0) {
-      const sorted = [...allAttempts].sort((a: any, b: any) => {
-        const sDiff = Number(b.score || 0) - Number(a.score || 0);
-        if (sDiff !== 0) return sDiff;
-        return Number(a.time_taken_seconds || 0) - Number(b.time_taken_seconds || 0);
-      });
-      totalRankedCandidates = sorted.length;
-      const idx = sorted.findIndex((a: any) => a.id === attempt.id || String(a.hall_ticket_no || '').toUpperCase() === canonicalCandidate);
-      computedRank = idx >= 0 ? idx + 1 : 0;
-      topLeaderboardRows = sorted.slice(0, 5).map((a: any, i: number) => ({
-        rank: i + 1,
-        name: String(a.student_name || a.hall_ticket_no || 'Candidate'),
-        hallTicket: String(a.hall_ticket_no || ''),
-        score: Number(a.score || 0),
-        maxScore: Number(a.max_score || maxScore || 100),
-      }));
-    }
-  } catch { }
+  if (Array.isArray(allAttempts) && allAttempts.length > 0) {
+    const sorted = [...allAttempts].sort((a: any, b: any) => {
+      const sDiff = Number(b.score || 0) - Number(a.score || 0);
+      if (sDiff !== 0) return sDiff;
+      return Number(a.time_taken_seconds || 0) - Number(b.time_taken_seconds || 0);
+    });
+    totalRankedCandidates = sorted.length;
+    const idx = sorted.findIndex((a: any) => a.id === attempt.id || String(a.hall_ticket_no || '').toUpperCase() === canonicalCandidate);
+    computedRank = idx >= 0 ? idx + 1 : 0;
+    topLeaderboardRows = sorted.slice(0, 5).map((a: any, i: number) => ({
+      rank: i + 1,
+      name: String(a.student_name || a.hall_ticket_no || 'Candidate'),
+      hallTicket: String(a.hall_ticket_no || ''),
+      score: Number(a.score || 0),
+      maxScore: Number(a.max_score || maxScore || 100),
+    }));
+  }
 
   const pctValue = maxScore > 0 ? Math.round((totalScore / maxScore) * 100) : 0;
 
