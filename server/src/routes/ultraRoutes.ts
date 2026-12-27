@@ -2697,11 +2697,12 @@ router.get(
 
       const { data: exam } = await supabase
         .from('exam_codes')
-        .select('exam_code, duration_minutes, started_at, section_meta, is_active')
+        .select('exam_code, duration_minutes, started_at, section_meta, is_active, status')
         .eq('exam_code', code)
         .maybeSingle();
 
-      const { getAuthoritativeExamClock, touchActiveExamClient } = await import('../services/socketService');
+      const { getAuthoritativeExamClock, touchActiveExamClient, syncExamClockFromDb } = await import('../services/socketService');
+      syncExamClockFromDb(code, exam);
       const fallbackDur = Math.max(60, Number(exam?.duration_minutes || 60) * 60);
       let extraExtSec = 0;
       let attemptStartMs: number | null = null;
@@ -2769,6 +2770,7 @@ router.get(
                   isPaused: clockPreview.paused,
                   pausedAtMs: clockPreview.paused_at_ms,
                   accumulatedPausedMs: clockPreview.accumulated_paused_ms,
+                  maxTotalRemainingSeconds: clockPreview.remaining_seconds,
                 }
               );
             }
@@ -2826,24 +2828,52 @@ router.post(
       }
 
       const nowIso = new Date().toISOString();
+      const { data: curExam } = await supabase
+        .from('exam_codes')
+        .select('id, exam_code, duration_minutes, started_at, section_meta, status')
+        .eq('exam_code', code)
+        .maybeSingle();
+
+      const socketSvc = await import('../services/socketService');
+      socketSvc.syncExamClockFromDb(code, curExam);
+      const { state } = await socketSvc.broadcastExamControlCommand(
+        code,
+        action as 'lobby' | 'pause' | 'resume' | 'stop',
+        curExam ? {
+          durationSeconds: Math.max(60, Number(curExam.duration_minutes || 60) * 60),
+          startedAtMs: curExam.started_at ? new Date(curExam.started_at).getTime() : null,
+        } : undefined
+      );
+      const persistMeta = socketSvc.getExamControlPersistMeta(code);
+      const mergedSectionMeta = {
+        ...(curExam?.section_meta && typeof curExam.section_meta === 'object' ? curExam.section_meta : {}),
+        __control_state: persistMeta,
+      };
+
       try {
         if (action === 'lobby') {
-          await supabase.from('exam_codes').update({ is_active: true, is_launched: false }).eq('exam_code', code);
+          await supabase.from('exam_codes').update({ is_active: true, is_launched: false, status: 'lobby', section_meta: mergedSectionMeta }).eq('exam_code', code);
+        } else if (action === 'pause') {
+          await supabase.from('exam_codes').update({ is_active: true, is_launched: true, status: 'paused', section_meta: mergedSectionMeta }).eq('exam_code', code);
         } else if (action === 'resume') {
-          await supabase.from('exam_codes').update({ is_active: true, is_launched: true }).eq('exam_code', code);
+          await supabase.from('exam_codes').update({ is_active: true, is_launched: true, status: 'live', section_meta: mergedSectionMeta }).eq('exam_code', code);
         } else if (action === 'stop') {
-          await supabase.from('exam_codes').update({ is_launched: false, is_active: false, end_time: nowIso }).eq('exam_code', code);
+          await supabase.from('exam_codes').update({ is_launched: false, is_active: false, status: 'ended', end_time: nowIso, section_meta: mergedSectionMeta }).eq('exam_code', code);
         }
       } catch {
-        // Non-fatal DB sync notice
+        // Fallback if optional status/section_meta columns differ in older schemas
+        try {
+          if (action === 'lobby') {
+            await supabase.from('exam_codes').update({ is_active: true, is_launched: false }).eq('exam_code', code);
+          } else if (action === 'resume') {
+            await supabase.from('exam_codes').update({ is_active: true, is_launched: true }).eq('exam_code', code);
+          } else if (action === 'stop') {
+            await supabase.from('exam_codes').update({ is_launched: false, is_active: false, end_time: nowIso }).eq('exam_code', code);
+          }
+        } catch { }
       }
 
       invalidateExamCaches(code);
-      const socketSvc = await import('../services/socketService');
-      const { state } = await socketSvc.broadcastExamControlCommand(
-        code,
-        action as 'lobby' | 'pause' | 'resume' | 'stop'
-      );
 
       // Immediately generate reports & finalize open attempts when admin stops the exam
       if (action === 'stop') {

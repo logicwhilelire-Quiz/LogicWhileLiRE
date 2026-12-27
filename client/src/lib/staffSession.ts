@@ -51,12 +51,22 @@ export function getStaffSessionUser(pathname = ''): StaffSessionUser {
   if (typeof window === 'undefined') return { role: 'unauthenticated' };
   try {
     const isInspectorPath = pathname.startsWith('/admin/inspector') || pathname.startsWith('/inspector');
-    const storageKeys = isInspectorPath
-      ? ['inspector_user', 'admin_user', 'faculty_user']
-      : ['admin_user', 'faculty_user', 'inspector_user'];
+    const storagePairs: Array<{ userKey: string; tokenKey: string }> = isInspectorPath
+      ? [
+          { userKey: 'inspector_user', tokenKey: 'inspector_token' },
+          { userKey: 'admin_user', tokenKey: 'admin_token' },
+          { userKey: 'faculty_user', tokenKey: 'faculty_token' },
+        ]
+      : [
+          { userKey: 'admin_user', tokenKey: 'admin_token' },
+          { userKey: 'faculty_user', tokenKey: 'faculty_token' },
+          { userKey: 'inspector_user', tokenKey: 'inspector_token' },
+        ];
 
-    for (const key of storageKeys) {
-      const raw = localStorage.getItem(key) || sessionStorage.getItem(key);
+    for (const { userKey, tokenKey } of storagePairs) {
+      const hasTok = Boolean(localStorage.getItem(tokenKey) || sessionStorage.getItem(tokenKey));
+      if (!hasTok) continue;
+      const raw = localStorage.getItem(userKey) || sessionStorage.getItem(userKey);
       if (raw) {
         const parsed = JSON.parse(raw);
         if (parsed && typeof parsed === 'object' && parsed.role) {

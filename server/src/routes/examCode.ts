@@ -418,7 +418,8 @@ const handleExamCodeStart = async (req: any, res: any) => {
     const nowMs = Date.now();
     const durationMinutes = exam?.duration_minutes || exam?.duration || 60;
     const baseDurationSec = startedState?.duration_seconds || (durationMinutes * 60);
-    const { getAuthoritativeExamClock } = await import('../services/socketService');
+    const { getAuthoritativeExamClock, syncExamClockFromDb } = await import('../services/socketService');
+    syncExamClockFromDb(effectiveCode, exam);
 
     // Never use scheduled window opening `exam.start_time` as the candidate's live attempt timer start.
     // Prefer live inspector dispatch time, recent exam.started_at, or active attempt start_time.
@@ -446,6 +447,7 @@ const handleExamCodeStart = async (req: any, res: any) => {
         isPaused: startClock.paused,
         pausedAtMs: startClock.paused_at_ms,
         accumulatedPausedMs: startClock.accumulated_paused_ms,
+        maxTotalRemainingSeconds: startClock.remaining_seconds,
       }
     );
     syncedSectionTimers.__meta = {

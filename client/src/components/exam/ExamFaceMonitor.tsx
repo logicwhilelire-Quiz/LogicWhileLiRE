@@ -159,19 +159,33 @@ export default function ExamFaceMonitor({
         const currLuma = new Float32Array(totalPx)
         const prevLuma = prevLumaBytesRef.current
         let diffSum = 0
+        let edgeSum = 0
+        let edgeCount = 0
         for (let i = 0, p = 0; i < pixels.length; i += 4, p++) {
           const luma = 0.299 * pixels[i] + 0.587 * pixels[i + 1] + 0.114 * pixels[i + 2]
           currLuma[p] = luma
           sumLuma += luma
           sumSqLuma += luma * luma
+          if (p % 32 > 0) {
+            edgeSum += Math.abs(luma - currLuma[p - 1])
+            edgeCount += 1
+          }
+          if (p >= 32) {
+            edgeSum += Math.abs(luma - currLuma[p - 32])
+            edgeCount += 1
+          }
           if (prevLuma) diffSum += Math.abs(luma - prevLuma[p])
         }
         const motionDelta = prevLuma ? diffSum / totalPx : 0
         prevLumaBytesRef.current = currLuma
         const mean = sumLuma / totalPx
         const variance = Math.max(0, sumSqLuma / totalPx - mean * mean)
-        // Blocked / lens-capped / covered frame requires BOTH dim brightness and very low contrast
-        const isOccluded = (mean < 16 && variance < 8) || (mean < 24 && variance < 1.5)
+        const edgeEnergy = edgeCount > 0 ? edgeSum / edgeCount : 0
+        // Blocked / lens-capped / palm-or-phone-covered frame has low contrast & very blurry/flat edges
+        const isOccluded =
+          (mean < 20 && variance < 12) ||
+          (mean < 30 && variance < 3) ||
+          (variance < 110 && edgeEnergy < 3.2)
         return { isOccluded, motionDelta }
       } catch {
         return { isOccluded: false, motionDelta: 0 }
@@ -317,7 +331,7 @@ export default function ExamFaceMonitor({
                     let newStatus: FaceStatus = 'ok'
                     if (count === 0) {
                       noFaceFramesRef.current += 1
-                      if (noFaceFramesRef.current < 3) {
+                      if (noFaceFramesRef.current < 2) {
                         newStatus = statusRef.current === 'loading' ? 'loading' : 'ok'
                       } else {
                         newStatus = 'no_face'

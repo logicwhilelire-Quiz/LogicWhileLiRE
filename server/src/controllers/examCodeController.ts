@@ -2403,17 +2403,33 @@ export async function verifyExamEntry(req: Request, res: Response): Promise<void
   // 1.3 INSPECTOR START & WAITING LOBBY DISPATCH
   const isDemoExam = ec.includes('DEMO') || ec === 'CS2026';
   const effectiveEc = exam.exam_code || ec;
-  const { getExamStartedState, isStudentReleasedInMemory } = await import('../services/socketService');
+  const { getExamStartedState, isStudentReleasedInMemory, getAuthoritativeExamClock, syncExamClockFromDb } = await import('../services/socketService');
+  syncExamClockFromDb(effectiveEc, exam);
   const startedState = getExamStartedState(ec) || getExamStartedState(effectiveEc);
   const memoryReleased = isStudentReleasedInMemory(ec, ht) || isStudentReleasedInMemory(effectiveEc, ht);
   const examStatusLower = String(exam.status || '').toLowerCase();
+  const verifyClock = getAuthoritativeExamClock(
+    effectiveEc,
+    Math.max(60, Number(exam.duration_minutes || exam.duration || 60) * 60),
+    exam.started_at ? new Date(exam.started_at).getTime() : null
+  );
+  const isExamPausedNow = Boolean(
+    verifyClock.paused ||
+    examStatusLower === 'paused' ||
+    (exam.section_meta && typeof exam.section_meta === 'object' && (exam.section_meta as any).__control_state?.state === 'paused')
+  );
+  const isExamStoppedNow = Boolean(verifyClock.stopped || exam.is_active === false || examStatusLower === 'ended');
   const isExamStarted = Boolean(
-    startedState ||
-    exam.started_at ||
-    exam.is_launched ||
-    examStatusLower === 'live' ||
-    examStatusLower === 'started' ||
-    examStatusLower === 'in_progress'
+    !isExamPausedNow &&
+    !isExamStoppedNow &&
+    (
+      startedState ||
+      exam.started_at ||
+      exam.is_launched ||
+      examStatusLower === 'live' ||
+      examStatusLower === 'started' ||
+      examStatusLower === 'in_progress'
+    )
   );
 
   // 2. Time window check (schedule start_time is a formality when Admin/Inspector starts exam manually)
@@ -2467,6 +2483,57 @@ export async function verifyExamEntry(req: Request, res: Response): Promise<void
 
   if (existing) {
     if (existing.status === 'in_progress' || existing.status === 'active') {
+      if (isExamStoppedNow) {
+        res.status(403).json({
+          success: false,
+          valid: false,
+          error: 'This examination has been closed by the administrator.',
+          code: 'EXAM_ENDED',
+        });
+        return;
+      }
+      if (isExamPausedNow) {
+        res.status(403).json({
+          success: false,
+          valid: false,
+          paused: true,
+          waiting_list: true,
+          error: 'This examination is currently paused by the administrator/inspector. Please wait in the lobby until resumed.',
+          code: 'EXAM_PAUSED',
+          examDetails: {
+            exam_code: exam.exam_code,
+            exam_name: exam.exam_name,
+            subject: exam.subject,
+            duration_minutes: exam.duration_minutes,
+            total_questions: exam.total_questions,
+            end_time: exam.end_time,
+            college: exam.college,
+          },
+        });
+        return;
+      }
+      if (!isDemoExam && !isExamStarted && !memoryReleased) {
+        res.status(403).json({
+          success: false,
+          valid: false,
+          waiting_list: true,
+          error: 'Your resume requires administrator or inspector permission because the examination is not currently started. Please wait in the lobby.',
+          code: 'EXAM_NOT_STARTED_BY_INSPECTOR',
+          attempt_id: existing.id,
+          hallTicket: canonicalRoll,
+          studentName: candidateDisplayName,
+          examDetails: {
+            exam_code: exam.exam_code,
+            exam_name: exam.exam_name,
+            subject: exam.subject,
+            duration_minutes: exam.duration_minutes,
+            total_questions: exam.total_questions,
+            end_time: exam.end_time,
+            college: exam.college,
+          },
+        });
+        return;
+      }
       const deviceConflict = checkConcurrentDeviceConflict({
         examCode: ec,
         hallTicket: canonicalRoll,
@@ -3033,7 +3100,8 @@ export async function getExamCodeQuestions(req: Request, res: Response): Promise
 
     const sectionSummary = buildExamSectionSummary(sanitizedQuestions, exam?.section_meta);
     const totalDurSecs = Number(exam?.duration_minutes || exam?.duration || 60) * 60;
-    const { getAuthoritativeExamClock } = await import('../services/socketService');
+    const { getAuthoritativeExamClock, syncExamClockFromDb } = await import('../services/socketService');
+    syncExamClockFromDb(effectiveCode, exam);
     const examClock = getAuthoritativeExamClock(
       effectiveCode,
       totalDurSecs,
@@ -3051,6 +3119,7 @@ export async function getExamCodeQuestions(req: Request, res: Response): Promise
         isPaused: examClock.paused,
         pausedAtMs: examClock.paused_at_ms,
         accumulatedPausedMs: examClock.accumulated_paused_ms,
+        maxTotalRemainingSeconds: examClock.remaining_seconds,
       }
     );
     syncedTimers.__meta = {
@@ -4674,6 +4743,7 @@ export async function saveExamCodeAnswer(req: Request, res: Response): Promise<v
           isPaused: clkSave.paused,
           pausedAtMs: clkSave.paused_at_ms,
           accumulatedPausedMs: clkSave.accumulated_paused_ms,
+          maxTotalRemainingSeconds: clkSave.remaining_seconds,
         }
       );
       for (const qRow of examQuestions) {
@@ -4869,7 +4939,8 @@ export async function getExamCodeResumeState(req: Request, res: Response): Promi
   });
 
   let syncedTimersForResume = attempt.section_timers || null;
-  const { getAuthoritativeExamClock } = await import('../services/socketService');
+  const { getAuthoritativeExamClock, syncExamClockFromDb } = await import('../services/socketService');
+  syncExamClockFromDb(code, exam);
   const totalDurSecsResume = Number(exam?.duration_minutes || exam?.duration || 60) * 60;
   const examClockResume = getAuthoritativeExamClock(
     code,
@@ -4892,6 +4963,7 @@ export async function getExamCodeResumeState(req: Request, res: Response): Promi
           isPaused: examClockResume.paused,
           pausedAtMs: examClockResume.paused_at_ms,
           accumulatedPausedMs: examClockResume.accumulated_paused_ms,
+          maxTotalRemainingSeconds: examClockResume.remaining_seconds,
         }
       );
       if (attempt.id) {

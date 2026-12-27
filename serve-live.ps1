@@ -1,4 +1,4 @@
-﻿param(
+param(
     [int]$Port = 5173,
     [string]$DistPath = "$PSScriptRoot\client\dist",
     [string]$RemoteApiUrl = "https://logicwhilelire-api.onrender.com"

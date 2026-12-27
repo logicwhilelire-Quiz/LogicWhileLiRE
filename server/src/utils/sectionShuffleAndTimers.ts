@@ -21,6 +21,7 @@ export interface ServerSectionPauseContext {
   isPaused?: boolean;
   pausedAtMs?: number | null;
   accumulatedPausedMs?: number;
+  maxTotalRemainingSeconds?: number;
 }
 
 export interface ServerSectionTimersPayload {
@@ -444,6 +445,21 @@ export function syncServerSectionTimers(
     } else {
       break;
     }
+  }
+
+  // Keep active section timer aligned with global exam remaining time (zero single-section divergence)
+  if (
+    pauseContext?.maxTotalRemainingSeconds !== undefined &&
+    Number.isFinite(pauseContext.maxTotalRemainingSeconds) &&
+    activeName &&
+    sections[activeName] &&
+    sections[activeName].status === 'active'
+  ) {
+    const cappedGlobal = Math.max(0, Math.floor(pauseContext.maxTotalRemainingSeconds));
+    sections[activeName].remaining_seconds =
+      orderedNames.length === 1
+        ? cappedGlobal
+        : Math.min(sections[activeName].remaining_seconds, cappedGlobal);
   }
 
   const allExpired = orderedNames.length > 0 && orderedNames.every((n) => sections[n].status === 'locked' || sections[n].status === 'completed');

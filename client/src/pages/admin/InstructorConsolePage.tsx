@@ -145,6 +145,8 @@ export default function InstructorConsolePage() {
 
   // Exam execution & Clock state
   const [examStarted, setExamStarted] = useState(false);
+  const [examPaused, setExamPaused] = useState(false);
+  const [pausing, setPausing] = useState(false);
   const [starting, setStarting] = useState(false);
   const [startError, setStartError] = useState<string | null>(null);
   const [confirmOpen, setConfirmOpen] = useState(false);
@@ -159,7 +161,12 @@ export default function InstructorConsolePage() {
   });
 
   const socketRef = useRef<Socket | null>(null);
-  const adminToken = localStorage.getItem("admin_token") || localStorage.getItem("inspector_token") || "";
+  const adminToken =
+    localStorage.getItem("inspector_token") ||
+    sessionStorage.getItem("inspector_token") ||
+    localStorage.getItem("admin_token") ||
+    sessionStorage.getItem("admin_token") ||
+    "";
 
   const addLog = (text: string) => {
     const uid = `${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
@@ -264,9 +271,16 @@ export default function InstructorConsolePage() {
         }
       } catch (err: any) {
         if (err?.response?.status === 401 || err?.response?.status === 403) {
-          localStorage.removeItem('admin_token');
-          localStorage.removeItem('admin_user');
-          navigate('/admin/login', { replace: true });
+          const isInsp = Boolean(localStorage.getItem('inspector_token'));
+          if (isInsp) {
+            localStorage.removeItem('inspector_token');
+            localStorage.removeItem('inspector_user');
+            navigate('/inspector', { replace: true });
+          } else {
+            localStorage.removeItem('admin_token');
+            localStorage.removeItem('admin_user');
+            navigate('/admin/login', { replace: true });
+          }
           return;
         }
         console.warn("[InspectorConsole] Dashboard data error:", err?.message);
@@ -351,15 +365,33 @@ export default function InstructorConsolePage() {
     });
 
     // Timer tick for clock synchronization
-    socket.on("timer:tick", (tick: { remaining_seconds: number; status: string }) => {
+    socket.on("timer:tick", (tick: { remaining_seconds: number; status: string; paused?: boolean }) => {
       setServerRemainingSeconds(tick.remaining_seconds);
-      if (tick.status === "in_progress") setExamStarted(true);
+      if (tick.status === "in_progress" || tick.status === "started") {
+        setExamStarted(true);
+        if (!tick.paused) setExamPaused(false);
+      }
+      if (tick.paused || tick.status === "paused") {
+        setExamStarted(true);
+        setExamPaused(true);
+      }
     });
 
-    // Exam started broadcast confirmation
-    socket.on("EXAM_STARTED", (data: any) => {
+    // Exam started / paused / resumed broadcast confirmations
+    socket.on("EXAM_STARTED", () => {
       setExamStarted(true);
+      setExamPaused(false);
       addLog(`[START] EXAM_STARTED broadcast confirmed for ${currentCode}`);
+    });
+    socket.on("EXAM_PAUSED", () => {
+      setExamStarted(true);
+      setExamPaused(true);
+      addLog(`[PAUSED] EXAM_PAUSED active for ${currentCode}`);
+    });
+    socket.on("EXAM_RESUMED", () => {
+      setExamStarted(true);
+      setExamPaused(false);
+      addLog(`[RESUMED] EXAM_RESUMED active for ${currentCode}`);
     });
 
     // Real-time proctor violation telemetry
@@ -463,6 +495,7 @@ export default function InstructorConsolePage() {
           }
           if (snapRes.data.exam?.is_launched || snapRes.data.exam?.started_at) {
             setExamStarted(true);
+            setExamPaused(String(snapRes.data.exam?.status || '').toLowerCase() === 'paused');
           }
           if (Array.isArray(snapRes.data.attempts)) {
             const attMap: Record<string, { id: string; status: string; active_section?: string | null; completed_sections?: number; total_sections?: number; answered_count?: number }> = {};
@@ -594,6 +627,30 @@ export default function InstructorConsolePage() {
       addLog(`[START ERROR] ${msg}`);
     } finally {
       setStarting(false);
+    }
+  };
+
+  // Handle Inspector Pause / Resume
+  const handleTogglePauseExam = async () => {
+    if (!currentCode || pausing) return;
+    const action = examPaused ? 'resume' : 'pause';
+    setPausing(true);
+    try {
+      await axios.post(
+        `${BASE}/api/v1/exams/${encodeURIComponent(currentCode)}/control`,
+        { action },
+        { headers: adminToken ? { Authorization: `Bearer ${adminToken}` } : {} }
+      );
+      setExamPaused(action === 'pause');
+      addLog(
+        action === 'pause'
+          ? `[PAUSED] Exam ${currentCode} PAUSED globally — candidate timers and screens frozen.`
+          : `[RESUMED] Exam ${currentCode} RESUMED globally — candidate timers and screens unlocked.`
+      );
+    } catch (err: any) {
+      addLog(`[PAUSE ERROR] ${err?.response?.data?.error || 'Could not toggle pause state.'}`);
+    } finally {
+      setPausing(false);
     }
   };
 
@@ -1206,25 +1263,46 @@ export default function InstructorConsolePage() {
                 Exam Trigger
               </label>
               {examStarted ? (
-                <div style={{ display: "flex", gap: 8, width: "100%" }}>
+                <div style={{ display: "flex", gap: 8, width: "100%", flexWrap: "wrap" }}>
                   <div
                     style={{
                       flex: 1,
+                      minWidth: 110,
                       padding: "9px 12px",
                       borderRadius: 8,
-                      background: "rgba(16,185,129,0.2)",
-                      border: "1px solid rgba(16,185,129,0.4)",
-                      color: "#10B981",
+                      background: examPaused ? "rgba(245,158,11,0.2)" : "rgba(16,185,129,0.2)",
+                      border: examPaused ? "1px solid rgba(245,158,11,0.45)" : "1px solid rgba(16,185,129,0.4)",
+                      color: examPaused ? "#FBBF24" : "#10B981",
                       fontWeight: 800,
                       textAlign: "center",
                       fontSize: "0.85rem",
                     }}
                   >
                     <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>
-                      <IconCheck size={14} color="#10B981" />
-                      <span>Live Active</span>
+                      <IconCheck size={14} color={examPaused ? "#FBBF24" : "#10B981"} />
+                      <span>{examPaused ? "Paused" : "Live Active"}</span>
                     </span>
                   </div>
+                  <button
+                    id="inspector-pause-exam-btn"
+                    onClick={handleTogglePauseExam}
+                    disabled={pausing}
+                    style={{
+                      padding: "9px 14px",
+                      borderRadius: 8,
+                      background: examPaused ? "rgba(16, 185, 129, 0.2)" : "rgba(245, 158, 11, 0.2)",
+                      border: examPaused ? "1px solid rgba(16, 185, 129, 0.45)" : "1px solid rgba(245, 158, 11, 0.45)",
+                      color: examPaused ? "#34D399" : "#FBBF24",
+                      fontWeight: 800,
+                      fontSize: "0.85rem",
+                      cursor: "pointer",
+                      display: "inline-flex",
+                      alignItems: "center",
+                      gap: 6,
+                    }}
+                  >
+                    <span>{pausing ? "Updating..." : examPaused ? "Resume Exam" : "Pause Exam"}</span>
+                  </button>
                   <button
                     id="inspector-stop-exam-btn"
                     onClick={handleStopExam}

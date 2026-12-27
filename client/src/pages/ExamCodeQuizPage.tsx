@@ -256,6 +256,22 @@ export default function QuizPage() {
   const [faceStatus, setFaceStatus] = useState<FaceStatus>('loading')
   const faceAnomalyStartRef = useRef<{ status: FaceStatus; startedAt: number; lastLoggedAt: number } | null>(null)
   const [showProctoringAlert, setShowProctoringAlert] = useState(false)
+  const proctorAlertTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const securityNoticeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const violationModalTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const adminWarningTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+
+  const triggerBriefProctorAlert = useCallback(() => {
+    setShowProctoringAlert(true)
+    if (proctorAlertTimerRef.current) clearTimeout(proctorAlertTimerRef.current)
+    proctorAlertTimerRef.current = setTimeout(() => setShowProctoringAlert(false), 3000)
+  }, [])
+
+  const triggerSecurityNotice = useCallback((text: string) => {
+    setSecurityBlockNotice(text)
+    if (securityNoticeTimerRef.current) clearTimeout(securityNoticeTimerRef.current)
+    securityNoticeTimerRef.current = setTimeout(() => setSecurityBlockNotice(''), 3000)
+  }, [])
   const [adminWarningMsg, setAdminWarningMsg] = useState('')
   const [showAdminWarning, setShowAdminWarning] = useState(false)
   const [_runResult, setRunResult] = useState<{ output: string; error?: string } | null>(null)
@@ -1289,26 +1305,24 @@ export default function QuizPage() {
 
     if (serverData.points_added === 0 && !serverData.ignored_camera_off) {
       const warnStep = warnCount > 0 ? ((warnCount - 1) % warnPerViol) + 1 : 1
-      setSecurityBlockNotice(`LOOK-AWAY WARNING ${warnStep}/${warnPerViol}: ${msg} (Remaining limit: ${remainingPts}/${maxStrikes} points)`)
-      setTimeout(() => setSecurityBlockNotice(''), 4500)
+      triggerSecurityNotice(`LOOK-AWAY WARNING ${warnStep}/${warnPerViol}: ${msg} (Remaining limit: ${remainingPts}/${maxStrikes} points)`)
       return
     }
 
     if (serverData.ignored_camera_off || !countAsStrike) {
-      setSecurityBlockNotice(`FOCUS REMINDER: ${msg} (Remaining limit: ${remainingPts}/${maxStrikes} points)`)
-      setTimeout(() => setSecurityBlockNotice(''), 4000)
+      triggerSecurityNotice(`FOCUS REMINDER: ${msg} (Remaining limit: ${remainingPts}/${maxStrikes} points)`)
       return
     }
 
     // Non-terminal violation point confirmed by server (CAM-6: show warning + remaining limit)
     const ptsLabel = `${serverCount}/${maxStrikes} points (Remaining limit: ${remainingPts})`
-    setSecurityBlockNotice(`VIOLATION RECORDED (${ptsLabel}): ${msg}`)
+    triggerSecurityNotice(`VIOLATION RECORDED (${ptsLabel}): ${msg}`)
     setViolationMsg(`${msg} — Violation points: ${serverCount}/${maxStrikes}. Remaining limit before exam closes and submits: ${remainingPts} point(s).`)
     setShowViolationModal(true)
     soundFx.playSecurityAlertTone()
-    setTimeout(() => setShowViolationModal(false), 5000)
-    setTimeout(() => setSecurityBlockNotice(''), 5000)
-  }, [session, examCode, hallTicket, isTerminated, submitting, handleForceTermination, handleSubmit])
+    if (violationModalTimerRef.current) clearTimeout(violationModalTimerRef.current)
+    violationModalTimerRef.current = setTimeout(() => setShowViolationModal(false), 3000)
+  }, [session, examCode, hallTicket, isTerminated, submitting, handleForceTermination, handleSubmit, triggerSecurityNotice])
 
   /* ── Strict Exam Security Listeners (Phase 1 Comprehensive Lockdown) ── */
   useEffect(() => {
@@ -1640,7 +1654,8 @@ export default function QuizPage() {
           setAdminWarningMsg(data?.message || 'Proctor Warning: Unusual activity detected on your terminal.')
           setShowAdminWarning(true)
           soundFx.playSecurityAlertTone()
-          setTimeout(() => setShowAdminWarning(false), 6000)
+          if (adminWarningTimerRef.current) clearTimeout(adminWarningTimerRef.current)
+          adminWarningTimerRef.current = setTimeout(() => setShowAdminWarning(false), 3000)
         }
       })
       .on('broadcast', { event: 'admin_terminate' }, payload => {
@@ -1852,7 +1867,7 @@ export default function QuizPage() {
         if (typeof ts.remaining_seconds === 'number') {
           const srvRem = Math.max(0, Number(ts.remaining_seconds))
           const prevDisplayed = timeLeftRef.current
-          if (!prevDisplayed || endTimeMsRef.current <= 0 || srvPaused || srvRem === 0 || Math.abs(prevDisplayed - srvRem) >= 5) {
+          if (!prevDisplayed || endTimeMsRef.current <= 0 || srvPaused || srvRem === 0 || Math.abs(prevDisplayed - srvRem) >= 2) {
             if (typeof ts.adjusted_end_time_ms === 'number' && Number(ts.adjusted_end_time_ms) > 0) {
               endTimeMsRef.current = Number(ts.adjusted_end_time_ms)
             } else {
@@ -1870,14 +1885,20 @@ export default function QuizPage() {
           const nextMap: Record<string, { remaining: number; total: number; expired: boolean; status?: 'pending' | 'active' | 'locked' | 'completed' }> = {}
           const nextDeadlines: Record<string, number> = { ...sectionDeadlineMsRef.current }
           let sectionChanged = false
+          const secKeysList = Object.keys(ts.section_timers.sections)
+          const singleSec = secKeysList.length === 1
+          const globalClockRem = typeof ts.remaining_seconds === 'number' ? Math.max(0, Number(ts.remaining_seconds)) : null
           for (const [sn, srv] of Object.entries(ts.section_timers.sections) as Array<[string, any]>) {
             const st = srv.status as 'pending' | 'active' | 'locked' | 'completed'
             const exp = st === 'locked' || st === 'completed' || Number(srv.remaining_seconds) <= 0
-            const srvSecRem = Math.max(0, Number(srv.remaining_seconds ?? srv.duration_seconds))
+            let srvSecRem = Math.max(0, Number(srv.remaining_seconds ?? srv.duration_seconds))
+            if (globalClockRem !== null && st === 'active' && !exp) {
+              srvSecRem = singleSec ? globalClockRem : Math.min(srvSecRem, globalClockRem)
+            }
             const prevSec = sectionTimersRef.current[sn]
             const statusChanged = !prevSec || prevSec.status !== st || prevSec.expired !== exp
             const driftSecs = prevSec ? Math.abs(prevSec.remaining - srvSecRem) : 99
-            if (statusChanged || driftSecs >= 5 || srvPaused || srvSecRem === 0 || !nextDeadlines[sn]) {
+            if (statusChanged || driftSecs >= 2 || srvPaused || srvSecRem === 0 || !nextDeadlines[sn]) {
               sectionChanged = true
               nextMap[sn] = {
                 remaining: srvSecRem,
@@ -1886,7 +1907,7 @@ export default function QuizPage() {
                 status: st,
               }
               if (!exp && st === 'active') {
-                nextDeadlines[sn] = nowSynced + srvSecRem * 1000
+                nextDeadlines[sn] = singleSec && endTimeMsRef.current > 0 ? endTimeMsRef.current : (nowSynced + srvSecRem * 1000)
               } else {
                 delete nextDeadlines[sn]
               }
@@ -2271,15 +2292,17 @@ export default function QuizPage() {
         const prevMap = sectionTimersRef.current
         const curEntry = prevMap[curSec]
         if (curEntry) {
+          const isSingleSectionExam = Object.keys(prevMap).length === 1
           if (!curEntry.expired && !sectionDeadlineMsRef.current[curSec]) {
-            sectionDeadlineMsRef.current[curSec] = nowSynced + curEntry.remaining * 1000
+            sectionDeadlineMsRef.current[curSec] = isSingleSectionExam && activeEndMs > 0 ? activeEndMs : (nowSynced + curEntry.remaining * 1000)
           }
-          const deadlineMs = sectionDeadlineMsRef.current[curSec]
-          const nextRem = curEntry.expired
+          const deadlineMs = isSingleSectionExam && activeEndMs > 0 ? activeEndMs : sectionDeadlineMsRef.current[curSec]
+          const rawNextRem = curEntry.expired
             ? 0
             : deadlineMs
             ? Math.max(0, Math.ceil((deadlineMs - nowSynced) / 1000))
             : Math.max(0, curEntry.remaining)
+          const nextRem = curEntry.expired ? 0 : (isSingleSectionExam ? computedRem : Math.min(rawNextRem, computedRem))
           const nowExpired = nextRem <= 0
           const updatedMap = curEntry.expired
             ? prevMap
@@ -2478,7 +2501,7 @@ export default function QuizPage() {
           status === 'camera_disabled' ||
           status === 'camera_covered'
         ) {
-          setShowProctoringAlert(true)
+          triggerBriefProctorAlert()
         }
         if (persistMs > 0) return
       }
@@ -2492,27 +2515,25 @@ export default function QuizPage() {
 
       if (status === 'camera_covered') {
         logViolation('camera_covered', 'Camera covered continuously (>3s) — exam suspended immediately')
-        setShowProctoringAlert(true)
+        triggerBriefProctorAlert()
       } else if (status === 'camera_disabled') {
         logViolation('camera_disabled', 'Camera turned off or disconnected (>3s) — exam suspended immediately')
-        setShowProctoringAlert(true)
+        triggerBriefProctorAlert()
       } else if (status === 'camera_movement') {
         logViolation('camera_movement', 'Excessive camera or head movement detected — keep camera steady and face centered', { countAsStrike: false })
-        setShowProctoringAlert(true)
-        setTimeout(() => setShowProctoringAlert(false), 3500)
+        triggerBriefProctorAlert()
       } else if (status === 'multiple') {
         logViolation('multiple_faces', 'Two or more faces detected in camera frame')
-        setShowProctoringAlert(true)
+        triggerBriefProctorAlert()
       } else if (status === 'no_face') {
         logViolation('no_face', 'No face detected in camera frame for more than 3 seconds')
-        setShowProctoringAlert(true)
+        triggerBriefProctorAlert()
       } else if (status === 'looking_away') {
         logViolation('looking_away', 'Looking away from exam screen')
-        setShowProctoringAlert(true)
-        setTimeout(() => setShowProctoringAlert(false), 3500)
+        triggerBriefProctorAlert()
       }
     }, 0)
-  }, [logViolation])
+  }, [logViolation, triggerBriefProctorAlert])
 
   const handleReturnToFullscreen = useCallback(async () => {
     try {
@@ -4040,23 +4061,15 @@ export default function QuizPage() {
         </div>
       )}
 
-      {/* ─── PROCTORING ALERT (WITH FACE MESSAGE + WARNING COUNTER) ─── */}
+      {/* ─── PROCTORING ALERT (AUTO-DISMISSES AFTER 3 SECONDS, NON-BLOCKING) ─── */}
       <AnimatePresence>
-        {(session?.proctoringEnabled !== false && (
-          showProctoringAlert ||
-          faceStatus === 'no_face' ||
-          faceStatus === 'multiple' ||
-          faceStatus === 'looking_away' ||
-          faceStatus === 'camera_movement' ||
-          faceStatus === 'camera_covered' ||
-          faceStatus === 'camera_disabled'
-        )) && !isTerminated && !submitting && !hasExitedExam && (
+        {(session?.proctoringEnabled !== false && showProctoringAlert) && !isTerminated && !submitting && !hasExitedExam && (
           <motion.div
             initial={{ opacity: 0, x: 24 }}
             animate={{ opacity: 1, x: 0 }}
             exit={{ opacity: 0, x: 24 }}
             style={{
-              position: 'fixed', bottom: 20, right: 24, zIndex: 200,
+              position: 'fixed', bottom: 20, right: 24, zIndex: 200, pointerEvents: 'none',
               background:
                 faceStatus === 'multiple' ||
                 faceStatus === 'camera_movement' ||
@@ -5174,7 +5187,7 @@ export default function QuizPage() {
             animate={{ opacity: 1, y: 0, scale: 1 }}
             exit={{ opacity: 0, y: 30, scale: 0.9 }}
             style={{
-              position: 'fixed', bottom: 24, left: '50%', transform: 'translateX(-50%)', zIndex: 9999,
+              position: 'fixed', bottom: 24, left: '50%', transform: 'translateX(-50%)', zIndex: 9999, pointerEvents: 'none',
               background: '#7F1D1D', border: '1px solid #EF4444', color: '#FECACA',
               padding: '10px 20px', borderRadius: 30, fontWeight: 700, fontSize: '0.82rem',
               boxShadow: '0 10px 30px rgba(239,68,68,0.4)', display: 'flex', alignItems: 'center', gap: 8,

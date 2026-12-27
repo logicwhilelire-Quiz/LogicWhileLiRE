@@ -356,7 +356,7 @@ export default function StudentDashboardPage() {
         localStorage.setItem('logicwhilelire_attempt', attemptData);
         localStorage.setItem('lw_attempt', attemptData);
 
-        const isReleased = Boolean(data.is_released || data.status === 'released' || data.status === 'in_progress');
+        const isReleased = Boolean(data.is_released || data.status === 'released') && !data.paused;
         if (isReleased) {
           navigate(`/instructions/${encodeURIComponent(targetCode)}`, {
             state: {
@@ -388,8 +388,8 @@ export default function StudentDashboardPage() {
       const errCode = errData.code;
       const errMsg = errData.error || errData.message;
 
-      // When the exam has been scheduled and section-verified but waiting for inspector start:
-      if (errCode === 'EXAM_NOT_STARTED_BY_INSPECTOR' || errCode === 'EXAM_NOT_STARTED') {
+      // When the exam has been scheduled/paused and waiting for administrator/inspector start or resume:
+      if (errCode === 'EXAM_NOT_STARTED_BY_INSPECTOR' || errCode === 'EXAM_NOT_STARTED' || errCode === 'EXAM_PAUSED') {
         if (errData.session_token) setStoredTabToken(targetCode, errData.session_token);
         const attemptData = JSON.stringify({
           attemptId: errData.attempt_id || errData.attemptId,

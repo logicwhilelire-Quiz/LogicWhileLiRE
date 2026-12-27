@@ -338,8 +338,8 @@ function QuestionCodeSnippet({ code, language }: { code: string; language: strin
           padding: '10px 0',
           fontFamily: 'ui-monospace, SFMono-Regular, "JetBrains Mono", Menlo, Consolas, monospace',
           fontSize: '0.88rem',
-          lineHeight: 1.65,
-          maxHeight: 340,
+          lineHeight: 1.55,
+          maxHeight: 440,
           overflowY: 'auto',
           overflowX: 'auto',
           borderRadius: '0 0 12px 12px',
@@ -442,7 +442,7 @@ const ExamQuestionCardInner = function ExamQuestionCard({
               background: 'linear-gradient(145deg, rgba(13, 21, 42, 0.94), rgba(7, 25, 58, 0.96))',
               border: '1.5px solid rgba(234, 168, 18, 0.4)',
               borderRadius: 16,
-              padding: '18px 24px 20px',
+              padding: '14px 20px 16px',
               boxShadow: '0 14px 36px rgba(0, 0, 0, 0.42), inset 0 1px 0 rgba(255, 255, 255, 0.12)',
               position: 'relative',
               width: '100%',
@@ -555,16 +555,13 @@ const ExamQuestionCardInner = function ExamQuestionCard({
               </div>
             </div>
 
-            {/* Question text / Prompt (long prompts scroll cleanly inside their own box) */}
+            {/* Question text / Prompt (renders completely visible without internal scrolling on standard prompts) */}
             <div
               className="question-prompt-box"
               style={{
-                maxHeight: question.type === 'code' ? 230 : 210,
-                overflowY: 'auto',
                 overflowX: 'hidden',
                 minWidth: 0,
-                paddingRight: 4,
-                marginBottom: parsed.codeSnippet ? 10 : 14,
+                marginBottom: parsed.codeSnippet ? 8 : 12,
               }}
             >
               <p
