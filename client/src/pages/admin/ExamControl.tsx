@@ -306,7 +306,7 @@ export default function ExamControl() {
     allow_reentry: true,
     fullscreen_lock: true,
     tab_switch_detection: true,
-    results_published: false,
+    results_published: true,
   });
 
   const loadExams = () => {
@@ -337,7 +337,7 @@ export default function ExamControl() {
             sections: e.sections || ecMeta?.section_ids || (ecMeta?.section_id ? [ecMeta.section_id] : []),
             passing_percentage: e.passing_percentage ?? 40,
             is_launched: e.is_launched ?? e.is_active,
-            results_published: e.results_published ?? false,
+            results_published: e.results_published !== false,
             proctoring_enabled: e.proctoring_enabled ?? true,
             leaderboard_enabled: e.leaderboard_enabled ?? true,
             negative_marking: e.negative_marking ?? 0,
@@ -362,7 +362,7 @@ export default function ExamControl() {
               passing_percentage: ec.passing_percentage ?? 40,
               is_active: Boolean(ec.is_active),
               is_launched: Boolean(ec.is_launched ?? ec.is_active),
-              results_published: Boolean(ec.results_published),
+              results_published: ec.results_published !== false,
               proctoring_enabled: ec.proctoring_enabled ?? true,
               leaderboard_enabled: ec.is_leaderboard_public ?? true,
               negative_marking: ec.negative_marking ?? 0,
@@ -481,7 +481,7 @@ export default function ExamControl() {
       allow_reentry: true,
       fullscreen_lock: true,
       tab_switch_detection: true,
-      results_published: false,
+      results_published: true,
     });
     setIsModalOpen(true);
   };
@@ -501,7 +501,7 @@ export default function ExamControl() {
       allow_reentry: exam.allow_reentry ?? true,
       fullscreen_lock: exam.fullscreen_lock ?? true,
       tab_switch_detection: exam.tab_switch_detection ?? true,
-      results_published: exam.results_published ?? false,
+      results_published: exam.results_published !== false,
     });
     setIsModalOpen(true);
   };

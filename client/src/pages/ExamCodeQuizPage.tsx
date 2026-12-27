@@ -1025,14 +1025,15 @@ export default function QuizPage() {
       const curAnswersSubmit = answersRef.current || {}
       const curCodeSubmit = codeAnswersRef.current || {}
       const curSessionSubmit = sessionRef.current
+      const submitResult = responseData?.result || responseData
       axios.post(`${BASE}/api/v1/inspector/send-receipt`, {
         examCode,
         candidateName,
         candidateEmail,
         hallTicket,
         session_token: sessionTokenRef.current,
-        score: responseData?.results_published === true ? (responseData?.score ?? 0) : null,
-        totalMarks: responseData?.totalMarks || 100,
+        score: submitResult?.results_published === true ? (submitResult?.score ?? 0) : null,
+        totalMarks: submitResult?.totalMarks || 100,
         questionsAttempted: Object.keys(curAnswersSubmit).length + Object.keys(curCodeSubmit).length,
       }).catch(() => { })
 
@@ -1165,17 +1166,19 @@ export default function QuizPage() {
 
     const countAsStrike = metadata?.countAsStrike !== false && type !== 'looking_away'
 
-    // Capture low-res snapshot thumbnail for audit evidence
+    // Capture low-res snapshot thumbnail for audit evidence (prefer active proctor video, fallback to proctor canvas)
     let snapshotThumb: string | null = null
     try {
-      const videoEl = document.querySelector('video')
-      if (videoEl && videoEl.videoWidth > 0) {
+      const proctorVideos = Array.from(document.querySelectorAll('video[data-proctor-video="true"], video')) as HTMLVideoElement[]
+      const videoEl = proctorVideos.find((v) => v.readyState >= 2 && v.videoWidth > 0) || null
+      const canvasEl = !videoEl ? (document.querySelector('canvas[data-proctor-canvas="true"]') as HTMLCanvasElement | null) : null
+      if (videoEl || (canvasEl && canvasEl.width > 0 && canvasEl.height > 0)) {
         const snapCanvas = document.createElement('canvas')
         snapCanvas.width = 160
         snapCanvas.height = 120
         const ctx = snapCanvas.getContext('2d')
         if (ctx) {
-          ctx.drawImage(videoEl, 0, 0, 160, 120)
+          ctx.drawImage((videoEl || canvasEl)!, 0, 0, 160, 120)
           snapshotThumb = snapCanvas.toDataURL('image/jpeg', 0.5)
         }
       }
@@ -1953,6 +1956,10 @@ export default function QuizPage() {
             }
           }
         }
+        const proctorCamRequired =
+          latestSess?.proctoringEnabled !== false &&
+          (latestSess as any)?.proctoring_enabled !== false &&
+          (latestSess as any)?.require_camera !== false
         const snapPayload = {
           examCode: examCode.toUpperCase(),
           hallTicket: String(hallTicket || '').toUpperCase(),
@@ -1962,7 +1969,9 @@ export default function QuizPage() {
           device_id: getClientDeviceId(),
           tab_id: getClientTabId(),
           currentSection: currentSec,
-          faceStatus: hasCam ? fStatus : (fStatus === 'ok' ? 'camera_disabled' : fStatus),
+          faceStatus: proctorCamRequired
+            ? (hasCam ? fStatus : (fStatus === 'ok' ? 'camera_disabled' : fStatus))
+            : 'camera_off_mode',
           hasCamera: hasCam,
           violationCount: violationRef.current || 0,
           dataUrl,

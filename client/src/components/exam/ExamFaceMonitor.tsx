@@ -54,6 +54,8 @@ export default function ExamFaceMonitor({
   const videoRef = useRef<HTMLVideoElement>(null)
   const canvasRef = useRef<HTMLCanvasElement>(null)
   const [status, setStatus] = useState<FaceStatus>('loading')
+  const statusRef = useRef<FaceStatus>('loading')
+  const muteTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   const streamRef = useRef<MediaStream | null>(null)
   const animRef = useRef<number | undefined>(undefined)
   const frameRef = useRef(0)
@@ -176,9 +178,25 @@ export default function ExamFaceMonitor({
       }
     }
 
+    const setFaceStatusSafe = (updater: FaceStatus | ((prev: FaceStatus) => FaceStatus)) => {
+      setStatus((prev) => {
+        const next = typeof updater === 'function' ? updater(prev) : updater
+        statusRef.current = next
+        return next
+      })
+    }
+
+    const clearMuteTimer = () => {
+      if (muteTimerRef.current) {
+        clearTimeout(muteTimerRef.current)
+        muteTimerRef.current = null
+      }
+    }
+
     const init = async (hasRetried = false) => {
       try {
-        if (!cancelled) setStatus('loading')
+        clearMuteTimer()
+        if (!cancelled) setFaceStatusSafe('loading')
         let stream: MediaStream
         try {
           stream = await navigator.mediaDevices.getUserMedia({
@@ -201,6 +219,7 @@ export default function ExamFaceMonitor({
         const attachTrackHandlers = (vt: MediaStreamTrack | undefined) => {
           if (!vt) return
           vt.onended = () => {
+            clearMuteTimer()
             if (cancelled) return
             const rw = videoRef.current?.videoWidth || 0
             // Retry once if a webcam ends transiently right after startup before delivering a real frame (e.g. Instructions check release race)
@@ -210,15 +229,22 @@ export default function ExamFaceMonitor({
               }, 350)
               return
             }
-            setStatus('camera_disabled')
+            setFaceStatusSafe('camera_disabled')
           }
           vt.onmute = () => {
-            if (!cancelled) setStatus('camera_disabled')
+            clearMuteTimer()
+            // Debounce transient track mutes (focus/fullscreen transitions on Windows) before reporting camera_disabled
+            muteTimerRef.current = setTimeout(() => {
+              if (!cancelled && streamRef.current?.getVideoTracks()[0]?.muted) {
+                setFaceStatusSafe('camera_disabled')
+              }
+            }, 1600)
           }
           vt.onunmute = () => {
+            clearMuteTimer()
             if (!cancelled) {
               darkFramesRef.current = 0
-              setStatus('loading')
+              setFaceStatusSafe('loading')
             }
           }
         }
@@ -268,16 +294,18 @@ export default function ExamFaceMonitor({
             lastSampleTimeRef.current = now
 
             const currentTrack = streamRef.current?.getVideoTracks()[0]
-            if (!currentTrack || currentTrack.readyState !== 'live' || !currentTrack.enabled || currentTrack.muted) {
+            if (!currentTrack || currentTrack.readyState !== 'live' || !currentTrack.enabled) {
               if (now - acquiredAt > 3500) {
-                setStatus('camera_disabled')
+                setFaceStatusSafe('camera_disabled')
               }
+            } else if (currentTrack.muted) {
+              // Handled via vt.onmute 1600ms debounce so brief focus transitions do not suspend immediately
             } else if (videoRef.current && videoRef.current.readyState >= 2) {
               const { isOccluded, motionDelta } = analyzeFrameLightAndMotion(videoRef.current)
               if (isOccluded && now - acquiredAt > 4000) {
                 darkFramesRef.current += 1
                 if (darkFramesRef.current >= 5) {
-                  setStatus('camera_covered')
+                  setFaceStatusSafe('camera_covered')
                 }
               } else {
                 darkFramesRef.current = 0
@@ -290,7 +318,7 @@ export default function ExamFaceMonitor({
                     if (count === 0) {
                       noFaceFramesRef.current += 1
                       if (noFaceFramesRef.current < 3) {
-                        newStatus = status === 'loading' ? 'loading' : 'ok'
+                        newStatus = statusRef.current === 'loading' ? 'loading' : 'ok'
                       } else {
                         newStatus = 'no_face'
                       }
@@ -320,8 +348,8 @@ export default function ExamFaceMonitor({
                       const boxAway = Boolean(
                         box && Math.abs((box.originX + box.width / 2) - vw / 2) > vw * 0.34
                       )
-                      // Track rapid or large camera / head movement across frames
-                      let rapidMovement = motionDelta > 30
+                      // Track rapid or large camera / head movement across frames (tolerating normal seated micro-movements)
+                      let rapidMovement = motionDelta > 45
                       if (box) {
                         const cx = box.originX + box.width / 2
                         const cy = box.originY + box.height / 2
@@ -329,7 +357,7 @@ export default function ExamFaceMonitor({
                         if (prevPos && now - prevPos.t < 1200) {
                           const dxFrac = Math.abs(cx - prevPos.cx) / vw
                           const dyFrac = Math.abs(cy - prevPos.cy) / vh
-                          if (dxFrac > 0.16 || dyFrac > 0.14) {
+                          if (dxFrac > 0.22 || dyFrac > 0.18) {
                             rapidMovement = true
                           }
                         }
@@ -341,18 +369,18 @@ export default function ExamFaceMonitor({
                         movementScoreRef.current = Math.max(0, movementScoreRef.current - 0.5)
                       }
 
-                      if (movementScoreRef.current >= 2 || motionDelta > 38) {
+                      if (movementScoreRef.current >= 2 || motionDelta > 48) {
                         newStatus = 'camera_movement'
                       } else if (yawAway || boxAway) {
                         newStatus = 'looking_away'
                       }
-                    } else if (motionDelta > 34) {
+                    } else if (motionDelta > 46) {
                       newStatus = 'camera_movement'
                     }
 
-                    setStatus((prev) => (prev !== newStatus ? newStatus : prev))
+                    setFaceStatusSafe((prev) => (prev !== newStatus ? newStatus : prev))
                   } catch {
-                    setStatus('detector_error')
+                    setFaceStatusSafe('detector_error')
                   }
                 }
               }
@@ -385,7 +413,7 @@ export default function ExamFaceMonitor({
 
         animRef.current = requestAnimationFrame(detectLoop)
       } catch {
-        if (!cancelled) setStatus('camera_disabled')
+        if (!cancelled) setFaceStatusSafe('camera_disabled')
       }
     }
 
@@ -393,6 +421,7 @@ export default function ExamFaceMonitor({
 
     return () => {
       cancelled = true
+      clearMuteTimer()
       stopStreamNow()
     }
   }, [renderW, renderH, active, retryKey])

@@ -1,4 +1,4 @@
-﻿param(
+param(
     [int]$Port = 5173,
     [string]$DistPath = "$PSScriptRoot\client\dist",
     [string]$RemoteApiUrl = "https://logicwhilelire-api.onrender.com"
@@ -48,8 +48,8 @@ try {
         $rawUrl = $request.RawUrl
         $pathOnly = $rawUrl.Split('?')[0]
 
-        # ── 1. PROXY API REQUESTS TO RENDER BACKEND ──────────────────────────────
-        if ($pathOnly.StartsWith("/api/")) {
+        # ── 1. PROXY API & SOCKET.IO REQUESTS TO RENDER BACKEND ──────────────────
+        if ($pathOnly.StartsWith("/api/") -or $pathOnly.StartsWith("/socket.io/")) {
             $targetUrl = "$RemoteApiUrl$rawUrl"
             try {
                 if ($request.HttpMethod -eq "OPTIONS") {
@@ -58,7 +58,7 @@ try {
                     $response.Headers.Add("Access-Control-Allow-Origin", $origin)
                     $response.Headers.Add("Access-Control-Allow-Credentials", "true")
                     $response.Headers.Add("Access-Control-Allow-Methods", "GET, POST, PUT, DELETE, PATCH, OPTIONS")
-                    $response.Headers.Add("Access-Control-Allow-Headers", "Content-Type, Authorization, x-xsrf-token, x-request-id")
+                    $response.Headers.Add("Access-Control-Allow-Headers", "Content-Type, Authorization, x-xsrf-token, x-csrf-token, x-request-id, x-device-id, x-tab-id, x-session-token, x-exam-session-token")
                     $response.OutputStream.Close()
                     continue
                 }
@@ -105,7 +105,7 @@ try {
                 $response.Headers.Add("Access-Control-Allow-Origin", $origin)
                 $response.Headers.Add("Access-Control-Allow-Credentials", "true")
                 $response.Headers.Add("Access-Control-Allow-Methods", "GET, POST, PUT, DELETE, PATCH, OPTIONS")
-                $response.Headers.Add("Access-Control-Allow-Headers", "Content-Type, Authorization, x-xsrf-token, x-request-id")
+                $response.Headers.Add("Access-Control-Allow-Headers", "Content-Type, Authorization, x-xsrf-token, x-csrf-token, x-request-id, x-device-id, x-tab-id, x-session-token, x-exam-session-token")
 
                 $resStream.CopyTo($response.OutputStream)
                 $resStream.Close()
@@ -123,7 +123,7 @@ try {
                     $response.Headers.Add("Access-Control-Allow-Origin", $origin)
                     $response.Headers.Add("Access-Control-Allow-Credentials", "true")
                     $response.Headers.Add("Access-Control-Allow-Methods", "GET, POST, PUT, DELETE, PATCH, OPTIONS")
-                    $response.Headers.Add("Access-Control-Allow-Headers", "Content-Type, Authorization, x-xsrf-token, x-request-id")
+                    $response.Headers.Add("Access-Control-Allow-Headers", "Content-Type, Authorization, x-xsrf-token, x-csrf-token, x-request-id, x-device-id, x-tab-id, x-session-token, x-exam-session-token")
                     $errStream = $errRes.GetResponseStream()
                     $errStream.CopyTo($response.OutputStream)
                     $errStream.Close()
