@@ -177,13 +177,13 @@ function AppRoutes() {
         {/* Admin Authentication & Control Center */}
         <Route path="/admin" element={<AdminLoginPage />} />
         <Route path="/admin/login" element={<AdminLoginPage />} />
-        <Route path="/admin/dashboard" element={<RequireStaffRoute allowedRoles={ADMIN_INSPECTOR_ROLES}><Dashboard /></RequireStaffRoute>} />
+        <Route path="/admin/dashboard" element={<RequireStaffRoute allowedRoles={MASTER_GOVERNANCE_ROLES}><Dashboard /></RequireStaffRoute>} />
         <Route path="/admin/exams" element={<RequireStaffRoute allowedRoles={FACULTY_WORKSPACE_ROLES}><ExamControl /></RequireStaffRoute>} />
         <Route path="/admin/exam-control" element={<RequireStaffRoute allowedRoles={FACULTY_WORKSPACE_ROLES}><ExamControl /></RequireStaffRoute>} />
-        <Route path="/admin/activity" element={<RequireStaffRoute allowedRoles={ADMIN_INSPECTOR_ROLES}><ActivityLogPage /></RequireStaffRoute>} />
-        <Route path="/admin/audit-logs" element={<RequireStaffRoute allowedRoles={ADMIN_INSPECTOR_ROLES}><ActivityLogPage /></RequireStaffRoute>} />
-        <Route path="/admin/mail-logs" element={<RequireStaffRoute allowedRoles={ADMIN_INSPECTOR_ROLES}><MailLogsPage /></RequireStaffRoute>} />
-        <Route path="/admin/email-logs" element={<RequireStaffRoute allowedRoles={ADMIN_INSPECTOR_ROLES}><MailLogsPage /></RequireStaffRoute>} />
+        <Route path="/admin/activity" element={<RequireStaffRoute allowedRoles={MASTER_GOVERNANCE_ROLES}><ActivityLogPage /></RequireStaffRoute>} />
+        <Route path="/admin/audit-logs" element={<RequireStaffRoute allowedRoles={MASTER_GOVERNANCE_ROLES}><ActivityLogPage /></RequireStaffRoute>} />
+        <Route path="/admin/mail-logs" element={<RequireStaffRoute allowedRoles={MASTER_GOVERNANCE_ROLES}><MailLogsPage /></RequireStaffRoute>} />
+        <Route path="/admin/email-logs" element={<RequireStaffRoute allowedRoles={MASTER_GOVERNANCE_ROLES}><MailLogsPage /></RequireStaffRoute>} />
         <Route path="/admin/questions" element={<RequireStaffRoute allowedRoles={FACULTY_WORKSPACE_ROLES}><QuestionControl /></RequireStaffRoute>} />
         <Route path="/admin/question-control" element={<RequireStaffRoute allowedRoles={FACULTY_WORKSPACE_ROLES}><QuestionControl /></RequireStaffRoute>} />
         <Route path="/admin/exam-papers" element={<RequireStaffRoute allowedRoles={FACULTY_WORKSPACE_ROLES}><QuestionControl defaultShowPapers={true} /></RequireStaffRoute>} />
@@ -197,8 +197,8 @@ function AppRoutes() {
         <Route path="/admin/result-control" element={<RequireStaffRoute allowedRoles={FACULTY_WORKSPACE_ROLES}><ResultControl /></RequireStaffRoute>} />
         <Route path="/admin/settings" element={<RequireStaffRoute allowedRoles={MASTER_GOVERNANCE_ROLES}><SettingsControl /></RequireStaffRoute>} />
         <Route path="/admin/settings-control" element={<RequireStaffRoute allowedRoles={MASTER_GOVERNANCE_ROLES}><SettingsControl /></RequireStaffRoute>} />
-        <Route path="/admin/health" element={<RequireStaffRoute allowedRoles={ADMIN_INSPECTOR_ROLES}><SystemHealthPage /></RequireStaffRoute>} />
-        <Route path="/inspector/health" element={<RequireStaffRoute allowedRoles={ADMIN_INSPECTOR_ROLES}><SystemHealthPage /></RequireStaffRoute>} />
+        <Route path="/admin/health" element={<RequireStaffRoute allowedRoles={MASTER_GOVERNANCE_ROLES}><SystemHealthPage /></RequireStaffRoute>} />
+        <Route path="/inspector/health" element={<RequireStaffRoute allowedRoles={MASTER_GOVERNANCE_ROLES}><SystemHealthPage /></RequireStaffRoute>} />
 
         {/* Supporting Admin Management Pages */}
         <Route path="/admin/staff" element={<RequireStaffRoute allowedRoles={MASTER_GOVERNANCE_ROLES}><StaffManagementPage /></RequireStaffRoute>} />

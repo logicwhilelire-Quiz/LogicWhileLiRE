@@ -1345,7 +1345,13 @@ export default function QuizPage() {
     if (serverData.points_added === 0 && !serverData.ignored_camera_off) {
       const warnStep = cycleWarn > 0 ? cycleWarn : (warnCount > 0 ? ((warnCount - 1) % warnPerViol) + 1 : 1)
       const label = type === 'no_face' ? 'CAMERA WARNING' : 'LOOK-AWAY WARNING'
-      triggerSecurityNotice(`${label} ${warnStep}/${warnPerViol}: ${msg} (3 warnings = 1 violation • Violations: ${serverCount}/${maxStrikes})`)
+      const warnBanner = `${label} ${warnStep}/${warnPerViol}: ${msg} (3 warnings = 1 violation • Violations: ${serverCount}/${maxStrikes})`
+      triggerSecurityNotice(warnBanner)
+      setViolationMsg(warnBanner)
+      setShowViolationModal(true)
+      soundFx.playSecurityAlertTone()
+      if (violationModalTimerRef.current) clearTimeout(violationModalTimerRef.current)
+      violationModalTimerRef.current = setTimeout(() => setShowViolationModal(false), 3200)
       return
     }
 
@@ -1357,11 +1363,11 @@ export default function QuizPage() {
     // Non-terminal violation point confirmed by server (CAM-6: show warning + remaining limit)
     const ptsLabel = `${serverCount}/${maxStrikes} points (Remaining limit: ${remainingPts})`
     triggerSecurityNotice(`VIOLATION RECORDED (${ptsLabel}): ${msg}`)
-    setViolationMsg(`${msg} — Violation points: ${serverCount}/${maxStrikes}. Remaining limit before exam closes and submits: ${remainingPts} point(s).`)
+    setViolationMsg(`VIOLATION #${serverCount}/${maxStrikes}: ${msg} — Remaining limit before exam closes and submits: ${remainingPts} point(s).`)
     setShowViolationModal(true)
     soundFx.playSecurityAlertTone()
     if (violationModalTimerRef.current) clearTimeout(violationModalTimerRef.current)
-    violationModalTimerRef.current = setTimeout(() => setShowViolationModal(false), 3000)
+    violationModalTimerRef.current = setTimeout(() => setShowViolationModal(false), 3500)
   }, [session, examCode, hallTicket, isTerminated, submitting, handleForceTermination, handleSubmit, triggerSecurityNotice])
   latestLogViolationRef.current = logViolation
 
@@ -3702,6 +3708,8 @@ export default function QuizPage() {
                     ? 'LENS COVERED!'
                     : faceStatus === 'camera_disabled'
                     ? 'CAMERA OFF!'
+                    : faceStatus === 'detector_error'
+                    ? 'DETECTOR ERROR!'
                     : 'CAMERA STARTING'}
                 </span>
               </>
@@ -4002,26 +4010,32 @@ export default function QuizPage() {
         </div>
       </div>
 
-      {/* ─── VIOLATION BANNER ─── */}
+      {/* ─── VIOLATION / WARNING BANNER ─── */}
       <AnimatePresence>
-        {showViolationModal && (
-          <motion.div
-            initial={{ opacity: 0, y: -24 }}
-            animate={{ opacity: 1, y: 0 }}
-            exit={{ opacity: 0, y: -24 }}
-            style={{
-              position: 'fixed', top: 80, left: '50%', transform: 'translateX(-50%)',
-              zIndex: 200, background: 'rgba(239,68,68,0.95)', backdropFilter: 'blur(8px)',
-              border: '1px solid rgba(239,68,68,0.5)', borderRadius: 'var(--radius-md)',
-              padding: '10px 20px', display: 'flex', alignItems: 'center', gap: 10,
-              boxShadow: '0 0 32px rgba(239,68,68,0.3)',
-              maxWidth: 480, fontSize: '0.9rem', fontWeight: 600, color: '#fff',
-            }}
-          >
-            <IconAlert size={16} color="#fff" />
-            <span>VIOLATION #{violationCount}: {violationMsg}</span>
-          </motion.div>
-        )}
+        {showViolationModal && (() => {
+          const isWarnBanner = /WARNING/i.test(violationMsg) && !/^VIOLATION\s*#/i.test(violationMsg)
+          return (
+            <motion.div
+              initial={{ opacity: 0, y: -24 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={{ opacity: 0, y: -24 }}
+              style={{
+                position: 'fixed', top: 80, left: '50%', transform: 'translateX(-50%)',
+                zIndex: 200,
+                background: isWarnBanner ? 'rgba(217,119,6,0.96)' : 'rgba(239,68,68,0.96)',
+                backdropFilter: 'blur(8px)',
+                border: isWarnBanner ? '1px solid rgba(251,191,36,0.7)' : '1px solid rgba(239,68,68,0.5)',
+                borderRadius: 'var(--radius-md)',
+                padding: '10px 20px', display: 'flex', alignItems: 'center', gap: 10,
+                boxShadow: isWarnBanner ? '0 0 28px rgba(245,158,11,0.35)' : '0 0 32px rgba(239,68,68,0.35)',
+                maxWidth: 520, fontSize: '0.9rem', fontWeight: 700, color: '#fff',
+              }}
+            >
+              <IconAlert size={16} color="#fff" />
+              <span>{isWarnBanner || /^VIOLATION\s*#/i.test(violationMsg) ? violationMsg : `VIOLATION #${violationCount}: ${violationMsg}`}</span>
+            </motion.div>
+          )
+        })()}
       </AnimatePresence>
 
       {/* ─── FACE DETECTOR LOAD FAILURE SHIELD (FAIL-CLOSED: NEVER REPORT OK) ─── */}

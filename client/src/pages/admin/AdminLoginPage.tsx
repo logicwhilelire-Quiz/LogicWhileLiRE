@@ -1,6 +1,7 @@
 import { useState, useEffect } from 'react';
 import { useNavigate, Link, useSearchParams } from 'react-router-dom';
 import { adminLogin, enrollInit2FA, enrollConfirm2FA } from '../../lib/api';
+import { setActiveStaffPortal } from '../../lib/staffSession';
 import { collectClientLoginTelemetry } from '../../lib/deviceTelemetry';
 import { validateLoginCredentials } from '../../lib/loginValidation';
 import { API_BASE_URL } from '../../lib/config';
@@ -76,14 +77,21 @@ export default function AdminLoginPage() {
         localStorage.removeItem('inspector_user');
         localStorage.removeItem('faculty_user');
       }
-      if (roleStr === 'faculty') {
-        navigate('/admin/exams');
+      if (roleStr === 'faculty' || roleStr === 'paper_setter') {
+        if (token) localStorage.setItem('faculty_token', token);
+        localStorage.setItem('faculty_user', JSON.stringify(user));
+        localStorage.removeItem('admin_token');
+        localStorage.removeItem('admin_user');
+        setActiveStaffPortal('faculty');
+        navigate('/admin/questions');
         return;
       }
       if (isInspectorAccount) {
+        setActiveStaffPortal('inspector');
         navigate(safeRedirect || '/admin/inspector');
         return;
       }
+      setActiveStaffPortal('admin');
     }
     if (form.username.trim()) {
       localStorage.setItem('last_admin_user', form.username.trim());

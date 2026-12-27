@@ -2689,6 +2689,7 @@ export default function CreateExamPage() {
         watermark_opacity: Number(form.watermark_opacity || 0.1),
         fullscreen_lock: Boolean(form.fullscreen_lock),
         tab_switch_detection: Boolean(form.tab_switch_detection),
+        results_published: true,
         grace_period_seconds: Math.max(0, Number(form.grace_period_seconds || 0)),
         no_face_points: Math.max(0, Number(form.no_face_points ?? 1)),
         multi_face_points: Math.max(0, Number(form.multi_face_points ?? 2)),

@@ -23,9 +23,12 @@ export default function RequireStaffRoute({
   const isAuthorized = hasToken && Boolean(role) && role !== 'student' && role !== 'unauthenticated' && allowedRoles.includes(role);
 
   if (!isAuthorized) {
-    // If already signed in as faculty hitting an admin-only route, bounce safely to faculty workspace
-    if (hasToken && role === 'faculty') {
+    // If already signed in as faculty or inspector hitting a restricted admin-only route, bounce cleanly to their workspace
+    if (hasToken && (role === 'faculty' || role === 'paper_setter')) {
       return <Navigate to="/admin/questions" replace state={{ from: location, accessDenied: true }} />;
+    }
+    if (hasToken && (role === 'inspector' || role === 'college_admin')) {
+      return <Navigate to="/admin/inspector" replace state={{ from: location, accessDenied: true }} />;
     }
 
     const defaultLogin =

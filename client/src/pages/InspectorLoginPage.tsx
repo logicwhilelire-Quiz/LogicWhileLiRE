@@ -1,6 +1,7 @@
 import { useState, useEffect } from 'react';
 import { useNavigate, Link, useSearchParams } from 'react-router-dom';
 import { adminLogin } from '../lib/api';
+import { setActiveStaffPortal } from '../lib/staffSession';
 import { collectClientLoginTelemetry } from '../lib/deviceTelemetry';
 import { validateLoginCredentials } from '../lib/loginValidation';
 import { API_BASE_URL } from '../lib/config';
@@ -73,36 +74,50 @@ export default function InspectorLoginPage() {
       const user = res.data?.user;
       const token = res.data?.token;
 
-      if (user && user.role !== 'inspector' && user.role !== 'college_admin' && user.role !== 'super_admin') {
-        setError('Access Denied: This portal is exclusively for College Inspectors.');
+      if (user && user.role !== 'inspector' && user.role !== 'college_admin') {
+        setError(
+          user.role === 'super_admin' || user.role === 'admin'
+            ? 'Super Admin accounts must sign in through /admin/login. This portal is exclusively for Exam Inspectors.'
+            : 'Access Denied: This portal is exclusively for College Inspectors.'
+        );
         setIsWarmingUp(false);
         return;
       }
 
       if (token) {
         localStorage.setItem('inspector_token', token);
-        // Never overwrite admin_token with an inspector token (keep Super Admin vs Inspector sessions clean)
-        if (user?.role === 'super_admin' || user?.role === 'admin') {
-          localStorage.setItem('admin_token', token);
-        } else {
-          localStorage.removeItem('admin_token');
-        }
+        localStorage.removeItem('admin_token');
+        localStorage.removeItem('faculty_token');
+        sessionStorage.removeItem('admin_token');
+        sessionStorage.removeItem('faculty_token');
       }
       if (user) {
         localStorage.setItem('inspector_user', JSON.stringify(user));
-        if (user.role === 'super_admin' || user.role === 'admin') {
-          localStorage.setItem('admin_user', JSON.stringify(user));
-        } else {
-          localStorage.removeItem('admin_user');
-        }
+        localStorage.removeItem('admin_user');
+        localStorage.removeItem('faculty_user');
       }
+      setActiveStaffPortal('inspector');
 
       if (form.username.trim()) {
         localStorage.setItem('last_inspector_user', form.username.trim());
       }
 
       setIsWarmingUp(false);
-      navigate(safeRedirect || '/admin/inspector');
+      const blockedAdminRedirect =
+        !safeRedirect ||
+        safeRedirect.startsWith('/admin/colleges') ||
+        safeRedirect.startsWith('/admin/hierarchy') ||
+        safeRedirect.startsWith('/admin/structure') ||
+        safeRedirect.startsWith('/admin/students') ||
+        safeRedirect.startsWith('/admin/staff') ||
+        safeRedirect.startsWith('/admin/settings') ||
+        safeRedirect.startsWith('/admin/create-exam') ||
+        safeRedirect.startsWith('/admin/import') ||
+        safeRedirect.startsWith('/admin/dashboard') ||
+        safeRedirect.startsWith('/admin/health') ||
+        safeRedirect.startsWith('/admin/activity') ||
+        safeRedirect.startsWith('/admin/mail-logs');
+      navigate(blockedAdminRedirect ? '/admin/inspector' : safeRedirect);
     } catch (err: any) {
       const isColdStart =
         err?.code === 'ECONNABORTED' ||

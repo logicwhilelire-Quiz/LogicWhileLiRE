@@ -1,5 +1,6 @@
 import axios from 'axios';
 import { API_BASE_URL } from './config';
+import { getActivePortalToken } from './staffSession';
 
 const BASE_URL = API_BASE_URL;
 
@@ -34,22 +35,13 @@ const requestHandler = (config: any) => {
     url.startsWith('/api/v1/inspector') ||
     url.startsWith('/api/exam-codes');
 
-  const adminToken =
-    localStorage.getItem('admin_token') ||
-    sessionStorage.getItem('admin_token') ||
-    localStorage.getItem('inspector_token') ||
-    localStorage.getItem('faculty_token');
-  const studentToken = localStorage.getItem('student_token') || sessionStorage.getItem('student_token');
+  const activeToken = getActivePortalToken(isAdminPath || isAdminEndpoint);
   const sessionToken = localStorage.getItem('session_token') || sessionStorage.getItem('session_token');
 
-  if ((isAdminPath || isAdminEndpoint) && adminToken) {
-    config.headers.Authorization = `Bearer ${adminToken}`;
-  } else if (studentToken) {
-    config.headers.Authorization = `Bearer ${studentToken}`;
+  if (activeToken) {
+    config.headers.Authorization = `Bearer ${activeToken}`;
   } else if (sessionToken) {
     config.headers.Authorization = `Bearer ${sessionToken}`;
-  } else if (adminToken) {
-    config.headers.Authorization = `Bearer ${adminToken}`;
   }
 
   // Cross-domain CSRF cookie attachment

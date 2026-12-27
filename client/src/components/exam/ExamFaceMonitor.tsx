@@ -383,12 +383,12 @@ export default function ExamFaceMonitor({
                         movementScoreRef.current = Math.max(0, movementScoreRef.current - 0.5)
                       }
 
-                      if (movementScoreRef.current >= 2 || motionDelta > 48) {
+                      if (count === 1 && !yawAway && !boxAway && (movementScoreRef.current >= 3 || motionDelta > 55)) {
                         newStatus = 'camera_movement'
-                      } else if (yawAway || boxAway) {
+                      } else if (count === 1 && (yawAway || boxAway)) {
                         newStatus = 'looking_away'
                       }
-                    } else if (motionDelta > 46) {
+                    } else if (count === 1 && motionDelta > 55) {
                       newStatus = 'camera_movement'
                     }
 

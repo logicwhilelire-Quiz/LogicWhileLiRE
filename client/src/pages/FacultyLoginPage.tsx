@@ -1,6 +1,7 @@
 import { useState, useEffect } from 'react';
 import { useNavigate, Link } from 'react-router-dom';
 import { adminLogin } from '../lib/api';
+import { setActiveStaffPortal } from '../lib/staffSession';
 import { collectClientLoginTelemetry } from '../lib/deviceTelemetry';
 import { validateLoginCredentials } from '../lib/loginValidation';
 import { API_BASE_URL } from '../lib/config';
@@ -70,20 +71,29 @@ export default function FacultyLoginPage() {
       const user = res.data?.user;
       const token = res.data?.token;
 
-      if (user && user.role !== 'faculty' && user.role !== 'super_admin' && user.role !== 'admin') {
-        setError('Access Denied: This portal is exclusively for Faculty and Departmental Trainers.');
+      if (user && user.role !== 'faculty' && user.role !== 'paper_setter') {
+        setError(
+          user.role === 'super_admin' || user.role === 'admin'
+            ? 'Super Admin accounts must sign in through /admin/login. This portal is exclusively for Faculty.'
+            : 'Access Denied: This portal is exclusively for Faculty and Departmental Trainers.'
+        );
         setIsWarmingUp(false);
         return;
       }
 
       if (token) {
         localStorage.setItem('faculty_token', token);
-        localStorage.setItem('admin_token', token);
+        localStorage.removeItem('admin_token');
+        localStorage.removeItem('inspector_token');
+        sessionStorage.removeItem('admin_token');
+        sessionStorage.removeItem('inspector_token');
       }
       if (user) {
         localStorage.setItem('faculty_user', JSON.stringify(user));
-        localStorage.setItem('admin_user', JSON.stringify(user));
+        localStorage.removeItem('admin_user');
+        localStorage.removeItem('inspector_user');
       }
+      setActiveStaffPortal('faculty');
 
       if (form.username.trim()) {
         localStorage.setItem('last_faculty_user', form.username.trim());

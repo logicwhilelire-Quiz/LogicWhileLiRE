@@ -2321,6 +2321,7 @@ router.post(
 
         // Safely patch extended metadata columns in case remote DB still has older create_exam_with_questions RPC
         const extPatch: Record<string, any> = {
+          results_published: examRecord.results_published,
           fullscreen_lock: Boolean(fullscreen_lock),
           tab_switch_detection: Boolean(tab_switch_detection),
           shuffle_questions: resolvedShuffleQuestions,
@@ -2330,17 +2331,17 @@ router.post(
           watermark_show_exam_code: resolvedWatermarkCode,
           is_leaderboard_public: Boolean(is_leaderboard_public),
           ...(instructions ? { instructions: String(instructions) } : {}),
-          ...(Array.isArray(section_meta) && section_meta.length > 0 ? { section_meta } : {}),
+          ...(Array.isArray(examRecord.section_meta) && examRecord.section_meta.length > 0 ? { section_meta: examRecord.section_meta } : {}),
         };
         let { error: extErr } = await supabase.from('exam_codes').update(extPatch).eq('exam_code', examCodeClean);
         if (extErr && (String(extErr.code || '') === '42703' || String(extErr.code || '') === 'PGRST204')) {
-          const minimalPatch: Record<string, any> = {};
+          const minimalPatch: Record<string, any> = {
+            results_published: examRecord.results_published,
+          };
           if (instructions) minimalPatch.instructions = String(instructions);
-          if (Array.isArray(section_meta) && section_meta.length > 0) minimalPatch.section_meta = section_meta;
+          if (Array.isArray(examRecord.section_meta) && examRecord.section_meta.length > 0) minimalPatch.section_meta = examRecord.section_meta;
           minimalPatch.watermark_opacity = resolvedWatermarkOpacity;
-          if (Object.keys(minimalPatch).length > 0) {
-            await supabase.from('exam_codes').update(minimalPatch).eq('exam_code', examCodeClean);
-          }
+          await supabase.from('exam_codes').update(minimalPatch).eq('exam_code', examCodeClean);
         }
         // Patch extended per-question fields (diagram_url, pinned_options, word limits) when older RPC ran
         for (const qr of qRows) {
