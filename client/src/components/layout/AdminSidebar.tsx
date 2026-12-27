@@ -36,14 +36,14 @@ export default function AdminSidebar({ activeTab }: AdminSidebarProps) {
   const currentUser = getStaffSessionUser(location.pathname);
 
   const role = currentUser.role || 'unauthenticated';
-  const isSuperAdmin = role === 'super_admin' || role === 'admin' || role === 'inspector';
+  const isSuperAdmin = role === 'super_admin' || role === 'admin';
   const isInspector = role === 'inspector' || role === 'college_admin';
   const isFaculty = role === 'faculty';
 
   const roleTitle = role === 'super_admin' || role === 'admin'
     ? 'Master Authority (Super Admin)'
     : role === 'inspector'
-    ? 'Chief Exam Inspector (Full Admin Rights)'
+    ? 'Exam Inspector (Live Monitor & Results)'
     : isInspector
     ? `College Inspector (${currentUser.college_name || 'Active Institution'})`
     : isFaculty
@@ -52,17 +52,17 @@ export default function AdminSidebar({ activeTab }: AdminSidebarProps) {
 
   const allNavItems = [
     // 0. Dashboard
-    { id: 'dashboard', label: 'Admin Dashboard', path: '/admin/dashboard', icon: <IconDashboard size={16} />, roles: ['super_admin', 'admin', 'inspector', 'college_admin'] },
+    { id: 'dashboard', label: 'Admin Dashboard', path: '/admin/dashboard', icon: <IconDashboard size={16} />, roles: ['super_admin', 'admin'] },
 
-    // Data Flow: 1. College -> 2. Branch/Year/Section -> 3. Students -> 4. Exams -> 5. Questions
-    { id: 'colleges', label: '1. Colleges & Institutions', path: '/admin/colleges', icon: <IconBuilding size={16} />, roles: ['super_admin', 'admin', 'inspector', 'college_admin'] },
-    { id: 'hierarchy', label: '2. Structure (Branch/Year/Sec)', path: '/admin/hierarchy', icon: <IconHierarchy size={16} />, roles: ['super_admin', 'admin', 'inspector', 'college_admin'] },
-    { id: 'students', label: '3. Student Management', path: '/admin/students', icon: <IconUsers size={16} />, roles: ['super_admin', 'admin', 'inspector', 'college_admin'] },
+    // Data Flow: 1. College -> 2. Branch/Year/Section -> 3. Students -> 4. Exams -> 5. Questions (Super Admin only; Inspectors stay strictly on monitoring, control & results)
+    { id: 'colleges', label: '1. Colleges & Institutions', path: '/admin/colleges', icon: <IconBuilding size={16} />, roles: ['super_admin', 'admin'] },
+    { id: 'hierarchy', label: '2. Structure (Branch/Year/Sec)', path: '/admin/hierarchy', icon: <IconHierarchy size={16} />, roles: ['super_admin', 'admin'] },
+    { id: 'students', label: '3. Student Management', path: '/admin/students', icon: <IconUsers size={16} />, roles: ['super_admin', 'admin'] },
     { id: 'exams', label: '4. Exam Control', path: '/admin/exams', icon: <IconSettings size={16} />, roles: ['super_admin', 'admin', 'inspector', 'college_admin', 'faculty'] },
-    { id: 'create', label: 'Create Exam', path: '/admin/create-exam', icon: <IconPlus size={16} />, roles: ['super_admin', 'admin', 'inspector', 'college_admin'] },
+    { id: 'create', label: 'Create Exam', path: '/admin/create-exam', icon: <IconPlus size={16} />, roles: ['super_admin', 'admin'] },
     { id: 'exam-codes', label: 'Exam Codes', path: '/admin/exam-codes', icon: <IconKey size={16} />, roles: ['super_admin', 'admin', 'inspector', 'college_admin'] },
-    { id: 'questions', label: '5. Question Bank', path: '/admin/questions', icon: <IconBook size={16} />, roles: ['super_admin', 'admin', 'inspector', 'college_admin', 'faculty'] },
-    { id: 'import', label: 'Import Questions (Excel)', path: '/admin/import', icon: <IconDownload size={16} />, roles: ['super_admin', 'admin', 'inspector', 'college_admin'] },
+    { id: 'questions', label: '5. Question Bank', path: '/admin/questions', icon: <IconBook size={16} />, roles: ['super_admin', 'admin', 'faculty'] },
+    { id: 'import', label: 'Import Questions (Excel)', path: '/admin/import', icon: <IconDownload size={16} />, roles: ['super_admin', 'admin'] },
 
     // Telemetry & Invigilation
     { id: 'inspector', label: 'Inspector Live Console', path: '/admin/inspector', icon: <IconRadio size={16} />, roles: ['super_admin', 'admin', 'inspector', 'college_admin'] },
@@ -72,12 +72,12 @@ export default function AdminSidebar({ activeTab }: AdminSidebarProps) {
     // Results, Analytics & Audits
     { id: 'results', label: 'Results & Reports', path: '/admin/results', icon: <IconAnalytics size={16} />, roles: ['super_admin', 'admin', 'inspector', 'college_admin', 'faculty'] },
     { id: 'analytics', label: 'Exam Analytics', path: '/admin/analytics', icon: <IconCpu size={16} />, roles: ['super_admin', 'admin', 'inspector', 'college_admin'] },
-    { id: 'activity', label: 'Activity & Audit Logs', path: '/admin/activity', icon: <IconFileText size={16} />, roles: ['super_admin', 'admin', 'inspector', 'college_admin'] },
-    { id: 'mail-logs', label: 'Email Dispatch Logs', path: '/admin/mail-logs', icon: <IconMail size={16} />, roles: ['super_admin', 'admin', 'inspector', 'college_admin'] },
+    { id: 'activity', label: 'Activity & Audit Logs', path: '/admin/activity', icon: <IconFileText size={16} />, roles: ['super_admin', 'admin'] },
+    { id: 'mail-logs', label: 'Email Dispatch Logs', path: '/admin/mail-logs', icon: <IconMail size={16} />, roles: ['super_admin', 'admin'] },
 
     // Master Governance
     { id: 'staff', label: 'Staff & Permissions', path: '/admin/staff', icon: <IconShield size={16} />, roles: ['super_admin', 'admin'] },
-    { id: 'health', label: 'System Health & Errors', path: '/admin/health', icon: <IconCpu size={16} />, roles: ['super_admin', 'admin', 'inspector', 'college_admin'] },
+    { id: 'health', label: 'System Health & Errors', path: '/admin/health', icon: <IconCpu size={16} />, roles: ['super_admin', 'admin'] },
     { id: 'settings', label: 'System & Backups', path: '/admin/settings', icon: <IconLock size={16} />, roles: ['super_admin', 'admin'] },
   ];
 

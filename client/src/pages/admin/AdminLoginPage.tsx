@@ -53,19 +53,35 @@ export default function AdminLoginPage() {
   }, [loading]);
 
   function completeAuth(token?: string, user?: any) {
+    const roleStr = String(user?.role || '').toLowerCase();
+    const isInspectorAccount = roleStr === 'inspector' || roleStr === 'college_admin';
     if (token) {
-      localStorage.setItem('admin_token', token);
-      if (user && (user.role === 'inspector' || user.role === 'college_admin')) {
+      if (isInspectorAccount) {
         localStorage.setItem('inspector_token', token);
+        localStorage.removeItem('admin_token');
+        localStorage.removeItem('faculty_token');
+      } else {
+        localStorage.setItem('admin_token', token);
+        localStorage.removeItem('inspector_token');
+        localStorage.removeItem('faculty_token');
       }
     }
     if (user) {
-      localStorage.setItem('admin_user', JSON.stringify(user));
-      if (user.role === 'inspector' || user.role === 'college_admin') {
+      if (isInspectorAccount) {
         localStorage.setItem('inspector_user', JSON.stringify(user));
+        localStorage.removeItem('admin_user');
+        localStorage.removeItem('faculty_user');
+      } else {
+        localStorage.setItem('admin_user', JSON.stringify(user));
+        localStorage.removeItem('inspector_user');
+        localStorage.removeItem('faculty_user');
       }
-      if (user.role === 'faculty') {
+      if (roleStr === 'faculty') {
         navigate('/admin/exams');
+        return;
+      }
+      if (isInspectorAccount) {
+        navigate(safeRedirect || '/admin/inspector');
         return;
       }
     }

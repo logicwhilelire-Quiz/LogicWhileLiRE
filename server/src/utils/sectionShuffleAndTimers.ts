@@ -21,6 +21,8 @@ export interface ServerSectionPauseContext {
   isPaused?: boolean;
   pausedAtMs?: number | null;
   accumulatedPausedMs?: number;
+  maxTotalRemainingSeconds?: number;
+  examEndMs?: number | null;
 }
 
 export interface ServerSectionTimersPayload {
@@ -166,27 +168,33 @@ export function shuffleQuestionsWithinSections<T extends Record<string, any>>(
   for (const sec of finalOrderedSecKeys) {
     const items = buckets.get(sec) || [];
     if (items.length === 0) continue;
+    // Canonical base order guarantees identical seed behavior & identity protection regardless of DB row order
+    const baseItems = [...items].sort((a, b) => {
+      const da = Number.isFinite(Number(a?.display_order)) ? Number(a.display_order) : Number.MAX_SAFE_INTEGER;
+      const db = Number.isFinite(Number(b?.display_order)) ? Number(b.display_order) : Number.MAX_SAFE_INTEGER;
+      if (da !== db) return da - db;
+      return String(a?.id || '').localeCompare(String(b?.id || ''));
+    });
     if (!shouldShuffle) {
-      const sorted = [...items].sort((a, b) => Number(a.display_order || 0) - Number(b.display_order || 0));
-      result.push(...sorted);
+      result.push(...baseItems);
     } else {
       const bucketSeed = `${seedPrefix}::sec::${sec}`;
-      let shuffledBucket = deterministicSeededShuffle(items, bucketSeed);
+      let shuffledBucket = deterministicSeededShuffle(baseItems, bucketSeed);
       // Guarantee non-identity order when >= 2 questions exist in a section, and diversify
       // starting question on small buckets (2..6 items) so two students never accidentally
       // receive the exact same question order in short sections (e.g. 3-question Reasoning).
-      if (items.length >= 2) {
-        if (items.length <= 6) {
+      if (baseItems.length >= 2) {
+        if (baseItems.length <= 6) {
           const startHash = crypto.createHash('sha256').update(`${bucketSeed}::start`).digest();
-          const startIdx = startHash.readUInt32LE(0) % items.length;
-          const chosenFirst = items[startIdx];
+          const startIdx = startHash.readUInt32LE(0) % baseItems.length;
+          const chosenFirst = baseItems[startIdx];
           const remaining = shuffledBucket.filter((q) => String(q.id) !== String(chosenFirst.id));
           shuffledBucket = [chosenFirst, ...remaining];
         }
-        const isIdentity = shuffledBucket.every((q, i) => String(q.id) === String(items[i].id));
+        const isIdentity = shuffledBucket.every((q, i) => String(q.id) === String(baseItems[i].id));
         if (isIdentity) {
           const rotHash = crypto.createHash('sha256').update(`${bucketSeed}::rot`).digest();
-          const shift = 1 + (rotHash.readUInt8(0) % (items.length - 1));
+          const shift = 1 + (rotHash.readUInt8(0) % (baseItems.length - 1));
           shuffledBucket = [...shuffledBucket.slice(shift), ...shuffledBucket.slice(0, shift)];
         }
       }
@@ -421,8 +429,18 @@ export function syncServerSectionTimers(
       current.pause_baseline_ms = totalExamPausedMs;
     }
     const sectionPauseMs = Math.max(0, totalExamPausedMs - Number(current.pause_baseline_ms || 0));
-    const elapsedSec = Math.max(0, Math.floor((effectiveNowMs - current.started_at_ms - sectionPauseMs) / 1000));
-    const remSec = Math.max(0, current.duration_seconds - elapsedSec);
+    const rawSecEndMs = current.started_at_ms + current.duration_seconds * 1000 + sectionPauseMs;
+    const examEndMsVal = Number(pauseContext?.examEndMs || 0);
+    // Single-section exam uses exact exam end time; multi-section uses min(section start + duration, exam end)
+    const sectionEndMs =
+      orderedNames.length === 1 && examEndMsVal > 0
+        ? examEndMsVal
+        : examEndMsVal > 0
+        ? Math.min(rawSecEndMs, examEndMsVal)
+        : rawSecEndMs;
+    const remSec = pauseContext?.isPaused
+      ? Math.max(0, Math.round((sectionEndMs - effectiveNowMs) / 1000))
+      : Math.max(0, Math.ceil((sectionEndMs - effectiveNowMs) / 1000));
     current.remaining_seconds = remSec;
 
     if (remSec > 0 || pauseContext?.isPaused) {
@@ -430,20 +448,35 @@ export function syncServerSectionTimers(
     }
 
     // Section hit zero: lock permanently (zero carry-forward) and advance to next pending section at its start timestamp
-    const sectionEndMs = current.started_at_ms + current.duration_seconds * 1000 + sectionPauseMs;
+    const sectionEndMsLocked = Math.min(rawSecEndMs, examEndMsVal > 0 ? examEndMsVal : rawSecEndMs);
     current.status = 'locked';
     current.remaining_seconds = 0;
-    current.locked_at_ms = sectionEndMs;
+    current.locked_at_ms = sectionEndMsLocked;
 
     const nextPending = orderedNames.find((n) => sections[n].status === 'pending');
     if (nextPending) {
       sections[nextPending].status = 'active';
-      sections[nextPending].started_at_ms = Math.min(effectiveNowMs, sectionEndMs);
+      sections[nextPending].started_at_ms = Math.min(effectiveNowMs, sectionEndMsLocked);
       sections[nextPending].pause_baseline_ms = totalExamPausedMs;
       activeName = nextPending;
     } else {
       break;
     }
+  }
+
+  // Keep active section timer aligned with global exam remaining time (zero single-section divergence)
+  if (
+    pauseContext?.maxTotalRemainingSeconds !== undefined &&
+    Number.isFinite(pauseContext.maxTotalRemainingSeconds) &&
+    activeName &&
+    sections[activeName] &&
+    sections[activeName].status === 'active'
+  ) {
+    const cappedGlobal = Math.max(0, Math.floor(pauseContext.maxTotalRemainingSeconds));
+    sections[activeName].remaining_seconds =
+      orderedNames.length === 1
+        ? cappedGlobal
+        : Math.min(sections[activeName].remaining_seconds, cappedGlobal);
   }
 
   const allExpired = orderedNames.length > 0 && orderedNames.every((n) => sections[n].status === 'locked' || sections[n].status === 'completed');

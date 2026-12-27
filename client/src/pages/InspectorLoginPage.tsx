@@ -81,11 +81,20 @@ export default function InspectorLoginPage() {
 
       if (token) {
         localStorage.setItem('inspector_token', token);
-        localStorage.setItem('admin_token', token);
+        // Never overwrite admin_token with an inspector token (keep Super Admin vs Inspector sessions clean)
+        if (user?.role === 'super_admin' || user?.role === 'admin') {
+          localStorage.setItem('admin_token', token);
+        } else {
+          localStorage.removeItem('admin_token');
+        }
       }
       if (user) {
         localStorage.setItem('inspector_user', JSON.stringify(user));
-        localStorage.setItem('admin_user', JSON.stringify(user));
+        if (user.role === 'super_admin' || user.role === 'admin') {
+          localStorage.setItem('admin_user', JSON.stringify(user));
+        } else {
+          localStorage.removeItem('admin_user');
+        }
       }
 
       if (form.username.trim()) {

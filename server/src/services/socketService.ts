@@ -58,6 +58,67 @@ const examStartedState = new Map<string, ExamStartedState>();
 const examControlState = new Map<string, 'idle' | 'lobby' | 'started' | 'paused' | 'stopped'>();
 const examPauseMeta = new Map<string, { pausedAtMs: number | null; accumulatedPausedMs: number }>();
 
+/**
+ * Hydrates in-memory exam control & pause metadata from persisted DB exam_codes row
+ * so paused/started states survive server restarts or multi-worker polls.
+ */
+export function syncExamClockFromDb(examCode: string, examRow: any): void {
+  const code = String(examCode || examRow?.exam_code || '').toUpperCase().trim();
+  if (!code || !examRow) return;
+
+  const ctrl = examRow?.section_meta && typeof examRow.section_meta === 'object'
+    ? (examRow.section_meta as any).__control_state
+    : null;
+  const dbStatus = String(examRow.status || '').toLowerCase().trim();
+  const dbState = String(ctrl?.state || '').toLowerCase().trim();
+  const resolvedState =
+    dbState === 'paused' || dbStatus === 'paused'
+      ? 'paused'
+      : dbState === 'stopped' || (examRow.is_active === false && dbState === 'stopped')
+      ? 'stopped'
+      : dbState === 'lobby'
+      ? 'lobby'
+      : dbState === 'started'
+      ? 'started'
+      : null;
+
+  if (!examControlState.has(code) && resolvedState) {
+    examControlState.set(code, resolvedState);
+  }
+  if (!examPauseMeta.has(code) && (ctrl || resolvedState === 'paused')) {
+    examPauseMeta.set(code, {
+      pausedAtMs: typeof ctrl?.paused_at_ms === 'number' ? ctrl.paused_at_ms : (resolvedState === 'paused' ? Date.now() : null),
+      accumulatedPausedMs: Math.max(0, Number(ctrl?.accumulated_paused_ms || 0)),
+    });
+  }
+  if (!examStartedState.has(code) && (resolvedState === 'started' || resolvedState === 'paused')) {
+    const startedMs = Number(ctrl?.started_at_ms) || (examRow.started_at ? new Date(examRow.started_at).getTime() : 0);
+    const durSecs = Math.max(60, Number(ctrl?.duration_seconds || ((examRow.duration_minutes || examRow.duration || 60) * 60)));
+    if (startedMs > 0) {
+      examStartedState.set(code, {
+        exam_id: code,
+        server_start_time: startedMs,
+        duration_seconds: durSecs,
+        allow_late_join: true,
+      });
+    }
+  }
+}
+
+export function getExamControlPersistMeta(examCode: string) {
+  const code = String(examCode || '').toUpperCase().trim();
+  const state = examControlState.get(code) || (examStartedState.has(code) ? 'started' : 'idle');
+  const pauseMeta = examPauseMeta.get(code) || { pausedAtMs: null, accumulatedPausedMs: 0 };
+  const started = examStartedState.get(code);
+  return {
+    state,
+    paused_at_ms: pauseMeta.pausedAtMs,
+    accumulated_paused_ms: pauseMeta.accumulatedPausedMs,
+    started_at_ms: started?.server_start_time || null,
+    duration_seconds: started?.duration_seconds || null,
+  };
+}
+
 export function getAuthoritativeExamClock(
   examCode: string,
   fallbackDurationSec = 3600,
@@ -1365,12 +1426,15 @@ export async function broadcastExamStarted(params: {
  */
 export async function broadcastExamControlCommand(
   examCode: string,
-  action: 'lobby' | 'pause' | 'resume' | 'stop'
+  action: 'lobby' | 'pause' | 'resume' | 'stop',
+  examMeta?: { durationSeconds?: number; startedAtMs?: number | null }
 ): Promise<{ state: 'lobby' | 'started' | 'paused' | 'stopped' }> {
   const code = examCode.toUpperCase();
   const prevState = examControlState.get(code) || (examStartedState.has(code) ? 'started' : 'idle');
   const pauseMeta = examPauseMeta.get(code) || { pausedAtMs: null, accumulatedPausedMs: 0 };
   const nowMs = Date.now();
+  const fallbackDurSec = Math.max(60, Number(examMeta?.durationSeconds || examStartedState.get(code)?.duration_seconds || 3600));
+  const fallbackStartedMs = examMeta?.startedAtMs || examStartedState.get(code)?.server_start_time || nowMs;
 
   const nextState: 'lobby' | 'started' | 'paused' | 'stopped' =
     action === 'lobby'
@@ -1394,8 +1458,8 @@ export async function broadcastExamControlCommand(
     if (!examStartedState.has(code)) {
       examStartedState.set(code, {
         exam_id: code,
-        server_start_time: nowMs,
-        duration_seconds: 3600,
+        server_start_time: fallbackStartedMs,
+        duration_seconds: fallbackDurSec,
         allow_late_join: true,
       });
     }

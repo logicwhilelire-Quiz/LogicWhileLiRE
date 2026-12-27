@@ -188,20 +188,30 @@ function normalizeExamApiQuestions(rawList: unknown[], hallTicket: string, isSer
   })
 
   if (isServerShuffled) return mapped
-  return mapped.map(q => {
-    // Never reorder options independently when server-supplied opaque option_ids are present,
-    // or displayed option text index [i] would desync from submitted option_ids[i].
-    if (Array.isArray(q.option_ids) && q.option_ids.length === (q.options?.length || 0) && q.option_ids.length > 0) {
-      return q
+  // Fallback when server_shuffled is not set: swap questions within each section AND swap MCQ options deterministically
+  const sectionGroups = new Map<string, ExamQuestion[]>()
+  for (const q of mapped) {
+    const secKey = String(q.section || q.module_name || q.topic || 'General').trim() || 'General'
+    if (!sectionGroups.has(secKey)) sectionGroups.set(secKey, [])
+    sectionGroups.get(secKey)!.push(q)
     }
-    if (q.options && q.options.length > 1 && q.type !== 'code') {
-      return {
+  const clientShuffled: ExamQuestion[] = []
+  for (const [secKey, secList] of sectionGroups.entries()) {
+    const reordered = secList.length > 1 ? shuffleForStudent(secList, `${hallTicket}_${secKey}_qorder`) : secList
+    for (const q of reordered) {
+      if (Array.isArray(q.option_ids) && q.option_ids.length === (q.options?.length || 0) && q.option_ids.length > 0) {
+        clientShuffled.push(q)
+      } else if (q.options && q.options.length > 1 && q.type !== 'code' && q.type !== 'essay') {
+        clientShuffled.push({
         ...q,
         options: shuffleForStudent(q.options, `${hallTicket}_${q.id}_opts`),
+  })
+      } else {
+        clientShuffled.push(q)
       }
     }
-    return q
-  })
+  }
+  return clientShuffled
 }
 
 export default function QuizPage() {
@@ -254,8 +264,27 @@ export default function QuizPage() {
   const [showViolationModal, setShowViolationModal] = useState(false)
   const [violationMsg, setViolationMsg] = useState('')
   const [faceStatus, setFaceStatus] = useState<FaceStatus>('loading')
+  const faceStatusRef = useRef<FaceStatus>('loading')
   const faceAnomalyStartRef = useRef<{ status: FaceStatus; startedAt: number; lastLoggedAt: number } | null>(null)
+  const faceIncidentTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const latestLogViolationRef = useRef<((type: string, msg: string, opts?: { countAsStrike?: boolean }) => void) | null>(null)
   const [showProctoringAlert, setShowProctoringAlert] = useState(false)
+  const proctorAlertTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const securityNoticeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const violationModalTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const adminWarningTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+
+  const triggerBriefProctorAlert = useCallback(() => {
+    setShowProctoringAlert(true)
+    if (proctorAlertTimerRef.current) clearTimeout(proctorAlertTimerRef.current)
+    proctorAlertTimerRef.current = setTimeout(() => setShowProctoringAlert(false), 3000)
+  }, [])
+
+  const triggerSecurityNotice = useCallback((text: string) => {
+    setSecurityBlockNotice(text)
+    if (securityNoticeTimerRef.current) clearTimeout(securityNoticeTimerRef.current)
+    securityNoticeTimerRef.current = setTimeout(() => setSecurityBlockNotice(''), 3000)
+  }, [])
   const [adminWarningMsg, setAdminWarningMsg] = useState('')
   const [showAdminWarning, setShowAdminWarning] = useState(false)
   const [_runResult, setRunResult] = useState<{ output: string; error?: string } | null>(null)
@@ -648,7 +677,14 @@ export default function QuizPage() {
               expired: exp,
               status: st,
             }
-            if (!exp && st === 'active') nextDeadlinesInit[secName] = initNowSynced + remSecs * 1000
+            if (!exp && st === 'active') {
+              nextDeadlinesInit[secName] =
+                secEntriesInit.length === 1 && endTimeMsRef.current > 0
+                  ? endTimeMsRef.current
+                  : (endTimeMsRef.current > 0
+                    ? Math.min(initNowSynced + remSecs * 1000, endTimeMsRef.current)
+                    : initNowSynced + remSecs * 1000)
+            }
           } else {
             const explicitSecs = metaDurMap.get(secName.toLowerCase())
             const allocSecs = explicitSecs || (secEntriesInit.length === 1
@@ -660,7 +696,14 @@ export default function QuizPage() {
               expired: false,
               status: secIdx === 0 ? 'active' : 'pending',
             }
-            if (secIdx === 0) nextDeadlinesInit[secName] = initNowSynced + allocSecs * 1000
+            if (secIdx === 0) {
+              nextDeadlinesInit[secName] =
+                secEntriesInit.length === 1 && endTimeMsRef.current > 0
+                  ? endTimeMsRef.current
+                  : (endTimeMsRef.current > 0
+                    ? Math.min(initNowSynced + allocSecs * 1000, endTimeMsRef.current)
+                    : initNowSynced + allocSecs * 1000)
+            }
           }
         })
         sectionTimersRef.current = builtTimers
@@ -937,10 +980,6 @@ export default function QuizPage() {
     if (timerRef.current) clearInterval(timerRef.current)
 
     try {
-      try {
-        await syncPendingAnswers()
-      } catch { }
-
       const curAnswers = answersRef.current || {}
       const curCodeAnswers = codeAnswersRef.current || {}
       const payload = {
@@ -956,9 +995,12 @@ export default function QuizPage() {
           : 1,
       }
 
-      // Retry queue with backoff if network drops (silent offline buffering per Rule 7)
+      // Flush any buffered offline answers best-effort in background; /submit payload carries full final answers
+      void syncPendingAnswers().catch(() => { })
+
+      // Retry queue only for transient network/5xx faults (never stall 10-15s on 4xx or already-submitted)
       let attempt = 0
-      const maxRetries = 5
+      const maxRetries = 4
       let submitSuccess = false
       let responseData: any = null
 
@@ -967,17 +1009,18 @@ export default function QuizPage() {
           if (attempt > 0) {
             setIsRetryingSubmit(true)
             setSubmitRetryCount(attempt)
-            // Silent offline sync — no popups per Rule 7
           }
           const { data } = await axios.post(`${BASE}/api/exam-code/${examCode}/submit`, payload, {
-            timeout: 10000,
+            timeout: 20000,
           })
           responseData = data
           submitSuccess = true
           setIsRetryingSubmit(false)
           setSubmitNetworkErrorNotice('')
         } catch (submitErr: any) {
-          if (submitErr?.response?.status === 409 && submitErr?.response?.data?.code === 'SESSION_EVICTED') {
+          const status = submitErr?.response?.status
+          const errMsgLower = String(submitErr?.response?.data?.error || '').toLowerCase()
+          if (status === 409 && submitErr?.response?.data?.code === 'SESSION_EVICTED') {
             hasTerminatedRef.current = true
             setIsRetryingSubmit(false)
             setSubmitting(false)
@@ -985,15 +1028,21 @@ export default function QuizPage() {
             setIsTerminated(true)
             return
           }
-          if (
-            submitErr?.response?.status === 409 &&
-            String(submitErr?.response?.data?.error || '').toLowerCase().includes('already submitted')
-          ) {
+          if (status === 409 && errMsgLower.includes('already submitted')) {
             responseData = submitErr?.response?.data || { success: true, alreadySubmitted: true }
             submitSuccess = true
             setIsRetryingSubmit(false)
             setSubmitNetworkErrorNotice('')
             break
+          }
+          if (status && status >= 400 && status < 500 && status !== 408 && status !== 429) {
+            isSubmittingRef.current = false
+            setIsRetryingSubmit(false)
+            setSubmitting(false)
+            setSubmitNetworkErrorNotice(
+              submitErr?.response?.data?.error || 'Could not finalize submission. Check your session or contact the invigilator.'
+            )
+            return
           }
           attempt++
           if (attempt >= maxRetries) {
@@ -1003,15 +1052,20 @@ export default function QuizPage() {
             setSubmitNetworkErrorNotice(`Connection lost after ${maxRetries} automatic retry attempts. All your answers are safely protected in local offline storage. Please verify your network and click 'Retry Submission Now'.`)
             return
           }
-          // Exponential backoff wait (1.5s, 3s, 5s, 8s)
-          await new Promise(res => setTimeout(res, Math.min(8000, 1500 * attempt)))
+          await new Promise(res => setTimeout(res, Math.min(4000, 1000 * attempt)))
         }
       }
 
       stopAllMediaStreams()
+      setShowFullscreenOverlay(false)
+      try {
+        if (document.fullscreenElement) {
+          void document.exitFullscreen().catch(() => { })
+        }
+      } catch { }
 
       if (examCode && hallTicket) {
-        await clearAnswerBuffer(examCode, hallTicket).catch(() => { })
+        void clearAnswerBuffer(examCode, hallTicket).catch(() => { })
       }
 
       // Dispatch official confirmation receipt email to candidate
@@ -1230,13 +1284,14 @@ export default function QuizPage() {
     const serverAutoSubmitted = serverData.auto_submitted === true
     const warnCount = Number(serverData.warning_count ?? 0)
     const warnPerViol = Number(serverData.look_away_warnings_per_violation ?? session?.proctoringConfig?.look_away_warnings_per_violation ?? 3)
+    const cycleWarn = typeof serverData.warnings_in_cycle === 'number'
+      ? serverData.warnings_in_cycle
+      : (serverData.points_added === 0 ? warnCount % warnPerViol : 0)
 
     violationRef.current = serverCount
     setViolationCount(serverCount)
-    if (warnCount > 0) {
-      cameraWarningCountRef.current = warnCount
-      setCameraWarningCount(warnCount)
-    }
+    cameraWarningCountRef.current = cycleWarn
+    setCameraWarningCount(cycleWarn)
 
     // Broadcast authoritative server count over Realtime WebSocket for invigilator alert
     if (realtimeChannelRef.current) {
@@ -1288,27 +1343,27 @@ export default function QuizPage() {
     }
 
     if (serverData.points_added === 0 && !serverData.ignored_camera_off) {
-      const warnStep = warnCount > 0 ? ((warnCount - 1) % warnPerViol) + 1 : 1
-      setSecurityBlockNotice(`LOOK-AWAY WARNING ${warnStep}/${warnPerViol}: ${msg} (Remaining limit: ${remainingPts}/${maxStrikes} points)`)
-      setTimeout(() => setSecurityBlockNotice(''), 4500)
+      const warnStep = cycleWarn > 0 ? cycleWarn : (warnCount > 0 ? ((warnCount - 1) % warnPerViol) + 1 : 1)
+      const label = type === 'no_face' ? 'CAMERA WARNING' : 'LOOK-AWAY WARNING'
+      triggerSecurityNotice(`${label} ${warnStep}/${warnPerViol}: ${msg} (3 warnings = 1 violation • Violations: ${serverCount}/${maxStrikes})`)
       return
     }
 
     if (serverData.ignored_camera_off || !countAsStrike) {
-      setSecurityBlockNotice(`FOCUS REMINDER: ${msg} (Remaining limit: ${remainingPts}/${maxStrikes} points)`)
-      setTimeout(() => setSecurityBlockNotice(''), 4000)
+      triggerSecurityNotice(`FOCUS REMINDER: ${msg} (Remaining limit: ${remainingPts}/${maxStrikes} points)`)
       return
     }
 
     // Non-terminal violation point confirmed by server (CAM-6: show warning + remaining limit)
     const ptsLabel = `${serverCount}/${maxStrikes} points (Remaining limit: ${remainingPts})`
-    setSecurityBlockNotice(`VIOLATION RECORDED (${ptsLabel}): ${msg}`)
+    triggerSecurityNotice(`VIOLATION RECORDED (${ptsLabel}): ${msg}`)
     setViolationMsg(`${msg} — Violation points: ${serverCount}/${maxStrikes}. Remaining limit before exam closes and submits: ${remainingPts} point(s).`)
     setShowViolationModal(true)
     soundFx.playSecurityAlertTone()
-    setTimeout(() => setShowViolationModal(false), 5000)
-    setTimeout(() => setSecurityBlockNotice(''), 5000)
-  }, [session, examCode, hallTicket, isTerminated, submitting, handleForceTermination, handleSubmit])
+    if (violationModalTimerRef.current) clearTimeout(violationModalTimerRef.current)
+    violationModalTimerRef.current = setTimeout(() => setShowViolationModal(false), 3000)
+  }, [session, examCode, hallTicket, isTerminated, submitting, handleForceTermination, handleSubmit, triggerSecurityNotice])
+  latestLogViolationRef.current = logViolation
 
   /* ── Strict Exam Security Listeners (Phase 1 Comprehensive Lockdown) ── */
   useEffect(() => {
@@ -1640,7 +1695,8 @@ export default function QuizPage() {
           setAdminWarningMsg(data?.message || 'Proctor Warning: Unusual activity detected on your terminal.')
           setShowAdminWarning(true)
           soundFx.playSecurityAlertTone()
-          setTimeout(() => setShowAdminWarning(false), 6000)
+          if (adminWarningTimerRef.current) clearTimeout(adminWarningTimerRef.current)
+          adminWarningTimerRef.current = setTimeout(() => setShowAdminWarning(false), 3000)
         }
       })
       .on('broadcast', { event: 'admin_terminate' }, payload => {
@@ -1852,7 +1908,7 @@ export default function QuizPage() {
         if (typeof ts.remaining_seconds === 'number') {
           const srvRem = Math.max(0, Number(ts.remaining_seconds))
           const prevDisplayed = timeLeftRef.current
-          if (!prevDisplayed || endTimeMsRef.current <= 0 || srvPaused || srvRem === 0 || Math.abs(prevDisplayed - srvRem) >= 5) {
+          if (!prevDisplayed || endTimeMsRef.current <= 0 || srvPaused || srvRem === 0 || Math.abs(prevDisplayed - srvRem) >= 2) {
             if (typeof ts.adjusted_end_time_ms === 'number' && Number(ts.adjusted_end_time_ms) > 0) {
               endTimeMsRef.current = Number(ts.adjusted_end_time_ms)
             } else {
@@ -1870,14 +1926,20 @@ export default function QuizPage() {
           const nextMap: Record<string, { remaining: number; total: number; expired: boolean; status?: 'pending' | 'active' | 'locked' | 'completed' }> = {}
           const nextDeadlines: Record<string, number> = { ...sectionDeadlineMsRef.current }
           let sectionChanged = false
+          const secKeysList = Object.keys(ts.section_timers.sections)
+          const singleSec = secKeysList.length === 1
+          const globalClockRem = typeof ts.remaining_seconds === 'number' ? Math.max(0, Number(ts.remaining_seconds)) : null
           for (const [sn, srv] of Object.entries(ts.section_timers.sections) as Array<[string, any]>) {
             const st = srv.status as 'pending' | 'active' | 'locked' | 'completed'
             const exp = st === 'locked' || st === 'completed' || Number(srv.remaining_seconds) <= 0
-            const srvSecRem = Math.max(0, Number(srv.remaining_seconds ?? srv.duration_seconds))
+            let srvSecRem = Math.max(0, Number(srv.remaining_seconds ?? srv.duration_seconds))
+            if (globalClockRem !== null && st === 'active' && !exp) {
+              srvSecRem = singleSec ? globalClockRem : Math.min(srvSecRem, globalClockRem)
+            }
             const prevSec = sectionTimersRef.current[sn]
             const statusChanged = !prevSec || prevSec.status !== st || prevSec.expired !== exp
             const driftSecs = prevSec ? Math.abs(prevSec.remaining - srvSecRem) : 99
-            if (statusChanged || driftSecs >= 5 || srvPaused || srvSecRem === 0 || !nextDeadlines[sn]) {
+            if (statusChanged || driftSecs >= 2 || srvPaused || srvSecRem === 0 || !nextDeadlines[sn]) {
               sectionChanged = true
               nextMap[sn] = {
                 remaining: srvSecRem,
@@ -1886,7 +1948,7 @@ export default function QuizPage() {
                 status: st,
               }
               if (!exp && st === 'active') {
-                nextDeadlines[sn] = nowSynced + srvSecRem * 1000
+                nextDeadlines[sn] = singleSec && endTimeMsRef.current > 0 ? endTimeMsRef.current : (nowSynced + srvSecRem * 1000)
               } else {
                 delete nextDeadlines[sn]
               }
@@ -2258,6 +2320,10 @@ export default function QuizPage() {
       }
 
       if (computedRem <= 0) {
+        sectionAdvancingRef.current = false
+        setPendingAdvanceSection(null)
+        setShowSubmitModal(false)
+        setShowFullscreenOverlay(false)
         latestHandleSubmitRef.current()
         return
       }
@@ -2271,15 +2337,24 @@ export default function QuizPage() {
         const prevMap = sectionTimersRef.current
         const curEntry = prevMap[curSec]
         if (curEntry) {
+          const isSingleSectionExam = Object.keys(prevMap).length === 1
           if (!curEntry.expired && !sectionDeadlineMsRef.current[curSec]) {
-            sectionDeadlineMsRef.current[curSec] = nowSynced + curEntry.remaining * 1000
+            const rawInitDeadline = nowSynced + curEntry.remaining * 1000
+            sectionDeadlineMsRef.current[curSec] = isSingleSectionExam && activeEndMs > 0
+              ? activeEndMs
+              : (activeEndMs > 0 ? Math.min(rawInitDeadline, activeEndMs) : rawInitDeadline)
           }
-          const deadlineMs = sectionDeadlineMsRef.current[curSec]
-          const nextRem = curEntry.expired
+          const deadlineMs = isSingleSectionExam && activeEndMs > 0
+            ? activeEndMs
+            : (sectionDeadlineMsRef.current[curSec] && activeEndMs > 0
+              ? Math.min(sectionDeadlineMsRef.current[curSec], activeEndMs)
+              : sectionDeadlineMsRef.current[curSec])
+          const rawNextRem = curEntry.expired
             ? 0
             : deadlineMs
             ? Math.max(0, Math.ceil((deadlineMs - nowSynced) / 1000))
             : Math.max(0, curEntry.remaining)
+          const nextRem = curEntry.expired ? 0 : (isSingleSectionExam ? computedRem : Math.min(rawNextRem, computedRem))
           const nowExpired = nextRem <= 0
           const updatedMap = curEntry.expired
             ? prevMap
@@ -2334,7 +2409,14 @@ export default function QuizPage() {
                         expired: exp,
                         status: st,
                       }
-                      if (!exp && st === 'active') nextAdvDeadlines[sn] = advNowSynced + remSecs * 1000
+                      if (!exp && st === 'active') {
+                        const secKeys = Object.keys(advData.section_timers.sections)
+                        nextAdvDeadlines[sn] = secKeys.length === 1 && endTimeMsRef.current > 0
+                          ? endTimeMsRef.current
+                          : (endTimeMsRef.current > 0
+                            ? Math.min(advNowSynced + remSecs * 1000, endTimeMsRef.current)
+                            : advNowSynced + remSecs * 1000)
+                      }
                     }
                     sectionTimersRef.current = syncedMap
                     sectionDeadlineMsRef.current = nextAdvDeadlines
@@ -2375,7 +2457,8 @@ export default function QuizPage() {
                   const nextQ = latestSess.questions[nextIdx]
                   const nextSecName = (nextQ.section || nextQ.module_name || nextQ.topic || 'General').trim() || 'General'
                   const remFallback = updatedMap[nextSecName]?.remaining || 600
-                  sectionDeadlineMsRef.current[nextSecName] = Date.now() + serverClockOffsetRef.current + remFallback * 1000
+                  const rawNextDeadline = Date.now() + serverClockOffsetRef.current + remFallback * 1000
+                  sectionDeadlineMsRef.current[nextSecName] = activeEndMs > 0 ? Math.min(rawNextDeadline, activeEndMs) : rawNextDeadline
                   currentQRef.current = nextIdx
                   setCurrentQ(nextIdx)
                 } else {
@@ -2412,24 +2495,40 @@ export default function QuizPage() {
 
 
 
-  /* ── Face proctoring (Camera-off immediate Violation #1 + clear warning when person not visible) ── */
+  useEffect(() => {
+    return () => {
+      if (faceIncidentTimerRef.current) clearTimeout(faceIncidentTimerRef.current)
+    }
+  }, [])
+
+  /* ── Face proctoring (Continuous 3s no_face -> 1 warning, 3 warnings -> 1 violation, multiple_faces -> 1 violation) ── */
   const handleFaceStatus = useCallback((status: FaceStatus) => {
     setTimeout(() => {
+      faceStatusRef.current = status
       setFaceStatus(status)
+      const clearAnomalyTimer = () => {
+        if (faceIncidentTimerRef.current) {
+          clearTimeout(faceIncidentTimerRef.current)
+          faceIncidentTimerRef.current = null
+        }
+      }
       if (status === 'ok') {
         cameraWasVerifiedRef.current = true
+        clearAnomalyTimer()
         faceAnomalyStartRef.current = null
         setShowProctoringAlert(false)
         return
       }
       if (status === 'loading' || status === 'detector_error') {
+        clearAnomalyTimer()
         faceAnomalyStartRef.current = null
         return
       }
 
       const now = Date.now()
       const cfg = sessionRef.current?.proctoringConfig
-      if (sessionRef.current?.proctoringEnabled === false || cfg?.proctoring_enabled === false) {
+      if (sessionRef.current?.proctoringEnabled === false || cfg?.proctoring_enabled === false || isExamPausedRef.current) {
+        clearAnomalyTimer()
         faceAnomalyStartRef.current = null
         setShowProctoringAlert(false)
         return
@@ -2440,6 +2539,7 @@ export default function QuizPage() {
         (status === 'multiple' && cfg?.detect_multiple_faces === false) ||
         ((status === 'camera_disabled' || status === 'camera_covered') && cfg?.detect_camera_off === false)
       ) {
+        clearAnomalyTimer()
         faceAnomalyStartRef.current = null
         setShowProctoringAlert(false)
         return
@@ -2447,13 +2547,14 @@ export default function QuizPage() {
       // Respect opening Grace Time before flashing violation warnings or firing strikes
       const graceSec = Number(cfg?.grace_period_seconds ?? 0)
       if (graceSec > 0 && sessionStartedAtRef.current > 0 && now - sessionStartedAtRef.current < graceSec * 1000) {
+        clearAnomalyTimer()
         faceAnomalyStartRef.current = null
         setShowProctoringAlert(false)
         return
       }
 
-      const noFaceMs = Math.max(1000, Number(cfg?.no_face_seconds ?? 3) * 1000 + 100)
-      const camOffSuspendMs = Math.max(1000, Number(cfg?.camera_off_suspend_seconds ?? 3) * 1000 + 100)
+      const noFaceMs = Math.max(1000, Number(cfg?.no_face_seconds ?? 3) * 1000)
+      const camOffSuspendMs = Math.max(1000, Number(cfg?.camera_off_suspend_seconds ?? 3) * 1000)
       const persistMs =
         status === 'camera_disabled' || status === 'camera_covered'
           ? camOffSuspendMs
@@ -2465,10 +2566,39 @@ export default function QuizPage() {
           ? noFaceMs
           : status === 'looking_away'
           ? 1500
-          : 3100
+          : 3000
+
+      const dispatchContinuousIncident = (st: FaceStatus) => {
+        if (hasTerminatedRef.current || isSubmittingRef.current || isExamPausedRef.current) return
+        if (faceStatusRef.current !== st) return
+        const anchor = faceAnomalyStartRef.current
+        if (!anchor || anchor.status !== st || anchor.lastLoggedAt > 0) return
+        faceAnomalyStartRef.current = { ...anchor, lastLoggedAt: Date.now() }
+        const dispatchLog = latestLogViolationRef.current || logViolation
+        if (st === 'camera_covered') {
+          dispatchLog('camera_covered', 'Camera covered continuously (>3s) — exam suspended immediately')
+          triggerBriefProctorAlert()
+        } else if (st === 'camera_disabled') {
+          dispatchLog('camera_disabled', 'Camera turned off or disconnected (>3s) — exam suspended immediately')
+          triggerBriefProctorAlert()
+        } else if (st === 'camera_movement') {
+          dispatchLog('camera_movement', 'Excessive camera or head movement detected — keep camera steady and face centered', { countAsStrike: false })
+          triggerBriefProctorAlert()
+        } else if (st === 'multiple') {
+          dispatchLog('multiple_faces', 'Two or more faces detected in camera frame')
+          triggerBriefProctorAlert()
+        } else if (st === 'no_face') {
+          dispatchLog('no_face', 'No face detected continuously for 3 seconds')
+          triggerBriefProctorAlert()
+        } else if (st === 'looking_away') {
+          dispatchLog('looking_away', 'Looking away from exam screen')
+          triggerBriefProctorAlert()
+        }
+      }
 
       const prev = faceAnomalyStartRef.current
       if (!prev || prev.status !== status) {
+        clearAnomalyTimer()
         faceAnomalyStartRef.current = { status, startedAt: now, lastLoggedAt: 0 }
         if (
           status === 'multiple' ||
@@ -2478,9 +2608,15 @@ export default function QuizPage() {
           status === 'camera_disabled' ||
           status === 'camera_covered'
         ) {
-          setShowProctoringAlert(true)
+          triggerBriefProctorAlert()
         }
-        if (persistMs > 0) return
+        if (persistMs > 0) {
+          faceIncidentTimerRef.current = setTimeout(() => {
+            faceIncidentTimerRef.current = null
+            dispatchContinuousIncident(status)
+          }, persistMs)
+          return
+        }
       }
 
       const anchor = faceAnomalyStartRef.current || { status, startedAt: now, lastLoggedAt: 0 }
@@ -2488,31 +2624,9 @@ export default function QuizPage() {
       if (anchor.lastLoggedAt > 0 || now - anchor.startedAt < persistMs) {
         return
       }
-      faceAnomalyStartRef.current = { ...anchor, lastLoggedAt: now }
-
-      if (status === 'camera_covered') {
-        logViolation('camera_covered', 'Camera covered continuously (>3s) — exam suspended immediately')
-        setShowProctoringAlert(true)
-      } else if (status === 'camera_disabled') {
-        logViolation('camera_disabled', 'Camera turned off or disconnected (>3s) — exam suspended immediately')
-        setShowProctoringAlert(true)
-      } else if (status === 'camera_movement') {
-        logViolation('camera_movement', 'Excessive camera or head movement detected — keep camera steady and face centered', { countAsStrike: false })
-        setShowProctoringAlert(true)
-        setTimeout(() => setShowProctoringAlert(false), 3500)
-      } else if (status === 'multiple') {
-        logViolation('multiple_faces', 'Two or more faces detected in camera frame')
-        setShowProctoringAlert(true)
-      } else if (status === 'no_face') {
-        logViolation('no_face', 'No face detected in camera frame for more than 3 seconds')
-        setShowProctoringAlert(true)
-      } else if (status === 'looking_away') {
-        logViolation('looking_away', 'Looking away from exam screen')
-        setShowProctoringAlert(true)
-        setTimeout(() => setShowProctoringAlert(false), 3500)
-      }
+      dispatchContinuousIncident(status)
     }, 0)
-  }, [logViolation])
+  }, [logViolation, triggerBriefProctorAlert])
 
   const handleReturnToFullscreen = useCallback(async () => {
     try {
@@ -4009,7 +4123,7 @@ export default function QuizPage() {
                 : 'Your camera is turned off or permission was revoked. Turning off the camera logs an integrity strike. Enable camera access in browser site permissions to continue.'}
             </p>
             <div style={{ fontSize: '0.76rem', color: '#FDE68A', fontWeight: 700, padding: '8px 12px', borderRadius: 8, background: 'rgba(245, 158, 11, 0.12)', border: '1px solid rgba(245, 158, 11, 0.35)', marginBottom: 14 }}>
-              Live Proctoring Active (Strikes: {violationCount}/{session?.violationThreshold || 3}) • Keep webcam ON to unlock answering.
+              Live Proctoring Active (Violations: {violationCount}/{session?.violationThreshold || 3}) • Keep webcam ON to unlock answering.
             </div>
             <button
               type="button"
@@ -4040,23 +4154,15 @@ export default function QuizPage() {
         </div>
       )}
 
-      {/* ─── PROCTORING ALERT (WITH FACE MESSAGE + WARNING COUNTER) ─── */}
+      {/* ─── PROCTORING ALERT (AUTO-DISMISSES AFTER 3 SECONDS, NON-BLOCKING) ─── */}
       <AnimatePresence>
-        {(session?.proctoringEnabled !== false && (
-          showProctoringAlert ||
-          faceStatus === 'no_face' ||
-          faceStatus === 'multiple' ||
-          faceStatus === 'looking_away' ||
-          faceStatus === 'camera_movement' ||
-          faceStatus === 'camera_covered' ||
-          faceStatus === 'camera_disabled'
-        )) && !isTerminated && !submitting && !hasExitedExam && (
+        {(session?.proctoringEnabled !== false && showProctoringAlert) && !isTerminated && !submitting && !hasExitedExam && (
           <motion.div
             initial={{ opacity: 0, x: 24 }}
             animate={{ opacity: 1, x: 0 }}
             exit={{ opacity: 0, x: 24 }}
             style={{
-              position: 'fixed', bottom: 20, right: 24, zIndex: 200,
+              position: 'fixed', bottom: 20, right: 24, zIndex: 200, pointerEvents: 'none',
               background:
                 faceStatus === 'multiple' ||
                 faceStatus === 'camera_movement' ||
@@ -4080,12 +4186,12 @@ export default function QuizPage() {
                 : faceStatus === 'camera_disabled'
                   ? 'WARNING: Camera disconnected or turned off! Restore camera immediately or exam will auto-suspend.'
                   : faceStatus === 'multiple'
-                    ? `WARNING: Multiple faces detected in frame (Violation ${violationCount}/${session?.violationThreshold || 3})`
+                    ? `MULTIPLE FACES DETECTED: Counts as 1 violation (${violationCount}/${session?.violationThreshold || 3})`
                     : faceStatus === 'camera_movement'
                       ? `WARNING: Excessive camera/head movement detected! Keep camera steady (Violations: ${violationCount}/${session?.violationThreshold || 3})`
                       : faceStatus === 'no_face'
-                        ? `WARNING: No person visible in camera! Keep your face centered or Violation ${Math.min((session?.violationThreshold || 3), violationCount + 1)} will count (Violations: ${violationCount}/${session?.violationThreshold || 3})`
-                        : `Look-away warning — keep focus on screen (every ${session?.proctoringConfig?.look_away_warnings_per_violation || 3} warnings = 1 violation pt)`}
+                        ? `Face not visible — 3s continuous triggers 1 warning (Warn: ${cameraWarningCount}/${session?.proctoringConfig?.look_away_warnings_per_violation || 3}, Violations: ${violationCount}/${session?.violationThreshold || 3})`
+                        : `Look-away warning — ${session?.proctoringConfig?.look_away_warnings_per_violation || 3} warnings = 1 violation (Warn: ${cameraWarningCount}/${session?.proctoringConfig?.look_away_warnings_per_violation || 3})`}
             </span>
           </motion.div>
         )}
@@ -5174,7 +5280,7 @@ export default function QuizPage() {
             animate={{ opacity: 1, y: 0, scale: 1 }}
             exit={{ opacity: 0, y: 30, scale: 0.9 }}
             style={{
-              position: 'fixed', bottom: 24, left: '50%', transform: 'translateX(-50%)', zIndex: 9999,
+              position: 'fixed', bottom: 24, left: '50%', transform: 'translateX(-50%)', zIndex: 9999, pointerEvents: 'none',
               background: '#7F1D1D', border: '1px solid #EF4444', color: '#FECACA',
               padding: '10px 20px', borderRadius: 30, fontWeight: 700, fontSize: '0.82rem',
               boxShadow: '0 10px 30px rgba(239,68,68,0.4)', display: 'flex', alignItems: 'center', gap: 8,

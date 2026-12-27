@@ -187,7 +187,7 @@ function AppRoutes() {
         <Route path="/admin/questions" element={<RequireStaffRoute allowedRoles={FACULTY_WORKSPACE_ROLES}><QuestionControl /></RequireStaffRoute>} />
         <Route path="/admin/question-control" element={<RequireStaffRoute allowedRoles={FACULTY_WORKSPACE_ROLES}><QuestionControl /></RequireStaffRoute>} />
         <Route path="/admin/exam-papers" element={<RequireStaffRoute allowedRoles={FACULTY_WORKSPACE_ROLES}><QuestionControl defaultShowPapers={true} /></RequireStaffRoute>} />
-        <Route path="/admin/students" element={<RequireStaffRoute allowedRoles={ADMIN_INSPECTOR_ROLES}><StudentControl /></RequireStaffRoute>} />
+        <Route path="/admin/students" element={<RequireStaffRoute allowedRoles={MASTER_GOVERNANCE_ROLES}><StudentControl /></RequireStaffRoute>} />
         <Route path="/admin/monitor" element={<RequireStaffRoute allowedRoles={ADMIN_INSPECTOR_ROLES}><MonitorControl /></RequireStaffRoute>} />
         <Route path="/admin/monitor/:examId" element={<RequireStaffRoute allowedRoles={ADMIN_INSPECTOR_ROLES}><MonitorControl /></RequireStaffRoute>} />
         <Route path="/admin/monitor-control" element={<RequireStaffRoute allowedRoles={ADMIN_INSPECTOR_ROLES}><MonitorControl /></RequireStaffRoute>} />
@@ -202,16 +202,16 @@ function AppRoutes() {
 
         {/* Supporting Admin Management Pages */}
         <Route path="/admin/staff" element={<RequireStaffRoute allowedRoles={MASTER_GOVERNANCE_ROLES}><StaffManagementPage /></RequireStaffRoute>} />
-        <Route path="/admin/create-exam" element={<RequireStaffRoute allowedRoles={ADMIN_INSPECTOR_ROLES}><CreateExamPage /></RequireStaffRoute>} />
-        <Route path="/admin/import" element={<RequireStaffRoute allowedRoles={ADMIN_INSPECTOR_ROLES}><ImportQuestionsPage /></RequireStaffRoute>} />
-        <Route path="/admin/questions/import" element={<RequireStaffRoute allowedRoles={ADMIN_INSPECTOR_ROLES}><ImportQuestionsPage /></RequireStaffRoute>} />
+        <Route path="/admin/create-exam" element={<RequireStaffRoute allowedRoles={MASTER_GOVERNANCE_ROLES}><CreateExamPage /></RequireStaffRoute>} />
+        <Route path="/admin/import" element={<RequireStaffRoute allowedRoles={MASTER_GOVERNANCE_ROLES}><ImportQuestionsPage /></RequireStaffRoute>} />
+        <Route path="/admin/questions/import" element={<RequireStaffRoute allowedRoles={MASTER_GOVERNANCE_ROLES}><ImportQuestionsPage /></RequireStaffRoute>} />
         <Route path="/admin/sessions" element={<RequireStaffRoute allowedRoles={ADMIN_INSPECTOR_ROLES}><SessionsPage /></RequireStaffRoute>} />
         <Route path="/admin/reports" element={<RequireStaffRoute allowedRoles={ADMIN_INSPECTOR_ROLES}><ReportsPage /></RequireStaffRoute>} />
         <Route path="/admin/analytics" element={<RequireStaffRoute allowedRoles={ADMIN_INSPECTOR_ROLES}><AnalyticsPage /></RequireStaffRoute>} />
         <Route path="/admin/analytics/:examId" element={<RequireStaffRoute allowedRoles={ADMIN_INSPECTOR_ROLES}><AnalyticsPage /></RequireStaffRoute>} />
-        <Route path="/admin/colleges" element={<RequireStaffRoute allowedRoles={ADMIN_INSPECTOR_ROLES}><CollegesPage /></RequireStaffRoute>} />
-        <Route path="/admin/hierarchy" element={<RequireStaffRoute allowedRoles={ADMIN_INSPECTOR_ROLES}><HierarchyManagementPage /></RequireStaffRoute>} />
-        <Route path="/admin/structure" element={<RequireStaffRoute allowedRoles={ADMIN_INSPECTOR_ROLES}><HierarchyManagementPage /></RequireStaffRoute>} />
+        <Route path="/admin/colleges" element={<RequireStaffRoute allowedRoles={MASTER_GOVERNANCE_ROLES}><CollegesPage /></RequireStaffRoute>} />
+        <Route path="/admin/hierarchy" element={<RequireStaffRoute allowedRoles={MASTER_GOVERNANCE_ROLES}><HierarchyManagementPage /></RequireStaffRoute>} />
+        <Route path="/admin/structure" element={<RequireStaffRoute allowedRoles={MASTER_GOVERNANCE_ROLES}><HierarchyManagementPage /></RequireStaffRoute>} />
         <Route path="/admin/exam-codes" element={<RequireStaffRoute allowedRoles={ADMIN_INSPECTOR_ROLES}><ExamCodesPage /></RequireStaffRoute>} />
         <Route path="/admin/live-console/:examCode" element={<RequireStaffRoute allowedRoles={ADMIN_INSPECTOR_ROLES}><InstructorConsolePage /></RequireStaffRoute>} />
         <Route path="/admin/live-console" element={<RequireStaffRoute allowedRoles={ADMIN_INSPECTOR_ROLES}><InstructorConsolePage /></RequireStaffRoute>} />

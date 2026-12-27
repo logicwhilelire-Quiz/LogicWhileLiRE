@@ -7,7 +7,7 @@ import AnimatedPage from '../../components/AnimatedPage';
 import AdminSidebar from '../../components/layout/AdminSidebar';
 import BrandLogo from '../../components/BrandLogo';
 import LiveExamConfirmModal, { type AffectedLiveExamItem } from '../../components/admin/LiveExamConfirmModal';
-import { getStaffSessionUser } from '../../lib/staffSession';
+import { getStaffSessionUser, getActivePortalToken } from '../../lib/staffSession';
 import { generateSystemBackupArchive, exportRosterCsvString } from '../../lib/adminRosterStore';
 import {
   COURSE_OPTIONS,
@@ -220,7 +220,7 @@ export default function ExamControl() {
   };
 
   const fetchRosterFromServer = async () => {
-    const token = localStorage.getItem('admin_token') || sessionStorage.getItem('admin_token');
+    const token = getActivePortalToken(true);
     const res = await axios.get(`${API_BASE_URL}/api/admin/students`, {
       headers: token ? { Authorization: `Bearer ${token}` } : {},
     });
@@ -312,7 +312,7 @@ export default function ExamControl() {
   const loadExams = () => {
     setLoading(true);
     setLoadError(null);
-    const token = localStorage.getItem('admin_token') || sessionStorage.getItem('admin_token');
+    const token = getActivePortalToken(true);
     Promise.all([
       listExams(),
       axios.get(`${API_BASE_URL}/api/admin/exam-codes`, {

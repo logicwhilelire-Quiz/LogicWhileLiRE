@@ -1730,15 +1730,32 @@ export async function createExamCode(req: Request, res: Response): Promise<void>
     start_time,
     end_time,
     is_active: true,
+    is_randomized: req.body?.is_randomized !== undefined ? Boolean(req.body.is_randomized) : true,
+    shuffle_questions: req.body?.shuffle_questions !== undefined ? Boolean(req.body.shuffle_questions) : true,
+    shuffle_options: req.body?.shuffle_options !== undefined ? Boolean(req.body.shuffle_options) : true,
     results_published: req.body?.results_published !== undefined ? Boolean(req.body.results_published) : true,
     created_by_staff_id: (req as any).admin?.staff_id || (req as any).admin?.sub || null,
   };
 
-  const { data, error } = await supabase
+  let { data, error } = await supabase
     .from('exam_codes')
     .insert(insertPayload)
     .select(`*, college:college_id ( college_name, college_code )`)
     .single();
+
+  if (error && isDbColumnMissingError(error)) {
+    const fallbackPayload = { ...insertPayload };
+    delete fallbackPayload.is_randomized;
+    delete fallbackPayload.shuffle_questions;
+    delete fallbackPayload.shuffle_options;
+    const retry = await supabase
+      .from('exam_codes')
+      .insert(fallbackPayload)
+      .select(`*, college:college_id ( college_name, college_code )`)
+      .single();
+    data = retry.data;
+    error = retry.error;
+  }
 
   if (error) {
     res.status(isDbValueTooLongError(error) ? 400 : 500).json({ success: false, error: formatDbError(error) });
@@ -2403,17 +2420,33 @@ export async function verifyExamEntry(req: Request, res: Response): Promise<void
   // 1.3 INSPECTOR START & WAITING LOBBY DISPATCH
   const isDemoExam = ec.includes('DEMO') || ec === 'CS2026';
   const effectiveEc = exam.exam_code || ec;
-  const { getExamStartedState, isStudentReleasedInMemory } = await import('../services/socketService');
+  const { getExamStartedState, isStudentReleasedInMemory, getAuthoritativeExamClock, syncExamClockFromDb } = await import('../services/socketService');
+  syncExamClockFromDb(effectiveEc, exam);
   const startedState = getExamStartedState(ec) || getExamStartedState(effectiveEc);
   const memoryReleased = isStudentReleasedInMemory(ec, ht) || isStudentReleasedInMemory(effectiveEc, ht);
   const examStatusLower = String(exam.status || '').toLowerCase();
+  const verifyClock = getAuthoritativeExamClock(
+    effectiveEc,
+    Math.max(60, Number(exam.duration_minutes || exam.duration || 60) * 60),
+    exam.started_at ? new Date(exam.started_at).getTime() : null
+  );
+  const isExamPausedNow = Boolean(
+    verifyClock.paused ||
+    examStatusLower === 'paused' ||
+    (exam.section_meta && typeof exam.section_meta === 'object' && (exam.section_meta as any).__control_state?.state === 'paused')
+  );
+  const isExamStoppedNow = Boolean(verifyClock.stopped || exam.is_active === false || examStatusLower === 'ended');
   const isExamStarted = Boolean(
-    startedState ||
-    exam.started_at ||
-    exam.is_launched ||
-    examStatusLower === 'live' ||
-    examStatusLower === 'started' ||
-    examStatusLower === 'in_progress'
+    !isExamPausedNow &&
+    !isExamStoppedNow &&
+    (
+      startedState ||
+      exam.started_at ||
+      exam.is_launched ||
+      examStatusLower === 'live' ||
+      examStatusLower === 'started' ||
+      examStatusLower === 'in_progress'
+    )
   );
 
   // 2. Time window check (schedule start_time is a formality when Admin/Inspector starts exam manually)
@@ -2467,6 +2500,57 @@ export async function verifyExamEntry(req: Request, res: Response): Promise<void
 
   if (existing) {
     if (existing.status === 'in_progress' || existing.status === 'active') {
+      if (isExamStoppedNow) {
+        res.status(403).json({
+          success: false,
+          valid: false,
+          error: 'This examination has been closed by the administrator.',
+          code: 'EXAM_ENDED',
+        });
+        return;
+      }
+      if (isExamPausedNow) {
+        res.status(403).json({
+          success: false,
+          valid: false,
+          paused: true,
+          waiting_list: true,
+          error: 'This examination is currently paused by the administrator/inspector. Please wait in the lobby until resumed.',
+          code: 'EXAM_PAUSED',
+          examDetails: {
+            exam_code: exam.exam_code,
+            exam_name: exam.exam_name,
+            subject: exam.subject,
+            duration_minutes: exam.duration_minutes,
+            total_questions: exam.total_questions,
+            end_time: exam.end_time,
+            college: exam.college,
+          },
+        });
+        return;
+      }
+      if (!isDemoExam && !isExamStarted && !memoryReleased) {
+        res.status(403).json({
+          success: false,
+          valid: false,
+          waiting_list: true,
+          error: 'Your resume requires administrator or inspector permission because the examination is not currently started. Please wait in the lobby.',
+          code: 'EXAM_NOT_STARTED_BY_INSPECTOR',
+          attempt_id: existing.id,
+          hallTicket: canonicalRoll,
+          studentName: candidateDisplayName,
+          examDetails: {
+            exam_code: exam.exam_code,
+            exam_name: exam.exam_name,
+            subject: exam.subject,
+            duration_minutes: exam.duration_minutes,
+            total_questions: exam.total_questions,
+            end_time: exam.end_time,
+            college: exam.college,
+          },
+        });
+        return;
+      }
       const deviceConflict = checkConcurrentDeviceConflict({
         examCode: ec,
         hallTicket: canonicalRoll,
@@ -3033,7 +3117,8 @@ export async function getExamCodeQuestions(req: Request, res: Response): Promise
 
     const sectionSummary = buildExamSectionSummary(sanitizedQuestions, exam?.section_meta);
     const totalDurSecs = Number(exam?.duration_minutes || exam?.duration || 60) * 60;
-    const { getAuthoritativeExamClock } = await import('../services/socketService');
+    const { getAuthoritativeExamClock, syncExamClockFromDb } = await import('../services/socketService');
+    syncExamClockFromDb(effectiveCode, exam);
     const examClock = getAuthoritativeExamClock(
       effectiveCode,
       totalDurSecs,
@@ -3051,6 +3136,8 @@ export async function getExamCodeQuestions(req: Request, res: Response): Promise
         isPaused: examClock.paused,
         pausedAtMs: examClock.paused_at_ms,
         accumulatedPausedMs: examClock.accumulated_paused_ms,
+        maxTotalRemainingSeconds: examClock.remaining_seconds,
+        examEndMs: examClock.adjusted_end_time_ms,
       }
     );
     syncedTimers.__meta = {
@@ -3349,7 +3436,38 @@ export async function submitExamCodeAttempt(req: Request, res: Response): Promis
       : 'completed';
 
   // Server-authoritative section-lock check on /submit (#1):
-  // Decided STRICTLY from server timer state, server-recorded violations, exam window expiry, or verified staff role.
+  // Sync live timers against authoritative server examEndMs so locked sections auto-submit cleanly at 00:00 without freezing.
+  const { getAuthoritativeExamClock, syncExamClockFromDb } = await import('../services/socketService');
+  syncExamClockFromDb(effectiveCode, exam);
+  const submitClock = getAuthoritativeExamClock(
+    effectiveCode,
+    durationMinutes * 60,
+    (exam as any)?.started_at ? new Date((exam as any).started_at).getTime() : startTime,
+    Math.max(0, Number(attempt?.time_extended_seconds || 0))
+  );
+  const isAttemptClockExpired = !submitClock.paused && (submitClock.stopped || submitClock.remaining_seconds <= 3);
+  let liveSectionTimersForSubmit = attempt.section_timers;
+  try {
+    if (questions && questions.length > 0 && liveSectionTimersForSubmit) {
+      const sectionSummarySubmit = buildExamSectionSummary(questions, (exam as any)?.section_meta);
+      liveSectionTimersForSubmit = syncServerSectionTimers(
+        liveSectionTimersForSubmit,
+        questions,
+        sectionSummarySubmit,
+        durationMinutes * 60,
+        Date.now(),
+        undefined,
+        {
+          isPaused: submitClock.paused,
+          pausedAtMs: submitClock.paused_at_ms,
+          accumulatedPausedMs: submitClock.accumulated_paused_ms,
+          maxTotalRemainingSeconds: submitClock.remaining_seconds,
+          examEndMs: submitClock.adjusted_end_time_ms,
+        }
+      );
+    }
+  } catch { /* fallback to saved timers */ }
+
   const verifiedStaffCaller = Boolean(
     (req as any).admin && ['super_admin', 'admin', 'inspector'].includes(String((req as any).admin.role || ''))
   );
@@ -3362,12 +3480,13 @@ export async function submitExamCodeAttempt(req: Request, res: Response): Promis
   const isBypassSubmit = Boolean(
     isTerminatedViolation ||
     isGraceExpired ||
+    isAttemptClockExpired ||
     isExamWindowClosed ||
     verifiedStaffCaller ||
     (exam as any)?.strict_section_lock === false
   );
-  if (!isBypassSubmit && attempt.section_timers && typeof attempt.section_timers === 'object' && (attempt.section_timers as any).sections) {
-    const secs = (attempt.section_timers as any).sections as Record<string, any>;
+  if (!isBypassSubmit && liveSectionTimersForSubmit && typeof liveSectionTimersForSubmit === 'object' && (liveSectionTimersForSubmit as any).sections) {
+    const secs = (liveSectionTimersForSubmit as any).sections as Record<string, any>;
     const remainingActiveEntry = Object.entries(secs).find(([, st]) => {
       if (!st) return false;
       const status = String(st.status || '').toLowerCase();
@@ -3424,68 +3543,90 @@ export async function submitExamCodeAttempt(req: Request, res: Response): Promis
 
   if (updateError) { return { statusCode: 500, body: { success: false, error: updateError.message } }; }
 
-  // Record audit log entry and invalidate session for termination violations (Item 8)
-  if (isTerminatedViolation) {
-    try {
-      await supabase.from('audit_log').insert({
-        admin_id: 'system',
-        action: 'STUDENT_EXAM_TERMINATED_VIOLATION',
-        target_table: 'exam_code_attempts',
-        target_id: attempt.id,
-        payload: {
-          user_id: studentHt || 'student',
-          role: 'student',
-          target: `exam_code_attempts:${attempt.id}`,
-          exam_code: code,
-          hall_ticket: studentHt,
-          reason: terminationReason,
-          answers_saved: Object.keys(finalAnswers).length,
-          timestamp: new Date().toISOString(),
-        },
-        created_at: new Date().toISOString(),
-      });
-
-      // Invalidate student active session in database
-      if (studentHt) {
-        await supabase
-          .from('students')
-          .update({ active_session_id: null })
-          .or(`hall_ticket.eq.${studentHt},roll_number.eq.${studentHt}`);
-      }
-    } catch { }
-  }
-
-  // Persist attempt to results table for institutional record keeping
-  try {
-    const baseResultInsert: Record<string, any> = {
-      attempt_id: attempt.id,
-      exam_id: attempt.exam_code,
-      exam_code: attempt.exam_code,
-      student_id: attempt.hall_ticket_no,
-      student_name: attempt.student_name,
-      score: totalScore,
-      max_score: maxScore,
-      correct_count: correctCount,
-      wrong_count: wrongCount,
-      percentage: maxScore > 0 ? Math.round((totalScore / maxScore) * 100) : 0,
-      status: finalStatus,
-      answers: finalAnswers,
-      time_taken_seconds: serverTimeTakenSeconds,
-      submitted_at: new Date().toISOString(),
-    };
-    const { error: resErr } = await supabase.from('results').insert({ ...baseResultInsert, unanswered_count: unansweredCount });
-    if (resErr && /unanswered_count/i.test(String(resErr.message || ''))) {
-      await supabase.from('results').insert(baseResultInsert);
-    }
-  } catch { }
-
-  // Clear leaderboard & exam caches for fresh rank computation
+  // Clear leaderboard & exam caches for fresh rank computation immediately
   try {
     leaderboardCache.delete(code);
     invalidateExamCaches(effectiveCode);
   } catch { }
 
-  // Non-blocking AI essay rubric evaluation when essay question(s) exist
+  // Run secondary DB persistence & rank lookup in parallel (cutting multi-second sequential RTT delays)
+  const postPersistTasks: Promise<any>[] = [];
+
+  if (isTerminatedViolation) {
+    postPersistTasks.push(
+      Promise.resolve(
+        supabase.from('audit_log').insert({
+          admin_id: 'system',
+          action: 'STUDENT_EXAM_TERMINATED_VIOLATION',
+          target_table: 'exam_code_attempts',
+          target_id: attempt.id,
+          payload: {
+            user_id: studentHt || 'student',
+            role: 'student',
+            target: `exam_code_attempts:${attempt.id}`,
+            exam_code: code,
+            hall_ticket: studentHt,
+            reason: terminationReason,
+            answers_saved: Object.keys(finalAnswers).length,
+            timestamp: new Date().toISOString(),
+          },
+          created_at: new Date().toISOString(),
+        })
+      ).catch(() => {})
+    );
+    if (studentHt) {
+      postPersistTasks.push(
+        Promise.resolve(
+          supabase
+            .from('students')
+            .update({ active_session_id: null })
+            .or(`hall_ticket.eq.${studentHt},roll_number.eq.${studentHt}`)
+        ).catch(() => {})
+      );
+    }
+  }
+
+  postPersistTasks.push(
+    (async () => {
+      try {
+        const baseResultInsert: Record<string, any> = {
+          attempt_id: attempt.id,
+          exam_id: attempt.exam_code,
+          exam_code: attempt.exam_code,
+          student_id: attempt.hall_ticket_no,
+          student_name: attempt.student_name,
+          score: totalScore,
+          max_score: maxScore,
+          correct_count: correctCount,
+          wrong_count: wrongCount,
+          percentage: maxScore > 0 ? Math.round((totalScore / maxScore) * 100) : 0,
+          status: finalStatus,
+          answers: finalAnswers,
+          time_taken_seconds: serverTimeTakenSeconds,
+          submitted_at: new Date().toISOString(),
+        };
+        const { error: resErr } = await supabase.from('results').insert({ ...baseResultInsert, unanswered_count: unansweredCount });
+        if (resErr && /unanswered_count/i.test(String(resErr.message || ''))) {
+          await supabase.from('results').insert(baseResultInsert);
+        }
+      } catch { }
+    })()
+  );
+
+  const rankLookupPromise = (async () => {
+    try {
+      const { data: allAttempts } = await supabase
+        .from('exam_code_attempts')
+        .select('id, hall_ticket_no, student_name, score, max_score, time_taken_seconds, status')
+        .eq('exam_code', effectiveCode)
+        .in('status', ['completed', 'submitted', 'auto_submitted_expired']);
+      return Array.isArray(allAttempts) ? allAttempts : [];
+    } catch {
+      return [];
+    }
+  })();
+
+  // Cap synchronous AI essay hook to 1.5s; slow evaluations finish smoothly via background queue without stalling submit
   let essayEvaluationSummary: any = null;
   const essayQs = questions.filter((q: any) => {
     const t = String(q.question_type || q.type || '').toLowerCase();
@@ -3533,7 +3674,7 @@ export async function submitExamCodeAttempt(req: Request, res: Response): Promis
             }
             return outMap;
           })(),
-          new Promise<typeof timeoutToken>((resolve) => setTimeout(() => resolve(timeoutToken), 4500)),
+          new Promise<typeof timeoutToken>((resolve) => setTimeout(() => resolve(timeoutToken), 1500)),
         ]);
         if (raceRes !== timeoutToken) {
           const allDone = Object.values(raceRes).every((v) => !v.retryNeeded);
@@ -3665,35 +3806,32 @@ export async function submitExamCodeAttempt(req: Request, res: Response): Promis
     ? Number(timeTakenSeconds)
     : Math.max(1, Math.round((Date.now() - startTime) / 1000));
 
-  // Compute live cohort rank & top leaderboard snapshot for this attempt
+  // Resolve parallel DB sync & rank query together
+  const [, , allAttempts] = await Promise.all([
+    Promise.allSettled(postPersistTasks),
+    Promise.resolve(),
+    rankLookupPromise,
+  ]);
   let computedRank = 0;
   let totalRankedCandidates = 0;
   let topLeaderboardRows: Array<{ rank: number; name: string; hallTicket: string; score: number; maxScore: number }> = [];
-  try {
-    const { data: allAttempts } = await supabase
-      .from('exam_code_attempts')
-      .select('id, hall_ticket_no, student_name, score, max_score, time_taken_seconds, status')
-      .eq('exam_code', effectiveCode)
-      .in('status', ['completed', 'submitted', 'auto_submitted_expired']);
-
-    if (Array.isArray(allAttempts) && allAttempts.length > 0) {
-      const sorted = [...allAttempts].sort((a: any, b: any) => {
-        const sDiff = Number(b.score || 0) - Number(a.score || 0);
-        if (sDiff !== 0) return sDiff;
-        return Number(a.time_taken_seconds || 0) - Number(b.time_taken_seconds || 0);
-      });
-      totalRankedCandidates = sorted.length;
-      const idx = sorted.findIndex((a: any) => a.id === attempt.id || String(a.hall_ticket_no || '').toUpperCase() === canonicalCandidate);
-      computedRank = idx >= 0 ? idx + 1 : 0;
-      topLeaderboardRows = sorted.slice(0, 5).map((a: any, i: number) => ({
-        rank: i + 1,
-        name: String(a.student_name || a.hall_ticket_no || 'Candidate'),
-        hallTicket: String(a.hall_ticket_no || ''),
-        score: Number(a.score || 0),
-        maxScore: Number(a.max_score || maxScore || 100),
-      }));
-    }
-  } catch { }
+  if (Array.isArray(allAttempts) && allAttempts.length > 0) {
+    const sorted = [...allAttempts].sort((a: any, b: any) => {
+      const sDiff = Number(b.score || 0) - Number(a.score || 0);
+      if (sDiff !== 0) return sDiff;
+      return Number(a.time_taken_seconds || 0) - Number(b.time_taken_seconds || 0);
+    });
+    totalRankedCandidates = sorted.length;
+    const idx = sorted.findIndex((a: any) => a.id === attempt.id || String(a.hall_ticket_no || '').toUpperCase() === canonicalCandidate);
+    computedRank = idx >= 0 ? idx + 1 : 0;
+    topLeaderboardRows = sorted.slice(0, 5).map((a: any, i: number) => ({
+      rank: i + 1,
+      name: String(a.student_name || a.hall_ticket_no || 'Candidate'),
+      hallTicket: String(a.hall_ticket_no || ''),
+      score: Number(a.score || 0),
+      maxScore: Number(a.max_score || maxScore || 100),
+    }));
+  }
 
   const pctValue = maxScore > 0 ? Math.round((totalScore / maxScore) * 100) : 0;
 
@@ -4149,12 +4287,18 @@ async function logExamCodeViolationLocked(req: Request, res: Response, code: str
   const isGrace = gracePeriodSec > 0 && elapsedSec < gracePeriodSec;
 
   const currentTimeline = Array.isArray(attempt.violation_timeline) ? attempt.violation_timeline : [];
+  const isWarningModeNoFace = proctorCfg.no_face_points === 0;
+  const isProctorWarningType = (t: string) =>
+    t === 'looking_away' || (t === 'no_face' && isWarningModeNoFace);
+  const warningsPerViol = proctorCfg.look_away_warnings_per_violation || 3;
+
   const clientIdemKey = typeof req.body?.idempotency_key === 'string' && req.body.idempotency_key.trim()
     ? req.body.idempotency_key.trim().slice(0, 80)
     : null;
   if (clientIdemKey && currentTimeline.some((it: any) => it?.idempotency_key === clientIdemKey)) {
     const curPts = Number(attempt.violation_count) || 0;
-    const lookAwayCnt = currentTimeline.filter((it: any) => String(it?.type || '') === 'looking_away' && !it?.in_grace_period).length;
+    const warnTotal = currentTimeline.filter((it: any) => isProctorWarningType(String(it?.type || '')) && !it?.in_grace_period).length;
+    const warnInCycle = warnTotal % warningsPerViol;
     res.json({
       success: true,
       duplicate: true,
@@ -4162,8 +4306,9 @@ async function logExamCodeViolationLocked(req: Request, res: Response, code: str
       count: curPts,
       max_violations: maxViolations,
       remaining_points: Math.max(0, maxViolations - curPts),
-      warning_count: lookAwayCnt,
-      look_away_warnings_per_violation: proctorCfg.look_away_warnings_per_violation,
+      warning_count: warnTotal,
+      warnings_in_cycle: warnInCycle,
+      look_away_warnings_per_violation: warningsPerViol,
       suspended: attempt.status === 'suspended',
       terminated: attempt.status === 'terminated_cheating' || attempt.status === 'terminated_violation' || attempt.status === 'suspended',
       auto_submitted: attempt.status === 'auto_submitted_violation',
@@ -4173,7 +4318,7 @@ async function logExamCodeViolationLocked(req: Request, res: Response, code: str
 
   const currentCount = Number(attempt.violation_count) || 0;
   if (isCameraViolationDisabled) {
-    const lookAwayCnt = currentTimeline.filter((it: any) => String(it?.type || '') === 'looking_away' && !it?.in_grace_period).length;
+    const warnTotal = currentTimeline.filter((it: any) => isProctorWarningType(String(it?.type || '')) && !it?.in_grace_period).length;
     res.json({
       success: true,
       ignored_camera_off: true,
@@ -4182,8 +4327,9 @@ async function logExamCodeViolationLocked(req: Request, res: Response, code: str
       count: currentCount,
       max_violations: maxViolations,
       remaining_points: Math.max(0, maxViolations - currentCount),
-      warning_count: lookAwayCnt,
-      look_away_warnings_per_violation: proctorCfg.look_away_warnings_per_violation,
+      warning_count: warnTotal,
+      warnings_in_cycle: warnTotal % warningsPerViol,
+      look_away_warnings_per_violation: warningsPerViol,
       suspended: false,
       terminated: false,
       auto_submitted: false,
@@ -4192,15 +4338,15 @@ async function logExamCodeViolationLocked(req: Request, res: Response, code: str
     return;
   }
 
-  const priorLookAwayWarnings = currentTimeline.filter((it: any) => String(it?.type || '') === 'looking_away' && !it?.in_grace_period).length;
-  const isLookingAway = violationType === 'looking_away';
-  const nextLookAwayWarnings = (!isGrace && isLookingAway) ? priorLookAwayWarnings + 1 : priorLookAwayWarnings;
+  const priorWarnings = currentTimeline.filter((it: any) => isProctorWarningType(String(it?.type || '')) && !it?.in_grace_period).length;
+  const isWarningEvent = isProctorWarningType(violationType);
+  const nextWarnings = (!isGrace && isWarningEvent) ? priorWarnings + 1 : priorWarnings;
   const isImmediateSuspendCamera = !isGrace && (violationType === 'camera_covered' || violationType === 'camera_disabled');
 
   let pointsAdded = 0;
   if (!isGrace) {
-    if (isLookingAway) {
-      pointsAdded = (nextLookAwayWarnings % proctorCfg.look_away_warnings_per_violation === 0)
+    if (isWarningEvent) {
+      pointsAdded = (nextWarnings % warningsPerViol === 0)
         ? proctorCfg.look_away_points
         : 0;
     } else if (violationType === 'no_face') {
@@ -4365,11 +4511,12 @@ async function logExamCodeViolationLocked(req: Request, res: Response, code: str
     count: newCount,
     max_violations: maxViolations,
     remaining_points: Math.max(0, maxViolations - newCount),
-    warning_count: nextLookAwayWarnings,
-    look_away_warnings_per_violation: proctorCfg.look_away_warnings_per_violation,
+    warning_count: nextWarnings,
+    warnings_in_cycle: nextWarnings % warningsPerViol,
+    look_away_warnings_per_violation: warningsPerViol,
     in_grace_period: isGrace,
     suspended: shouldSuspend,
-    terminated: shouldTerminate || shouldSuspend,
+    terminated: shouldTerminate || shouldSuspend || shouldAutoSubmit,
     auto_submitted: shouldAutoSubmit,
     violation_action: violationAction,
     message: shouldSuspend
@@ -4382,8 +4529,8 @@ async function logExamCodeViolationLocked(req: Request, res: Response, code: str
           ? `Maximum violation points (${maxViolations}/${maxViolations}) reached. Exam closed and saved answers submitted.`
           : shouldTerminate
             ? `Exam auto-terminated due to reaching ${maxViolations} violation points.`
-            : isLookingAway && pointsAdded === 0
-              ? `Look-away warning ${((nextLookAwayWarnings - 1) % proctorCfg.look_away_warnings_per_violation) + 1}/${proctorCfg.look_away_warnings_per_violation} recorded. Remaining limit: ${Math.max(0, maxViolations - newCount)}/${maxViolations} points.`
+            : isWarningEvent && pointsAdded === 0
+              ? `Camera warning ${((nextWarnings - 1) % warningsPerViol) + 1}/${warningsPerViol} recorded. Remaining limit: ${Math.max(0, maxViolations - newCount)}/${maxViolations} points.`
               : `Violation recorded (+${pointsAdded} pt${pointsAdded === 1 ? '' : 's'}). Points: ${newCount}/${maxViolations} (Remaining limit: ${Math.max(0, maxViolations - newCount)}).`,
   });
 }
@@ -4674,6 +4821,8 @@ export async function saveExamCodeAnswer(req: Request, res: Response): Promise<v
           isPaused: clkSave.paused,
           pausedAtMs: clkSave.paused_at_ms,
           accumulatedPausedMs: clkSave.accumulated_paused_ms,
+          maxTotalRemainingSeconds: clkSave.remaining_seconds,
+          examEndMs: clkSave.adjusted_end_time_ms,
         }
       );
       for (const qRow of examQuestions) {
@@ -4869,7 +5018,8 @@ export async function getExamCodeResumeState(req: Request, res: Response): Promi
   });
 
   let syncedTimersForResume = attempt.section_timers || null;
-  const { getAuthoritativeExamClock } = await import('../services/socketService');
+  const { getAuthoritativeExamClock, syncExamClockFromDb } = await import('../services/socketService');
+  syncExamClockFromDb(code, exam);
   const totalDurSecsResume = Number(exam?.duration_minutes || exam?.duration || 60) * 60;
   const examClockResume = getAuthoritativeExamClock(
     code,
@@ -4892,6 +5042,8 @@ export async function getExamCodeResumeState(req: Request, res: Response): Promi
           isPaused: examClockResume.paused,
           pausedAtMs: examClockResume.paused_at_ms,
           accumulatedPausedMs: examClockResume.accumulated_paused_ms,
+          maxTotalRemainingSeconds: examClockResume.remaining_seconds,
+          examEndMs: examClockResume.adjusted_end_time_ms,
         }
       );
       if (attempt.id) {
@@ -4996,6 +5148,8 @@ export async function advanceExamSection(req: Request, res: Response): Promise<v
       isPaused: advClk.paused,
       pausedAtMs: advClk.paused_at_ms,
       accumulatedPausedMs: advClk.accumulated_paused_ms,
+      maxTotalRemainingSeconds: advClk.remaining_seconds,
+      examEndMs: advClk.adjusted_end_time_ms,
     }
   );
   const currentServerSec = String(preCheckTimers.active_section || fromSection || '').trim();
@@ -5083,6 +5237,8 @@ export async function advanceExamSection(req: Request, res: Response): Promise<v
       isPaused: advClk.paused,
       pausedAtMs: advClk.paused_at_ms,
       accumulatedPausedMs: advClk.accumulated_paused_ms,
+      maxTotalRemainingSeconds: advClk.remaining_seconds,
+      examEndMs: advClk.adjusted_end_time_ms,
     }
   );
 

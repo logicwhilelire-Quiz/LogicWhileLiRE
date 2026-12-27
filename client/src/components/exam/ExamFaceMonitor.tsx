@@ -76,9 +76,9 @@ export default function ExamFaceMonitor({
       case 'ok':
         return { color: '#10B981', label: '1 Face Verified', glow: 'rgba(16,185,129,0.35)' }
       case 'no_face':
-        return { color: '#F59E0B', label: 'Face not visible. Please open/adjust your camera', glow: 'rgba(245,158,11,0.35)' }
+        return { color: '#F59E0B', label: 'Face Not Visible (3s = Warning)', glow: 'rgba(245,158,11,0.35)' }
       case 'multiple':
-        return { color: '#EF4444', label: 'Multiple Faces', glow: 'rgba(239,68,68,0.45)' }
+        return { color: '#EF4444', label: 'Multiple Faces (1 Violation)', glow: 'rgba(239,68,68,0.45)' }
       case 'looking_away':
         return { color: '#F97316', label: 'Look at Screen', glow: 'rgba(249,115,22,0.35)' }
       case 'camera_movement':
@@ -159,19 +159,33 @@ export default function ExamFaceMonitor({
         const currLuma = new Float32Array(totalPx)
         const prevLuma = prevLumaBytesRef.current
         let diffSum = 0
+        let edgeSum = 0
+        let edgeCount = 0
         for (let i = 0, p = 0; i < pixels.length; i += 4, p++) {
           const luma = 0.299 * pixels[i] + 0.587 * pixels[i + 1] + 0.114 * pixels[i + 2]
           currLuma[p] = luma
           sumLuma += luma
           sumSqLuma += luma * luma
+          if (p % 32 > 0) {
+            edgeSum += Math.abs(luma - currLuma[p - 1])
+            edgeCount += 1
+          }
+          if (p >= 32) {
+            edgeSum += Math.abs(luma - currLuma[p - 32])
+            edgeCount += 1
+          }
           if (prevLuma) diffSum += Math.abs(luma - prevLuma[p])
         }
         const motionDelta = prevLuma ? diffSum / totalPx : 0
         prevLumaBytesRef.current = currLuma
         const mean = sumLuma / totalPx
         const variance = Math.max(0, sumSqLuma / totalPx - mean * mean)
-        // Blocked / lens-capped / covered frame requires BOTH dim brightness and very low contrast
-        const isOccluded = (mean < 16 && variance < 8) || (mean < 24 && variance < 1.5)
+        const edgeEnergy = edgeCount > 0 ? edgeSum / edgeCount : 0
+        // Blocked / lens-capped / palm-or-phone-covered frame has low contrast & very blurry/flat edges
+        const isOccluded =
+          (mean < 16 && variance < 10) ||
+          (mean < 22 && variance < 2.0) ||
+          (edgeEnergy < 1.8 && variance < 45)
         return { isOccluded, motionDelta }
       } catch {
         return { isOccluded: false, motionDelta: 0 }
@@ -269,7 +283,7 @@ export default function ExamFaceMonitor({
               modelAssetPath: `${MEDIAPIPE_BASE_PATH}/models/blaze_face_short_range.tflite`,
             },
             runningMode: 'VIDEO',
-            minDetectionConfidence: 0.45,
+            minDetectionConfidence: 0.28,
           })
           mpDetectorReady = true
         } catch (detErr) {
@@ -317,7 +331,7 @@ export default function ExamFaceMonitor({
                     let newStatus: FaceStatus = 'ok'
                     if (count === 0) {
                       noFaceFramesRef.current += 1
-                      if (noFaceFramesRef.current < 3) {
+                      if (noFaceFramesRef.current < 2) {
                         newStatus = statusRef.current === 'loading' ? 'loading' : 'ok'
                       } else {
                         newStatus = 'no_face'
@@ -341,12 +355,12 @@ export default function ExamFaceMonitor({
                         const nose = kps[2]
                         const eyeDist = Math.abs((leftEye.x ?? 0) - (rightEye.x ?? 0))
                         const eyeMidX = ((rightEye.x ?? 0) + (leftEye.x ?? 0)) / 2
-                        if (eyeDist > 0.02 && Math.abs((nose.x ?? eyeMidX) - eyeMidX) > eyeDist * 0.42) {
+                        if (eyeDist > 0.02 && Math.abs((nose.x ?? eyeMidX) - eyeMidX) > eyeDist * 0.52) {
                           yawAway = true
                         }
                       }
                       const boxAway = Boolean(
-                        box && Math.abs((box.originX + box.width / 2) - vw / 2) > vw * 0.34
+                        box && Math.abs((box.originX + box.width / 2) - vw / 2) > vw * 0.43
                       )
                       // Track rapid or large camera / head movement across frames (tolerating normal seated micro-movements)
                       let rapidMovement = motionDelta > 45
