@@ -245,6 +245,7 @@ const handleExamCodeStart = async (req: any, res: any) => {
     let existingAttemptToken: string | null = null;
     let existingAttemptOverride: string | null = null;
     let existingSectionTimers: any = null;
+    let existingTopicBreakdown: any = null;
     let existingExtendedSec = 0;
     if (!isDemoExam) {
       const attemptRecord = attemptQueryRes.data;
@@ -254,8 +255,9 @@ const handleExamCodeStart = async (req: any, res: any) => {
         existingAttemptToken = attemptRecord.session_token ? String(attemptRecord.session_token) : null;
         existingAttemptOverride = attemptRecord.override_reason ? String(attemptRecord.override_reason) : null;
         existingSectionTimers = attemptRecord.section_timers || null;
+        existingTopicBreakdown = (attemptRecord as any).topic_breakdown || null;
         existingExtendedSec = Math.max(0, Number(attemptRecord.time_extended_seconds || 0));
-        if (['completed', 'submitted', 'auto_submitted_expired'].includes(attemptRecord.status)) {
+        if (['completed', 'submitted', 'auto_submitted_expired', 'auto_submitted_violation'].includes(attemptRecord.status)) {
           return res.status(409).json({
             success: false,
             error: 'You have already completed this exam. Each student can attempt only once.',
@@ -448,6 +450,7 @@ const handleExamCodeStart = async (req: any, res: any) => {
         pausedAtMs: startClock.paused_at_ms,
         accumulatedPausedMs: startClock.accumulated_paused_ms,
         maxTotalRemainingSeconds: startClock.remaining_seconds,
+        examEndMs: startClock.adjusted_end_time_ms,
       }
     );
     syncedSectionTimers.__meta = {
@@ -490,18 +493,35 @@ const handleExamCodeStart = async (req: any, res: any) => {
     let activeAttemptId: string | null = existingAttemptId;
     try {
       if (existingAttemptId) {
-        await supabase
+        const { error: updAttErr } = await supabase
           .from('exam_code_attempts')
           .update({
             status: 'in_progress',
             override_reason: 'status:quiz_entered',
             start_time: new Date(officialStartTime).toISOString(),
             section_timers: syncedSectionTimers,
+            option_orders: optionOrdersMap,
             ...(freshSessionToken ? { session_token: freshSessionToken, last_resumed_at: new Date().toISOString() } : {}),
           })
           .eq('id', existingAttemptId);
+        if (updAttErr) {
+          const prevTb =
+            existingTopicBreakdown && typeof existingTopicBreakdown === 'object'
+              ? existingTopicBreakdown
+              : {};
+          await supabase
+            .from('exam_code_attempts')
+            .update({
+              status: 'in_progress',
+              override_reason: 'status:quiz_entered',
+              start_time: new Date(officialStartTime).toISOString(),
+              topic_breakdown: { ...prevTb, __section_timers: syncedSectionTimers },
+              ...(freshSessionToken ? { session_token: freshSessionToken, last_resumed_at: new Date().toISOString() } : {}),
+            })
+            .eq('id', existingAttemptId);
+        }
       } else {
-        const { data: upserted } = await supabase
+        const { data: upserted, error: upsErr } = await supabase
           .from('exam_code_attempts')
           .upsert({
             hall_ticket_no: hallTicket,
@@ -511,11 +531,30 @@ const handleExamCodeStart = async (req: any, res: any) => {
             override_reason: 'status:quiz_entered',
             start_time: new Date(officialStartTime).toISOString(),
             section_timers: syncedSectionTimers,
+            option_orders: optionOrdersMap,
             ...(freshSessionToken ? { session_token: freshSessionToken } : {}),
           }, { onConflict: 'hall_ticket_no,exam_code' })
           .select('id')
           .maybeSingle();
-        if (upserted?.id) activeAttemptId = String(upserted.id);
+        if (upsErr) {
+          const retryUps = await supabase
+            .from('exam_code_attempts')
+            .upsert({
+              hall_ticket_no: hallTicket,
+              exam_code: effectiveCode,
+              student_name: (studentRecord as any)?.name || hallTicket,
+              status: 'in_progress',
+              override_reason: 'status:quiz_entered',
+              start_time: new Date(officialStartTime).toISOString(),
+              topic_breakdown: { __section_timers: syncedSectionTimers },
+              ...(freshSessionToken ? { session_token: freshSessionToken } : {}),
+            }, { onConflict: 'hall_ticket_no,exam_code' })
+            .select('id')
+            .maybeSingle();
+          if (retryUps.data?.id) activeAttemptId = String(retryUps.data.id);
+        } else if (upserted?.id) {
+          activeAttemptId = String(upserted.id);
+        }
       }
     } catch (attemptSyncErr: any) {
       console.error('[ExamStart] Failed to persist active attempt session state:', attemptSyncErr?.message || attemptSyncErr);

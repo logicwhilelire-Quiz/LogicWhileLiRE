@@ -22,6 +22,7 @@ export interface ServerSectionPauseContext {
   pausedAtMs?: number | null;
   accumulatedPausedMs?: number;
   maxTotalRemainingSeconds?: number;
+  examEndMs?: number | null;
 }
 
 export interface ServerSectionTimersPayload {
@@ -428,8 +429,18 @@ export function syncServerSectionTimers(
       current.pause_baseline_ms = totalExamPausedMs;
     }
     const sectionPauseMs = Math.max(0, totalExamPausedMs - Number(current.pause_baseline_ms || 0));
-    const elapsedSec = Math.max(0, Math.floor((effectiveNowMs - current.started_at_ms - sectionPauseMs) / 1000));
-    const remSec = Math.max(0, current.duration_seconds - elapsedSec);
+    const rawSecEndMs = current.started_at_ms + current.duration_seconds * 1000 + sectionPauseMs;
+    const examEndMsVal = Number(pauseContext?.examEndMs || 0);
+    // Single-section exam uses exact exam end time; multi-section uses min(section start + duration, exam end)
+    const sectionEndMs =
+      orderedNames.length === 1 && examEndMsVal > 0
+        ? examEndMsVal
+        : examEndMsVal > 0
+        ? Math.min(rawSecEndMs, examEndMsVal)
+        : rawSecEndMs;
+    const remSec = pauseContext?.isPaused
+      ? Math.max(0, Math.round((sectionEndMs - effectiveNowMs) / 1000))
+      : Math.max(0, Math.ceil((sectionEndMs - effectiveNowMs) / 1000));
     current.remaining_seconds = remSec;
 
     if (remSec > 0 || pauseContext?.isPaused) {
@@ -437,15 +448,15 @@ export function syncServerSectionTimers(
     }
 
     // Section hit zero: lock permanently (zero carry-forward) and advance to next pending section at its start timestamp
-    const sectionEndMs = current.started_at_ms + current.duration_seconds * 1000 + sectionPauseMs;
+    const sectionEndMsLocked = Math.min(rawSecEndMs, examEndMsVal > 0 ? examEndMsVal : rawSecEndMs);
     current.status = 'locked';
     current.remaining_seconds = 0;
-    current.locked_at_ms = sectionEndMs;
+    current.locked_at_ms = sectionEndMsLocked;
 
     const nextPending = orderedNames.find((n) => sections[n].status === 'pending');
     if (nextPending) {
       sections[nextPending].status = 'active';
-      sections[nextPending].started_at_ms = Math.min(effectiveNowMs, sectionEndMs);
+      sections[nextPending].started_at_ms = Math.min(effectiveNowMs, sectionEndMsLocked);
       sections[nextPending].pause_baseline_ms = totalExamPausedMs;
       activeName = nextPending;
     } else {

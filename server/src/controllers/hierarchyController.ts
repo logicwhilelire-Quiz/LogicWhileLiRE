@@ -2399,8 +2399,15 @@ export async function allowExamReentry(req: Request, res: Response): Promise<voi
     return;
   }
 
-  // Only terminated attempts can be reopened
-  const terminatedStatuses = ['Terminated - violation', 'terminated_cheating', 'terminated', 'terminated_violation'];
+  // Only terminated or violation-suspended/auto-submitted attempts can be reopened
+  const terminatedStatuses = [
+    'Terminated - violation',
+    'terminated_cheating',
+    'terminated',
+    'terminated_violation',
+    'auto_submitted_violation',
+    'suspended',
+  ];
   if (!terminatedStatuses.includes(attempt.status)) {
     res.status(400).json({
       success: false,

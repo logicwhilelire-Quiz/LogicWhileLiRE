@@ -3137,6 +3137,7 @@ export async function getExamCodeQuestions(req: Request, res: Response): Promise
         pausedAtMs: examClock.paused_at_ms,
         accumulatedPausedMs: examClock.accumulated_paused_ms,
         maxTotalRemainingSeconds: examClock.remaining_seconds,
+        examEndMs: examClock.adjusted_end_time_ms,
       }
     );
     syncedTimers.__meta = {
@@ -3435,7 +3436,38 @@ export async function submitExamCodeAttempt(req: Request, res: Response): Promis
       : 'completed';
 
   // Server-authoritative section-lock check on /submit (#1):
-  // Decided STRICTLY from server timer state, server-recorded violations, exam window expiry, or verified staff role.
+  // Sync live timers against authoritative server examEndMs so locked sections auto-submit cleanly at 00:00 without freezing.
+  const { getAuthoritativeExamClock, syncExamClockFromDb } = await import('../services/socketService');
+  syncExamClockFromDb(effectiveCode, exam);
+  const submitClock = getAuthoritativeExamClock(
+    effectiveCode,
+    durationMinutes * 60,
+    (exam as any)?.started_at ? new Date((exam as any).started_at).getTime() : startTime,
+    Math.max(0, Number(attempt?.time_extended_seconds || 0))
+  );
+  const isAttemptClockExpired = !submitClock.paused && (submitClock.stopped || submitClock.remaining_seconds <= 3);
+  let liveSectionTimersForSubmit = attempt.section_timers;
+  try {
+    if (questions && questions.length > 0 && liveSectionTimersForSubmit) {
+      const sectionSummarySubmit = buildExamSectionSummary(questions, (exam as any)?.section_meta);
+      liveSectionTimersForSubmit = syncServerSectionTimers(
+        liveSectionTimersForSubmit,
+        questions,
+        sectionSummarySubmit,
+        durationMinutes * 60,
+        Date.now(),
+        undefined,
+        {
+          isPaused: submitClock.paused,
+          pausedAtMs: submitClock.paused_at_ms,
+          accumulatedPausedMs: submitClock.accumulated_paused_ms,
+          maxTotalRemainingSeconds: submitClock.remaining_seconds,
+          examEndMs: submitClock.adjusted_end_time_ms,
+        }
+      );
+    }
+  } catch { /* fallback to saved timers */ }
+
   const verifiedStaffCaller = Boolean(
     (req as any).admin && ['super_admin', 'admin', 'inspector'].includes(String((req as any).admin.role || ''))
   );
@@ -3448,12 +3480,13 @@ export async function submitExamCodeAttempt(req: Request, res: Response): Promis
   const isBypassSubmit = Boolean(
     isTerminatedViolation ||
     isGraceExpired ||
+    isAttemptClockExpired ||
     isExamWindowClosed ||
     verifiedStaffCaller ||
     (exam as any)?.strict_section_lock === false
   );
-  if (!isBypassSubmit && attempt.section_timers && typeof attempt.section_timers === 'object' && (attempt.section_timers as any).sections) {
-    const secs = (attempt.section_timers as any).sections as Record<string, any>;
+  if (!isBypassSubmit && liveSectionTimersForSubmit && typeof liveSectionTimersForSubmit === 'object' && (liveSectionTimersForSubmit as any).sections) {
+    const secs = (liveSectionTimersForSubmit as any).sections as Record<string, any>;
     const remainingActiveEntry = Object.entries(secs).find(([, st]) => {
       if (!st) return false;
       const status = String(st.status || '').toLowerCase();
@@ -4254,12 +4287,18 @@ async function logExamCodeViolationLocked(req: Request, res: Response, code: str
   const isGrace = gracePeriodSec > 0 && elapsedSec < gracePeriodSec;
 
   const currentTimeline = Array.isArray(attempt.violation_timeline) ? attempt.violation_timeline : [];
+  const isWarningModeNoFace = proctorCfg.no_face_points === 0;
+  const isProctorWarningType = (t: string) =>
+    t === 'looking_away' || (t === 'no_face' && isWarningModeNoFace);
+  const warningsPerViol = proctorCfg.look_away_warnings_per_violation || 3;
+
   const clientIdemKey = typeof req.body?.idempotency_key === 'string' && req.body.idempotency_key.trim()
     ? req.body.idempotency_key.trim().slice(0, 80)
     : null;
   if (clientIdemKey && currentTimeline.some((it: any) => it?.idempotency_key === clientIdemKey)) {
     const curPts = Number(attempt.violation_count) || 0;
-    const lookAwayCnt = currentTimeline.filter((it: any) => String(it?.type || '') === 'looking_away' && !it?.in_grace_period).length;
+    const warnTotal = currentTimeline.filter((it: any) => isProctorWarningType(String(it?.type || '')) && !it?.in_grace_period).length;
+    const warnInCycle = warnTotal % warningsPerViol;
     res.json({
       success: true,
       duplicate: true,
@@ -4267,8 +4306,9 @@ async function logExamCodeViolationLocked(req: Request, res: Response, code: str
       count: curPts,
       max_violations: maxViolations,
       remaining_points: Math.max(0, maxViolations - curPts),
-      warning_count: lookAwayCnt,
-      look_away_warnings_per_violation: proctorCfg.look_away_warnings_per_violation,
+      warning_count: warnTotal,
+      warnings_in_cycle: warnInCycle,
+      look_away_warnings_per_violation: warningsPerViol,
       suspended: attempt.status === 'suspended',
       terminated: attempt.status === 'terminated_cheating' || attempt.status === 'terminated_violation' || attempt.status === 'suspended',
       auto_submitted: attempt.status === 'auto_submitted_violation',
@@ -4278,7 +4318,7 @@ async function logExamCodeViolationLocked(req: Request, res: Response, code: str
 
   const currentCount = Number(attempt.violation_count) || 0;
   if (isCameraViolationDisabled) {
-    const lookAwayCnt = currentTimeline.filter((it: any) => String(it?.type || '') === 'looking_away' && !it?.in_grace_period).length;
+    const warnTotal = currentTimeline.filter((it: any) => isProctorWarningType(String(it?.type || '')) && !it?.in_grace_period).length;
     res.json({
       success: true,
       ignored_camera_off: true,
@@ -4287,8 +4327,9 @@ async function logExamCodeViolationLocked(req: Request, res: Response, code: str
       count: currentCount,
       max_violations: maxViolations,
       remaining_points: Math.max(0, maxViolations - currentCount),
-      warning_count: lookAwayCnt,
-      look_away_warnings_per_violation: proctorCfg.look_away_warnings_per_violation,
+      warning_count: warnTotal,
+      warnings_in_cycle: warnTotal % warningsPerViol,
+      look_away_warnings_per_violation: warningsPerViol,
       suspended: false,
       terminated: false,
       auto_submitted: false,
@@ -4297,15 +4338,15 @@ async function logExamCodeViolationLocked(req: Request, res: Response, code: str
     return;
   }
 
-  const priorLookAwayWarnings = currentTimeline.filter((it: any) => String(it?.type || '') === 'looking_away' && !it?.in_grace_period).length;
-  const isLookingAway = violationType === 'looking_away';
-  const nextLookAwayWarnings = (!isGrace && isLookingAway) ? priorLookAwayWarnings + 1 : priorLookAwayWarnings;
+  const priorWarnings = currentTimeline.filter((it: any) => isProctorWarningType(String(it?.type || '')) && !it?.in_grace_period).length;
+  const isWarningEvent = isProctorWarningType(violationType);
+  const nextWarnings = (!isGrace && isWarningEvent) ? priorWarnings + 1 : priorWarnings;
   const isImmediateSuspendCamera = !isGrace && (violationType === 'camera_covered' || violationType === 'camera_disabled');
 
   let pointsAdded = 0;
   if (!isGrace) {
-    if (isLookingAway) {
-      pointsAdded = (nextLookAwayWarnings % proctorCfg.look_away_warnings_per_violation === 0)
+    if (isWarningEvent) {
+      pointsAdded = (nextWarnings % warningsPerViol === 0)
         ? proctorCfg.look_away_points
         : 0;
     } else if (violationType === 'no_face') {
@@ -4470,11 +4511,12 @@ async function logExamCodeViolationLocked(req: Request, res: Response, code: str
     count: newCount,
     max_violations: maxViolations,
     remaining_points: Math.max(0, maxViolations - newCount),
-    warning_count: nextLookAwayWarnings,
-    look_away_warnings_per_violation: proctorCfg.look_away_warnings_per_violation,
+    warning_count: nextWarnings,
+    warnings_in_cycle: nextWarnings % warningsPerViol,
+    look_away_warnings_per_violation: warningsPerViol,
     in_grace_period: isGrace,
     suspended: shouldSuspend,
-    terminated: shouldTerminate || shouldSuspend,
+    terminated: shouldTerminate || shouldSuspend || shouldAutoSubmit,
     auto_submitted: shouldAutoSubmit,
     violation_action: violationAction,
     message: shouldSuspend
@@ -4487,8 +4529,8 @@ async function logExamCodeViolationLocked(req: Request, res: Response, code: str
           ? `Maximum violation points (${maxViolations}/${maxViolations}) reached. Exam closed and saved answers submitted.`
           : shouldTerminate
             ? `Exam auto-terminated due to reaching ${maxViolations} violation points.`
-            : isLookingAway && pointsAdded === 0
-              ? `Look-away warning ${((nextLookAwayWarnings - 1) % proctorCfg.look_away_warnings_per_violation) + 1}/${proctorCfg.look_away_warnings_per_violation} recorded. Remaining limit: ${Math.max(0, maxViolations - newCount)}/${maxViolations} points.`
+            : isWarningEvent && pointsAdded === 0
+              ? `Camera warning ${((nextWarnings - 1) % warningsPerViol) + 1}/${warningsPerViol} recorded. Remaining limit: ${Math.max(0, maxViolations - newCount)}/${maxViolations} points.`
               : `Violation recorded (+${pointsAdded} pt${pointsAdded === 1 ? '' : 's'}). Points: ${newCount}/${maxViolations} (Remaining limit: ${Math.max(0, maxViolations - newCount)}).`,
   });
 }
@@ -4780,6 +4822,7 @@ export async function saveExamCodeAnswer(req: Request, res: Response): Promise<v
           pausedAtMs: clkSave.paused_at_ms,
           accumulatedPausedMs: clkSave.accumulated_paused_ms,
           maxTotalRemainingSeconds: clkSave.remaining_seconds,
+          examEndMs: clkSave.adjusted_end_time_ms,
         }
       );
       for (const qRow of examQuestions) {
@@ -5000,6 +5043,7 @@ export async function getExamCodeResumeState(req: Request, res: Response): Promi
           pausedAtMs: examClockResume.paused_at_ms,
           accumulatedPausedMs: examClockResume.accumulated_paused_ms,
           maxTotalRemainingSeconds: examClockResume.remaining_seconds,
+          examEndMs: examClockResume.adjusted_end_time_ms,
         }
       );
       if (attempt.id) {
@@ -5104,6 +5148,8 @@ export async function advanceExamSection(req: Request, res: Response): Promise<v
       isPaused: advClk.paused,
       pausedAtMs: advClk.paused_at_ms,
       accumulatedPausedMs: advClk.accumulated_paused_ms,
+      maxTotalRemainingSeconds: advClk.remaining_seconds,
+      examEndMs: advClk.adjusted_end_time_ms,
     }
   );
   const currentServerSec = String(preCheckTimers.active_section || fromSection || '').trim();
@@ -5191,6 +5237,8 @@ export async function advanceExamSection(req: Request, res: Response): Promise<v
       isPaused: advClk.paused,
       pausedAtMs: advClk.paused_at_ms,
       accumulatedPausedMs: advClk.accumulated_paused_ms,
+      maxTotalRemainingSeconds: advClk.remaining_seconds,
+      examEndMs: advClk.adjusted_end_time_ms,
     }
   );
 

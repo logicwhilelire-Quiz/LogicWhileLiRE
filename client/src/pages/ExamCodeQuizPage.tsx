@@ -264,7 +264,10 @@ export default function QuizPage() {
   const [showViolationModal, setShowViolationModal] = useState(false)
   const [violationMsg, setViolationMsg] = useState('')
   const [faceStatus, setFaceStatus] = useState<FaceStatus>('loading')
+  const faceStatusRef = useRef<FaceStatus>('loading')
   const faceAnomalyStartRef = useRef<{ status: FaceStatus; startedAt: number; lastLoggedAt: number } | null>(null)
+  const faceIncidentTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const latestLogViolationRef = useRef<((type: string, msg: string, opts?: { countAsStrike?: boolean }) => void) | null>(null)
   const [showProctoringAlert, setShowProctoringAlert] = useState(false)
   const proctorAlertTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   const securityNoticeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
@@ -674,7 +677,14 @@ export default function QuizPage() {
               expired: exp,
               status: st,
             }
-            if (!exp && st === 'active') nextDeadlinesInit[secName] = initNowSynced + remSecs * 1000
+            if (!exp && st === 'active') {
+              nextDeadlinesInit[secName] =
+                secEntriesInit.length === 1 && endTimeMsRef.current > 0
+                  ? endTimeMsRef.current
+                  : (endTimeMsRef.current > 0
+                    ? Math.min(initNowSynced + remSecs * 1000, endTimeMsRef.current)
+                    : initNowSynced + remSecs * 1000)
+            }
           } else {
             const explicitSecs = metaDurMap.get(secName.toLowerCase())
             const allocSecs = explicitSecs || (secEntriesInit.length === 1
@@ -686,7 +696,14 @@ export default function QuizPage() {
               expired: false,
               status: secIdx === 0 ? 'active' : 'pending',
             }
-            if (secIdx === 0) nextDeadlinesInit[secName] = initNowSynced + allocSecs * 1000
+            if (secIdx === 0) {
+              nextDeadlinesInit[secName] =
+                secEntriesInit.length === 1 && endTimeMsRef.current > 0
+                  ? endTimeMsRef.current
+                  : (endTimeMsRef.current > 0
+                    ? Math.min(initNowSynced + allocSecs * 1000, endTimeMsRef.current)
+                    : initNowSynced + allocSecs * 1000)
+            }
           }
         })
         sectionTimersRef.current = builtTimers
@@ -1267,13 +1284,14 @@ export default function QuizPage() {
     const serverAutoSubmitted = serverData.auto_submitted === true
     const warnCount = Number(serverData.warning_count ?? 0)
     const warnPerViol = Number(serverData.look_away_warnings_per_violation ?? session?.proctoringConfig?.look_away_warnings_per_violation ?? 3)
+    const cycleWarn = typeof serverData.warnings_in_cycle === 'number'
+      ? serverData.warnings_in_cycle
+      : (serverData.points_added === 0 ? warnCount % warnPerViol : 0)
 
     violationRef.current = serverCount
     setViolationCount(serverCount)
-    if (warnCount > 0) {
-      cameraWarningCountRef.current = warnCount
-      setCameraWarningCount(warnCount)
-    }
+    cameraWarningCountRef.current = cycleWarn
+    setCameraWarningCount(cycleWarn)
 
     // Broadcast authoritative server count over Realtime WebSocket for invigilator alert
     if (realtimeChannelRef.current) {
@@ -1325,8 +1343,9 @@ export default function QuizPage() {
     }
 
     if (serverData.points_added === 0 && !serverData.ignored_camera_off) {
-      const warnStep = warnCount > 0 ? ((warnCount - 1) % warnPerViol) + 1 : 1
-      triggerSecurityNotice(`LOOK-AWAY WARNING ${warnStep}/${warnPerViol}: ${msg} (Remaining limit: ${remainingPts}/${maxStrikes} points)`)
+      const warnStep = cycleWarn > 0 ? cycleWarn : (warnCount > 0 ? ((warnCount - 1) % warnPerViol) + 1 : 1)
+      const label = type === 'no_face' ? 'CAMERA WARNING' : 'LOOK-AWAY WARNING'
+      triggerSecurityNotice(`${label} ${warnStep}/${warnPerViol}: ${msg} (3 warnings = 1 violation • Violations: ${serverCount}/${maxStrikes})`)
       return
     }
 
@@ -1344,6 +1363,7 @@ export default function QuizPage() {
     if (violationModalTimerRef.current) clearTimeout(violationModalTimerRef.current)
     violationModalTimerRef.current = setTimeout(() => setShowViolationModal(false), 3000)
   }, [session, examCode, hallTicket, isTerminated, submitting, handleForceTermination, handleSubmit, triggerSecurityNotice])
+  latestLogViolationRef.current = logViolation
 
   /* ── Strict Exam Security Listeners (Phase 1 Comprehensive Lockdown) ── */
   useEffect(() => {
@@ -2300,6 +2320,10 @@ export default function QuizPage() {
       }
 
       if (computedRem <= 0) {
+        sectionAdvancingRef.current = false
+        setPendingAdvanceSection(null)
+        setShowSubmitModal(false)
+        setShowFullscreenOverlay(false)
         latestHandleSubmitRef.current()
         return
       }
@@ -2315,9 +2339,16 @@ export default function QuizPage() {
         if (curEntry) {
           const isSingleSectionExam = Object.keys(prevMap).length === 1
           if (!curEntry.expired && !sectionDeadlineMsRef.current[curSec]) {
-            sectionDeadlineMsRef.current[curSec] = isSingleSectionExam && activeEndMs > 0 ? activeEndMs : (nowSynced + curEntry.remaining * 1000)
+            const rawInitDeadline = nowSynced + curEntry.remaining * 1000
+            sectionDeadlineMsRef.current[curSec] = isSingleSectionExam && activeEndMs > 0
+              ? activeEndMs
+              : (activeEndMs > 0 ? Math.min(rawInitDeadline, activeEndMs) : rawInitDeadline)
           }
-          const deadlineMs = isSingleSectionExam && activeEndMs > 0 ? activeEndMs : sectionDeadlineMsRef.current[curSec]
+          const deadlineMs = isSingleSectionExam && activeEndMs > 0
+            ? activeEndMs
+            : (sectionDeadlineMsRef.current[curSec] && activeEndMs > 0
+              ? Math.min(sectionDeadlineMsRef.current[curSec], activeEndMs)
+              : sectionDeadlineMsRef.current[curSec])
           const rawNextRem = curEntry.expired
             ? 0
             : deadlineMs
@@ -2378,7 +2409,14 @@ export default function QuizPage() {
                         expired: exp,
                         status: st,
                       }
-                      if (!exp && st === 'active') nextAdvDeadlines[sn] = advNowSynced + remSecs * 1000
+                      if (!exp && st === 'active') {
+                        const secKeys = Object.keys(advData.section_timers.sections)
+                        nextAdvDeadlines[sn] = secKeys.length === 1 && endTimeMsRef.current > 0
+                          ? endTimeMsRef.current
+                          : (endTimeMsRef.current > 0
+                            ? Math.min(advNowSynced + remSecs * 1000, endTimeMsRef.current)
+                            : advNowSynced + remSecs * 1000)
+                      }
                     }
                     sectionTimersRef.current = syncedMap
                     sectionDeadlineMsRef.current = nextAdvDeadlines
@@ -2419,7 +2457,8 @@ export default function QuizPage() {
                   const nextQ = latestSess.questions[nextIdx]
                   const nextSecName = (nextQ.section || nextQ.module_name || nextQ.topic || 'General').trim() || 'General'
                   const remFallback = updatedMap[nextSecName]?.remaining || 600
-                  sectionDeadlineMsRef.current[nextSecName] = Date.now() + serverClockOffsetRef.current + remFallback * 1000
+                  const rawNextDeadline = Date.now() + serverClockOffsetRef.current + remFallback * 1000
+                  sectionDeadlineMsRef.current[nextSecName] = activeEndMs > 0 ? Math.min(rawNextDeadline, activeEndMs) : rawNextDeadline
                   currentQRef.current = nextIdx
                   setCurrentQ(nextIdx)
                 } else {
@@ -2456,24 +2495,40 @@ export default function QuizPage() {
 
 
 
-  /* ── Face proctoring (Camera-off immediate Violation #1 + clear warning when person not visible) ── */
+  useEffect(() => {
+    return () => {
+      if (faceIncidentTimerRef.current) clearTimeout(faceIncidentTimerRef.current)
+    }
+  }, [])
+
+  /* ── Face proctoring (Continuous 3s no_face -> 1 warning, 3 warnings -> 1 violation, multiple_faces -> 1 violation) ── */
   const handleFaceStatus = useCallback((status: FaceStatus) => {
     setTimeout(() => {
+      faceStatusRef.current = status
       setFaceStatus(status)
+      const clearAnomalyTimer = () => {
+        if (faceIncidentTimerRef.current) {
+          clearTimeout(faceIncidentTimerRef.current)
+          faceIncidentTimerRef.current = null
+        }
+      }
       if (status === 'ok') {
         cameraWasVerifiedRef.current = true
+        clearAnomalyTimer()
         faceAnomalyStartRef.current = null
         setShowProctoringAlert(false)
         return
       }
       if (status === 'loading' || status === 'detector_error') {
+        clearAnomalyTimer()
         faceAnomalyStartRef.current = null
         return
       }
 
       const now = Date.now()
       const cfg = sessionRef.current?.proctoringConfig
-      if (sessionRef.current?.proctoringEnabled === false || cfg?.proctoring_enabled === false) {
+      if (sessionRef.current?.proctoringEnabled === false || cfg?.proctoring_enabled === false || isExamPausedRef.current) {
+        clearAnomalyTimer()
         faceAnomalyStartRef.current = null
         setShowProctoringAlert(false)
         return
@@ -2484,6 +2539,7 @@ export default function QuizPage() {
         (status === 'multiple' && cfg?.detect_multiple_faces === false) ||
         ((status === 'camera_disabled' || status === 'camera_covered') && cfg?.detect_camera_off === false)
       ) {
+        clearAnomalyTimer()
         faceAnomalyStartRef.current = null
         setShowProctoringAlert(false)
         return
@@ -2491,13 +2547,14 @@ export default function QuizPage() {
       // Respect opening Grace Time before flashing violation warnings or firing strikes
       const graceSec = Number(cfg?.grace_period_seconds ?? 0)
       if (graceSec > 0 && sessionStartedAtRef.current > 0 && now - sessionStartedAtRef.current < graceSec * 1000) {
+        clearAnomalyTimer()
         faceAnomalyStartRef.current = null
         setShowProctoringAlert(false)
         return
       }
 
-      const noFaceMs = Math.max(1000, Number(cfg?.no_face_seconds ?? 3) * 1000 + 100)
-      const camOffSuspendMs = Math.max(1000, Number(cfg?.camera_off_suspend_seconds ?? 3) * 1000 + 100)
+      const noFaceMs = Math.max(1000, Number(cfg?.no_face_seconds ?? 3) * 1000)
+      const camOffSuspendMs = Math.max(1000, Number(cfg?.camera_off_suspend_seconds ?? 3) * 1000)
       const persistMs =
         status === 'camera_disabled' || status === 'camera_covered'
           ? camOffSuspendMs
@@ -2509,10 +2566,39 @@ export default function QuizPage() {
           ? noFaceMs
           : status === 'looking_away'
           ? 1500
-          : 3100
+          : 3000
+
+      const dispatchContinuousIncident = (st: FaceStatus) => {
+        if (hasTerminatedRef.current || isSubmittingRef.current || isExamPausedRef.current) return
+        if (faceStatusRef.current !== st) return
+        const anchor = faceAnomalyStartRef.current
+        if (!anchor || anchor.status !== st || anchor.lastLoggedAt > 0) return
+        faceAnomalyStartRef.current = { ...anchor, lastLoggedAt: Date.now() }
+        const dispatchLog = latestLogViolationRef.current || logViolation
+        if (st === 'camera_covered') {
+          dispatchLog('camera_covered', 'Camera covered continuously (>3s) — exam suspended immediately')
+          triggerBriefProctorAlert()
+        } else if (st === 'camera_disabled') {
+          dispatchLog('camera_disabled', 'Camera turned off or disconnected (>3s) — exam suspended immediately')
+          triggerBriefProctorAlert()
+        } else if (st === 'camera_movement') {
+          dispatchLog('camera_movement', 'Excessive camera or head movement detected — keep camera steady and face centered', { countAsStrike: false })
+          triggerBriefProctorAlert()
+        } else if (st === 'multiple') {
+          dispatchLog('multiple_faces', 'Two or more faces detected in camera frame')
+          triggerBriefProctorAlert()
+        } else if (st === 'no_face') {
+          dispatchLog('no_face', 'No face detected continuously for 3 seconds')
+          triggerBriefProctorAlert()
+        } else if (st === 'looking_away') {
+          dispatchLog('looking_away', 'Looking away from exam screen')
+          triggerBriefProctorAlert()
+        }
+      }
 
       const prev = faceAnomalyStartRef.current
       if (!prev || prev.status !== status) {
+        clearAnomalyTimer()
         faceAnomalyStartRef.current = { status, startedAt: now, lastLoggedAt: 0 }
         if (
           status === 'multiple' ||
@@ -2524,7 +2610,13 @@ export default function QuizPage() {
         ) {
           triggerBriefProctorAlert()
         }
-        if (persistMs > 0) return
+        if (persistMs > 0) {
+          faceIncidentTimerRef.current = setTimeout(() => {
+            faceIncidentTimerRef.current = null
+            dispatchContinuousIncident(status)
+          }, persistMs)
+          return
+        }
       }
 
       const anchor = faceAnomalyStartRef.current || { status, startedAt: now, lastLoggedAt: 0 }
@@ -2532,27 +2624,7 @@ export default function QuizPage() {
       if (anchor.lastLoggedAt > 0 || now - anchor.startedAt < persistMs) {
         return
       }
-      faceAnomalyStartRef.current = { ...anchor, lastLoggedAt: now }
-
-      if (status === 'camera_covered') {
-        logViolation('camera_covered', 'Camera covered continuously (>3s) — exam suspended immediately')
-        triggerBriefProctorAlert()
-      } else if (status === 'camera_disabled') {
-        logViolation('camera_disabled', 'Camera turned off or disconnected (>3s) — exam suspended immediately')
-        triggerBriefProctorAlert()
-      } else if (status === 'camera_movement') {
-        logViolation('camera_movement', 'Excessive camera or head movement detected — keep camera steady and face centered', { countAsStrike: false })
-        triggerBriefProctorAlert()
-      } else if (status === 'multiple') {
-        logViolation('multiple_faces', 'Two or more faces detected in camera frame')
-        triggerBriefProctorAlert()
-      } else if (status === 'no_face') {
-        logViolation('no_face', 'No face detected in camera frame for more than 3 seconds')
-        triggerBriefProctorAlert()
-      } else if (status === 'looking_away') {
-        logViolation('looking_away', 'Looking away from exam screen')
-        triggerBriefProctorAlert()
-      }
+      dispatchContinuousIncident(status)
     }, 0)
   }, [logViolation, triggerBriefProctorAlert])
 
@@ -4051,7 +4123,7 @@ export default function QuizPage() {
                 : 'Your camera is turned off or permission was revoked. Turning off the camera logs an integrity strike. Enable camera access in browser site permissions to continue.'}
             </p>
             <div style={{ fontSize: '0.76rem', color: '#FDE68A', fontWeight: 700, padding: '8px 12px', borderRadius: 8, background: 'rgba(245, 158, 11, 0.12)', border: '1px solid rgba(245, 158, 11, 0.35)', marginBottom: 14 }}>
-              Live Proctoring Active (Strikes: {violationCount}/{session?.violationThreshold || 3}) • Keep webcam ON to unlock answering.
+              Live Proctoring Active (Violations: {violationCount}/{session?.violationThreshold || 3}) • Keep webcam ON to unlock answering.
             </div>
             <button
               type="button"
@@ -4114,12 +4186,12 @@ export default function QuizPage() {
                 : faceStatus === 'camera_disabled'
                   ? 'WARNING: Camera disconnected or turned off! Restore camera immediately or exam will auto-suspend.'
                   : faceStatus === 'multiple'
-                    ? `WARNING: Multiple faces detected in frame (Violation ${violationCount}/${session?.violationThreshold || 3})`
+                    ? `MULTIPLE FACES DETECTED: Counts as 1 violation (${violationCount}/${session?.violationThreshold || 3})`
                     : faceStatus === 'camera_movement'
                       ? `WARNING: Excessive camera/head movement detected! Keep camera steady (Violations: ${violationCount}/${session?.violationThreshold || 3})`
                       : faceStatus === 'no_face'
-                        ? `WARNING: No person visible in camera! Keep your face centered or Violation ${Math.min((session?.violationThreshold || 3), violationCount + 1)} will count (Violations: ${violationCount}/${session?.violationThreshold || 3})`
-                        : `Look-away warning — keep focus on screen (every ${session?.proctoringConfig?.look_away_warnings_per_violation || 3} warnings = 1 violation pt)`}
+                        ? `Face not visible — 3s continuous triggers 1 warning (Warn: ${cameraWarningCount}/${session?.proctoringConfig?.look_away_warnings_per_violation || 3}, Violations: ${violationCount}/${session?.violationThreshold || 3})`
+                        : `Look-away warning — ${session?.proctoringConfig?.look_away_warnings_per_violation || 3} warnings = 1 violation (Warn: ${cameraWarningCount}/${session?.proctoringConfig?.look_away_warnings_per_violation || 3})`}
             </span>
           </motion.div>
         )}

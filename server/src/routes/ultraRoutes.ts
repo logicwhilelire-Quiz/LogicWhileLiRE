@@ -2075,8 +2075,8 @@ router.post(
       is_leaderboard_public = true,
       max_violations = 3,
       grace_period_seconds = 0,
-      no_face_points = 1,
-      multi_face_points = 2,
+      no_face_points = 0,
+      multi_face_points = 1,
       look_away_warnings_per_violation = 3,
       look_away_points = 1,
       camera_off_suspend_seconds = 3,
@@ -2172,8 +2172,8 @@ router.post(
           detect_camera_off: detect_camera_off !== false,
           max_violation_points: Number(max_violations) || 3,
           grace_period_seconds: Math.max(0, Number(grace_period_seconds) || 0),
-          no_face_points: no_face_points !== undefined ? Number(no_face_points) : 1,
-          multi_face_points: multi_face_points !== undefined ? Number(multi_face_points) : 2,
+          no_face_points: no_face_points !== undefined ? Number(no_face_points) : 0,
+          multi_face_points: multi_face_points !== undefined ? Number(multi_face_points) : 1,
           look_away_warnings_per_violation: look_away_warnings_per_violation !== undefined ? Number(look_away_warnings_per_violation) : 3,
           look_away_points: look_away_points !== undefined ? Number(look_away_points) : 1,
           camera_off_suspend_seconds: camera_off_suspend_seconds !== undefined ? Number(camera_off_suspend_seconds) : 3,
@@ -2779,6 +2779,7 @@ router.get(
                   pausedAtMs: clockPreview.paused_at_ms,
                   accumulatedPausedMs: clockPreview.accumulated_paused_ms,
                   maxTotalRemainingSeconds: clockPreview.remaining_seconds,
+                  examEndMs: clockPreview.adjusted_end_time_ms,
                 }
               );
             }

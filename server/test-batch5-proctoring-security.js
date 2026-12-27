@@ -126,14 +126,35 @@ function requestJson(serverUrl, method, urlPath, headers = {}, body = null) {
     assert.strictEqual(unauthReentry.status, 401, 'Unauthenticated allow-reentry must return 401');
     console.log('PASS Check 1: Admin & Inspector route guards reject unauthenticated/student requests');
 
-    // Check 2: Violations increment and auto-terminate cleanly at admin max_violations (3)
+    // Check 2: Violations increment (3 warnings -> 1 violation, multiple_faces -> 1 violation) and auto-terminate cleanly at max_violations (3)
+    const w1 = await requestJson(baseUrl, 'POST', `/api/exam-code/${code}/violation`, {}, {
+      candidateId: hallTicket,
+      violationType: 'no_face',
+      notes: 'No face detected continuously for 3 seconds',
+    });
+    assert.strictEqual(w1.status, 200);
+    assert.strictEqual(w1.body.violation_count, 0);
+    assert.strictEqual(w1.body.warnings_in_cycle, 1);
+    assert.strictEqual(w1.body.terminated, false);
+
+    const w2 = await requestJson(baseUrl, 'POST', `/api/exam-code/${code}/violation`, {}, {
+      candidateId: hallTicket,
+      violationType: 'no_face',
+      notes: 'No face detected continuously for 3 seconds',
+    });
+    assert.strictEqual(w2.status, 200);
+    assert.strictEqual(w2.body.violation_count, 0);
+    assert.strictEqual(w2.body.warnings_in_cycle, 2);
+    assert.strictEqual(w2.body.terminated, false);
+
     const v1 = await requestJson(baseUrl, 'POST', `/api/exam-code/${code}/violation`, {}, {
       candidateId: hallTicket,
       violationType: 'no_face',
-      notes: 'Face not visible. Please open/adjust your camera',
+      notes: 'No face detected continuously for 3 seconds',
     });
     assert.strictEqual(v1.status, 200);
     assert.strictEqual(v1.body.violation_count, 1);
+    assert.strictEqual(v1.body.warnings_in_cycle, 0);
     assert.strictEqual(v1.body.terminated, false);
 
     const v2 = await requestJson(baseUrl, 'POST', `/api/exam-code/${code}/violation`, {}, {
@@ -153,7 +174,7 @@ function requestJson(serverUrl, method, urlPath, headers = {}, body = null) {
     assert.strictEqual(v3.status, 200);
     assert.strictEqual(v3.body.violation_count, 3);
     assert.strictEqual(v3.body.terminated, true, 'Strike #3 reaching max_violations=3 must auto-terminate session');
-    console.log('PASS Check 2: Violations increment cleanly and auto-terminate at admin-configured limit (3/3)');
+    console.log('PASS Check 2: 3 no_face warnings -> 1 violation, multiple_faces -> 1 violation, 3/3 auto-terminates');
 
     // Check 3: Inspector approves re-entry -> restores in_progress, preserves answers + remaining time
     const reentry = await requestJson(
@@ -197,7 +218,7 @@ function requestJson(serverUrl, method, urlPath, headers = {}, body = null) {
       path.join(__dirname, '..', 'client', 'src', 'pages', 'ExamCodeQuizPage.tsx'),
       'utf8'
     );
-    assert.ok(examPageSrc.includes('Person not visible in camera'), 'Exact no-face prompt required');
+    assert.ok(examPageSrc.includes('Face not visible'), 'Exact no-face prompt required');
     assert.ok(examPageSrc.includes('stopAllMediaStreams'), 'Camera cleanup handler required on exit/submit');
     assert.ok(examPageSrc.includes('escape_key'), 'Escape key violation handler required');
 
