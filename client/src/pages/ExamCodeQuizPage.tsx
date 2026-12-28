@@ -273,6 +273,9 @@ export default function QuizPage() {
   const securityNoticeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   const violationModalTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   const adminWarningTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const whisperTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const broadcastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const sectionPreviewTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
 
   const triggerBriefProctorAlert = useCallback(() => {
     setShowProctoringAlert(true)
@@ -393,6 +396,14 @@ export default function QuizPage() {
   const sectionTimersRef = useRef<Record<string, { remaining: number; total: number; expired: boolean; status?: 'pending' | 'active' | 'locked' | 'completed' }>>({})
   const sectionEpochRef = useRef(0)
   const [sectionLockNotice, setSectionLockNotice] = useState('')
+  const [sectionTransitionBanner, setSectionTransitionBanner] = useState<{
+    phase: 'completed' | 'starting';
+    completedSection?: string;
+    nextSection: string;
+    questionCount: number;
+    marks: number;
+    durationMinutes: number;
+  } | null>(null)
   const [pendingAdvanceSection, setPendingAdvanceSection] = useState<string | null>(null)
   const sectionAdvancingRef = useRef(false)
   const [lastAutoSavedAt, setLastAutoSavedAt] = useState<string>('')
@@ -718,6 +729,23 @@ export default function QuizPage() {
         if (firstActiveIdx >= 0) {
           currentQRef.current = firstActiveIdx
           setCurrentQ(firstActiveIdx)
+        }
+        const activeSecKey = Object.keys(builtTimers).find((sn) => builtTimers[sn]?.status === 'active') || secEntriesInit[0]?.[0]
+        if (activeSecKey) {
+          const activeQsInSec = randomizedQuestions.filter(
+            (q) => ((q.section || q.module_name || q.topic || 'General').trim() || 'General') === activeSecKey
+          )
+          const secMarks = activeQsInSec.reduce((s, q) => s + (q.type === 'essay' ? 0 : (Number(q.marks) || 1)), 0)
+          const secDurMin = Math.max(1, Math.round((builtTimers[activeSecKey]?.total || initialTimeLeft) / 60))
+          setSectionTransitionBanner({
+            phase: 'starting',
+            nextSection: activeSecKey,
+            questionCount: activeQsInSec.length || (secGroupsInit.get(activeSecKey) || 0),
+            marks: secMarks,
+            durationMinutes: secDurMin,
+          })
+          if (sectionPreviewTimerRef.current) clearTimeout(sectionPreviewTimerRef.current)
+          sectionPreviewTimerRef.current = setTimeout(() => setSectionTransitionBanner(null), 3000)
         }
       } catch { }
 
@@ -1724,15 +1752,18 @@ export default function QuizPage() {
             timestamp: new Date().toISOString(),
           }, ...prev])
           setUnreadCommsCount(prev => prev + 1)
-          setTimeout(() => setBroadcastBanner(''), 12000)
+          if (broadcastTimerRef.current) clearTimeout(broadcastTimerRef.current)
+          broadcastTimerRef.current = setTimeout(() => setBroadcastBanner(''), 3000)
         }
       })
       .on('broadcast', { event: 'admin_message' }, payload => {
         const data = payload.payload as { hallTicket?: string; message?: string; inspectorName?: string }
-        if (!data?.hallTicket || data.hallTicket === hallTicket) {
+        if (!data?.hallTicket || String(data.hallTicket).toUpperCase() === String(hallTicket).toUpperCase()) {
           if (data?.message) {
             setWhisperNotice({ message: data.message, inspectorName: data.inspectorName || 'Exam Invigilator' })
             soundFx.playProctorBroadcastChime()
+            if (whisperTimerRef.current) clearTimeout(whisperTimerRef.current)
+            whisperTimerRef.current = setTimeout(() => setWhisperNotice(null), 3000)
             setProctorCommsLog(prev => [{
               id: `wh-${Date.now()}`,
               type: 'whisper',
@@ -2143,6 +2174,35 @@ export default function QuizPage() {
       activeSocket.on('monitor:request_snapshots', () => {
         emitCameraSnapshot(true)
       })
+      activeSocket.on('admin_warning', (data: any) => {
+        const targetHt = String(data?.hallTicket || '').toUpperCase().trim()
+        const myHt = String(hallTicket || '').toUpperCase().trim()
+        if (!targetHt || !myHt || targetHt === myHt) {
+          setAdminWarningMsg(data?.message || 'Proctor Warning: Unusual activity detected on your terminal.')
+          setShowAdminWarning(true)
+          soundFx.playSecurityAlertTone()
+          if (adminWarningTimerRef.current) clearTimeout(adminWarningTimerRef.current)
+          adminWarningTimerRef.current = setTimeout(() => setShowAdminWarning(false), 3000)
+        }
+      })
+      activeSocket.on('admin_message', (data: any) => {
+        const targetHt = String(data?.hallTicket || '').toUpperCase().trim()
+        const myHt = String(hallTicket || '').toUpperCase().trim()
+        if ((!targetHt || !myHt || targetHt === myHt) && data?.message) {
+          setWhisperNotice({ message: data.message, inspectorName: data.inspectorName || 'Exam Invigilator' })
+          soundFx.playProctorBroadcastChime()
+          if (whisperTimerRef.current) clearTimeout(whisperTimerRef.current)
+          whisperTimerRef.current = setTimeout(() => setWhisperNotice(null), 3000)
+        }
+      })
+      activeSocket.on('admin_broadcast', (data: any) => {
+        if (data?.message) {
+          setBroadcastBanner(data.message)
+          soundFx.playProctorBroadcastChime()
+          if (broadcastTimerRef.current) clearTimeout(broadcastTimerRef.current)
+          broadcastTimerRef.current = setTimeout(() => setBroadcastBanner(''), 3000)
+        }
+      })
       activeSocket.on('EXAM_STOPPED', () => {
         if (!hasTerminatedRef.current && !submitting) {
           hasTerminatedRef.current = true
@@ -2382,13 +2442,29 @@ export default function QuizPage() {
           if (nowExpired && !sectionAdvancingRef.current) {
             sectionAdvancingRef.current = true
             sectionEpochRef.current += 1
-            setSectionLockNotice(`Time for section "${curSec}" ended. Answers saved and advancing...`)
-            setTimeout(() => setSectionLockNotice(''), 6000)
+            const transitionStartAt = Date.now()
+            setSectionTransitionBanner({
+              phase: 'completed',
+              completedSection: curSec,
+              nextSection: 'Next Section',
+              questionCount: 0,
+              marks: 0,
+              durationMinutes: 0,
+            })
 
               ; (async () => {
                 const latestSess = sessionRef.current || curSess
+                let targetNextIdx = -1
+                let nextBannerMeta: {
+                  phase: 'starting';
+                  completedSection: string;
+                  nextSection: string;
+                  questionCount: number;
+                  marks: number;
+                  durationMinutes: number;
+                } | null = null
                 try {
-                  // Bound answer flush to 1.2s so slow/flaky sync NEVER stalls next-section loading (50s–2m bug)
+                  // Bound answer flush to 1.2s so slow/flaky sync NEVER stalls next-section loading
                   await Promise.race([
                     syncPendingAnswers().catch(() => { }),
                     new Promise((r) => setTimeout(r, 1200)),
@@ -2428,6 +2504,7 @@ export default function QuizPage() {
                     sectionDeadlineMsRef.current = nextAdvDeadlines
                     setSectionTimers(syncedMap)
                     if (advData.all_expired) {
+                      setSectionTransitionBanner(null)
                       latestHandleSubmitRef.current()
                       return
                     }
@@ -2442,34 +2519,72 @@ export default function QuizPage() {
                     }
                     const targetActive = String(advData.active_section || '').trim().toLowerCase()
                     if (targetActive && targetActive !== curSec.toLowerCase()) {
-                      const nextIdx = mergedQuestions.findIndex((q) => {
+                      targetNextIdx = mergedQuestions.findIndex((q) => {
                         const sl = ((q.section || q.module_name || q.topic || 'General').trim() || 'General').toLowerCase()
                         return sl === targetActive
                       })
-                      if (nextIdx >= 0) {
-                        currentQRef.current = nextIdx
-                        setCurrentQ(nextIdx)
-                        return
+                      if (targetNextIdx >= 0) {
+                        const nextQObj = mergedQuestions[targetNextIdx]
+                        const canonNext = (nextQObj.section || nextQObj.module_name || nextQObj.topic || 'General').trim() || 'General'
+                        const nextSecQs = mergedQuestions.filter(
+                          (q) => ((q.section || q.module_name || q.topic || 'General').trim() || 'General') === canonNext
+                        )
+                        nextBannerMeta = {
+                          phase: 'starting',
+                          completedSection: curSec,
+                          nextSection: canonNext,
+                          questionCount: nextSecQs.length,
+                          marks: nextSecQs.reduce((s, q) => s + (q.type === 'essay' ? 0 : (Number(q.marks) || 1)), 0),
+                          durationMinutes: Math.max(1, Math.round((syncedMap[canonNext]?.total || 600) / 60)),
+                        }
                       }
                     }
                   }
                 } catch { /* fallback to local advance so student is never stuck at 00:00 */ }
 
-                const nextIdx = latestSess.questions.findIndex((q) => {
-                  const sl = (q.section || q.module_name || q.topic || 'General').trim() || 'General'
-                  return sl !== curSec && !updatedMap[sl]?.expired
-                })
-                if (nextIdx >= 0) {
-                  const nextQ = latestSess.questions[nextIdx]
-                  const nextSecName = (nextQ.section || nextQ.module_name || nextQ.topic || 'General').trim() || 'General'
-                  const remFallback = updatedMap[nextSecName]?.remaining || 600
-                  const rawNextDeadline = Date.now() + serverClockOffsetRef.current + remFallback * 1000
-                  sectionDeadlineMsRef.current[nextSecName] = activeEndMs > 0 ? Math.min(rawNextDeadline, activeEndMs) : rawNextDeadline
-                  currentQRef.current = nextIdx
-                  setCurrentQ(nextIdx)
-                } else {
-                  latestHandleSubmitRef.current()
+                if (targetNextIdx < 0) {
+                  const fallbackIdx = latestSess.questions.findIndex((q) => {
+                    const sl = (q.section || q.module_name || q.topic || 'General').trim() || 'General'
+                    return sl !== curSec && !updatedMap[sl]?.expired
+                  })
+                  if (fallbackIdx >= 0) {
+                    targetNextIdx = fallbackIdx
+                    const nextQ = latestSess.questions[fallbackIdx]
+                    const nextSecName = (nextQ.section || nextQ.module_name || nextQ.topic || 'General').trim() || 'General'
+                    const remFallback = updatedMap[nextSecName]?.remaining || 600
+                    const rawNextDeadline = Date.now() + serverClockOffsetRef.current + remFallback * 1000
+                    sectionDeadlineMsRef.current[nextSecName] = activeEndMs > 0 ? Math.min(rawNextDeadline, activeEndMs) : rawNextDeadline
+                    const nextSecQs = latestSess.questions.filter(
+                      (q) => ((q.section || q.module_name || q.topic || 'General').trim() || 'General') === nextSecName
+                    )
+                    nextBannerMeta = {
+                      phase: 'starting',
+                      completedSection: curSec,
+                      nextSection: nextSecName,
+                      questionCount: nextSecQs.length,
+                      marks: nextSecQs.reduce((s, q) => s + (q.type === 'essay' ? 0 : (Number(q.marks) || 1)), 0),
+                      durationMinutes: Math.max(1, Math.round((updatedMap[nextSecName]?.total || 600) / 60)),
+                    }
+                  } else {
+                    setSectionTransitionBanner(null)
+                    latestHandleSubmitRef.current()
+                    return
+                  }
                 }
+
+                // Hold total transition up to 3s while displaying Next Section preview banner, then switch cleanly to the next question
+                if (nextBannerMeta) {
+                  setSectionTransitionBanner(nextBannerMeta)
+                }
+                const elapsedMs = Date.now() - transitionStartAt
+                const waitMs = Math.max(0, 3000 - elapsedMs)
+                if (waitMs > 0) {
+                  await new Promise((r) => setTimeout(r, waitMs))
+                }
+                currentQRef.current = targetNextIdx
+                setCurrentQ(targetNextIdx)
+                if (sectionPreviewTimerRef.current) clearTimeout(sectionPreviewTimerRef.current)
+                sectionPreviewTimerRef.current = setTimeout(() => setSectionTransitionBanner(null), 1200)
               })().finally(() => {
                 sectionAdvancingRef.current = false
               })
@@ -2882,8 +2997,21 @@ export default function QuizPage() {
         const targetActive = String(advData.active_section || '').trim().toLowerCase()
         const nextIdx = nextQuestions.findIndex((q) => getSectionLabelForQuestion(q).trim().toLowerCase() === targetActive)
         if (nextIdx >= 0) {
+          const canonNext = getSectionLabelForQuestion(nextQuestions[nextIdx])
+          const nextSecQs = nextQuestions.filter((q) => getSectionLabelForQuestion(q) === canonNext)
+          setSectionTransitionBanner({
+            phase: 'starting',
+            completedSection: curSec,
+            nextSection: canonNext,
+            questionCount: nextSecQs.length,
+            marks: nextSecQs.reduce((s, q) => s + (q.type === 'essay' ? 0 : (Number(q.marks) || 1)), 0),
+            durationMinutes: Math.max(1, Math.round((syncedMap[canonNext]?.total || 600) / 60)),
+          })
+          await new Promise((r) => setTimeout(r, 3000))
           currentQRef.current = nextIdx
           setCurrentQ(nextIdx)
+          if (sectionPreviewTimerRef.current) clearTimeout(sectionPreviewTimerRef.current)
+          sectionPreviewTimerRef.current = setTimeout(() => setSectionTransitionBanner(null), 1200)
         }
       }
     } catch {
@@ -3678,8 +3806,8 @@ export default function QuizPage() {
           <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 3 }}>
             {session?.proctoringEnabled !== false ? (
               <>
-                <Suspense fallback={<div style={{ width: 142, height: 64, borderRadius: 8, background: 'rgba(15, 23, 42, 0.85)', border: '1px solid rgba(56, 189, 248, 0.28)', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: '0.62rem', color: '#94A3B8' }}>Cam loading…</div>}>
-                  <ExamFaceMonitor onStatusChange={handleFaceStatus} shape="card" width={142} height={64} active={!isTerminated && !submitting && !hasExitedExam} retryKey={camRetryKey} />
+                <Suspense fallback={<div style={{ width: 168, height: 78, borderRadius: 10, background: 'rgba(15, 23, 42, 0.85)', border: '2px solid rgba(56, 189, 248, 0.45)', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: '0.66rem', color: '#94A3B8' }}>Cam loading…</div>}>
+                  <ExamFaceMonitor onStatusChange={handleFaceStatus} shape="card" width={168} height={78} active={!isTerminated && !submitting && !hasExitedExam} retryKey={camRetryKey} />
                 </Suspense>
                 <span
                   style={{
@@ -3738,11 +3866,24 @@ export default function QuizPage() {
               display: 'inline-flex',
               alignItems: 'center',
               gap: 8,
-              padding: '5px 10px',
+              padding: '6px 12px',
               borderRadius: 10,
-              background: 'rgba(15, 23, 42, 0.65)',
+              background: violationCount > 0
+                ? 'rgba(127, 29, 29, 0.55)'
+                : cameraWarningCount > 0
+                ? 'rgba(120, 53, 15, 0.55)'
+                : 'rgba(15, 23, 42, 0.78)',
               backdropFilter: 'blur(12px)',
-              border: '1px solid rgba(148, 163, 184, 0.25)',
+              border: violationCount > 0
+                ? '1.5px solid rgba(248, 113, 113, 0.7)'
+                : cameraWarningCount > 0
+                ? '1.5px solid rgba(251, 191, 36, 0.7)'
+                : '1.5px solid rgba(56, 189, 248, 0.35)',
+              boxShadow: violationCount > 0
+                ? '0 0 14px rgba(239, 68, 68, 0.28)'
+                : cameraWarningCount > 0
+                ? '0 0 14px rgba(245, 158, 11, 0.25)'
+                : 'none',
               whiteSpace: 'nowrap',
             }}
           >
@@ -4303,6 +4444,68 @@ export default function QuizPage() {
       {isFullscreen ? (
         <>
           {renderSectionTabsBar()}
+          <AnimatePresence>
+            {sectionTransitionBanner && (
+              <motion.div
+                data-testid="section-transition-banner"
+                initial={{ opacity: 0, y: -12 }}
+                animate={{ opacity: 1, y: 0 }}
+                exit={{ opacity: 0, y: -12 }}
+                style={{
+                  position: 'relative',
+                  zIndex: 30,
+                  maxWidth: 1480,
+                  width: 'calc(100% - 36px)',
+                  margin: '6px auto 4px',
+                  padding: '12px 18px',
+                  borderRadius: 12,
+                  background: sectionTransitionBanner.phase === 'completed'
+                    ? 'linear-gradient(90deg, rgba(217, 119, 6, 0.94), rgba(234, 88, 12, 0.94))'
+                    : 'linear-gradient(90deg, rgba(15, 23, 42, 0.96), rgba(30, 58, 138, 0.95))',
+                  border: sectionTransitionBanner.phase === 'completed'
+                    ? '1.5px solid rgba(253, 224, 71, 0.7)'
+                    : '1.5px solid rgba(56, 189, 248, 0.65)',
+                  boxShadow: '0 8px 28px rgba(0, 0, 0, 0.35)',
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'space-between',
+                  flexWrap: 'wrap',
+                  gap: 10,
+                  color: '#FFFFFF',
+                }}
+              >
+                <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+                  <IconShield size={18} color="#FDE047" />
+                  <div>
+                    <div style={{ fontSize: '0.72rem', fontWeight: 800, letterSpacing: '0.07em', textTransform: 'uppercase', color: '#FDE047' }}>
+                      {sectionTransitionBanner.phase === 'completed'
+                        ? `Section Completed & Saved — ${sectionTransitionBanner.completedSection}`
+                        : sectionTransitionBanner.completedSection
+                        ? `Section "${sectionTransitionBanner.completedSection}" Finished • Starting Next Section`
+                        : 'Now Starting Exam Section'}
+                    </div>
+                    <div style={{ fontSize: '0.95rem', fontWeight: 800 }}>
+                      {sectionTransitionBanner.phase === 'completed'
+                        ? 'Saving answers and loading next section details (3s preview)...'
+                        : `${sectionTransitionBanner.nextSection} · ${sectionTransitionBanner.questionCount} Questions · ${sectionTransitionBanner.marks} Marks · ${sectionTransitionBanner.durationMinutes} Min`}
+                    </div>
+                  </div>
+                </div>
+                <span
+                  style={{
+                    fontSize: '0.74rem',
+                    fontWeight: 800,
+                    padding: '4px 10px',
+                    borderRadius: 999,
+                    background: 'rgba(255, 255, 255, 0.16)',
+                    border: '1px solid rgba(255, 255, 255, 0.3)',
+                  }}
+                >
+                  3s Section Preview
+                </span>
+              </motion.div>
+            )}
+          </AnimatePresence>
           {sectionLockNotice && (
             <div
               style={{

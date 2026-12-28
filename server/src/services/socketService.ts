@@ -1644,3 +1644,12 @@ export function broadcastAttemptReset(params: {
   });
   scheduleThrottledRoomUpdate(code);
 }
+
+export function emitCandidateRoomEvent(examCode: string, eventName: string, payload: any): void {
+  if (!io) return;
+  const code = String(examCode || '').toUpperCase().trim();
+  if (!code || !eventName) return;
+  io.to(`exam:${code}`).emit(eventName, payload);
+  io.to(`lobby:${code}`).emit(eventName, payload);
+  io.to(`instructions:${code}`).emit(eventName, payload);
+}

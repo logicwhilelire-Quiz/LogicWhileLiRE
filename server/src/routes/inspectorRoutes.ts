@@ -180,7 +180,11 @@ router.post('/candidate-action', adminAuth, requireRole('super_admin', 'admin', 
       timestamp: new Date().toISOString(),
     };
 
-    // Dispatch realtime broadcast
+    // Dispatch via Socket.IO room + Supabase Realtime so warning/notice reaches student reliably
+    try {
+      const { emitCandidateRoomEvent } = await import('../services/socketService');
+      emitCandidateRoomEvent(targetCode, eventName, actionPayload);
+    } catch { }
     try {
       const channel = supabase.channel(`realtime:monitor-${targetCode}`);
       if (typeof (channel as any)?.send === 'function') {

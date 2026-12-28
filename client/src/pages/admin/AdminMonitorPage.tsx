@@ -733,19 +733,26 @@ export default function AdminMonitorPage() {
 
 
 
-  /* ── Send Warning to Candidate ── */
+  /* ── Send Warning to Candidate (Supabase Realtime + Socket.IO API fallback, 3s auto-dismiss on student screen) ── */
   const handleSendWarning = (student: StudentTile) => {
+    const warnText = `Official Proctor Warning: Suspicious activity logged. You have ${student.flagCount || 0} violations.`
     if (broadcastChannelRef.current) {
       broadcastChannelRef.current.send({
         type: 'broadcast',
         event: 'admin_warning',
         payload: {
           hallTicket: student.hallTicket,
-          message: `Official Proctor Warning: Suspicious activity logged. You have ${student.flagCount || 0} violations.`,
+          message: warnText,
         },
       })
     }
-    setActionNotice(`Warning broadcasted to ${student.hallTicket}`)
+    axios.post(`${BASE_URL}/api/v1/inspector/candidate-action`, {
+      examCode,
+      hallTicket: student.hallTicket,
+      action: 'warn',
+      message: warnText,
+    }, { withCredentials: true, headers: adminHeaders() }).catch(() => {})
+    setActionNotice(`Warning broadcasted to ${student.hallTicket} (auto-clears on student screen in 3s)`)
     setTimeout(() => setActionNotice(''), 3000)
   }
 

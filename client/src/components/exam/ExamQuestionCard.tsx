@@ -830,7 +830,8 @@ const ExamQuestionCardInner = function ExamQuestionCard({
                   const isSelected = selectedOption === idx
 
                   return (
-                    <div
+                    <button
+                      type="button"
                       key={idx}
                       className="exam-option-card"
                       onClick={() => onOptionSelect?.(idx)}
@@ -839,39 +840,44 @@ const ExamQuestionCardInner = function ExamQuestionCard({
                         display: 'flex',
                         alignItems: 'flex-start',
                         gap: 12,
-                        padding: '11px 14px',
-                        borderRadius: 10,
+                        padding: '12px 15px',
+                        borderRadius: 12,
+                        textAlign: 'left',
                         background: isSelected
-                          ? 'linear-gradient(135deg, rgba(234, 168, 18, 0.18), rgba(0, 33, 71, 0.6))'
-                          : 'rgba(255, 255, 255, 0.03)',
-                        border: `1.5px solid ${isSelected ? '#EAA812' : 'rgba(255, 255, 255, 0.14)'}`,
-                        boxShadow: isSelected ? '0 0 18px rgba(234, 168, 18, 0.22)' : 'none',
+                          ? 'linear-gradient(135deg, rgba(255, 180, 0, 0.24), rgba(234, 88, 12, 0.22))'
+                          : 'rgba(15, 23, 42, 0.55)',
+                        border: `2px solid ${isSelected ? '#FFB400' : 'rgba(148, 163, 184, 0.28)'}`,
+                        boxShadow: isSelected
+                          ? '0 0 0 2px rgba(255, 180, 0, 0.28), 0 8px 22px rgba(255, 180, 0, 0.18)'
+                          : '0 2px 10px rgba(0, 0, 0, 0.18)',
                         position: 'relative',
-                        transition: 'background 0.15s, border-color 0.15s',
+                        transition: 'transform 0.12s ease, background 0.15s ease, border-color 0.15s ease, box-shadow 0.15s ease',
                         width: '100%',
-                        minHeight: 54,
+                        minHeight: 56,
                         boxSizing: 'border-box',
+                        outline: 'none',
                       }}
                     >
                       <div
                         style={{
-                          width: 30,
-                          height: 30,
-                          borderRadius: 8,
+                          width: 32,
+                          height: 32,
+                          borderRadius: 9,
                           display: 'flex',
                           alignItems: 'center',
                           justifyContent: 'center',
                           fontWeight: 800,
-                          fontSize: '0.84rem',
+                          fontSize: '0.86rem',
                           flexShrink: 0,
                           background: isSelected
-                            ? 'linear-gradient(135deg, #EAA812, #D97706)'
-                            : 'rgba(255, 255, 255, 0.08)',
-                          color: isSelected ? '#002147' : '#CBD5E1',
-                          boxShadow: isSelected ? '0 2px 8px rgba(234, 168, 18, 0.4)' : 'none',
+                            ? 'linear-gradient(135deg, #FDE047, #F59E0B)'
+                            : 'rgba(255, 255, 255, 0.1)',
+                          color: isSelected ? '#090D18' : '#E2E8F0',
+                          border: isSelected ? '1px solid #FEF08A' : '1px solid rgba(255,255,255,0.14)',
+                          boxShadow: isSelected ? '0 2px 10px rgba(245, 158, 11, 0.45)' : 'none',
                         }}
                       >
-                        {isSelected ? <IconCheck size={13} color="#002147" /> : LABELS[idx]}
+                        {isSelected ? <IconCheck size={14} color="#090D18" /> : LABELS[idx]}
                       </div>
 
                       <span
@@ -891,7 +897,7 @@ const ExamQuestionCardInner = function ExamQuestionCard({
                       >
                         {opt}
                       </span>
-                    </div>
+                    </button>
                   )
                 })}
               </div>

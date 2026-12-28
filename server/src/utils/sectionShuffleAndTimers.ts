@@ -197,6 +197,13 @@ export function shuffleQuestionsWithinSections<T extends Record<string, any>>(
           const shift = 1 + (rotHash.readUInt8(0) % (baseItems.length - 1));
           shuffledBucket = [...shuffledBucket.slice(shift), ...shuffledBucket.slice(0, shift)];
         }
+        // Guarantee derangement: no question stays at its original canonical index when >= 2 questions exist
+        for (let i = 0; i < shuffledBucket.length; i++) {
+          if (String(shuffledBucket[i].id) === String(baseItems[i].id)) {
+            const swapIdx = (i + 1) % shuffledBucket.length;
+            [shuffledBucket[i], shuffledBucket[swapIdx]] = [shuffledBucket[swapIdx], shuffledBucket[i]];
+          }
+        }
       }
       result.push(...shuffledBucket);
     }
@@ -249,9 +256,17 @@ export function shuffleOptionsWithPinning(
   if (movable.length <= 1) return [...origOpts];
 
   let shuffledMovable = deterministicSeededShuffle(movable, seedStr);
-  // Prevent accidental identity permutation when >= 2 movable options exist
-  if (movable.length >= 2 && shuffledMovable.every((o, i) => o.key === movable[i].key)) {
-    shuffledMovable = [...shuffledMovable.slice(1), shuffledMovable[0]];
+  // Guarantee derangement when >= 2 movable options exist so no movable option stays stuck in its canonical A/B/C/D slot
+  if (movable.length >= 2) {
+    if (shuffledMovable.every((o, i) => o.key === movable[i].key)) {
+      shuffledMovable = [...shuffledMovable.slice(1), shuffledMovable[0]];
+    }
+    for (let i = 0; i < shuffledMovable.length; i++) {
+      if (shuffledMovable[i].key === movable[i].key) {
+        const swapIdx = (i + 1) % shuffledMovable.length;
+        [shuffledMovable[i], shuffledMovable[swapIdx]] = [shuffledMovable[swapIdx], shuffledMovable[i]];
+      }
+    }
   }
   let moveIdx = 0;
   return origOpts.map((_, idx) => {
