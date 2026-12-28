@@ -6524,15 +6524,16 @@ export async function validateAndPreviewQuestions(req: Request, res: Response): 
       if (!question.trim()) {
         rowErrors.push('Question text is required');
       } else {
+        const normSec = String(section || 'General').toLowerCase().replace(/\s+/g, ' ').trim();
         const normQuestionText = question.toLowerCase().replace(/\s+/g, ' ').trim();
         const optSig = [optA, optB, optC, optD].map((o) => String(o || '').toLowerCase().trim()).join('|');
-        const normQuestionKey = `${normQuestionText}||${optSig}`;
+        const normQuestionKey = `${normSec}||${normQuestionText}||${optSig}`;
         if (seenQuestions.has(normQuestionKey)) {
           isDuplicate = true;
           duplicateOfRow = seenQuestions.get(normQuestionKey) || null;
           duplicateCount++;
-          rowErrors.push(`Duplicate question (matches row #${duplicateOfRow})`);
-        } else if (existingDbQuestions.has(normQuestionKey)) {
+          rowErrors.push(`Duplicate question in section "${section || 'General'}" (matches row #${duplicateOfRow})`);
+        } else if (existingDbQuestions.has(`${normQuestionText}||${optSig}`)) {
           isDuplicate = true;
           duplicateCount++;
           rowErrors.push(`Duplicate question (already exists in exam ${targetExamCode})`);

@@ -2090,6 +2090,25 @@ function Step5QuestionPaper({
                     {previewFilter === 'flagged' ? 'Show All Questions' : `Show Flagged Only (${questions.filter(q => q.valid === false).length})`}
                   </button>
                 )}
+                {questions.some(q => q.valid === false && q.duplicate) && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const nextQs = questions.map((item) => {
+                        if (!item.duplicate) return item;
+                        const remainingErrors = (item.errors || []).filter((err) => !/duplicate question/i.test(err));
+                        return { ...item, duplicate: false, errors: remainingErrors, valid: remainingErrors.length === 0 };
+                      });
+                      setQuestions(nextQs);
+                      const nextMarks = nextQs.filter(q => q.valid !== false).reduce((s, q) => s + (q.question_type === 'essay' ? 0 : Number(q.marks || 0)), 0);
+                      setForm((p) => ({ ...p, total_marks: nextMarks, passing_marks: Math.round(nextMarks * 0.4) }));
+                    }}
+                    className="btn btn-outline btn-sm"
+                    style={{ fontSize: '0.72rem', padding: '3px 8px', borderColor: 'rgba(74,222,128,0.45)', color: '#4ade80' }}
+                  >
+                    Include Duplicates Anyway
+                  </button>
+                )}
                 <button
                   type="button"
                   onClick={() => {
@@ -2116,22 +2135,42 @@ function Step5QuestionPaper({
                   const isFlagged = q.valid === false || hasBadKey;
                   return (
                 <div key={idx} style={{ padding: 10, borderRadius: 8, background: isFlagged ? 'rgba(239,68,68,0.09)' : 'rgba(34,197,94,0.05)', border: `1px solid ${isFlagged ? 'rgba(239,68,68,0.45)' : 'rgba(34,197,94,0.25)'}` }}>
-                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 4 }}>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 4, gap: 8 }}>
                     <span style={{ fontSize: '0.72rem', fontWeight: 800, color: isFlagged ? '#fca5a5' : '#4ade80' }}>
                       Q#{idx + 1}{q.row_number ? ` (Row #${q.row_number})` : ''} &bull; {q.question_type.toUpperCase()} &bull; {q.marks}m &bull; {q.section || q.topic} &bull; {isFlagged ? (q.duplicate ? 'DUPLICATE' : 'INVALID KEY / FLAGGED') : 'VALID'}
                     </span>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        const nextQs = questions.filter((_, i) => i !== idx);
-                        setQuestions(nextQs);
-                        const nextMarks = nextQs.filter(item => item.valid !== false).reduce((s, item) => s + (item.question_type === 'essay' ? 0 : Number(item.marks || 0)), 0);
-                        setForm((p) => ({ ...p, total_marks: nextMarks, passing_marks: Math.round(nextMarks * 0.4) }));
-                      }}
-                      style={{ background: 'none', border: 'none', color: '#f87171', fontSize: '0.72rem', fontWeight: 700, cursor: 'pointer' }}
-                    >
-                      Remove
-                    </button>
+                    <div style={{ display: 'inline-flex', alignItems: 'center', gap: 10 }}>
+                      {isFlagged && q.duplicate && !hasBadKey && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const nextQs = questions.map((item, i) => {
+                              if (i !== idx) return item;
+                              const remainingErrors = (item.errors || []).filter((err) => !/duplicate question/i.test(err));
+                              return { ...item, duplicate: false, errors: remainingErrors, valid: remainingErrors.length === 0 };
+                            });
+                            setQuestions(nextQs);
+                            const nextMarks = nextQs.filter(item => item.valid !== false).reduce((s, item) => s + (item.question_type === 'essay' ? 0 : Number(item.marks || 0)), 0);
+                            setForm((p) => ({ ...p, total_marks: nextMarks, passing_marks: Math.round(nextMarks * 0.4) }));
+                          }}
+                          style={{ background: 'rgba(34,197,94,0.14)', border: '1px solid rgba(34,197,94,0.45)', borderRadius: 4, padding: '1px 7px', color: '#4ade80', fontSize: '0.7rem', fontWeight: 700, cursor: 'pointer' }}
+                        >
+                          Include Anyway
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const nextQs = questions.filter((_, i) => i !== idx);
+                          setQuestions(nextQs);
+                          const nextMarks = nextQs.filter(item => item.valid !== false).reduce((s, item) => s + (item.question_type === 'essay' ? 0 : Number(item.marks || 0)), 0);
+                          setForm((p) => ({ ...p, total_marks: nextMarks, passing_marks: Math.round(nextMarks * 0.4) }));
+                        }}
+                        style={{ background: 'none', border: 'none', color: '#f87171', fontSize: '0.72rem', fontWeight: 700, cursor: 'pointer' }}
+                      >
+                        Remove
+                      </button>
+                    </div>
                   </div>
                   <div style={{ fontSize: '0.82rem', fontWeight: 600, color: '#f8fafc', marginBottom: 4 }}>{q.question_text}</div>
                   {q.starter_code && (
@@ -2177,7 +2216,7 @@ function Step5QuestionPaper({
                         }}
                       />
                     </label>
-                    {isFlagged && isChoice ? (
+                    {hasBadKey && isChoice ? (
                       <label style={{ display: 'inline-flex', alignItems: 'center', gap: 4, color: '#fde047', fontWeight: 700 }}>
                         <span>Set Key:</span>
                         <select

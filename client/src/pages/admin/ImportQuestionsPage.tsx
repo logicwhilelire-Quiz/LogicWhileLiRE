@@ -55,6 +55,7 @@ interface PreviewItem {
   tags?: string;
   duplicate?: boolean;
   duplicate_of_row?: number | null;
+  keep_duplicate?: boolean;
   errors: string[];
   warnings?: string[];
 }
@@ -101,13 +102,15 @@ function revalidatePreviewRows(items: PreviewItem[]) {
     let duplicateOfRow: number | null = null;
     if (!qText) {
       errors.push('Question text is required');
-    } else {
-      const key = qText.toLowerCase().replace(/\s+/g, ' ').trim();
+    } else if (!item.keep_duplicate) {
+      const secKey = String(item.section || 'General').toLowerCase().replace(/\s+/g, ' ').trim();
+      const optSig = [item.option_a, item.option_b, item.option_c, item.option_d].map((o) => String(o || '').toLowerCase().trim()).join('|');
+      const key = `${secKey}||${qText.toLowerCase().replace(/\s+/g, ' ').trim()}||${optSig}`;
       if (seen.has(key)) {
         duplicate = true;
         duplicateOfRow = seen.get(key) || null;
         duplicateCount++;
-        errors.push(`Duplicate question (matches row #${duplicateOfRow})`);
+        errors.push(`Duplicate question in section "${item.section || 'General'}" (matches row #${duplicateOfRow})`);
       } else {
         seen.set(key, item.row_number);
       }
@@ -1073,9 +1076,26 @@ export default function ImportQuestionsPage() {
                                   VALID
                                 </span>
                               ) : (
-                                <span style={{ fontSize: '0.72rem', fontWeight: 800, color: '#f87171', background: 'rgba(239, 68, 68, 0.2)', padding: '2px 8px', borderRadius: 8, display: 'inline-block', marginTop: 4, border: '1px solid rgba(239, 68, 68, 0.4)' }}>
-                                  {q.duplicate ? 'DUPLICATE' : 'INVALID'}
-                                </span>
+                                <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 4, marginTop: 4 }}>
+                                  <span style={{ fontSize: '0.72rem', fontWeight: 800, color: '#f87171', background: 'rgba(239, 68, 68, 0.2)', padding: '2px 8px', borderRadius: 8, display: 'inline-block', border: '1px solid rgba(239, 68, 68, 0.4)' }}>
+                                    {q.duplicate ? 'DUPLICATE' : 'INVALID'}
+                                  </span>
+                                  {q.duplicate && (
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        if (!previewData) return;
+                                        const nextRows = previewData.preview.map((row) =>
+                                          row.row_number === q.row_number ? { ...row, keep_duplicate: true } : row
+                                        );
+                                        setPreviewData({ ...previewData, ...revalidatePreviewRows(nextRows) });
+                                      }}
+                                      style={{ fontSize: '0.68rem', fontWeight: 700, color: '#4ade80', background: 'rgba(34,197,94,0.14)', border: '1px solid rgba(34,197,94,0.45)', borderRadius: 6, padding: '2px 6px', cursor: 'pointer' }}
+                                    >
+                                      Include Anyway
+                                    </button>
+                                  )}
+                                </div>
                               )}
                               {q.warnings && q.warnings.length > 0 && (
                                 <span style={{ fontSize: '0.68rem', fontWeight: 800, color: '#fbbf24', background: 'rgba(245, 158, 11, 0.2)', padding: '2px 7px', borderRadius: 8, display: 'inline-block', marginTop: 4, border: '1px solid rgba(245, 158, 11, 0.45)' }}>
