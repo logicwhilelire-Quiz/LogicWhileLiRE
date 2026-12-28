@@ -23,6 +23,7 @@ import {
   detectAmbiguousNumericAnswer,
   resolveMcqAnswerKey,
   resolveImportExamCode,
+  findQuestionsMissingDiagrams,
   formatDbError,
   preserveFormattedText,
   isDbColumnMissingError,
@@ -71,6 +72,9 @@ import {
   evictPriorAttemptSockets,
   touchActiveExamClient,
   releaseActiveExamClient,
+  setAttemptCameraBlocked,
+  isAttemptCameraBlocked,
+  clearAttemptCameraState,
 } from '../services/socketService';
 
 function getRequestDeviceMeta(req: Request): { deviceId?: string; tabId?: string; providedToken?: string } {
@@ -1868,6 +1872,21 @@ export async function lockQuestionPaper(req: Request, res: Response): Promise<vo
     return;
   }
 
+  if (Boolean(is_locked) && existingExam.exam_code) {
+    invalidateExamCaches(String(existingExam.exam_code));
+    const qs = await getQuestionsForExamCached(String(existingExam.exam_code));
+    const missingDiagrams = findQuestionsMissingDiagrams(qs);
+    if (missingDiagrams.length > 0) {
+      res.status(400).json({
+        success: false,
+        code: 'MISSING_QUESTION_DIAGRAM',
+        error: `Cannot lock/publish paper: ${missingDiagrams[0].reason}`,
+        missing_diagrams: missingDiagrams,
+      });
+      return;
+    }
+  }
+
   const { data, error } = await supabase
     .from('exam_codes')
     .update({
@@ -2029,6 +2048,20 @@ export async function toggleExamCode(req: Request, res: Response): Promise<void>
     .maybeSingle();
 
   if (existingEc) {
+    if (is_active === true && existingEc.exam_code) {
+      invalidateExamCaches(String(existingEc.exam_code));
+      const qs = await getQuestionsForExamCached(String(existingEc.exam_code));
+      const missingDiagrams = findQuestionsMissingDiagrams(qs);
+      if (missingDiagrams.length > 0) {
+        res.status(400).json({
+          success: false,
+          code: 'MISSING_QUESTION_DIAGRAM',
+          error: `Cannot activate exam ${existingEc.exam_code}: ${missingDiagrams[0].reason}`,
+          missing_diagrams: missingDiagrams,
+        });
+        return;
+      }
+    }
     const allowed = await enforceLiveExamConfirmation(
       req,
       res,
@@ -3445,7 +3478,41 @@ export async function submitExamCodeAttempt(req: Request, res: Response): Promis
     (exam as any)?.started_at ? new Date((exam as any).started_at).getTime() : startTime,
     Math.max(0, Number(attempt?.time_extended_seconds || 0))
   );
-  const isAttemptClockExpired = !submitClock.paused && (submitClock.stopped || submitClock.remaining_seconds <= 3);
+  const isAttemptClockExpired = !submitClock.paused && (
+    submitClock.stopped ||
+    submitClock.remaining_seconds <= 5 ||
+    (Number.isFinite(startTime) && (startTime + totalAllowedSec * 1000) - Date.now() <= 5000)
+  );
+  const proctorSubmitCfg = resolveExamProctoringConfig(exam);
+  const camBlockSubmit = proctorSubmitCfg.proctoring_enabled
+    ? isAttemptCameraBlocked(effectiveCode, { attemptId: attempt.id, hallTicket: studentHt }, attempt)
+    : { blocked: false, reason: '' };
+  const examEndCheckMsEarly = (exam as any)?.server_end_time
+    ? new Date((exam as any).server_end_time).getTime()
+    : (exam as any)?.end_time
+      ? new Date((exam as any).end_time).getTime()
+      : NaN;
+  const isExamWindowClosedEarly = Number.isFinite(examEndCheckMsEarly) && Date.now() >= examEndCheckMsEarly;
+  const verifiedStaffCallerEarly = Boolean(
+    (req as any).admin && ['super_admin', 'admin', 'inspector'].includes(String((req as any).admin.role || ''))
+  );
+  if (
+    camBlockSubmit.blocked &&
+    !isTerminatedViolation &&
+    !isAttemptClockExpired &&
+    !isGraceExpired &&
+    !isExamWindowClosedEarly &&
+    !verifiedStaffCallerEarly
+  ) {
+    return {
+      statusCode: 403,
+      body: {
+        success: false,
+        code: 'CAMERA_BLOCKED',
+        error: 'Camera is off, blocked, covered, or permission removed. Restore live video before submitting.',
+      },
+    };
+  }
   let liveSectionTimersForSubmit = attempt.section_timers;
   try {
     if (questions && questions.length > 0 && liveSectionTimersForSubmit) {
@@ -3542,6 +3609,8 @@ export async function submitExamCodeAttempt(req: Request, res: Response): Promis
   }
 
   if (updateError) { return { statusCode: 500, body: { success: false, error: updateError.message } }; }
+
+  clearAttemptCameraState(effectiveCode, { attemptId: attempt.id, hallTicket: studentHt });
 
   // Clear leaderboard & exam caches for fresh rank computation immediately
   try {
@@ -4209,6 +4278,25 @@ export async function submitExamCodeAttempt(req: Request, res: Response): Promis
 // Per-attempt mutex so rapid concurrent POST /violation calls serialize cleanly (zero lost increments)
 const inFlightViolationLocks = new Map<string, Promise<void>>();
 
+export function computeWarningStatsFromTimeline(
+  timelineRaw: unknown,
+  proctorCfg: ReturnType<typeof resolveExamProctoringConfig>
+): { warning_count: number; warnings_in_cycle: number; look_away_warnings_per_violation: number } {
+  const timeline = Array.isArray(timelineRaw) ? timelineRaw : [];
+  const isWarningModeNoFace = proctorCfg.no_face_points === 0;
+  const warningsPerViol = proctorCfg.look_away_warnings_per_violation || 3;
+  const warnTotal = timeline.filter((it: any) => {
+    if (!it || it.in_grace_period) return false;
+    const t = String(it.type || '');
+    return t === 'looking_away' || (t === 'no_face' && isWarningModeNoFace);
+  }).length;
+  return {
+    warning_count: warnTotal,
+    warnings_in_cycle: warnTotal % warningsPerViol,
+    look_away_warnings_per_violation: warningsPerViol,
+  };
+}
+
 /**
  * POST /api/exam-code/:code/violation
  * Phase 2: Logs violation with snapshot thumbnail, timestamps, configurable thresholds,
@@ -4800,6 +4888,19 @@ export async function saveExamCodeAnswer(req: Request, res: Response): Promise<v
     return;
   }
 
+  const proctorSaveCfg = resolveExamProctoringConfig(exam);
+  if (proctorSaveCfg.proctoring_enabled) {
+    const camBlockSave = isAttemptCameraBlocked(code, { attemptId: attempt.id, hallTicket: studentHt }, attempt);
+    if (camBlockSave.blocked) {
+      res.status(403).json({
+        success: false,
+        code: 'CAMERA_BLOCKED',
+        error: 'Camera is off, blocked, covered, or permission removed. Restore live video to continue saving answers.',
+      });
+      return;
+    }
+  }
+
   // Enforce server-side section lock: reject saves for questions in completed/locked sections
   let syncedTimersForSave = attempt.section_timers || null;
   let lockedIds = new Set<string>();
@@ -5055,6 +5156,12 @@ export async function getExamCodeResumeState(req: Request, res: Response): Promi
     }
   } catch { /* fallback to saved timers */ }
 
+  const resumeProctorCfg = resolveExamProctoringConfig(exam);
+  const resumeWarnStats = computeWarningStatsFromTimeline(attempt.violation_timeline, resumeProctorCfg);
+  const resumeCamBlocked = resumeProctorCfg.proctoring_enabled
+    ? isAttemptCameraBlocked(code, { attemptId: attempt.id, hallTicket: studentHt }, attempt).blocked
+    : false;
+
   res.json({
     success: true,
     attempt: sanitizeAttemptForStudentClient(attempt),
@@ -5071,6 +5178,10 @@ export async function getExamCodeResumeState(req: Request, res: Response): Promi
     stopped: examClockResume.stopped,
     last_question_index: attempt.last_question_index ?? 0,
     violation_count: Number(attempt.violation_count || attempt.violations_count || 0),
+    warning_count: resumeWarnStats.warning_count,
+    warnings_in_cycle: resumeWarnStats.warnings_in_cycle,
+    look_away_warnings_per_violation: resumeWarnStats.look_away_warnings_per_violation,
+    camera_blocked: resumeCamBlocked,
     fullscreen_exits: Number(attempt.fullscreen_exit_count || 0),
   });
 }
@@ -5214,6 +5325,19 @@ export async function advanceExamSection(req: Request, res: Response): Promise<v
 
   const currentSecInfo = currentServerSec ? preCheckTimers.sections?.[currentServerSec] : null;
   const currentRemSec = Number(currentSecInfo?.remaining_seconds ?? 0);
+  const advProctorCfg = resolveExamProctoringConfig(exam);
+  if (
+    advProctorCfg.proctoring_enabled &&
+    currentRemSec > 3 &&
+    isAttemptCameraBlocked(code, { attemptId: attempt.id, hallTicket: canonicalCandidate }, attempt).blocked
+  ) {
+    res.status(403).json({
+      success: false,
+      code: 'CAMERA_BLOCKED',
+      error: 'Camera is off, blocked, covered, or permission removed. Restore live video before advancing sections.',
+    });
+    return;
+  }
   const allowEarlyByPolicy = (exam as any)?.strict_section_lock === false;
   if (!allowEarlyByPolicy && currentSecInfo && currentSecInfo.status === 'active' && currentRemSec > 3) {
     res.status(409).json({
@@ -8129,6 +8253,7 @@ export async function resetStudentAttempt(req: Request, res: Response): Promise<
 
     broadcastAttemptReset({ examCode: code, hallTicket: restarted.hall_ticket_no });
     releaseActiveExamClient(code, restarted.hall_ticket_no, true);
+    clearAttemptCameraState(code, { attemptId: restarted.id, hallTicket: restarted.hall_ticket_no });
     res.json({
       success: true,
       mode: 'restored_restart',
@@ -8164,6 +8289,7 @@ export async function resetStudentAttempt(req: Request, res: Response): Promise<
 
   broadcastAttemptReset({ examCode: code, hallTicket: updated.hall_ticket_no });
   releaseActiveExamClient(code, updated.hall_ticket_no, true);
+  clearAttemptCameraState(code, { attemptId: updated.id, hallTicket: updated.hall_ticket_no });
   res.json({ success: true, message: `Attempt for student ${updated.hall_ticket_no} has been reset to Waiting Hall`, attempt: updated });
 }
 

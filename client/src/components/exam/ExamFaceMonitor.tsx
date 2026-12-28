@@ -62,6 +62,8 @@ export default function ExamFaceMonitor({
   const lastSampleTimeRef = useRef(0)
   const darkFramesRef = useRef(0)
   const noFaceFramesRef = useRef(0)
+  const multiFaceFramesRef = useRef(0)
+  const hasDeliveredLiveFrameRef = useRef(false)
   const sampleCanvasRef = useRef<HTMLCanvasElement | null>(null)
   const prevLumaBytesRef = useRef<Float32Array | null>(null)
   const prevFacePosRef = useRef<{ cx: number; cy: number; t: number } | null>(null)
@@ -181,14 +183,13 @@ export default function ExamFaceMonitor({
         const mean = sumLuma / totalPx
         const variance = Math.max(0, sumSqLuma / totalPx - mean * mean)
         const edgeEnergy = edgeCount > 0 ? edgeSum / edgeCount : 0
-        // Blocked / lens-capped / palm-or-phone-covered frame has low contrast & very blurry/flat edges
+        // Blocked / lens-capped / palm-or-phone-covered frame has near-zero brightness or flat uniform edges
         const isOccluded =
-          (mean < 16 && variance < 10) ||
-          (mean < 22 && variance < 2.0) ||
-          (edgeEnergy < 1.8 && variance < 45)
-        return { isOccluded, motionDelta }
+          (mean < 13 && variance < 8) ||
+          (mean < 22 && variance < 2.2 && edgeEnergy < 1.2)
+        return { isOccluded, motionDelta, mean, variance } as any
       } catch {
-        return { isOccluded: false, motionDelta: 0 }
+        return { isOccluded: false, motionDelta: 0, mean: 128, variance: 50 } as any
       }
     }
 
@@ -207,9 +208,34 @@ export default function ExamFaceMonitor({
       }
     }
 
+    let permStatusObj: PermissionStatus | null = null
+    const handlePermissionChange = () => {
+      if (cancelled) return
+      if (permStatusObj && permStatusObj.state === 'denied') {
+        clearMuteTimer()
+        setFaceStatusSafe('camera_disabled')
+      }
+    }
+    try {
+      if (navigator.permissions && navigator.permissions.query) {
+        navigator.permissions.query({ name: 'camera' as PermissionName }).then((ps) => {
+          if (cancelled) return
+          permStatusObj = ps
+          ps.onchange = handlePermissionChange
+          if (ps.state === 'denied') {
+            setFaceStatusSafe('camera_disabled')
+          }
+        }).catch(() => { })
+      }
+    } catch { }
+
     const init = async (hasRetried = false) => {
       try {
         clearMuteTimer()
+        hasDeliveredLiveFrameRef.current = false
+        darkFramesRef.current = 0
+        noFaceFramesRef.current = 0
+        multiFaceFramesRef.current = 0
         if (!cancelled) setFaceStatusSafe('loading')
         let stream: MediaStream
         try {
@@ -247,12 +273,11 @@ export default function ExamFaceMonitor({
           }
           vt.onmute = () => {
             clearMuteTimer()
-            // Debounce transient track mutes (focus/fullscreen transitions on Windows) before reporting camera_disabled
             muteTimerRef.current = setTimeout(() => {
               if (!cancelled && streamRef.current?.getVideoTracks()[0]?.muted) {
                 setFaceStatusSafe('camera_disabled')
               }
-            }, 1600)
+            }, 1000)
           }
           vt.onunmute = () => {
             clearMuteTimer()
@@ -283,7 +308,7 @@ export default function ExamFaceMonitor({
               modelAssetPath: `${MEDIAPIPE_BASE_PATH}/models/blaze_face_short_range.tflite`,
             },
             runningMode: 'VIDEO',
-            minDetectionConfidence: 0.28,
+            minDetectionConfidence: 0.25,
           })
           mpDetectorReady = true
         } catch (detErr) {
@@ -304,24 +329,33 @@ export default function ExamFaceMonitor({
           frameRef.current++
           const now = Date.now()
 
-          if (mpDetectorReady && now - lastSampleTimeRef.current >= 450) {
+          if (mpDetectorReady && now - lastSampleTimeRef.current >= 300) {
             lastSampleTimeRef.current = now
 
             const currentTrack = streamRef.current?.getVideoTracks()[0]
             if (!currentTrack || currentTrack.readyState !== 'live' || !currentTrack.enabled) {
-              if (now - acquiredAt > 3500) {
+              if (hasDeliveredLiveFrameRef.current || now - acquiredAt > 1500) {
                 setFaceStatusSafe('camera_disabled')
               }
             } else if (currentTrack.muted) {
-              // Handled via vt.onmute 1600ms debounce so brief focus transitions do not suspend immediately
-            } else if (videoRef.current && videoRef.current.readyState >= 2) {
-              const { isOccluded, motionDelta } = analyzeFrameLightAndMotion(videoRef.current)
-              if (isOccluded && now - acquiredAt > 4000) {
+              // Handled via vt.onmute 1000ms debounce
+            } else if (videoRef.current && videoRef.current.readyState >= 2 && videoRef.current.videoWidth > 0) {
+              const { isOccluded, motionDelta, mean, variance } = analyzeFrameLightAndMotion(videoRef.current) as any
+              const frameLooksBlank = Number(mean ?? 0) < 5 && Number(variance ?? 0) < 2
+              if (frameLooksBlank && !hasDeliveredLiveFrameRef.current) {
+                // Keep loading briefly until camera hardware outputs first illuminated frame; never flash NOT VISIBLE on blank feed
+                if (now - acquiredAt > 4500) {
+                  setFaceStatusSafe('camera_disabled')
+                }
+              } else if (isOccluded && (hasDeliveredLiveFrameRef.current || now - acquiredAt > 3000)) {
                 darkFramesRef.current += 1
-                if (darkFramesRef.current >= 5) {
+                noFaceFramesRef.current = 0
+                multiFaceFramesRef.current = 0
+                if (darkFramesRef.current >= 3) {
                   setFaceStatusSafe('camera_covered')
                 }
               } else {
+                hasDeliveredLiveFrameRef.current = true
                 darkFramesRef.current = 0
                 if (mpDetector && videoRef.current.readyState >= 2) {
                   try {
@@ -330,15 +364,21 @@ export default function ExamFaceMonitor({
                     const count = detections.length
                     let newStatus: FaceStatus = 'ok'
                     if (count === 0) {
+                      multiFaceFramesRef.current = 0
                       noFaceFramesRef.current += 1
-                      if (noFaceFramesRef.current < 2) {
-                        newStatus = statusRef.current === 'loading' ? 'loading' : 'ok'
+                      if (noFaceFramesRef.current < 3) {
+                        newStatus = statusRef.current === 'loading' ? 'loading' : statusRef.current
                       } else {
                         newStatus = 'no_face'
                       }
+                    } else if (count >= 2) {
+                      noFaceFramesRef.current = 0
+                      multiFaceFramesRef.current += 1
+                      newStatus = multiFaceFramesRef.current >= 2 ? 'multiple' : 'ok'
                     } else {
                       noFaceFramesRef.current = 0
-                      newStatus = count === 1 ? 'ok' : 'multiple'
+                      multiFaceFramesRef.current = 0
+                      newStatus = 'ok'
                     }
 
                     if (count === 1) {
@@ -435,6 +475,9 @@ export default function ExamFaceMonitor({
 
     return () => {
       cancelled = true
+      if (permStatusObj) {
+        try { permStatusObj.onchange = null } catch { }
+      }
       clearMuteTimer()
       stopStreamNow()
     }
@@ -473,13 +516,27 @@ export default function ExamFaceMonitor({
             transition: 'border-color 0.25s ease, box-shadow 0.25s ease',
           }}
         >
-          <video ref={videoRef} data-proctor-video="true" style={{ position: 'absolute', width: 1, height: 1, opacity: 0, pointerEvents: 'none' }} muted playsInline />
+          <video
+            ref={videoRef}
+            data-proctor-video="true"
+            autoPlay
+            muted
+            playsInline
+            style={{
+              width: '100%',
+              height: '100%',
+              objectFit: 'cover',
+              transform: 'scaleX(-1)',
+              display: 'block',
+              background: '#050814',
+            }}
+          />
           <canvas
             ref={canvasRef}
             data-proctor-canvas="true"
             width={renderW}
             height={renderH}
-            style={{ width: '100%', height: '100%', objectFit: 'contain', display: 'block', background: '#050814' }}
+            style={{ position: 'absolute', width: 1, height: 1, opacity: 0, pointerEvents: 'none' }}
           />
         </div>
       </div>
@@ -510,13 +567,26 @@ export default function ExamFaceMonitor({
           transition: 'border-color 0.3s ease, box-shadow 0.3s ease',
         }}
       >
-        <video ref={videoRef} data-proctor-video="true" style={{ position: 'absolute', width: 1, height: 1, opacity: 0, pointerEvents: 'none' }} muted playsInline />
+        <video
+          ref={videoRef}
+          data-proctor-video="true"
+          autoPlay
+          muted
+          playsInline
+          style={{
+            width: size,
+            height: size,
+            objectFit: 'cover',
+            transform: 'scaleX(-1)',
+            display: 'block',
+          }}
+        />
         <canvas
           ref={canvasRef}
           data-proctor-canvas="true"
           width={size}
           height={size}
-          style={{ width: size, height: size, display: 'block' }}
+          style={{ position: 'absolute', width: 1, height: 1, opacity: 0, pointerEvents: 'none' }}
         />
         <div
           style={{

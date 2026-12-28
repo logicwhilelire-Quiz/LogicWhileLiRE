@@ -15,6 +15,7 @@ import {
   extractQuestionOptions,
   normalizeCorrectAnswer,
   resolveQuestionExpectedMasterKey,
+  findQuestionsMissingDiagrams,
   formatDbError,
 } from '../utils/questionNormalize';
 import { buildExamSectionSummary } from '../utils/examSections';
@@ -2184,6 +2185,15 @@ router.post(
 
     // Build and validate all question rows BEFORE touching the database
     const validationErrors: string[] = [];
+    const missingDiagramErrs = findQuestionsMissingDiagrams(Array.isArray(questions) ? questions : []);
+    if (missingDiagramErrs.length > 0) {
+      return res.status(400).json({
+        success: false,
+        code: 'MISSING_QUESTION_DIAGRAM',
+        error: `Cannot publish exam: ${missingDiagramErrs[0].reason}`,
+        missing_diagrams: missingDiagramErrs,
+      });
+    }
     const qRows = (Array.isArray(questions) ? questions : []).map((q: any, i: number) => {
       const { dbType, semanticType } = normalizeQuestionType(q.question_type || q.type || 'mcq');
       const { option_a, option_b, option_c, option_d, optionsArray } = extractQuestionOptions(q, dbType);
@@ -2604,7 +2614,7 @@ router.post(
       }
     }
 
-    // ── Ensure exam actually has >= 1 question before starting ──────────────
+    // ── Ensure exam actually has >= 1 question and no missing diagrams before starting ──────────────
     invalidateExamCaches(code);
     const attachedQuestions = await getQuestionsForExamCached(code);
     if (!attachedQuestions || attachedQuestions.length === 0) {
@@ -2612,6 +2622,15 @@ router.post(
         success: false,
         code: 'NO_QUESTIONS_ASSIGNED',
         error: `Cannot start exam ${code}: 0 questions are attached to this exam. Please upload or add questions first.`,
+      });
+    }
+    const missingStartDiagrams = findQuestionsMissingDiagrams(attachedQuestions);
+    if (missingStartDiagrams.length > 0) {
+      return res.status(400).json({
+        success: false,
+        code: 'MISSING_QUESTION_DIAGRAM',
+        error: `Cannot start exam ${code}: ${missingStartDiagrams[0].reason}`,
+        missing_diagrams: missingStartDiagrams,
       });
     }
 

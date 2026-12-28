@@ -403,13 +403,31 @@ export function recordEphemeralCamSnapshot(data: {
   const isStatusHeartbeat = url === '' && data?.hasCamera === false;
   if (!code || !ht || (!hasValidImage && !isStatusHeartbeat)) return null;
 
+  const resolvedFaceStatus = String(data?.faceStatus || (isStatusHeartbeat ? 'camera_disabled' : 'ok')).slice(0, 32);
+  if (resolvedFaceStatus !== 'camera_off_mode') {
+    if (
+      data?.hasCamera === false ||
+      resolvedFaceStatus === 'camera_disabled' ||
+      resolvedFaceStatus === 'camera_covered' ||
+      resolvedFaceStatus === 'permission_denied' ||
+      resolvedFaceStatus === 'detector_error'
+    ) {
+      setAttemptCameraBlocked(code, { attemptId: data?.attemptId, hallTicket: ht }, true, resolvedFaceStatus);
+    } else if (
+      hasValidImage &&
+      (resolvedFaceStatus === 'ok' || resolvedFaceStatus === 'no_face' || resolvedFaceStatus === 'looking_away' || resolvedFaceStatus === 'multiple' || resolvedFaceStatus === 'camera_movement')
+    ) {
+      setAttemptCameraBlocked(code, { attemptId: data?.attemptId, hallTicket: ht }, false, resolvedFaceStatus);
+    }
+  }
+
   const snap: EphemeralCamSnapshot = {
     examCode: code,
     hallTicket: ht,
     studentName: String(data?.studentName || ht).slice(0, 80),
     attemptId: data?.attemptId ? String(data.attemptId).slice(0, 64) : undefined,
     currentSection: data?.currentSection ? String(data.currentSection).slice(0, 80) : undefined,
-    faceStatus: String(data?.faceStatus || (isStatusHeartbeat ? 'camera_disabled' : 'ok')).slice(0, 32),
+    faceStatus: resolvedFaceStatus,
     hasCamera: data?.hasCamera !== false && hasValidImage,
     violationCount: Number(data?.violationCount || 0),
     dataUrl: hasValidImage ? url : '',
@@ -1652,4 +1670,68 @@ export function emitCandidateRoomEvent(examCode: string, eventName: string, payl
   io.to(`exam:${code}`).emit(eventName, payload);
   io.to(`lobby:${code}`).emit(eventName, payload);
   io.to(`instructions:${code}`).emit(eventName, payload);
+}
+
+const attemptCameraBlockedMap = new Map<string, { blocked: boolean; reason: string; updatedAt: number }>();
+
+function getCameraStateKeys(
+  examCode: string,
+  ids?: { attemptId?: string | null; hallTicket?: string | null }
+): string[] {
+  const code = String(examCode || '').toUpperCase().trim();
+  const keys: string[] = [];
+  if (ids?.attemptId) keys.push(`${code}::att::${String(ids.attemptId).trim()}`);
+  if (ids?.hallTicket) keys.push(`${code}::ht::${String(ids.hallTicket).toUpperCase().trim()}`);
+  return keys;
+}
+
+export function setAttemptCameraBlocked(
+  examCode: string,
+  ids: { attemptId?: string | null; hallTicket?: string | null },
+  blocked: boolean,
+  reason = ''
+): void {
+  const keys = getCameraStateKeys(examCode, ids);
+  const entry = { blocked: Boolean(blocked), reason: String(reason || '').slice(0, 64), updatedAt: Date.now() };
+  for (const k of keys) {
+    attemptCameraBlockedMap.set(k, entry);
+  }
+}
+
+export function clearAttemptCameraState(
+  examCode: string,
+  ids: { attemptId?: string | null; hallTicket?: string | null }
+): void {
+  const keys = getCameraStateKeys(examCode, ids);
+  for (const k of keys) {
+    attemptCameraBlockedMap.delete(k);
+  }
+}
+
+export function isAttemptCameraBlocked(
+  examCode: string,
+  ids: { attemptId?: string | null; hallTicket?: string | null },
+  attemptObj?: Record<string, any> | null
+): { blocked: boolean; reason: string } {
+  const keys = getCameraStateKeys(examCode, {
+    attemptId: ids?.attemptId || attemptObj?.id,
+    hallTicket: ids?.hallTicket || attemptObj?.hall_ticket_no || attemptObj?.hall_ticket,
+  });
+  let latestEntry: { blocked: boolean; reason: string; updatedAt: number } | null = null;
+  for (const k of keys) {
+    const e = attemptCameraBlockedMap.get(k);
+    if (e && (!latestEntry || e.updatedAt > latestEntry.updatedAt)) {
+      latestEntry = e;
+    }
+  }
+  if (latestEntry) {
+    return { blocked: latestEntry.blocked, reason: latestEntry.reason };
+  }
+  if (attemptObj?.section_timers?.__meta?.camera_blocked === true) {
+    return {
+      blocked: true,
+      reason: String(attemptObj.section_timers.__meta.camera_blocked_reason || 'camera_blocked'),
+    };
+  }
+  return { blocked: false, reason: '' };
 }

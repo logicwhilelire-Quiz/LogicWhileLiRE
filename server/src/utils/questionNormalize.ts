@@ -535,3 +535,76 @@ export async function resolveImportExamCode(
 
   return { examCode: derivedCode, resolvedFromUuid: true };
 }
+
+const VALID_DIAGRAM_URL_REGEX = /^(https?:\/\/\S+|data:image\/[a-z0-9.+-]+;base64,[a-z0-9+/=]+|\/[^\s]+)$/i;
+const VISUAL_DIAGRAM_TEXT_REGEX =
+  /(\bthird\s+circle\b|\bmissing\s+(?:diagram|figure|image)\b|\b(?:refer\s+to|look\s+at|study|observe|from|in|based\s+on)\s+(?:the\s+)?(?:given\s+|following\s+|below\s+|above\s+|attached\s+)?(?:figure|diagram|fig\.?|image|picture|chart|graph|venn\s+diagram|pie\s+chart|bar\s+graph|circle\s+diagram)\b|\b(?:figure|diagram|image|picture|chart|graph|venn\s+diagram|pie\s+chart|bar\s+graph)\s+(?:shown|given|provided|attached)\s+(?:below|above|here)\b)/i;
+
+export function hasValidDiagramReference(q: Record<string, any> | null | undefined): boolean {
+  if (!q) return false;
+  const tagDiag = Array.isArray(q.tags)
+    ? q.tags.find((t: any) => String(t).startsWith('diagram:'))
+    : null;
+  const candidates = [
+    q.diagram_url,
+    q.image_url,
+    tagDiag ? String(tagDiag).slice('diagram:'.length) : null,
+  ];
+  for (const raw of candidates) {
+    const val = String(raw ?? '').trim();
+    if (!val || val.toLowerCase() === 'null' || val.toLowerCase() === 'undefined') continue;
+    if (VALID_DIAGRAM_URL_REGEX.test(val)) return true;
+  }
+  const qText = String(q.question_text || q.question || q.text || '');
+  if (/<img\b[^>]*\bsrc\s*=\s*["']?([^"'\s>]+)/i.test(qText) || /data:image\/[a-z0-9.+-]+;base64,/i.test(qText)) {
+    return true;
+  }
+  return false;
+}
+
+export function questionRequiresDiagram(q: Record<string, any> | null | undefined): boolean {
+  if (!q) return false;
+  const rawType = String(q.question_type || q.type || '').trim().toLowerCase();
+  if (rawType === 'diagram' || rawType === 'image' || rawType === 'visual' || q.requires_diagram === true || q.needs_diagram === true) {
+    return true;
+  }
+  if (Array.isArray(q.tags) && q.tags.some((t: any) => String(t).trim().toLowerCase() === 'type:diagram')) {
+    return true;
+  }
+  const qText = String(q.question_text || q.question || q.text || '');
+  return VISUAL_DIAGRAM_TEXT_REGEX.test(qText);
+}
+
+export function findQuestionsMissingDiagrams(
+  questions: Array<Record<string, any>> | null | undefined
+): Array<{ index: number; id?: string; question: string; reason: string }> {
+  if (!Array.isArray(questions) || questions.length === 0) return [];
+  const missing: Array<{ index: number; id?: string; question: string; reason: string }> = [];
+  questions.forEach((q, idx) => {
+    const rawDiagram = String(q?.diagram_url || q?.image_url || '').trim();
+    const hasInvalidProvidedUrl =
+      Boolean(rawDiagram) &&
+      rawDiagram.toLowerCase() !== 'null' &&
+      rawDiagram.toLowerCase() !== 'undefined' &&
+      !VALID_DIAGRAM_URL_REGEX.test(rawDiagram);
+    if (hasInvalidProvidedUrl) {
+      missing.push({
+        index: idx + 1,
+        id: q?.id ? String(q.id) : undefined,
+        question: String(q?.question_text || q?.question || q?.text || '').slice(0, 120),
+        reason: `Question #${idx + 1} has an invalid diagram/image URL ("${rawDiagram.slice(0, 60)}")`,
+      });
+      return;
+    }
+    if (questionRequiresDiagram(q) && !hasValidDiagramReference(q)) {
+      missing.push({
+        index: idx + 1,
+        id: q?.id ? String(q.id) : undefined,
+        question: String(q?.question_text || q?.question || q?.text || '').slice(0, 120),
+        reason: `Question #${idx + 1} requires a diagram/image ("${String(q?.question_text || q?.question || '').slice(0, 70)}...") but has no image attached`,
+      });
+    }
+  });
+  return missing;
+}
+

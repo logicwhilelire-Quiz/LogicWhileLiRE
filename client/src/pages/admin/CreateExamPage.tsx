@@ -2265,7 +2265,7 @@ function Step5QuestionPaper({
               type="number"
               min={0}
               max={10}
-              value={form.no_face_points ?? 1}
+              value={form.no_face_points ?? 0}
               onChange={e => setForm(p => ({ ...p, no_face_points: Math.max(0, parseInt(e.target.value) || 0) }))}
               style={{ width: 90, padding: '7px 10px', borderRadius: 10, background: 'var(--glass-bg-strong)', border: '1px solid var(--glass-border)', color: 'var(--color-text)', fontSize: '0.92rem', fontWeight: 800, textAlign: 'center' }}
             />
@@ -2279,7 +2279,7 @@ function Step5QuestionPaper({
               type="number"
               min={0}
               max={10}
-              value={form.multi_face_points ?? 2}
+              value={form.multi_face_points ?? 1}
               onChange={e => setForm(p => ({ ...p, multi_face_points: Math.max(0, parseInt(e.target.value) || 0) }))}
               style={{ width: 90, padding: '7px 10px', borderRadius: 10, background: 'var(--glass-bg-strong)', border: '1px solid var(--glass-border)', color: 'var(--color-text)', fontSize: '0.92rem', fontWeight: 800, textAlign: 'center' }}
             />
@@ -2662,6 +2662,20 @@ export default function CreateExamPage() {
       setError(`Question #${firstBadIdx}${invalidActive[0].row_number ? ` (Row #${invalidActive[0].row_number})` : ''} has invalid answer key "${invalidActive[0].correct_answer}". Return to Step 5 and pick A–D or remove it.`)
       return
     }
+    const missingDiagrams = launchQuestions.filter((q) => {
+      const diag = String(q.diagram_url || '').trim()
+      const hasValidDiag = Boolean(diag) && diag.toLowerCase() !== 'null' && diag.toLowerCase() !== 'undefined' && (/^(https?:\/\/\S+|data:image\/|\/[^\s]+)/i.test(diag))
+      if (diag && !hasValidDiag) return true
+      const qTxt = String(q.question_text || '')
+      const needsDiag = String(q.question_type || '').toLowerCase() === 'diagram' ||
+        /(\bthird\s+circle\b|\bmissing\s+(?:diagram|figure|image)\b|\b(?:refer\s+to|look\s+at|study|observe|from|in|based\s+on)\s+(?:the\s+)?(?:given\s+|following\s+|below\s+|above\s+|attached\s+)?(?:figure|diagram|fig\.?|image|picture|chart|graph|venn\s+diagram|pie\s+chart|bar\s+graph|circle\s+diagram)\b|\b(?:figure|diagram|image|chart|graph|venn\s+diagram|pie\s+chart|bar\s+graph)\s+(?:shown|given|provided|attached)\s+(?:below|above|here)\b)/i.test(qTxt)
+      return needsDiag && !hasValidDiag
+    })
+    if (missingDiagrams.length > 0) {
+      const badIdx = questions.indexOf(missingDiagrams[0]) + 1
+      setError(`Question #${badIdx}${missingDiagrams[0].row_number ? ` (Row #${missingDiagrams[0].row_number})` : ''} references a diagram/image that is missing or invalid. Attach a valid diagram image in Step 5 before launching.`)
+      return
+    }
     setSubmitting(true)
     setError('')
 
@@ -2691,8 +2705,8 @@ export default function CreateExamPage() {
         tab_switch_detection: Boolean(form.tab_switch_detection),
         results_published: true,
         grace_period_seconds: Math.max(0, Number(form.grace_period_seconds || 0)),
-        no_face_points: Math.max(0, Number(form.no_face_points ?? 1)),
-        multi_face_points: Math.max(0, Number(form.multi_face_points ?? 2)),
+        no_face_points: Math.max(0, Number(form.no_face_points ?? 0)),
+        multi_face_points: Math.max(0, Number(form.multi_face_points ?? 1)),
         look_away_warnings_per_violation: Math.max(1, Number(form.look_away_warnings_per_violation || 3)),
         look_away_points: Math.max(0, Number(form.look_away_points ?? 1)),
         camera_off_suspend_seconds: Math.max(1, Number(form.camera_off_suspend_seconds || 3)),

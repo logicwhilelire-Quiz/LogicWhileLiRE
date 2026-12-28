@@ -265,6 +265,10 @@ export default function QuizPage() {
   const [violationMsg, setViolationMsg] = useState('')
   const [faceStatus, setFaceStatus] = useState<FaceStatus>('loading')
   const faceStatusRef = useRef<FaceStatus>('loading')
+  const [cameraPermissionRevoked, setCameraPermissionRevoked] = useState(false)
+  const [cameraBlockedSticky, setCameraBlockedSticky] = useState(false)
+  const cameraBlockedStickyRef = useRef(false)
+  cameraBlockedStickyRef.current = cameraBlockedSticky
   const faceAnomalyStartRef = useRef<{ status: FaceStatus; startedAt: number; lastLoggedAt: number } | null>(null)
   const faceIncidentTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   const latestLogViolationRef = useRef<((type: string, msg: string, opts?: { countAsStrike?: boolean }) => void) | null>(null)
@@ -807,6 +811,14 @@ export default function QuizPage() {
             violationRef.current = resumeData.violation_count
             setViolationCount(resumeData.violation_count)
           }
+          if (typeof resumeData?.warnings_in_cycle === 'number') {
+            cameraWarningCountRef.current = resumeData.warnings_in_cycle
+            setCameraWarningCount(resumeData.warnings_in_cycle)
+          }
+          if (resumeData?.camera_blocked === true && exam?.proctoring_enabled !== false) {
+            cameraBlockedStickyRef.current = true
+            setCameraBlockedSticky(true)
+          }
           if (typeof resumeData?.fullscreen_exits === 'number' && resumeData.fullscreen_exits > 0) {
             fullscreenExitCountRef.current = resumeData.fullscreen_exits
             setFullscreenExitCount(resumeData.fullscreen_exits)
@@ -1001,7 +1013,13 @@ export default function QuizPage() {
 
   /* ── Submit Handler with Network Drop Retry Queue & Synchronous Double-Submit Guard ── */
   const isSubmittingRef = useRef(false)
-  const handleSubmit = useCallback(async () => {
+  const isCameraBlockedRef = useRef(false)
+  const handleSubmit = useCallback(async (submitOpts?: { autoExpired?: boolean } | any) => {
+    const isAutoExpired = Boolean(submitOpts && typeof submitOpts === 'object' && submitOpts.autoExpired === true)
+    if (isCameraBlockedRef.current && !isAutoExpired) {
+      setSubmitNetworkErrorNotice('Camera is off, blocked, covered, or permission removed. Restore live video before submitting.')
+      return
+    }
     if (isSubmittingRef.current || (submitting && !isRetryingSubmit)) return
     isSubmittingRef.current = true
     setSubmitting(true)
@@ -1062,6 +1080,23 @@ export default function QuizPage() {
             setIsRetryingSubmit(false)
             setSubmitNetworkErrorNotice('')
             break
+          }
+          if (status === 403 && submitErr?.response?.data?.code === 'CAMERA_BLOCKED') {
+            isSubmittingRef.current = false
+            setIsRetryingSubmit(false)
+            setSubmitting(false)
+            cameraBlockedStickyRef.current = true
+            setCameraBlockedSticky(true)
+            setSubmitNetworkErrorNotice(
+              submitErr?.response?.data?.error || 'Camera is off, blocked, or covered. Restore live video before submitting.'
+            )
+            return
+          }
+          if (status === 409 && submitErr?.response?.data?.code === 'SECTION_TIMER_ACTIVE' && attempt < maxRetries - 1) {
+            attempt++
+            await axios.get(`${BASE}/api/exam-code/${examCode}/resume-state`, { params: { candidateId: hallTicket, attemptId: attemptIdRef.current, session_token: sessionTokenRef.current }, timeout: 3000 }).catch(() => { })
+            await new Promise(res => setTimeout(res, 1500))
+            continue
           }
           if (status && status >= 400 && status < 500 && status !== 408 && status !== 429) {
             isSubmittingRef.current = false
@@ -1713,7 +1748,7 @@ export default function QuizPage() {
     currentQ: currentQ + 1,
     answeredCount: Object.keys(answers).length + Object.keys(codeAnswers).length,
   }
-  const latestHandleSubmitRef = useRef<() => void>(() => { })
+  const latestHandleSubmitRef = useRef<(opts?: { autoExpired?: boolean }) => void>(() => { })
   latestHandleSubmitRef.current = handleSubmit
 
   /* ── Supabase Realtime Telemetry Broadcast & Inspector Remote Controls ── */
@@ -2390,7 +2425,7 @@ export default function QuizPage() {
         setPendingAdvanceSection(null)
         setShowSubmitModal(false)
         setShowFullscreenOverlay(false)
-        latestHandleSubmitRef.current()
+        latestHandleSubmitRef.current({ autoExpired: true })
         return
       }
 
@@ -2505,7 +2540,7 @@ export default function QuizPage() {
                     setSectionTimers(syncedMap)
                     if (advData.all_expired) {
                       setSectionTransitionBanner(null)
-                      latestHandleSubmitRef.current()
+                      latestHandleSubmitRef.current({ autoExpired: true })
                       return
                     }
                     let mergedQuestions = latestSess.questions
@@ -2567,7 +2602,7 @@ export default function QuizPage() {
                     }
                   } else {
                     setSectionTransitionBanner(null)
-                    latestHandleSubmitRef.current()
+                    latestHandleSubmitRef.current({ autoExpired: true })
                     return
                   }
                 }
@@ -2622,7 +2657,7 @@ export default function QuizPage() {
     }
   }, [])
 
-  /* ── Face proctoring (Continuous 3s no_face -> 1 warning, 3 warnings -> 1 violation, multiple_faces -> 1 violation) ── */
+  /* ── Face proctoring (Continuous 3s no_face -> repeating 1 warning each 3s; 3 warnings -> 1 violation; multiple_faces <=2s -> 1 violation; camera block hides exam & syncs server) ── */
   const handleFaceStatus = useCallback((status: FaceStatus) => {
     setTimeout(() => {
       faceStatusRef.current = status
@@ -2633,16 +2668,27 @@ export default function QuizPage() {
           faceIncidentTimerRef.current = null
         }
       }
+      if (status === 'camera_covered' || status === 'camera_disabled' || status === 'detector_error') {
+        cameraBlockedStickyRef.current = true
+        setCameraBlockedSticky(true)
+        clearAnomalyTimer()
+        faceAnomalyStartRef.current = null
+        return
+      }
+      if (status === 'loading') {
+        clearAnomalyTimer()
+        faceAnomalyStartRef.current = null
+        return
+      }
+      if (!cameraPermissionRevoked) {
+        cameraBlockedStickyRef.current = false
+        setCameraBlockedSticky(false)
+      }
       if (status === 'ok') {
         cameraWasVerifiedRef.current = true
         clearAnomalyTimer()
         faceAnomalyStartRef.current = null
         setShowProctoringAlert(false)
-        return
-      }
-      if (status === 'loading' || status === 'detector_error') {
-        clearAnomalyTimer()
-        faceAnomalyStartRef.current = null
         return
       }
 
@@ -2657,8 +2703,7 @@ export default function QuizPage() {
       // Respect Admin-configured per-detector toggles cleanly on client
       if (
         (status === 'no_face' && cfg?.detect_no_face === false) ||
-        (status === 'multiple' && cfg?.detect_multiple_faces === false) ||
-        ((status === 'camera_disabled' || status === 'camera_covered') && cfg?.detect_camera_off === false)
+        (status === 'multiple' && cfg?.detect_multiple_faces === false)
       ) {
         clearAnomalyTimer()
         faceAnomalyStartRef.current = null
@@ -2675,14 +2720,11 @@ export default function QuizPage() {
       }
 
       const noFaceMs = Math.max(1000, Number(cfg?.no_face_seconds ?? 3) * 1000)
-      const camOffSuspendMs = Math.max(1000, Number(cfg?.camera_off_suspend_seconds ?? 3) * 1000)
       const persistMs =
-        status === 'camera_disabled' || status === 'camera_covered'
-          ? camOffSuspendMs
-          : status === 'camera_movement'
+        status === 'camera_movement'
           ? 1800
           : status === 'multiple'
-          ? 1000
+          ? 600
           : status === 'no_face'
           ? noFaceMs
           : status === 'looking_away'
@@ -2693,16 +2735,11 @@ export default function QuizPage() {
         if (hasTerminatedRef.current || isSubmittingRef.current || isExamPausedRef.current) return
         if (faceStatusRef.current !== st) return
         const anchor = faceAnomalyStartRef.current
-        if (!anchor || anchor.status !== st || anchor.lastLoggedAt > 0) return
+        if (!anchor || anchor.status !== st) return
+        if (st !== 'no_face' && anchor.lastLoggedAt > 0) return
         faceAnomalyStartRef.current = { ...anchor, lastLoggedAt: Date.now() }
         const dispatchLog = latestLogViolationRef.current || logViolation
-        if (st === 'camera_covered') {
-          dispatchLog('camera_covered', 'Camera covered continuously (>3s) — exam suspended immediately')
-          triggerBriefProctorAlert()
-        } else if (st === 'camera_disabled') {
-          dispatchLog('camera_disabled', 'Camera turned off or disconnected (>3s) — exam suspended immediately')
-          triggerBriefProctorAlert()
-        } else if (st === 'camera_movement') {
+        if (st === 'camera_movement') {
           dispatchLog('camera_movement', 'Excessive camera or head movement detected — keep camera steady and face centered', { countAsStrike: false })
           triggerBriefProctorAlert()
         } else if (st === 'multiple') {
@@ -2711,6 +2748,11 @@ export default function QuizPage() {
         } else if (st === 'no_face') {
           dispatchLog('no_face', 'No face detected continuously for 3 seconds')
           triggerBriefProctorAlert()
+          clearAnomalyTimer()
+          faceIncidentTimerRef.current = setTimeout(() => {
+            faceIncidentTimerRef.current = null
+            dispatchContinuousIncident('no_face')
+          }, noFaceMs)
         } else if (st === 'looking_away') {
           dispatchLog('looking_away', 'Looking away from exam screen')
           triggerBriefProctorAlert()
@@ -2725,9 +2767,7 @@ export default function QuizPage() {
           status === 'multiple' ||
           status === 'no_face' ||
           status === 'looking_away' ||
-          status === 'camera_movement' ||
-          status === 'camera_disabled' ||
-          status === 'camera_covered'
+          status === 'camera_movement'
         ) {
           triggerBriefProctorAlert()
         }
@@ -2739,15 +2779,66 @@ export default function QuizPage() {
           return
         }
       }
-
-      const anchor = faceAnomalyStartRef.current || { status, startedAt: now, lastLoggedAt: 0 }
-      // CAM-4: Count one continuous incident ONCE; it must end (status === 'ok') before counting again.
-      if (anchor.lastLoggedAt > 0 || now - anchor.startedAt < persistMs) {
-        return
-      }
-      dispatchContinuousIncident(status)
     }, 0)
-  }, [logViolation, triggerBriefProctorAlert])
+  }, [logViolation, triggerBriefProctorAlert, cameraPermissionRevoked])
+
+  const isProctoringActive = Boolean(
+    session &&
+    session.proctoringEnabled !== false &&
+    session.proctoringConfig?.proctoring_enabled !== false
+  )
+  const isCameraBlocked = Boolean(
+    isProctoringActive &&
+    (cameraPermissionRevoked ||
+      cameraBlockedSticky ||
+      faceStatus === 'camera_covered' ||
+      faceStatus === 'camera_disabled' ||
+      faceStatus === 'detector_error')
+  )
+  isCameraBlockedRef.current = isCameraBlocked
+
+  useEffect(() => {
+    if (!isProctoringActive || !examCode) return
+    let permObj: PermissionStatus | null = null
+    const syncPerm = () => {
+      if (permObj && permObj.state === 'denied') {
+        setCameraPermissionRevoked(true)
+        cameraBlockedStickyRef.current = true
+        setCameraBlockedSticky(true)
+      } else if (permObj && permObj.state === 'granted') {
+        setCameraPermissionRevoked(false)
+      }
+    }
+    try {
+      if (navigator.permissions && navigator.permissions.query) {
+        navigator.permissions.query({ name: 'camera' as PermissionName }).then((ps) => {
+          permObj = ps
+          syncPerm()
+          ps.onchange = syncPerm
+        }).catch(() => { })
+      }
+    } catch { }
+    return () => {
+      if (permObj) {
+        try { permObj.onchange = null } catch { }
+      }
+    }
+  }, [isProctoringActive, examCode])
+
+  useEffect(() => {
+    if (!isProctoringActive || !examCode || !attemptIdRef.current || !sessionTokenRef.current) return
+    if (hasTerminatedRef.current || submitting || hasExitedExam) return
+    if (faceStatus === 'loading' && !cameraBlockedSticky && !cameraPermissionRevoked) return
+    const hasLive = !isCameraBlocked && !cameraPermissionRevoked && (faceStatus === 'ok' || faceStatus === 'no_face' || faceStatus === 'looking_away' || faceStatus === 'multiple' || faceStatus === 'camera_movement')
+    axios.post(`${BASE}/api/exam-code/${examCode}/camera-status`, {
+      attemptId: attemptIdRef.current,
+      session_token: sessionTokenRef.current,
+      hallTicket,
+      blocked: isCameraBlocked,
+      reason: cameraPermissionRevoked ? 'permission_denied' : faceStatus,
+      hasLiveVideo: hasLive,
+    }, { timeout: 5000 }).catch(() => { })
+  }, [isProctoringActive, isCameraBlocked, cameraPermissionRevoked, cameraBlockedSticky, faceStatus, examCode, hallTicket, submitting, hasExitedExam])
 
   const handleReturnToFullscreen = useCallback(async () => {
     try {
@@ -2865,6 +2956,10 @@ export default function QuizPage() {
 
   const handleAnswer = (optionIdx: number) => {
     if (!currentQuestion) return
+    if (isCameraBlockedRef.current) {
+      setSectionLockNotice('Camera is off, blocked, or covered. Restore live video to answer questions.')
+      return
+    }
     const secLabel = (currentQuestion.section || currentQuestion.module_name || currentQuestion.topic || 'General').trim() || 'General'
     const secLabelLow = secLabel.toLowerCase()
     const secState =
@@ -2894,6 +2989,10 @@ export default function QuizPage() {
 
   const handleCodeAnswer = (code: string) => {
     if (!currentQuestion) return
+    if (isCameraBlockedRef.current) {
+      setSectionLockNotice('Camera is off, blocked, or covered. Restore live video to edit responses.')
+      return
+    }
     const secLabel = (currentQuestion.section || currentQuestion.module_name || currentQuestion.topic || 'General').trim() || 'General'
     if (sectionTimersRef.current[secLabel]?.expired) {
       setSectionLockNotice(`Section "${secLabel}" time has expired — answers are locked.`)
@@ -2948,6 +3047,11 @@ export default function QuizPage() {
 
   const confirmCompleteAndNextSection = async () => {
     if (!session || !pendingAdvanceSection || sectionAdvancingRef.current) return
+    if (isCameraBlockedRef.current) {
+      setPendingAdvanceSection(null)
+      setSectionLockNotice('Restore live camera video before advancing sections.')
+      return
+    }
     const curSec = pendingAdvanceSection
     setPendingAdvanceSection(null)
     sectionAdvancingRef.current = true
@@ -3036,6 +3140,10 @@ export default function QuizPage() {
 
   const handleClearAnswer = () => {
     if (!currentQuestion) return
+    if (isCameraBlockedRef.current) {
+      setSectionLockNotice('Camera is off, blocked, or covered. Restore live video to modify answers.')
+      return
+    }
     const secLabel = getSectionLabelForQuestion(currentQuestion)
     const secState = sectionTimersRef.current[secLabel]
     if (secState?.expired || secState?.status === 'locked' || secState?.status === 'completed') {
@@ -4235,16 +4343,20 @@ export default function QuizPage() {
         </div>
       )}
 
-      {/* ─── CAMERA BLOCKING SHIELD (COVERED OR DISABLED) ─── */}
-      {session?.proctoringEnabled !== false && (faceStatus === 'camera_covered' || faceStatus === 'camera_disabled') && !isTerminated && !submitting && (
+      {/* ─── CAMERA BLOCKING SHIELD (COVERED, OFF, BLOCKED, OR PERMISSION REMOVED) ─── */}
+      {isCameraBlocked && !isTerminated && !submitting && (
         <div
           id="camera-block-overlay"
+          data-testid="camera-block-overlay"
           style={{
             position: 'fixed',
-            inset: 0,
+            top: 86,
+            left: 0,
+            right: 0,
+            bottom: 0,
             zIndex: 9200,
-            background: 'rgba(6, 9, 20, 0.94)',
-            backdropFilter: 'blur(12px)',
+            background: 'rgba(6, 9, 20, 0.96)',
+            backdropFilter: 'blur(14px)',
             display: 'flex',
             alignItems: 'center',
             justifyContent: 'center',
@@ -4253,10 +4365,10 @@ export default function QuizPage() {
         >
           <div
             style={{
-              maxWidth: 460,
+              maxWidth: 480,
               width: '100%',
               background: '#0F172A',
-              border: '2px solid rgba(239, 68, 68, 0.7)',
+              border: '2px solid rgba(239, 68, 68, 0.75)',
               borderRadius: 16,
               padding: '28px 24px',
               textAlign: 'center',
@@ -4269,16 +4381,16 @@ export default function QuizPage() {
             </div>
             <h2 style={{ margin: '0 0 10px', fontSize: '1.25rem', fontWeight: 800, color: '#FCA5A5' }}>
               {faceStatus === 'camera_covered'
-                ? 'Camera Lens Covered — Violation Logged'
-                : 'Camera Off or Disconnected — Violation Logged'}
+                ? 'Camera Lens Covered — Questions Hidden'
+                : 'Camera Off / Permission Removed — Questions Hidden'}
             </h2>
             <p style={{ margin: '0 0 16px', fontSize: '0.88rem', lineHeight: 1.55, color: '#CBD5E1' }}>
               {faceStatus === 'camera_covered'
-                ? 'Your webcam feed appears blocked or too dark. Remove any cover and ensure clear lighting so your face is visible to resume.'
-                : 'Your camera is turned off or permission was revoked. Turning off the camera logs an integrity strike. Enable camera access in browser site permissions to continue.'}
+                ? 'Your webcam feed appears blocked or too dark. Uncover the lens so live video resumes. Answering and submission are blocked until live video returns.'
+                : 'Your camera is turned off, disconnected, or browser permission was removed. Your exam timer continues running while answering and submission are blocked. Enable live webcam video to resume.'}
             </p>
-            <div style={{ fontSize: '0.76rem', color: '#FDE68A', fontWeight: 700, padding: '8px 12px', borderRadius: 8, background: 'rgba(245, 158, 11, 0.12)', border: '1px solid rgba(245, 158, 11, 0.35)', marginBottom: 14 }}>
-              Live Proctoring Active (Violations: {violationCount}/{session?.violationThreshold || 3}) • Keep webcam ON to unlock answering.
+            <div style={{ fontSize: '0.78rem', color: '#FDE68A', fontWeight: 700, padding: '8px 12px', borderRadius: 8, background: 'rgba(245, 158, 11, 0.12)', border: '1px solid rgba(245, 158, 11, 0.35)', marginBottom: 14 }}>
+              Timer Continues Running: {formatTime(timeLeft)} left • Warn: {cameraWarningCount}/3 • Violations: {violationCount}/{session?.violationThreshold || 3}
             </div>
             <button
               type="button"
@@ -4287,10 +4399,13 @@ export default function QuizPage() {
                   if (navigator?.mediaDevices?.getUserMedia) {
                     const testS = await navigator.mediaDevices.getUserMedia({ video: true, audio: false })
                     testS.getTracks().forEach((t) => t.stop())
+                    setCameraPermissionRevoked(false)
                     setCamRetryKey((k) => k + 1)
                     setFaceStatus('loading')
                   }
-                } catch { /* remains blocked until camera enabled */ }
+                } catch {
+                  setCameraPermissionRevoked(true)
+                }
               }}
               style={{
                 padding: '9px 18px',
@@ -4440,8 +4555,8 @@ export default function QuizPage() {
       </AnimatePresence>
 
 
-      {/* ─── MAIN CONTENT (HIDDEN WHENEVER FULLSCREEN IS INACTIVE) ─── */}
-      {isFullscreen ? (
+      {/* ─── MAIN CONTENT (HIDDEN WHENEVER FULLSCREEN IS INACTIVE OR CAMERA IS BLOCKED) ─── */}
+      {isFullscreen && !isCameraBlocked ? (
         <>
           {renderSectionTabsBar()}
           <AnimatePresence>

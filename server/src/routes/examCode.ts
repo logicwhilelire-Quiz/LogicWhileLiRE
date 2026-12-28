@@ -54,6 +54,8 @@ import {
   releaseActiveExamClient,
   recordEphemeralCamSnapshot,
   getEphemeralCamSnapshots,
+  setAttemptCameraBlocked,
+  isAttemptCameraBlocked,
 } from '../services/socketService';
 import { extractQuestionOptions, normalizeQuestionType } from '../utils/questionNormalize';
 import { buildExamSectionSummary } from '../utils/examSections';
@@ -770,6 +772,74 @@ router.post('/admin/attempts/:id/ai-evaluate-preview', adminAuth, requireRole('s
 router.post('/admin/attempts/:id/ai-retry-essay', adminAuth, requireRole('super_admin', 'inspector', 'faculty'), retryAttemptEssayAiEvaluation);
 
 
+  // Ephemeral HTTP fallback for live camera preview (RAM-only, zero DB/disk recording)
+router.post('/exam-code/:code/camera-status', async (req, res) => {
+  const code = String(req.params.code || req.body?.examCode || '').toUpperCase().trim();
+  const hallTicket = String(req.body?.hallTicket || req.body?.candidateId || '').toUpperCase().trim();
+  const attemptId = String(req.body?.attemptId || '').trim();
+  const sessionToken = req.body?.session_token ? String(req.body.session_token).trim() : undefined;
+  const blocked = Boolean(req.body?.blocked);
+  const reason = String(req.body?.reason || (blocked ? 'camera_blocked' : 'ok')).slice(0, 64);
+  const hasLiveVideo = Boolean(req.body?.hasLiveVideo);
+
+  if (!code || !attemptId || !sessionToken) {
+    return res.status(401).json({
+      success: false,
+      code: 'AUTH_REQUIRED',
+      error: 'Valid attemptId and session_token required',
+    });
+  }
+
+  const tc = await verifyAttemptToken(attemptId, code, sessionToken, hallTicket || undefined);
+  if (!tc.valid || !tc.attempt) {
+    return res.status(tc.evicted ? 409 : 403).json({
+      success: false,
+      code: tc.evicted ? 'SESSION_EVICTED' : 'INVALID_ATTEMPT',
+    });
+  }
+
+  const exam = await getExamByCodeCached(code);
+  const { resolveExamProctoringConfig } = await import('../utils/proctoringConfig');
+  const proctCfg = resolveExamProctoringConfig(exam);
+  if (!proctCfg.proctoring_enabled) {
+    return res.json({ success: true, proctoring_enabled: false, camera_blocked: false });
+  }
+
+  // Only allow unblocking when client explicitly confirms live video is active
+  const nextBlocked = blocked ? true : !hasLiveVideo;
+  setAttemptCameraBlocked(
+    code,
+    { attemptId, hallTicket: tc.attempt.hall_ticket_no || hallTicket },
+    nextBlocked,
+    nextBlocked ? reason : 'ok'
+  );
+
+  try {
+    const curTimers =
+      tc.attempt.section_timers && typeof tc.attempt.section_timers === 'object'
+        ? { ...tc.attempt.section_timers }
+        : {};
+    const curMeta =
+      curTimers.__meta && typeof curTimers.__meta === 'object'
+        ? { ...curTimers.__meta }
+        : {};
+    curMeta.camera_blocked = nextBlocked;
+    curMeta.camera_blocked_reason = nextBlocked ? reason : null;
+    curTimers.__meta = curMeta;
+    await supabase
+      .from('exam_code_attempts')
+      .update({ section_timers: curTimers })
+      .eq('id', tc.attempt.id);
+  } catch { /* non-blocking metadata sync */ }
+
+  return res.json({
+    success: true,
+    proctoring_enabled: true,
+    camera_blocked: nextBlocked,
+    reason: nextBlocked ? reason : 'ok',
+  });
+});
+
 // Ephemeral HTTP fallback for live camera preview (RAM-only, zero DB/disk recording)
 router.post('/exam-code/:code/cam-snapshot', async (req, res) => {
   const code = String(req.params.code || req.body?.examCode || '').toUpperCase().trim();
@@ -820,7 +890,12 @@ router.post('/exam-code/:code/cam-snapshot', async (req, res) => {
     violationCount: req.body?.violationCount,
   });
 
-  return res.json({ success: true, stored_in_db: false, accepted: Boolean(snap) });
+  return res.json({
+    success: true,
+    stored_in_db: false,
+    accepted: Boolean(snap),
+    camera_blocked: isAttemptCameraBlocked(code, { attemptId, hallTicket }, tc.attempt).blocked,
+  });
 });
 
 router.get(
