@@ -873,7 +873,10 @@ router.get('/results', requireRole('super_admin', 'admin', 'inspector', 'faculty
       const pct = mScore > 0 ? Math.round((finalScore / mScore) * 100) : 0;
       const isPassed = finalScore >= mScore * 0.4;
       const tbObj = r.topic_breakdown && typeof r.topic_breakdown === 'object' ? r.topic_breakdown : {};
-      const sectionBreakdown = Object.entries(tbObj)
+      const secSource = (tbObj.__section_breakdown && typeof tbObj.__section_breakdown === 'object')
+        ? tbObj.__section_breakdown
+        : tbObj;
+      const sectionBreakdown = Object.entries(secSource)
         .filter(([k]) => !k.startsWith('__'))
         .map(([secName, v]: [string, any]) => ({
           section: secName,
@@ -881,7 +884,7 @@ router.get('/results', requireRole('super_admin', 'admin', 'inspector', 'faculty
           max_marks: Number(v?.maxScore ?? v?.max_score ?? v?.max_marks ?? 0),
           correct: Number(v?.correct || 0),
           wrong: Number(v?.wrong || 0),
-          skipped: Number(v?.skipped || 0),
+          skipped: Number(v?.skipped ?? v?.unanswered ?? 0),
           total: Number(v?.total || 0),
         }))
         .sort((a, b) => a.section.localeCompare(b.section, undefined, { numeric: true, sensitivity: 'base' }));
@@ -1343,8 +1346,11 @@ router.get('/results/export', requireRole('super_admin', 'admin', 'inspector', '
           : Math.max(0, totalQ - correct - wrong);
       const score = (r.score_override !== null && r.score_override !== undefined ? Number(r.score_override) : Number(r.score || 0)) + Number(r.grace_marks || 0);
       const maxScore = Number(r.max_score || 100);
-      const tb = r.topic_breakdown && typeof r.topic_breakdown === 'object'
-        ? Object.entries(r.topic_breakdown)
+      const secSource = (r.topic_breakdown?.__section_breakdown && typeof r.topic_breakdown.__section_breakdown === 'object')
+        ? r.topic_breakdown.__section_breakdown
+        : r.topic_breakdown;
+      const tb = secSource && typeof secSource === 'object'
+        ? Object.entries(secSource)
             .filter(([k]) => !k.startsWith('__'))
             .map(([k, v]: [string, any]) => `${k}:${v?.score ?? 0}/${v?.maxScore ?? 0}`)
             .join('; ')

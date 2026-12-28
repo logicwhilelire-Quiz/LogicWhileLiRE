@@ -216,10 +216,10 @@ async function callGeminiEssayEvaluator(input: AiEssayEvaluationInput, apiKey: s
   const generateModels = Array.from(
     new Set([
       ...(configuredModel && !/^gemini-4/i.test(configuredModel) && !/3\.5/i.test(configuredModel) ? [configuredModel] : []),
-      'gemini-3.1-flash-lite',
-      'gemini-flash-lite-latest',
       'gemini-3-flash-preview',
+      'gemini-2.5-flash',
       'gemini-flash-latest',
+      'gemini-flash-lite-latest',
     ])
   );
 

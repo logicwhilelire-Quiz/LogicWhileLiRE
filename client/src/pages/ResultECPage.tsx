@@ -187,7 +187,7 @@ export default function ResultECPage() {
     let cancelled = false
     let attempts = 0
     const poll = async () => {
-      if (cancelled || attempts >= 6) return
+      if (cancelled || attempts >= 10) return
       attempts += 1
       try {
         const tabSessionToken = sessionStorage.getItem(`lw_tab_token_${examCode.toUpperCase()}`) || undefined
@@ -198,16 +198,20 @@ export default function ResultECPage() {
           headers: authTok ? { Authorization: `Bearer ${authTok}` } : undefined,
         })
         const apiData = r.data?.data || r.data?.result || null
-        if (!cancelled && apiData && apiData.essay_eval_status && apiData.essay_eval_status !== 'pending') {
+        if (
+          !cancelled &&
+          apiData &&
+          (apiData.essay_rating || (apiData.essay_eval_status && apiData.essay_eval_status !== 'pending'))
+        ) {
           setResult((prev) => (prev ? { ...prev, ...apiData } : apiData))
           return
         }
       } catch { }
-      if (!cancelled && attempts < 6) {
-        setTimeout(poll, 2500)
+      if (!cancelled && attempts < 10) {
+        setTimeout(poll, 2000)
       }
     }
-    const tId = setTimeout(poll, 2200)
+    const tId = setTimeout(poll, 1800)
     return () => {
       cancelled = true
       clearTimeout(tId)
@@ -364,11 +368,13 @@ export default function ResultECPage() {
     { name: 'Skipped', value: uVal, color: '#F59E0B' },
   ].filter(d => d.value > 0)
   const secHighlights = Array.isArray(activeResult.highlights?.sections) ? activeResult.highlights!.sections : []
-  const barData = secHighlights.map((s) => ({
-    section: s.section.length > 16 ? `${s.section.slice(0, 15)}…` : s.section,
-    Score: Number(s.score || 0),
-    MaxMarks: Number(s.max_score || 0),
-  }))
+  const barData = secHighlights
+    .filter((s) => Number(s.max_score || 0) > 0)
+    .map((s) => ({
+      section: s.section.length > 16 ? `${s.section.slice(0, 15)}…` : s.section,
+      Score: Number(s.score || 0),
+      MaxMarks: Number(s.max_score || 0),
+    }))
   const vCount = Number(activeResult.violation_count ?? activeResult.violations ?? 0)
   const maxViol = Number(activeResult.max_violations ?? 3)
   const vTimeline = Array.isArray(activeResult.violation_timeline) ? activeResult.violation_timeline : []
@@ -557,10 +563,12 @@ export default function ResultECPage() {
                           </span>
                         </div>
                         <div style={{ height: 6, borderRadius: 999, background: 'rgba(148,163,184,0.2)', overflow: 'hidden', marginBottom: 6 }}>
-                          <div style={{ width: `${Math.max(4, sec.accuracy_pct)}%`, height: '100%', background: sec.accuracy_pct >= 70 ? '#10B981' : sec.accuracy_pct >= 45 ? '#F59E0B' : '#EF4444' }} />
+                          <div style={{ width: `${sec.max_score > 0 ? Math.max(4, sec.accuracy_pct) : (sec.total > sec.unanswered ? 100 : 8)}%`, height: '100%', background: sec.max_score > 0 ? (sec.accuracy_pct >= 70 ? '#10B981' : sec.accuracy_pct >= 45 ? '#F59E0B' : '#EF4444') : '#38BDF8' }} />
                         </div>
                         <div style={{ fontSize: '0.72rem', color: 'var(--color-text-muted)' }}>
-                          {sec.correct} correct &bull; {sec.wrong} wrong &bull; {sec.unanswered} skipped
+                          {sec.max_score > 0
+                            ? `${sec.correct} correct \u2022 ${sec.wrong} wrong \u2022 ${sec.unanswered} skipped`
+                            : `${Math.max(0, sec.total - sec.unanswered)} / ${sec.total} submitted \u2022 AI Rubric Evaluated`}
                         </div>
                       </div>
                     ))}

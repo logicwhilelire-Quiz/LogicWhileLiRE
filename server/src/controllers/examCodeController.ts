@@ -594,7 +594,8 @@ export async function recomputeAttemptCountsFromSavedAnswers(
   let unansweredCount = 0;
   let mcqMaxScore = 0;
   const codingQuestions: Array<{ id: string; title: string; marks: number; submitted: boolean }> = [];
-  const topicBreakdown: Record<string, { correct: number; wrong: number; score: number; maxScore: number; penalty: number }> = {};
+  const topicBreakdown: Record<string, any> = {};
+  const sectionBreakdown: Record<string, { correct: number; wrong: number; unanswered: number; score: number; maxScore: number; penalty: number; total: number }> = {};
 
   for (const q of questions || []) {
     const qTypeNorm = String(q.question_type || q.type || '').toLowerCase();
@@ -610,14 +611,21 @@ export async function recomputeAttemptCountsFromSavedAnswers(
     const qMarks = isEssayQ ? 0 : Number(q.marks || 1);
     maxScore += qMarks;
     const topic = q.topic || 'General';
+    const secName = String((q as any).section || (q as any).module_name || topic || 'General').trim() || 'General';
     if (!topicBreakdown[topic]) {
       topicBreakdown[topic] = { correct: 0, wrong: 0, score: 0, maxScore: 0, penalty: 0 };
     }
+    if (!sectionBreakdown[secName]) {
+      sectionBreakdown[secName] = { correct: 0, wrong: 0, unanswered: 0, score: 0, maxScore: 0, penalty: 0, total: 0 };
+    }
     topicBreakdown[topic].maxScore += qMarks;
+    sectionBreakdown[secName].maxScore += qMarks;
+    sectionBreakdown[secName].total += 1;
 
     if (isCodingQ || isEssayQ) {
       const codeAns = finalCodeAnswers[q.id] !== undefined ? finalCodeAnswers[q.id] : finalAnswers[q.id];
       const isSubmitted = typeof codeAns === 'string' && codeAns.trim().length > 0;
+      if (!isSubmitted) sectionBreakdown[secName].unanswered++;
       codingQuestions.push({
         id: q.id,
         title: q.question || q.question_text || (isEssayQ ? 'Essay Writing' : 'Coding Challenge'),
@@ -646,6 +654,8 @@ export async function recomputeAttemptCountsFromSavedAnswers(
         correctCount++;
         topicBreakdown[topic].correct++;
         topicBreakdown[topic].score += qMarks;
+        sectionBreakdown[secName].correct++;
+        sectionBreakdown[secName].score += qMarks;
       } else {
         wrongCount++;
         const pen = penalty > 0 ? penalty : 0;
@@ -653,9 +663,13 @@ export async function recomputeAttemptCountsFromSavedAnswers(
         topicBreakdown[topic].wrong++;
         topicBreakdown[topic].score -= pen;
         topicBreakdown[topic].penalty += pen;
+        sectionBreakdown[secName].wrong++;
+        sectionBreakdown[secName].score -= pen;
+        sectionBreakdown[secName].penalty += pen;
       }
     } else {
       unansweredCount++;
+      sectionBreakdown[secName].unanswered++;
     }
   }
 
@@ -664,6 +678,11 @@ export async function recomputeAttemptCountsFromSavedAnswers(
     topicBreakdown[topic].score = Math.max(0, Math.round(topicBreakdown[topic].score * 100) / 100);
     topicBreakdown[topic].penalty = Math.round((topicBreakdown[topic].penalty || 0) * 100) / 100;
   }
+  for (const sec of Object.keys(sectionBreakdown)) {
+    sectionBreakdown[sec].score = Math.max(0, Math.round(sectionBreakdown[sec].score * 100) / 100);
+    sectionBreakdown[sec].penalty = Math.round((sectionBreakdown[sec].penalty || 0) * 100) / 100;
+  }
+  topicBreakdown.__section_breakdown = sectionBreakdown;
 
   return {
     score: totalScore,
@@ -2977,9 +2996,10 @@ export function buildFormattedStudentQuestions(params: {
     const { correct_answer, correct_option, explanation, ...safeQ } = q;
     const rawTypeLower = String(q.question_type || q.type || '').toLowerCase();
     const isEssayType = rawTypeLower === 'essay' || rawTypeLower === 'writing' || rawTypeLower === 'subjective' || rawTypeLower === 'descriptive';
+    const hasRealMcqOpts = opts.length >= 2;
     const rawType = isEssayType
       ? 'essay'
-      : (rawTypeLower === 'coding' || rawTypeLower === 'code' || q.test_cases?.length || q.starter_code)
+      : (rawTypeLower === 'coding' || rawTypeLower === 'code' || ((q.test_cases?.length || q.starter_code) && !hasRealMcqOpts))
         ? 'code'
         : rawTypeLower === 'aptitude'
           ? 'aptitude'
@@ -3615,16 +3635,27 @@ export async function submitExamCodeAttempt(req: Request, res: Response): Promis
     violation_count: vCount,
     session_token: isTerminatedViolation ? null : attempt.session_token,
   };
+  let submitUpdPayload: Record<string, any> = { ...baseAttemptUpdate, unanswered_count: unansweredCount };
   let { error: updateError } = await supabase
     .from('exam_code_attempts')
-    .update({ ...baseAttemptUpdate, unanswered_count: unansweredCount })
+    .update(submitUpdPayload)
     .eq('id', attempt.id);
   if (updateError && /unanswered_count/i.test(String(updateError.message || ''))) {
+    submitUpdPayload = { ...baseAttemptUpdate };
     const retry = await supabase
       .from('exam_code_attempts')
-      .update(baseAttemptUpdate)
+      .update(submitUpdPayload)
       .eq('id', attempt.id);
     updateError = retry.error;
+  }
+  if (
+    updateError &&
+    (/23514|status_check|check constraint/i.test(String(updateError.message || '') + String(updateError.code || ''))) &&
+    ['auto_submitted_violation', 'suspended', 'terminated_violation'].includes(String(submitUpdPayload.status || ''))
+  ) {
+    submitUpdPayload = { ...submitUpdPayload, status: 'terminated_cheating' };
+    const retryCheck = await supabase.from('exam_code_attempts').update(submitUpdPayload).eq('id', attempt.id);
+    updateError = retryCheck.error;
   }
 
   if (updateError) { return { statusCode: 500, body: { success: false, error: updateError.message } }; }
@@ -3756,13 +3787,14 @@ export async function submitExamCodeAttempt(req: Request, res: Response): Promis
         const timeoutToken = Symbol('ESSAY_INLINE_TIMEOUT');
         const raceRes = await Promise.race([
           (async () => {
+            const evalResults = await Promise.all(essayInputs.map((inp) => runAiEvaluationHook(inp)));
             const outMap: Record<string, AiEssayEvaluationOutput> = {};
-            for (const inp of essayInputs) {
-              outMap[inp.questionId] = await runAiEvaluationHook(inp);
-            }
+            essayInputs.forEach((inp, idx) => {
+              outMap[inp.questionId] = evalResults[idx];
+            });
             return outMap;
           })(),
-          new Promise<typeof timeoutToken>((resolve) => setTimeout(() => resolve(timeoutToken), 1500)),
+          new Promise<typeof timeoutToken>((resolve) => setTimeout(() => resolve(timeoutToken), 7500)),
         ]);
         if (raceRes !== timeoutToken) {
           const allDone = Object.values(raceRes).every((v) => !v.retryNeeded);
@@ -4530,26 +4562,44 @@ async function logExamCodeViolationLocked(req: Request, res: Response, code: str
       },
     });
   } else {
-    await supabase
+    const violUpdBase: Record<string, any> = {
+      violation_count: newCount,
+      violation_timeline: updatedTimeline,
+      ...(latestAnswersOverlay ? { answers: mergedAttemptForFinalize.answers } : {}),
+      ...(latestCodeOverlay ? { code_answers: mergedAttemptForFinalize.code_answers } : {}),
+    };
+    const violUpdPayload: Record<string, any> = {
+      ...violUpdBase,
+      ...(shouldSuspend ? {
+        status: 'suspended',
+        override_reason: terminationReason,
+        end_time: new Date().toISOString(),
+        session_token: null,
+      } : shouldTerminate ? {
+        status: 'terminated_cheating',
+        override_reason: terminationReason,
+        end_time: new Date().toISOString(),
+        session_token: null,
+      } : {}),
+    };
+    let { error: violUpdErr } = await supabase
       .from('exam_code_attempts')
-      .update({
-        violation_count: newCount,
-        violation_timeline: updatedTimeline,
-        ...(latestAnswersOverlay ? { answers: mergedAttemptForFinalize.answers } : {}),
-        ...(latestCodeOverlay ? { code_answers: mergedAttemptForFinalize.code_answers } : {}),
-        ...(shouldSuspend ? {
-          status: 'suspended',
-          override_reason: terminationReason,
-          end_time: new Date().toISOString(),
-          session_token: null,
-        } : shouldTerminate ? {
-          status: 'terminated_cheating',
-          override_reason: terminationReason,
-          end_time: new Date().toISOString(),
-          session_token: null,
-        } : {}),
-      })
+      .update(violUpdPayload)
       .eq('id', attempt.id);
+    if (
+      violUpdErr &&
+      shouldSuspend &&
+      /23514|status_check|check constraint/i.test(String(violUpdErr.message || '') + String(violUpdErr.code || ''))
+    ) {
+      const retrySusp = await supabase
+        .from('exam_code_attempts')
+        .update({ ...violUpdPayload, status: 'terminated_cheating' })
+        .eq('id', attempt.id);
+      violUpdErr = retrySusp.error;
+    }
+    if (violUpdErr) {
+      console.error(`[Violation] Failed to persist violation update on ${attempt.id}:`, violUpdErr.message);
+    }
   }
 
   if (shouldTerminate || shouldSuspend || shouldAutoSubmit) {

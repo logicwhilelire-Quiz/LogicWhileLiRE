@@ -329,6 +329,7 @@ export default function QuizPage() {
   const [hasExitedExam, setHasExitedExam] = useState(false)
   const [camRetryKey, setCamRetryKey] = useState(0)
   const lastEscapeAtRef = useRef<number>(0)
+  const lastDevtoolsAtRef = useRef<number>(0)
   const lastFocusViolationAtRef = useRef<number>(0)
   const wasFocusedOrVisibleRef = useRef<boolean>(true)
   const cameraWasVerifiedRef = useRef<boolean>(false)
@@ -1374,6 +1375,11 @@ export default function QuizPage() {
     }
 
     if (serverSuspended) {
+      try {
+        if (examCode && hallTicket) {
+          localStorage.removeItem(`lw_pending_violations_${String(examCode || '').toUpperCase()}_${String(hallTicket || '').toUpperCase()}`)
+        }
+      } catch { }
       handleForceTermination(
         serverData.message || 'Exam suspended immediately: Camera covered, turned off, or disconnected (>3s).',
         { skipServerSubmit: true }
@@ -1385,6 +1391,11 @@ export default function QuizPage() {
       hasTerminatedRef.current = true
       if (timerRef.current) clearInterval(timerRef.current)
       stopAllMediaStreams()
+      try {
+        if (examCode && hallTicket) {
+          localStorage.removeItem(`lw_pending_violations_${String(examCode || '').toUpperCase()}_${String(hallTicket || '').toUpperCase()}`)
+        }
+      } catch { }
       try {
         if (document.fullscreenElement) await document.exitFullscreen()
       } catch { }
@@ -1398,6 +1409,11 @@ export default function QuizPage() {
     }
 
     if (serverTerminated) {
+      try {
+        if (examCode && hallTicket) {
+          localStorage.removeItem(`lw_pending_violations_${String(examCode || '').toUpperCase()}_${String(hallTicket || '').toUpperCase()}`)
+        }
+      } catch { }
       handleForceTermination(
         serverData.message || `Integrity limit reached (${serverCount}/${maxStrikes} points): ${msg}. Exam closed.`,
         { skipServerSubmit: true }
@@ -1545,6 +1561,11 @@ export default function QuizPage() {
       const target = e.target as HTMLElement | null
       const isInput = target && (target.tagName === 'TEXTAREA' || target.tagName === 'INPUT' || target.isContentEditable || target.closest('.monaco-editor'))
 
+      if (e.repeat) {
+        e.preventDefault()
+        return
+      }
+
       // Detect Escape key — block default and record violation within admin-set strike limit
       if (e.key === 'Escape' || e.code === 'Escape') {
         e.preventDefault()
@@ -1557,14 +1578,25 @@ export default function QuizPage() {
         return
       }
 
-      // Detect F12 and DevTools shortcuts (counts against admin-configured violation limit)
+      // Detect F12 and DevTools shortcuts (counts against admin-configured violation limit).
+      // Laptop function/media keys F1-F11 (e.g. volume/brightness F8) are blocked quietly without burning strikes.
       const isFKey = e.key.startsWith('F') && e.key.length <= 3 && !isNaN(Number(e.key.slice(1)))
+      const isF12 = e.key === 'F12' || e.code === 'F12'
       const isDevToolsCombo = (e.ctrlKey || e.metaKey) && e.shiftKey && ['I', 'J', 'C', 'K', 'i', 'j', 'c', 'k'].includes(e.key)
       const isViewSource = (e.ctrlKey || e.metaKey) && ['u', 'U', 's', 'S'].includes(e.key)
-      if (isFKey || isDevToolsCombo || isViewSource) {
+      if (isF12 || isDevToolsCombo || isViewSource) {
         e.preventDefault()
         e.stopPropagation()
-        logViolation('devtools_shortcut', `Restricted developer tool shortcut (${e.key}) was pressed`, { isSevere: false })
+        const nowDt = Date.now()
+        if (nowDt - lastDevtoolsAtRef.current > 2500) {
+          lastDevtoolsAtRef.current = nowDt
+          logViolation('devtools_shortcut', `Restricted developer tool shortcut (${e.key}) was pressed`, { isSevere: false })
+        }
+        return
+      }
+      if (isFKey) {
+        e.preventDefault()
+        e.stopPropagation()
         return
       }
 

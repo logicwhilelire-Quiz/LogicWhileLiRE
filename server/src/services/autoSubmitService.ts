@@ -65,7 +65,7 @@ export async function finalizeAndScoreExamCodeAttempt(
   const canonicalCandidate = String(attempt.hall_ticket_no || attempt.hall_ticket || attempt.id || 'GUEST').toUpperCase().trim();
   const { data: questions } = await supabase
     .from('questions_ec')
-    .select('id, question, question_text, explanation, word_limit_min, word_limit_max, option_a, option_b, option_c, option_d, correct_answer, marks, penalty, negative_marks, topic, question_type')
+    .select('id, section, module_name, question, question_text, explanation, word_limit_min, word_limit_max, option_a, option_b, option_c, option_d, correct_answer, marks, penalty, negative_marks, topic, question_type')
     .eq('exam_code', effectiveCode);
 
   const mergedAnswers: Record<string, any> = {
@@ -88,24 +88,32 @@ export async function finalizeAndScoreExamCodeAttempt(
   let wrongCount = 0;
   let unansweredCount = 0;
   const topicBreakdown: Record<string, { correct: number; wrong: number; score: number; maxScore: number }> = {};
+  const sectionBreakdown: Record<string, { correct: number; wrong: number; unanswered: number; score: number; maxScore: number }> = {};
 
   for (const q of (questions || [])) {
     const qtLower = String(q.question_type || '').toLowerCase();
-    const isEssay = qtLower === 'essay' || qtLower === 'writing' || qtLower === 'subjective';
+    const isEssay = qtLower === 'essay' || qtLower === 'writing' || qtLower === 'subjective' || qtLower === 'descriptive';
     const isCoding = qtLower === 'code' || qtLower === 'coding';
     const rawMarks = q.marks === null || q.marks === undefined ? 1 : Number(q.marks);
     const qMarks = Number.isFinite(rawMarks) && rawMarks >= 0 ? rawMarks : 1;
     const topic = q.topic || 'General';
+    const secName = String((q as any).section || (q as any).module_name || topic || 'General').trim() || 'General';
     if (!topicBreakdown[topic]) {
       topicBreakdown[topic] = { correct: 0, wrong: 0, score: 0, maxScore: 0 };
     }
+    if (!sectionBreakdown[secName]) {
+      sectionBreakdown[secName] = { correct: 0, wrong: 0, unanswered: 0, score: 0, maxScore: 0 };
+    }
 
     if (isEssay || isCoding) {
+      const txtAns = String(attemptCodeAnswers[q.id] ?? mergedAnswers[q.id] ?? '').trim();
+      if (!txtAns) sectionBreakdown[secName].unanswered++;
       continue;
     }
 
     maxScore += qMarks;
     topicBreakdown[topic].maxScore += qMarks;
+    sectionBreakdown[secName].maxScore += qMarks;
 
     const studentAnswer = mergedAnswers[q.id];
     if (studentAnswer !== undefined && studentAnswer !== null && String(studentAnswer).trim() !== '') {
@@ -125,18 +133,23 @@ export async function finalizeAndScoreExamCodeAttempt(
         correctCount++;
         topicBreakdown[topic].correct++;
         topicBreakdown[topic].score += qMarks;
+        sectionBreakdown[secName].correct++;
+        sectionBreakdown[secName].score += qMarks;
       } else {
         wrongCount++;
         if (penalty > 0) totalScore = Math.max(0, totalScore - penalty);
         topicBreakdown[topic].wrong++;
+        sectionBreakdown[secName].wrong++;
       }
     } else {
       unansweredCount++;
+      sectionBreakdown[secName].unanswered++;
     }
   }
 
   const topicBreakdownWithCounts: Record<string, any> = {
     ...topicBreakdown,
+    __section_breakdown: sectionBreakdown,
     __counts: {
       correct: correctCount,
       wrong: wrongCount,
@@ -167,15 +180,29 @@ export async function finalizeAndScoreExamCodeAttempt(
     ...(opts.reason ? { override_reason: opts.reason } : {}),
     ...(opts.extraAttemptFields || {}),
   };
-  const { error: autoErr } = await supabase
+  let resolvedAttemptStatus = opts.status;
+  let updatePayload: Record<string, any> = { ...baseAutoUpdate, unanswered_count: unansweredCount };
+  let { error: autoErr } = await supabase
     .from('exam_code_attempts')
-    .update({ ...baseAutoUpdate, unanswered_count: unansweredCount })
+    .update(updatePayload)
     .eq('id', attempt.id);
   if (autoErr && /unanswered_count/i.test(String(autoErr.message || ''))) {
-    await supabase
-      .from('exam_code_attempts')
-      .update(baseAutoUpdate)
-      .eq('id', attempt.id);
+    updatePayload = { ...baseAutoUpdate };
+    const r1 = await supabase.from('exam_code_attempts').update(updatePayload).eq('id', attempt.id);
+    autoErr = r1.error;
+  }
+  if (
+    autoErr &&
+    (/23514|status_check|check constraint/i.test(String(autoErr.message || '') + String(autoErr.code || ''))) &&
+    ['auto_submitted_violation', 'suspended', 'terminated_violation'].includes(String(updatePayload.status || ''))
+  ) {
+    resolvedAttemptStatus = 'terminated_cheating';
+    updatePayload = { ...updatePayload, status: 'terminated_cheating' };
+    const r2 = await supabase.from('exam_code_attempts').update(updatePayload).eq('id', attempt.id);
+    autoErr = r2.error;
+  }
+  if (autoErr) {
+    console.error(`[AutoSubmit] Failed to update attempt ${attempt.id} (${effectiveCode}):`, autoErr.message);
   }
 
   try {
@@ -198,16 +225,20 @@ export async function finalizeAndScoreExamCodeAttempt(
         correct_count: correctCount,
         wrong_count: wrongCount,
         percentage: maxScore > 0 ? Math.round((totalScore / maxScore) * 100) : 0,
-        status: opts.status,
+        status: resolvedAttemptStatus,
         answers: mergedAnswers,
         time_taken_seconds: computedTimeTakenSec,
         submitted_at: now,
       };
-      const { error: resErr } = await supabase
+      let { error: resErr } = await supabase
         .from('results')
         .insert({ ...baseResultInsert, unanswered_count: unansweredCount });
       if (resErr && /unanswered_count/i.test(String(resErr.message || ''))) {
-        await supabase.from('results').insert(baseResultInsert);
+        const rr = await supabase.from('results').insert(baseResultInsert);
+        resErr = rr.error;
+      }
+      if (resErr && /23514|status_check|check constraint/i.test(String(resErr.message || '') + String(resErr.code || ''))) {
+        await supabase.from('results').insert({ ...baseResultInsert, status: 'terminated_cheating' });
       }
     }
   } catch { /* non-fatal results sync */ }
@@ -238,12 +269,13 @@ export async function finalizeAndScoreExamCodeAttempt(
     });
     enqueueEssayEvaluationJob(async () => {
       const evaluatedEssays: Record<string, any> = {};
+      const evResults = await Promise.all(essayInputs.map((inp) => runAiEvaluationHook(inp)));
       let anyRetry = false;
-      for (const inp of essayInputs) {
-        const ev = await runAiEvaluationHook(inp);
+      essayInputs.forEach((inp, idx) => {
+        const ev = evResults[idx];
         evaluatedEssays[inp.questionId] = ev;
-        if (ev.retryNeeded) anyRetry = true;
-      }
+        if (ev?.retryNeeded) anyRetry = true;
+      });
       const primaryEv = Object.values(evaluatedEssays)[0] as AiEssayEvaluationOutput | undefined;
       if (!primaryEv) return true;
       const nextSummary = {

@@ -47,6 +47,7 @@ const testFiles = [
   'test-result-publication-gating.js',
   'test-lobby-delete-and-reports.js',
   'test-xlsx-images-shift-and-cors.js',
+  'test-violation-status-and-section-breakdown.js',
 ];
 
 console.log('================================================================');
