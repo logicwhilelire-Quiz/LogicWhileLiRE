@@ -2028,7 +2028,9 @@ function Step5QuestionPaper({
             accept=".csv, .xlsx, .xls, .docx, .pdf"
             style={{ display: 'none' }}
             onChange={e => {
-              if (e.target.files?.[0]) handleFileUpload(e.target.files[0])
+              const f = e.target.files?.[0]
+              e.target.value = ''
+              if (f) handleFileUpload(f)
             }}
           />
           <div style={{ display: 'inline-flex', padding: 12, borderRadius: 14, background: 'linear-gradient(135deg, rgba(255,122,0,0.22), rgba(255,180,0,0.18))', border: '1px solid rgba(255,180,0,0.38)', marginBottom: 10 }}>
@@ -2060,7 +2062,10 @@ function Step5QuestionPaper({
             ))}
           </div>
           <div style={{ fontSize: '0.78rem', color: 'var(--color-text-muted)' }}>
-            {parsingFile ? 'Parsing & validating rows...' : 'Supports MCQs, Diagrams, Aptitude, Pseudocode, Essay, and Coding test cases'}
+            {parsingFile ? 'Parsing & validating rows...' : 'Supports MCQs (4 options), Diagrams (embedded images auto-extracted), Pseudocode, Essay, and Coding (Starter Code + Test Cases).'}
+          </div>
+          <div style={{ fontSize: '0.71rem', color: '#94A3B8', marginTop: 4 }}>
+            Excel tips: keep Question Type, Question, Option A–D, Correct Answer(s) [A–D or 1–4], and optional Diagram URL / Starter Code / Test Cases.
           </div>
         </div>
         {uploadError && (
@@ -2132,11 +2137,46 @@ function Step5QuestionPaper({
                   {q.starter_code && (
                     <pre style={{ margin: '4px 0', padding: 6, borderRadius: 4, background: '#070b14', fontSize: '0.72rem', color: '#38BDF8', overflowX: 'auto' }}>{q.starter_code}</pre>
                   )}
+                  {q.question_type === 'coding' && q.test_cases && (
+                    <div style={{ margin: '4px 0', padding: '4px 8px', borderRadius: 4, background: 'rgba(192,132,252,0.08)', border: '1px solid rgba(192,132,252,0.25)', fontSize: '0.71rem', color: '#E9D5FF', fontFamily: 'monospace' }}>
+                      Test Cases: {typeof q.test_cases === 'string' ? q.test_cases : JSON.stringify(q.test_cases)}
+                    </div>
+                  )}
                   {q.diagram_url && (
                     <img src={q.diagram_url} alt={`Diagram Q${idx + 1}`} style={{ maxHeight: 72, borderRadius: 4, marginBottom: 4 }} />
                   )}
                   <div style={{ fontSize: '0.74rem', color: '#cbd5e1', display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 8 }}>
-                    <span>A: {q.option_a || '-'} | B: {q.option_b || '-'} | C: {q.option_c || '-'} | D: {q.option_d || '-'}</span>
+                    {q.question_type === 'coding' ? (
+                      <span style={{ color: '#93C5FD' }}>Coding Challenge &bull; Graded via Test Cases</span>
+                    ) : q.question_type === 'essay' ? (
+                      <span style={{ color: '#93C5FD' }}>Essay Response &bull; {q.word_limit_min || 150}–{q.word_limit_max || 200} words &bull; AI Rubric</span>
+                    ) : (
+                      <span>A: {q.option_a || '-'} | B: {q.option_b || '-'} | C: {q.option_c || '-'} | D: {q.option_d || '-'}</span>
+                    )}
+                    <label
+                      style={{ display: 'inline-flex', alignItems: 'center', gap: 4, color: '#38BDF8', fontSize: '0.7rem', fontWeight: 700, cursor: 'pointer', padding: '1px 6px', borderRadius: 4, border: '1px solid rgba(56,189,248,0.35)', background: 'rgba(56,189,248,0.08)' }}
+                      title="Attach or replace question diagram image"
+                    >
+                      <span>{q.diagram_url ? 'Replace Image' : '+ Attach Image'}</span>
+                      <input
+                        type="file"
+                        accept="image/*"
+                        style={{ display: 'none' }}
+                        onChange={(e) => {
+                          const imgFile = e.target.files?.[0]
+                          e.target.value = ''
+                          if (!imgFile || imgFile.size > 1_500_000) return
+                          const reader = new FileReader()
+                          reader.onload = () => {
+                            if (typeof reader.result === 'string') {
+                              const nextUrl = reader.result
+                              setQuestions((prev) => prev.map((item, i) => i === idx ? { ...item, diagram_url: nextUrl } : item))
+                            }
+                          }
+                          reader.readAsDataURL(imgFile)
+                        }}
+                      />
+                    </label>
                     {isFlagged && isChoice ? (
                       <label style={{ display: 'inline-flex', alignItems: 'center', gap: 4, color: '#fde047', fontWeight: 700 }}>
                         <span>Set Key:</span>
@@ -2168,9 +2208,9 @@ function Step5QuestionPaper({
                           <option value="D">D</option>
                         </select>
                       </label>
-                    ) : (
+                    ) : isChoice ? (
                       <strong style={{ color: '#4ade80' }}>&bull; Ans: {q.correct_answer}</strong>
-                    )}
+                    ) : null}
                   </div>
                   {(q.errors && q.errors.length > 0) || hasBadKey ? (
                     <div style={{ marginTop: 4, fontSize: '0.72rem', color: '#fecaca', fontFamily: 'monospace' }}>

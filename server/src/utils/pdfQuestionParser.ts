@@ -1,4 +1,5 @@
 import zlib from 'zlib';
+import { normalizeTestCases } from './questionNormalize';
 
 export interface ParsedPdfQuestionRow {
   'Question Type': string;
@@ -16,6 +17,7 @@ export interface ParsedPdfQuestionRow {
   Difficulty: string;
   Explanation: string;
   'Starter Code': string;
+  'Test Cases'?: string;
 }
 
 /**
@@ -313,6 +315,15 @@ export function parsePdfQuestions(buffer: Buffer): ParsedPdfQuestionRow[] {
       : (current.ans || keyInfo?.ans || '').toUpperCase();
     const resolvedExpl = (current.explanation || keyInfo?.explanation || '').trim();
 
+    let testCasesStr = '';
+    if (isCoding) {
+      const tcExplicit = qText.match(/test\s*cases?\s*[:\-]\s*(\[[\s\S]*?\])/i);
+      const tcs = normalizeTestCases(tcExplicit ? tcExplicit[1] : qText);
+      if (tcs.length > 0) {
+        testCasesStr = JSON.stringify(tcs.map((t) => ({ input: t.input_text, output: t.expected_output })));
+      }
+    }
+
     rows.push({
       'Question Type': isEssay ? 'Essay' : isCoding ? 'Coding' : current.type,
       Section: current.section || 'General',
@@ -329,6 +340,7 @@ export function parsePdfQuestions(buffer: Buffer): ParsedPdfQuestionRow[] {
       Difficulty: current.difficulty || 'Medium',
       Explanation: resolvedExpl,
       'Starter Code': starterCode,
+      ...(testCasesStr ? { 'Test Cases': testCasesStr } : {}),
     });
     current = null;
     lastOpt = null;
@@ -372,12 +384,18 @@ export function parsePdfQuestions(buffer: Buffer): ParsedPdfQuestionRow[] {
       commitCurrent();
       const isWordStyle = Boolean(wordQHeader);
       const qNum = isWordStyle ? Number(wordQHeader![1]) : Number(qHeader![1]);
-      const qTypeRaw = isWordStyle ? (currentSection.toLowerCase().includes('writing') || currentSection.toLowerCase().includes('essay') ? 'ESSAY' : 'MCQ') : (qHeader![2] || 'MCQ').toUpperCase();
+      const qTypeRaw = isWordStyle
+        ? (currentSection.toLowerCase().includes('writing') || currentSection.toLowerCase().includes('essay')
+            ? 'ESSAY'
+            : currentSection.toLowerCase().includes('coding')
+            ? 'CODING'
+            : 'MCQ')
+        : (qHeader![2] || (currentSection.toLowerCase().includes('coding') ? 'CODING' : 'MCQ')).toUpperCase();
       const marksVal = !isWordStyle && qHeader![3] ? Number(qHeader![3]) : (qTypeRaw === 'ESSAY' ? 0 : 1);
       const rest = (isWordStyle ? (wordQHeader![2] || '') : (qHeader![5] || '')).trim();
       current = {
         num: qNum,
-        type: qTypeRaw === 'CODE' ? 'Coding' : qTypeRaw === 'ESSAY' ? 'Essay' : qTypeRaw === 'PSEUDOCODE' ? 'Pseudocode' : qTypeRaw === 'APTITUDE' ? 'Aptitude' : qTypeRaw === 'DIAGRAM' ? 'Diagram' : 'MCQ',
+        type: (qTypeRaw === 'CODE' || qTypeRaw === 'CODING') ? 'Coding' : qTypeRaw === 'ESSAY' ? 'Essay' : qTypeRaw === 'PSEUDOCODE' ? 'Pseudocode' : qTypeRaw === 'APTITUDE' ? 'Aptitude' : qTypeRaw === 'DIAGRAM' ? 'Diagram' : 'MCQ',
         marks: marksVal,
         difficulty: !isWordStyle && qHeader![4] ? qHeader![4].replace(/^./, (c) => c.toUpperCase()) : 'Medium',
         section: currentSection,

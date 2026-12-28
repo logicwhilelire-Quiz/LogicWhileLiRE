@@ -1,4 +1,6 @@
 import zlib from 'zlib';
+import { combineDataUrlsToDiagramUri } from './xlsxImageExtractor';
+import { normalizeTestCases } from './questionNormalize';
 
 export interface ParsedDocxRow {
   Section: string;
@@ -185,11 +187,14 @@ function parseDocxTables(docXml: string, buffer: Buffer, relMap: Map<string, str
       const existingImg =
         obj['Image Reference'] || obj['Diagram URL'] || obj['Diagram'] || obj['Image'] || obj['Image URL'] || '';
       if (!existingImg.trim()) {
-        const relId = extractFirstImageRelId(trXml);
-        const mediaTarget = relId ? relMap.get(relId) : undefined;
-        if (mediaTarget) {
-          const dataUrl = getImageDataUrlFromDocx(buffer, mediaTarget);
-          if (dataUrl) obj['Diagram URL'] = dataUrl;
+        const relIds = extractAllImageRelIds(trXml);
+        const dataUrls = relIds
+          .map((id) => relMap.get(id))
+          .filter((t): t is string => Boolean(t))
+          .map((t) => getImageDataUrlFromDocx(buffer, t))
+          .filter((u): u is string => Boolean(u));
+        if (dataUrls.length > 0) {
+          obj['Diagram URL'] = combineDataUrlsToDiagramUri(dataUrls);
         }
       }
       mappedRows.push(obj);
@@ -305,6 +310,16 @@ export function parseDocxQuestions(buffer: Buffer): Record<string, any>[] {
       }
     }
 
+    const combinedDiagUrl =
+      activeQ.diagramUrls.length > 0 ? combineDataUrlsToDiagramUri(activeQ.diagramUrls) : undefined;
+    let extractedTestCases = '';
+    if (isCoding) {
+      const tcFromExpl = explanationText.match(/test\s*cases?\s*[:\-]\s*(.+)$/im);
+      const tcs = normalizeTestCases(tcFromExpl ? tcFromExpl[1] : `${qText}\n${explanationText}`);
+      if (tcs.length > 0) {
+        extractedTestCases = JSON.stringify(tcs.map((t) => ({ input: t.input_text, output: t.expected_output })));
+      }
+    }
     const inferredSecMarks =
       sectionTotalQuestions > 0 && sectionTotalMarks > 0
         ? Math.round((sectionTotalMarks / sectionTotalQuestions) * 100) / 100
@@ -325,7 +340,8 @@ export function parseDocxQuestions(buffer: Buffer): Record<string, any>[] {
       Difficulty: 'Medium',
       Topic: currentSection.replace(/^\d+\s+/, '') || 'General',
       Explanation: explanationText,
-      ...(activeQ.diagramUrls.length > 0 ? { 'Diagram URL': activeQ.diagramUrls[0] } : {}),
+      ...(extractedTestCases ? { 'Test Cases': extractedTestCases } : {}),
+      ...(combinedDiagUrl ? { 'Diagram URL': combinedDiagUrl } : {}),
       ...(isEssay ? { word_limit_min: minWords, word_limit_max: maxWords } : {}),
     });
     activeQ = null;

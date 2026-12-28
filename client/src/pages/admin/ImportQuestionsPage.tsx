@@ -329,7 +329,7 @@ export default function ImportQuestionsPage() {
 
   async function handleDownloadXlsxTemplate() {
     try {
-      const res = await fetch('/api/admin/questions/sample-template');
+      const res = await fetch(`${API_BASE_URL}/api/admin/questions/sample-template`);
       if (!res.ok) throw new Error('Server returned ' + res.status);
       const blob = await res.blob();
       const url = URL.createObjectURL(blob);
@@ -682,7 +682,7 @@ export default function ImportQuestionsPage() {
                     Drop your question paper Excel, Word (.docx), or PDF (.pdf) file here
                   </div>
                   <div className="text-muted text-xs">
-                    Supports .xlsx, .xls, .csv, .docx, and text-based .pdf files &bull; Max 5 MB &bull; Click to browse
+                    Supports .xlsx, .xls, .csv, .docx, and text-based .pdf files &bull; Max 15 MB &bull; Embedded Excel/Word images extracted automatically &bull; Click to browse
                   </div>
                 </>
               )}
@@ -693,6 +693,7 @@ export default function ImportQuestionsPage() {
                 style={{ display: 'none' }}
                 onChange={(e) => {
                   const f = e.target.files?.[0];
+                  e.target.value = '';
                   if (f) handleFile(f);
                 }}
               />
@@ -1249,9 +1250,15 @@ export default function ImportQuestionsPage() {
                                         alt={`Row ${q.row_number} diagram`}
                                         style={{ maxWidth: '100%', maxHeight: 96, borderRadius: 4, display: 'block', marginBottom: 4, objectFit: 'contain' }}
                                       />
-                                      <a href={q.diagram_url} target="_blank" rel="noreferrer" style={{ fontSize: '0.7rem', color: '#fbbf24', textDecoration: 'underline', wordBreak: 'break-all' }}>
-                                        {q.diagram_url}
-                                      </a>
+                                      {q.diagram_url.startsWith('data:image/') ? (
+                                        <span style={{ fontSize: '0.7rem', color: '#4ade80', fontWeight: 700 }}>
+                                          Embedded Diagram Image (ready)
+                                        </span>
+                                      ) : (
+                                        <a href={q.diagram_url} target="_blank" rel="noreferrer" style={{ fontSize: '0.7rem', color: '#fbbf24', textDecoration: 'underline', wordBreak: 'break-all' }}>
+                                          {q.diagram_url}
+                                        </a>
+                                      )}
                                     </div>
                                   )}
                                   <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 6, fontSize: '0.76rem' }}>

@@ -338,12 +338,12 @@ export default function StudentDashboardPage() {
         `${BASE}/api/exam-code/${encodeURIComponent(targetCode)}/verify`,
         {
           params: { hallTicket, device_id: devId, tab_id: tabId },
+          timeout: 20000,
           withCredentials: true,
           headers: {
             ...(entryToken ? { Authorization: `Bearer ${entryToken}` } : {}),
             'x-device-id': devId,
             'x-tab-id': tabId,
-            'x-device-mobile': '0',
           },
         }
       );

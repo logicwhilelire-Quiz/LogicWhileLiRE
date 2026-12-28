@@ -16,6 +16,7 @@ import {
   normalizeCorrectAnswer,
   resolveQuestionExpectedMasterKey,
   findQuestionsMissingDiagrams,
+  normalizeTestCases,
   formatDbError,
 } from '../utils/questionNormalize';
 import { buildExamSectionSummary } from '../utils/examSections';
@@ -2232,15 +2233,7 @@ router.post(
         tagsArr.push(`diagram:${String(q.diagram_url).trim()}`);
       }
 
-      let parsedTestCases: any[] = [];
-      if (Array.isArray(q.test_cases)) {
-        parsedTestCases = q.test_cases;
-      } else if (typeof q.test_cases === 'string' && q.test_cases.trim()) {
-        try {
-          const parsed = JSON.parse(q.test_cases);
-          if (Array.isArray(parsed)) parsedTestCases = parsed;
-        } catch { /* ignore non-JSON */ }
-      }
+      const parsedTestCases = normalizeTestCases(q.test_cases);
 
       return {
         id: crypto.randomUUID(),

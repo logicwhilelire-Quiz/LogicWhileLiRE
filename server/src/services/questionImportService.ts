@@ -7,7 +7,9 @@ import {
   normalizeSpreadsheetHeader,
   detectZeroBasedAnswerSheet,
   resolveMcqAnswerKey,
+  repairShiftedOptionEColumns,
 } from '../utils/questionNormalize';
+import { extractXlsxImagesByRow } from '../utils/xlsxImageExtractor';
 
 export const questionRowSchema = z.object({
   question: z.string().min(1, 'Question text is required'),
@@ -108,7 +110,8 @@ export function parseAndValidateXlsx(buffer: Buffer): ParseResult {
     return { valid: false, rows: [], errors: [{ row: 0, errors: ['The sheet is empty. Please add question rows.'] }] };
   }
 
-  const rawRows: Record<string, unknown>[] = XLSX.utils.sheet_to_json(sheet, { defval: '' });
+  const rawRows: Record<string, unknown>[] = XLSX.utils.sheet_to_json(sheet, { defval: '', blankrows: true });
+  const xlsxEmbeddedImages = extractXlsxImagesByRow(buffer, sheetName);
 
   // Detect whether row 0 is a header row
   const firstRow = matrix[0] || [];
@@ -221,9 +224,10 @@ export function parseAndValidateXlsx(buffer: Buffer): ParseResult {
         optC = String(normObj['optionc'] ?? normObj['option3'] ?? normObj['optc'] ?? '').trim();
         optD = String(normObj['optiond'] ?? normObj['option4'] ?? normObj['optd'] ?? '').trim();
       }
+      let optE = String(normObj['optione'] ?? normObj['option5'] ?? normObj['opte'] ?? '').trim();
 
       const hasExplicitKeyCol = explicitKeyCols.some((ck) => ck in normObj) || 'correctindex' in normObj || 'answerindex' in normObj;
-      correctRaw = String(
+      let explicitKeyRaw = String(
         normObj['correctanswers'] ??
         normObj['correctanswer'] ??
         normObj['correctoption'] ??
@@ -234,9 +238,33 @@ export function parseAndValidateXlsx(buffer: Buffer): ParseResult {
         normObj['correct'] ??
         normObj['correctindex'] ??
         normObj['answerindex'] ??
-        (!hasExplicitKeyCol ? normObj['answer'] : '') ??
         ''
       ).trim();
+      explanationText = String(
+        normObj['explanation'] ??
+        normObj['answerexplanation'] ??
+        normObj['solution'] ??
+        normObj['rationale'] ??
+        normObj['hint'] ??
+        (hasExplicitKeyCol ? normObj['answer'] : '') ??
+        ''
+      ).trim();
+      const shiftRepair = repairShiftedOptionEColumns({
+        optA,
+        optB,
+        optC,
+        optD,
+        optE,
+        explicitKeyRaw,
+        explanation: explanationText,
+        useZeroBased: useZeroBasedKeys,
+      });
+      if (shiftRepair.wasShifted) {
+        optE = shiftRepair.optE;
+        explicitKeyRaw = shiftRepair.explicitKeyRaw;
+        explanationText = shiftRepair.explanation;
+      }
+      correctRaw = explicitKeyRaw || (!hasExplicitKeyCol ? String(normObj['answer'] ?? '').trim() : '');
 
       marksRaw = normObj['marks'] ?? normObj['mark'] ?? normObj['points'] ?? 1;
       sectionRaw = String(normObj['section'] ?? normObj['sectionname'] ?? normObj['part'] ?? normObj['subject'] ?? '').trim();
@@ -264,15 +292,9 @@ export function parseAndValidateXlsx(buffer: Buffer): ParseResult {
       diagramUrl = String(
         normObj['imagereference'] ?? normObj['imageref'] ?? normObj['diagramurl'] ?? normObj['diagram'] ?? normObj['imageurl'] ?? normObj['image'] ?? ''
       ).trim();
-      explanationText = String(
-        normObj['explanation'] ??
-        normObj['answerexplanation'] ??
-        normObj['solution'] ??
-        normObj['rationale'] ??
-        normObj['hint'] ??
-        (hasExplicitKeyCol ? normObj['answer'] : '') ??
-        ''
-      ).trim();
+      if (!diagramUrl && xlsxEmbeddedImages.has(rowNum)) {
+        diagramUrl = xlsxEmbeddedImages.get(rowNum) || '';
+      }
     }
 
     // Resolve answer key (supports 0-based vs 1-based numbers, Option B / (B) / B. text, and exact option text match)

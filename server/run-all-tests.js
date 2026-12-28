@@ -46,6 +46,7 @@ const testFiles = [
   'test-route-guards-rbac.js',
   'test-result-publication-gating.js',
   'test-lobby-delete-and-reports.js',
+  'test-xlsx-images-shift-and-cors.js',
 ];
 
 console.log('================================================================');

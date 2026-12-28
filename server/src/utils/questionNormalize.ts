@@ -302,6 +302,125 @@ export function resolveMcqAnswerKey(
 }
 
 /**
+ * Repairs rows in Excel templates where `Option E` was omitted for a 4-option MCQ and
+ * cells shifted left by one column (`Option E` holds answer key 1..4 / A..D,
+ * `Correct Answer(s)` holds explanation prose, and `Answer`/`Explanation` is blank).
+ */
+export function repairShiftedOptionEColumns(params: {
+  optA: string;
+  optB: string;
+  optC: string;
+  optD: string;
+  optE: string;
+  explicitKeyRaw: string;
+  explanation: string;
+  useZeroBased?: boolean;
+}): {
+  optE: string;
+  explicitKeyRaw: string;
+  explanation: string;
+  wasShifted: boolean;
+} {
+  const { optA, optB, optC, optD, optE, explicitKeyRaw, explanation, useZeroBased = false } = params;
+  const trimE = String(optE ?? '').trim();
+  const trimKey = String(explicitKeyRaw ?? '').trim();
+  const trimExpl = String(explanation ?? '').trim();
+
+  if (!optA.trim() || !optB.trim() || !optC.trim() || !optD.trim() || !trimE || trimExpl) {
+    return { optE, explicitKeyRaw, explanation, wasShifted: false };
+  }
+
+  const keyTokenRegex = useZeroBased
+    ? /^(?:(?:option|choice)\s*)?\(?([A-Da-d]|[0-3])\)?$/i
+    : /^(?:(?:option|choice)\s*)?\(?([A-Da-d]|[1-4])\)?$/i;
+  if (!keyTokenRegex.test(trimE)) {
+    return { optE, explicitKeyRaw, explanation, wasShifted: false };
+  }
+
+  const resolvedFromExplicit = trimKey
+    ? resolveMcqAnswerKey(trimKey, [optA, optB, optC, optD, optE], useZeroBased, true).trim().toUpperCase()
+    : '';
+  if (['A', 'B', 'C', 'D', 'E'].includes(resolvedFromExplicit)) {
+    return { optE, explicitKeyRaw, explanation, wasShifted: false };
+  }
+
+  // Only treat as left-shifted when Correct Answer(s) is either empty or prose/explanation text
+  if (!trimKey || trimKey.length > 15 || /\s/.test(trimKey)) {
+    return {
+      optE: '',
+      explicitKeyRaw: trimE,
+      explanation: trimKey || explanation,
+      wasShifted: true,
+    };
+  }
+
+  return { optE, explicitKeyRaw, explanation, wasShifted: false };
+}
+
+export interface NormalizedTestCase {
+  id: string;
+  input_text: string;
+  expected_output: string;
+  is_hidden: boolean;
+  marks: number;
+}
+
+/**
+ * Normalizes Coding question test cases from arrays, JSON strings, or "Input: ...; Output: ..." pairs
+ * into `{ id, input_text, expected_output, is_hidden, marks }[]` expected by the exam runtime.
+ */
+export function normalizeTestCases(raw: unknown): NormalizedTestCase[] {
+  const mapObj = (item: any, idx: number): NormalizedTestCase | null => {
+    if (!item || typeof item !== 'object') return null;
+    const inpRaw = item.input_text ?? item.input ?? item.stdin ?? item.in;
+    const outRaw = item.expected_output ?? item.output ?? item.expected ?? item.stdout ?? item.out;
+    if (inpRaw === undefined && outRaw === undefined) return null;
+    return {
+      id: String(item.id || `tc-${idx + 1}`),
+      input_text: String(inpRaw ?? ''),
+      expected_output: String(outRaw ?? ''),
+      is_hidden: Boolean(item.is_hidden ?? item.hidden ?? false),
+      marks: Number(item.marks) > 0 ? Number(item.marks) : 1,
+    };
+  };
+
+  if (Array.isArray(raw)) {
+    return raw.map(mapObj).filter((x): x is NormalizedTestCase => x !== null);
+  }
+
+  const str = String(raw ?? '').trim();
+  if (!str) return [];
+
+  try {
+    const parsed = JSON.parse(str);
+    if (Array.isArray(parsed)) {
+      return parsed.map(mapObj).filter((x): x is NormalizedTestCase => x !== null);
+    }
+    if (parsed && typeof parsed === 'object') {
+      const single = mapObj(parsed, 0);
+      return single ? [single] : [];
+    }
+  } catch {
+    // Fall through to Input/Output pair extraction
+  }
+
+  const pairs: NormalizedTestCase[] = [];
+  const ioRegex = /(?:sample\s+)?(?:input|in)\s*[:\-]\s*([\s\S]+?)(?:;|,|\n|\s)+\s*(?:expected\s+|sample\s+)?(?:output|out)\s*[:\-]\s*([^\n;]+)/gi;
+  let m: RegExpExecArray | null;
+  let idx = 0;
+  while ((m = ioRegex.exec(str)) !== null) {
+    pairs.push({
+      id: `tc-${++idx}`,
+      input_text: m[1].trim(),
+      expected_output: m[2].trim(),
+      is_hidden: false,
+      marks: 1,
+    });
+  }
+  return pairs;
+}
+
+/**
  * Detects whether a bare numeric MCQ answer key (e.g. "2") is ambiguous against
  * numeric option values (e.g. options ["1","2","3","4"] or ["4","3","2","1"]).
  * Returns a human-readable warning string for import preview UI, or null if unambiguous.

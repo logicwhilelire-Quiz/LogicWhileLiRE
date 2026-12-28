@@ -30,12 +30,12 @@ interface ExamQuestionCardProps {
 
 function detectLanguage(code: string): string {
   if (/(?:^|\n)\s*(?:Set\s+[a-zA-Z_]\w*\s*=|Declare\s+[a-zA-Z_]|Integer\s+[a-zA-Z_]|Function\s+[a-zA-Z_]\w*\s*\(|Procedure\s+[a-zA-Z_]|End\s+(?:If|For|While|Function|Procedure))\b/i.test(code)) return 'Pseudocode'
-  if (/\b(def\s+|elif\b|print\(|len\(|range\(|__init__|import\s+numpy)\b/.test(code)) return 'Python'
+  if (/\b(def\s+[a-zA-Z_]\w*\s*\(|elif\b|print\s*\(|range\s*\(|__init__|import\s+numpy)\b/.test(code)) return 'Python'
   if (/\b(console\.log|const\s+|let\s+|function\s*\(|=>)\b/.test(code)) return 'JavaScript'
   if (/\b(public\s+static|System\.out\.println)\b/.test(code)) return 'Java'
   if (/\b(#include|<iostream>|std::cout)\b/.test(code)) return 'C++'
-  if (/\b(SELECT|FROM|WHERE|INSERT|UPDATE)\b/i.test(code)) return 'SQL'
-  return 'Python'
+  if (/^\s*(SELECT|INSERT|UPDATE|DELETE)\b[\s\S]*\b(FROM|INTO|SET|WHERE)\b/im.test(code)) return 'SQL'
+  return 'Code'
 }
 
 function isPseudocodeStartLine(line: string): boolean {
@@ -50,23 +50,27 @@ function isPseudocodeStartLine(line: string): boolean {
 
 function looksLikeCode(str: string): boolean {
   if (!str || str.trim().length < 6) return false
+  const firstLine = str.split('\n')[0] || ''
+  if (isPseudocodeStartLine(firstLine)) return true
   const codePatterns = [
-    /\b(def|class|function|var|let|const|import|from|while|for|if|elif|else|return|print)\b/i,
-    /[a-zA-Z_]\w*\s*=[^=]/,
+    /(?:^|\n)\s*(?:def|class|function)\s+[a-zA-Z_]\w*\s*[:(]/,
+    /(?:^|\n)\s*(?:var|let|const)\s+[a-zA-Z_]\w*\s*=/,
+    /\b(?:print|printf|println|console\.log|System\.out)\s*\(/,
+    /(?:^|\n)\s*(?:while|for|if|elif)\s*\(?[^\n]*[:{]\s*$/m,
+    /(?:^|\n)\s*[a-zA-Z_]\w*(?:\[[^\]]+\])?\s*=[^=]/,
     /(?:^|\n)\s*(?:Function|Procedure|Set|Declare|End\s+(?:Function|If|For|While))\b/i,
     /(?:^|\n)\s*(?:Display|Output|Return)\s+[a-zA-Z_(\d]/i,
-    /(\[.*\]|\{.*\}|\(.*\))\s*$/,
-    /\/\/|#include|#define|#\s*/,
-    /\b(int|float|void|public|static|bool|char)\s+/,
-    /\b(SELECT|INSERT|UPDATE|DELETE|FROM|WHERE)\b/i,
-    /;\s*$/,
-    /^\s{2,}|\t/m,
+    /(?:^|\n)\s*(?:#include|#define|\/\/|#\s+[a-zA-Z])/,
+    /\b(int|float|void|public|static|bool|char)\s+[a-zA-Z_]/,
+    /^\s*(SELECT|INSERT|UPDATE|DELETE)\b[\s\S]*\b(FROM|INTO|WHERE)\b/im,
+    /;\s*$/m,
+    /^(?: {2,}|\t)\S/m,
   ]
   let matches = 0
   for (const p of codePatterns) {
     if (p.test(str)) matches++
   }
-  return matches >= 2 || (matches >= 1 && str.includes('\n'))
+  return matches >= 2
 }
 
 interface ParsedContent {

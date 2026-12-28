@@ -22,6 +22,8 @@ import {
   detectAnswerKeyMode,
   detectAmbiguousNumericAnswer,
   resolveMcqAnswerKey,
+  repairShiftedOptionEColumns,
+  normalizeTestCases,
   resolveImportExamCode,
   findQuestionsMissingDiagrams,
   formatDbError,
@@ -34,6 +36,7 @@ import {
   parseOptionalDateString,
 } from '../utils/questionNormalize';
 import { buildExamSectionSummary } from '../utils/examSections';
+import { extractXlsxImagesByRow } from '../utils/xlsxImageExtractor';
 import {
   shuffleQuestionsWithinSections,
   shuffleOptionsWithPinning,
@@ -5846,13 +5849,7 @@ export async function importQuestionsForExamCode(req: Request, res: Response): P
     if (category) parsedTags.push(`category:${category}`);
     if (section) parsedTags.push(`section:${section}`);
 
-    let parsedTestCases: any[] = [];
-    if (testCasesRaw) {
-      try {
-        const parsed = JSON.parse(testCasesRaw);
-        if (Array.isArray(parsed)) parsedTestCases = parsed;
-      } catch { /* non-JSON test cases left as empty */ }
-    }
+    const parsedTestCases = normalizeTestCases(testCasesRaw);
 
     const rowObj = {
       id: crypto.randomUUID(),
@@ -6134,6 +6131,7 @@ export async function validateAndPreviewQuestions(req: Request, res: Response): 
   try {
     let rows: any[] = [];
     let rowNumbers: number[] = [];
+    let xlsxEmbeddedImages = new Map<number, string>();
     if (req.file) {
       const origName = (req.file.originalname || '').toLowerCase();
       const mime = (req.file.mimetype || '').toLowerCase();
@@ -6153,6 +6151,7 @@ export async function validateAndPreviewQuestions(req: Request, res: Response): 
         const parsedSheet = readSpreadsheetRowsWithRowNumbers(XLSX, req.file.buffer, origName, mime);
         rows = parsedSheet.rows.map((x) => x.row);
         rowNumbers = parsedSheet.rows.map((x) => x.rowNumber);
+        xlsxEmbeddedImages = extractXlsxImagesByRow(req.file.buffer);
       }
     } else if (Array.isArray(req.body.questions)) {
       rows = req.body.questions;
@@ -6327,7 +6326,7 @@ export async function validateAndPreviewQuestions(req: Request, res: Response): 
           optD = preserveFormattedText(normRaw['optiond'] || normRaw['option4'] || normRaw['opt4'] || normRaw['d'] || row['Option D'] || row['OptionD'] || '');
           optE = preserveFormattedText(normRaw['optione'] || normRaw['option5'] || normRaw['opt5'] || normRaw['e'] || row['Option E'] || row['OptionE'] || '');
         }
-        const explicitKeyRaw =
+        let explicitKeyRaw =
           normTrim['correctanswers'] ||
           normTrim['correctanswer'] ||
           normTrim['correctoption'] ||
@@ -6343,6 +6342,31 @@ export async function validateAndPreviewQuestions(req: Request, res: Response): 
           const ck = k.trim().toLowerCase().replace(/[\s_\-()]/g, '');
           return explicitKeyHeaders.includes(ck) || ck === 'correctindex' || ck === 'answerindex';
         });
+        let rawExplanationVal = preserveFormattedText(
+          normRaw['explanation'] ||
+          normRaw['answerexplanation'] ||
+          normRaw['solution'] ||
+          normRaw['rationale'] ||
+          normRaw['hint'] ||
+          row['Explanation'] ||
+          (hasExplicitKeyCol ? normRaw['answer'] : '') ||
+          ''
+        );
+        const shiftRepair = repairShiftedOptionEColumns({
+          optA,
+          optB,
+          optC,
+          optD,
+          optE,
+          explicitKeyRaw,
+          explanation: rawExplanationVal,
+          useZeroBased: useZeroBasedIndex,
+        });
+        if (shiftRepair.wasShifted) {
+          optE = shiftRepair.optE;
+          explicitKeyRaw = shiftRepair.explicitKeyRaw;
+          rawExplanationVal = shiftRepair.explanation;
+        }
         const fallbackAnswerRaw = !hasExplicitKeyCol ? (normTrim['answer'] || '') : '';
         const rowUsesIndexKey = Boolean(
           sheetHasIndexHeader &&
@@ -6440,17 +6464,11 @@ export async function validateAndPreviewQuestions(req: Request, res: Response): 
           row['Image/Diagram'] ||
           ''
         ).trim();
+        if (!diagramUrl && xlsxEmbeddedImages.has(rowNum)) {
+          diagramUrl = xlsxEmbeddedImages.get(rowNum) || '';
+        }
         testCases = preserveFormattedText(normRaw['testcases'] || normRaw['testcase'] || row['Test Cases'] || '');
-        explanation = preserveFormattedText(
-          normRaw['explanation'] ||
-          normRaw['answerexplanation'] ||
-          normRaw['solution'] ||
-          normRaw['rationale'] ||
-          normRaw['hint'] ||
-          row['Explanation'] ||
-          (hasExplicitKeyCol ? normRaw['answer'] : '') ||
-          ''
-        );
+        explanation = rawExplanationVal;
         tags = String(normTrim['tags'] || row['Tags'] || '').trim();
       }
 
@@ -6963,17 +6981,7 @@ export async function confirmImportQuestions(req: Request, res: Response): Promi
         ? optionsArray
         : [preservedOptA, preservedOptB, preservedOptC, preservedOptD].filter((x) => x.trim().length > 0);
 
-      let parsedTestCases: any[] = [];
-      if (Array.isArray(q.test_cases)) {
-        parsedTestCases = q.test_cases;
-      } else if (typeof q.test_cases === 'string' && q.test_cases.trim()) {
-        try {
-          const parsed = JSON.parse(q.test_cases);
-          if (Array.isArray(parsed)) parsedTestCases = parsed;
-        } catch {
-          parsedTestCases = [];
-        }
-      }
+      const parsedTestCases = normalizeTestCases(q.test_cases);
 
       const categoryVal = String(q.category || q.module_name || '').trim();
       const explanationVal = preserveFormattedText(q.explanation || '');
