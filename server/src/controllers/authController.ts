@@ -859,24 +859,31 @@ export async function studentLogin(req: Request, res: Response): Promise<void> {
     });
   } catch {}
 
+  const hydratedStudent = await hydrateStudentTargeting(student, supabase);
+
   res.status(200).json({
     success: true,
     message: 'Logged in successfully',
     token,
     must_change_password: Boolean(student.must_change_password),
     student: {
-      id: student.id,
-      name: student.name,
-      email: student.email,
-      roll_number: student.roll_number || student.hall_ticket,
-      hall_ticket: student.roll_number || student.hall_ticket,
-      college_id: student.college_id,
-      academic_year_id: student.academic_year_id,
-      cohort_id: student.cohort_id,
-      section_id: student.section_id,
-      batch_id: student.batch_id,
-      section: student.section,
-      batch: student.batch,
+      id: hydratedStudent.id,
+      name: hydratedStudent.name,
+      email: hydratedStudent.email,
+      roll_number: hydratedStudent.roll_number || hydratedStudent.hall_ticket,
+      hall_ticket: hydratedStudent.roll_number || hydratedStudent.hall_ticket,
+      college_id: hydratedStudent.college_id,
+      college_name: hydratedStudent.college_name,
+      course: hydratedStudent.course,
+      branch: hydratedStudent.branch || hydratedStudent.branch_code,
+      branch_code: hydratedStudent.branch_code || hydratedStudent.branch,
+      passout_year: hydratedStudent.passout_year || hydratedStudent.year_of_passing,
+      academic_year_id: hydratedStudent.academic_year_id,
+      cohort_id: hydratedStudent.cohort_id,
+      section_id: hydratedStudent.section_id,
+      batch_id: hydratedStudent.batch_id,
+      section: hydratedStudent.section,
+      batch: hydratedStudent.batch,
       must_change_password: Boolean(student.must_change_password),
     },
   });

@@ -46,7 +46,8 @@ export async function participantAuth(
   next: NextFunction
 ): Promise<void> {
   const authHeader = req.headers.authorization;
-  const token = req.cookies?.session_token || (authHeader?.startsWith('Bearer ') ? authHeader.slice(7) : undefined);
+  const bearerToken = authHeader?.startsWith('Bearer ') ? authHeader.slice(7).trim() : undefined;
+  const token = bearerToken || req.cookies?.session_token;
 
   if (!token) {
     res.status(401).json({ success: false, error: 'Authentication required' });
@@ -111,7 +112,8 @@ export async function studentAuth(
   next: NextFunction
 ): Promise<void> {
   const authHeader = req.headers.authorization;
-  const token = req.cookies?.student_token || (authHeader?.startsWith('Bearer ') ? authHeader.slice(7) : undefined);
+  const bearerToken = authHeader?.startsWith('Bearer ') ? authHeader.slice(7).trim() : undefined;
+  const token = bearerToken || req.cookies?.student_token;
 
   if (!token) {
     res.status(401).json({ success: false, error: 'Student authentication required' });

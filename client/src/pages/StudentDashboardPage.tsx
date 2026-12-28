@@ -125,6 +125,7 @@ export default function StudentDashboardPage() {
   const [launchError, setLaunchError] = useState('');
   const [launchingCode, setLaunchingCode] = useState<string | null>(null);
   const [dashboardError, setDashboardError] = useState('');
+  const [dashboardSessionExpired, setDashboardSessionExpired] = useState(false);
   const [refreshTrigger, setRefreshTrigger] = useState(0);
   const [diagRunning, setDiagRunning] = useState(false);
   const [diagResult, setDiagResult] = useState<{
@@ -208,9 +209,13 @@ export default function StudentDashboardPage() {
       try {
         setLoading(true);
         setDashboardError('');
+        setDashboardSessionExpired(false);
         const res = await getStudentDashboard();
         if (res.data?.success) {
           setStudent(res.data.student || localCandidate);
+          if (res.data.student) {
+            try { localStorage.setItem('student_user', JSON.stringify(res.data.student)); } catch { }
+          }
           const rawExams: UpcomingExam[] = Array.isArray(res.data.upcoming_exams) ? res.data.upcoming_exams : [];
           const seenKeys = new Set<string>();
           const dedupedExams = rawExams.filter((ex) => {
@@ -233,8 +238,10 @@ export default function StudentDashboardPage() {
       } catch (err: any) {
         const st = err?.response?.status;
         if (st === 401) {
+          setDashboardSessionExpired(true);
           setDashboardError('Your student session expired or was signed in on another tab. Please sign in again to load your exams and past results.');
         } else {
+          setDashboardSessionExpired(false);
           setDashboardError(err?.response?.data?.error || 'Could not reach the server to load your exams and history. Please click Refresh Exams.');
         }
       } finally {
@@ -730,7 +737,25 @@ export default function StudentDashboardPage() {
                     <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
                       <IconAlert size={14} color="#EF4444" /> {dashboardError}
                     </span>
-                    <button type="button" className="btn btn-sm btn-outline" onClick={() => setRefreshTrigger((n) => n + 1)} style={{ padding: '4px 10px', fontSize: '0.74rem' }}>Retry</button>
+                    <div style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
+                      {dashboardSessionExpired && (
+                        <button
+                          type="button"
+                          className="btn btn-sm btn-primary"
+                          onClick={async () => {
+                            try { await authLogout(); } catch { }
+                            localStorage.removeItem('student_token');
+                            localStorage.removeItem('student_user');
+                            sessionStorage.removeItem('student_token');
+                            navigate('/student/login');
+                          }}
+                          style={{ padding: '4px 12px', fontSize: '0.74rem', fontWeight: 700 }}
+                        >
+                          Sign In Again &rarr;
+                        </button>
+                      )}
+                      <button type="button" className="btn btn-sm btn-outline" onClick={() => setRefreshTrigger((n) => n + 1)} style={{ padding: '4px 10px', fontSize: '0.74rem' }}>Retry</button>
+                    </div>
                   </div>
                 )}
 
