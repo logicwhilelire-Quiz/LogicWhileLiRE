@@ -377,9 +377,9 @@ export function parsePdfQuestions(buffer: Buffer): ParsedPdfQuestionRow[] {
       continue;
     }
 
-    // Question start: "Q1. [MCQ] • 1 Mark • Easy" or "Q1. Question text..." or "Question 1"
-    const qHeader = line.match(/^Q(\d+)[.:]?\s*(?:\[([A-Za-z]+)\])?(?:\s*[•|]\s*(?:Marks:\s*NA[^•|]*|(\d+(?:\.\d+)?)\s*Marks?))?(?:\s*[•|]\s*Set\s+[A-Z])?(?:\s*[•|]\s*(Easy|Medium|Hard))?\s*(.*)$/i);
-    const wordQHeader = !qHeader ? line.match(/^Question\s+(\d+)(?:\s*[:.]\s*(.*))?$/i) : null;
+    // Question start: "Q1. [MCQ] • 1 Mark • Easy", "Q-1.", "Ques 1:", "Question 1", or "1) ..."
+    const qHeader = line.match(/^Q(?:ues)?\s*[-.:]?\s*(\d+)[.):]?\s*(?:\[([A-Za-z]+)\])?(?:\s*[•|]\s*(?:Marks:\s*NA[^•|]*|(\d+(?:\.\d+)?)\s*Marks?))?(?:\s*[•|]\s*Set\s+[A-Z])?(?:\s*[•|]\s*(Easy|Medium|Hard))?\s*(.*)$/i);
+    const wordQHeader = !qHeader ? line.match(/^Question\s+(\d+)(?:\s*[:.)]\s*(.*))?$/i) : null;
     if (qHeader || wordQHeader) {
       commitCurrent();
       const isWordStyle = Boolean(wordQHeader);
@@ -407,7 +407,7 @@ export function parsePdfQuestions(buffer: Buffer): ParsedPdfQuestionRow[] {
       continue;
     }
 
-    const numStart = line.match(/^(\d{1,3})\.\s+(.+)$/);
+    const numStart = line.match(/^(\d{1,3})[.)]\s+(.+)$/);
     if (numStart && (!current || current.options.A || current.options.B || current.question.length > 0)) {
       if (current && !current.options.A && !current.options.B && !/^\d/.test(numStart[2])) {
         // Likely a numbered statement inside the current question
@@ -430,8 +430,8 @@ export function parsePdfQuestions(buffer: Buffer): ParsedPdfQuestionRow[] {
 
     if (!current) continue;
 
-    // Inline Answer: "Answer: B" or "Correct Answer: B" or "Ans: E" or "Answer: 5"
-    const ansMatch = line.match(/^(?:correct\s+answer(?:\(s\))?|correct\s+option|answer|ans|key)\s*[:=-]\s*(?:(?:option|choice|part)\s*)?\(?([A-E1-5])\)?(?:\s*[—.-]\s*(.*))?$/i);
+    // Inline Answer: "Answer: B", "Ans. B", "Correct Option: B", "Key - 2"
+    const ansMatch = line.match(/^(?:correct\s+answer(?:\(s\))?|correct\s+option|correct|answer|ans|key)\s*[.:=-]\s*(?:(?:option|choice|part)\s*)?\(?([A-E1-5])\)?(?:\s*[—.-]\s*(.*))?$/i);
     if (ansMatch) {
       const rawK = ansMatch[1].toUpperCase();
       current.ans = /^[1-5]$/.test(rawK) ? ['A', 'B', 'C', 'D', 'E'][Number(rawK) - 1] : rawK;
@@ -459,8 +459,8 @@ export function parsePdfQuestions(buffer: Buffer): ParsedPdfQuestionRow[] {
       continue;
     }
 
-    // Single option: "A. foo" or "(A) foo" or "A) foo" (A through E)
-    const optMatch = line.match(/^(?:Option\s+)?\(?([A-E])\)?[.)]\s+(.+)$/i);
+    // Single option: "A. foo", "(A) foo", "A) foo", "A: foo", "Option A: foo" (A through E)
+    const optMatch = line.match(/^(?:Option\s+)?\(?([A-E])\)?[.):]\s+(.+)$/i);
     if (optMatch) {
       const k = optMatch[1].toUpperCase() as 'A' | 'B' | 'C' | 'D' | 'E';
       current.options[k] = optMatch[2].trim();

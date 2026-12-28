@@ -1626,13 +1626,19 @@ export async function getStudentInstitutionalReport(req: Request, res: Response)
     const safeReportStudentId = sanitizePostgrestValue(student.id);
     const safeReportEmail = sanitizePostgrestValue(student.email);
 
-    // 1. Fetch exam_code_attempts (start_time/created_at on real schema, with select('*') fallback)
+    // 1 & 2. Fetch exam_code_attempts and participants+results concurrently
     const reportFilter = `hall_ticket_no.ilike.${hallTicket},hall_ticket.ilike.${hallTicket},student_id.eq.${safeReportStudentId}`;
+    const [ecRepRes, participantsRes] = await Promise.all([
+      supabase
+        .from('exam_code_attempts')
+        .select('id, exam_code, hall_ticket_no, score, max_score, correct_count, wrong_count, unanswered_count, answers, partial_answers, code_answers, option_orders, section_timers, topic_breakdown, status, start_time, created_at, end_time, submitted_at, time_taken_seconds, exam_codes:exam_code(exam_code, exam_name, subject, duration_minutes, results_published)')
+        .or(reportFilter),
+      supabase
+        .from('participants')
+        .select('id, exam_id, enrolled_at, exams(id, title, duration_minutes, results_published), results(id, total_score, max_score, correct_count, wrong_count, time_taken_seconds, topic_breakdown, graded_at)')
+        .or(`hall_ticket.ilike.${hallTicket},email.ilike.${safeReportEmail}`),
+    ]);
     let ecAttempts: any[] | null = null;
-    const ecRepRes = await supabase
-      .from('exam_code_attempts')
-      .select('id, exam_code, hall_ticket_no, score, max_score, correct_count, wrong_count, unanswered_count, answers, partial_answers, code_answers, option_orders, section_timers, topic_breakdown, status, start_time, created_at, end_time, submitted_at, time_taken_seconds, exam_codes:exam_code(exam_code, exam_name, subject, duration_minutes, results_published)')
-      .or(reportFilter);
     if (ecRepRes.error) {
       console.warn('[getStudentInstitutionalReport] primary attempts query warning, falling back:', ecRepRes.error.message);
       const fbRep = await supabase.from('exam_code_attempts').select('*').or(reportFilter);
@@ -1640,36 +1646,7 @@ export async function getStudentInstitutionalReport(req: Request, res: Response)
     } else {
       ecAttempts = ecRepRes.data || [];
     }
-
-    const repPublishedByCode = new Map<string, boolean>();
-    const repAttemptCodes = Array.from(new Set((ecAttempts || []).map((a: any) => String(a.exam_code || '').trim().toUpperCase()).filter(Boolean)));
-    if (repAttemptCodes.length > 0) {
-      try {
-        const { data: repExamRows } = await supabase
-          .from('exam_codes')
-          .select('exam_code, results_published')
-          .in('exam_code', repAttemptCodes);
-        for (const rEx of repExamRows || []) {
-          const k = String(rEx.exam_code || '').trim().toUpperCase();
-          if (k) repPublishedByCode.set(k, rEx.results_published !== false);
-        }
-      } catch { }
-    }
-    const isReportAttemptPublished = (ecRow: any): boolean => {
-      if (adminUser) return true;
-      const joined = Array.isArray(ecRow?.exam_codes) ? ecRow.exam_codes[0] : ecRow?.exam_codes;
-      if (joined && joined.results_published !== undefined && joined.results_published !== null) {
-        return joined.results_published !== false;
-      }
-      const codeKey = String(ecRow?.exam_code || '').trim().toUpperCase();
-      return repPublishedByCode.get(codeKey) !== false;
-    };
-
-    // 2. Fetch participants & results
-    const { data: participants } = await supabase
-      .from('participants')
-      .select('id, exam_id, enrolled_at, exams(id, title, duration_minutes, results_published), results(id, total_score, max_score, correct_count, wrong_count, time_taken_seconds, topic_breakdown, graded_at)')
-      .or(`hall_ticket.ilike.${hallTicket},email.ilike.${safeReportEmail}`);
+    const participants = participantsRes.data || [];
 
     const allCompletedEcAttemptsRaw = (ecAttempts || [])
       .filter((a: any) =>
@@ -1690,6 +1667,40 @@ export async function getStudentInstitutionalReport(req: Request, res: Response)
         const tb = new Date(b.submitted_at || b.end_time || b.start_time || b.created_at || 0).getTime();
         return ta - tb;
       });
+
+    const repPublishedByCode = new Map<string, boolean>();
+    const repAttemptCodes = Array.from(new Set((ecAttempts || []).map((a: any) => String(a.exam_code || '').trim().toUpperCase()).filter(Boolean)));
+    const rawCompletedIds = allCompletedEcAttemptsRaw.map((a: any) => a.id);
+
+    const [repExamRowsRes, rDataRes, reportCountsMap] = await Promise.all([
+      repAttemptCodes.length > 0
+        ? supabase.from('exam_codes').select('exam_code, results_published').in('exam_code', repAttemptCodes)
+        : Promise.resolve({ data: [] as any[] }),
+      rawCompletedIds.length > 0
+        ? supabase
+            .from('results')
+            .select('id, attempt_id, total_score, score, max_score, percentage, correct_count, wrong_count, time_taken_seconds, topic_breakdown, graded_at')
+            .in('attempt_id', rawCompletedIds)
+        : Promise.resolve({ data: [] as any[] }),
+      allCompletedEcAttemptsRaw.length > 0
+        ? resolveRealAttemptCounts(allCompletedEcAttemptsRaw)
+        : Promise.resolve(new Map<string, { correct_count: number; wrong_count: number; unanswered: number }>()),
+    ]);
+
+    for (const rEx of repExamRowsRes.data || []) {
+      const k = String(rEx.exam_code || '').trim().toUpperCase();
+      if (k) repPublishedByCode.set(k, rEx.results_published !== false);
+    }
+    const isReportAttemptPublished = (ecRow: any): boolean => {
+      if (adminUser) return true;
+      const joined = Array.isArray(ecRow?.exam_codes) ? ecRow.exam_codes[0] : ecRow?.exam_codes;
+      if (joined && joined.results_published !== undefined && joined.results_published !== null) {
+        return joined.results_published !== false;
+      }
+      const codeKey = String(ecRow?.exam_code || '').trim().toUpperCase();
+      return repPublishedByCode.get(codeKey) !== false;
+    };
+
     const completedEcAttempts = adminUser
       ? allCompletedEcAttemptsRaw
       : allCompletedEcAttemptsRaw.filter((a: any) => isReportAttemptPublished(a));
@@ -1700,17 +1711,9 @@ export async function getStudentInstitutionalReport(req: Request, res: Response)
           .flatMap((p: any) => p.results || []);
 
     let allCompletedResults: any[] = [];
-    const ecAttemptIds = completedEcAttempts.map((a: any) => a.id);
-    const reportCountsMap = await resolveRealAttemptCounts(completedEcAttempts);
     const rByAttemptId = new Map<string, any>();
-    if (ecAttemptIds.length > 0) {
-      const { data: rData } = await supabase
-        .from('results')
-        .select('id, attempt_id, total_score, score, max_score, percentage, correct_count, wrong_count, time_taken_seconds, topic_breakdown, graded_at')
-        .in('attempt_id', ecAttemptIds);
-      for (const rRow of rData || []) {
-        if (rRow?.attempt_id) rByAttemptId.set(String(rRow.attempt_id), rRow);
-      }
+    for (const rRow of rDataRes.data || []) {
+      if (rRow?.attempt_id) rByAttemptId.set(String(rRow.attempt_id), rRow);
     }
 
     for (const ec of completedEcAttempts) {

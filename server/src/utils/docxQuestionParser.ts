@@ -350,21 +350,25 @@ export function parseDocxQuestions(buffer: Buffer): Record<string, any>[] {
   let inAnswerKey = false;
   const answerKeyByIdx = new Map<number, { ans: string; explanation: string }>();
 
-  for (const para of paragraphs) {
-    const line = para.text;
-    if (para.imageRelIds.length > 0 && activeQ) {
-      for (const relId of para.imageRelIds) {
-        const mediaTarget = relMap.get(relId);
-        if (mediaTarget) {
-          const dataUrl = getImageDataUrlFromDocx(buffer, mediaTarget);
-          if (dataUrl && !activeQ.diagramUrls.includes(dataUrl)) {
-            activeQ.diagramUrls.push(dataUrl);
-          }
+  const attachParagraphImages = (imageRelIds: string[]) => {
+    if (!activeQ || imageRelIds.length === 0) return;
+    for (const relId of imageRelIds) {
+      const mediaTarget = relMap.get(relId);
+      if (mediaTarget) {
+        const dataUrl = getImageDataUrlFromDocx(buffer, mediaTarget);
+        if (dataUrl && !activeQ.diagramUrls.includes(dataUrl)) {
+          activeQ.diagramUrls.push(dataUrl);
         }
       }
-      if (!line) continue;
     }
-    if (!line) continue;
+  };
+
+  for (const para of paragraphs) {
+    const line = para.text;
+    if (!line) {
+      attachParagraphImages(para.imageRelIds);
+      continue;
+    }
 
     if (/^answer\s+key\b/i.test(line)) {
       flushQuestion();
@@ -404,12 +408,16 @@ export function parseDocxQuestions(buffer: Buffer): Record<string, any>[] {
       continue;
     }
 
-    // Question start: "Q1. ..." or "Question 1"
-    const qMatch = line.match(/^Q\d+\.\s*(.+)$/i);
+    // Question start: "Q1. ...", "Q-1:", "Ques 1.", "Question 1", or "1) ..." / "1. ..." after previous question
+    const qMatch = line.match(/^Q(?:ues(?:tion)?)?\s*[-.:]?\s*\d+[.):]\s*(.*)$/i);
     const wordQMatch = !qMatch ? line.match(/^Question\s+\d+(?:\s*[:.]\s*(.*))?$/i) : null;
-    if (qMatch || wordQMatch) {
+    const numQMatch = !qMatch && !wordQMatch ? line.match(/^\d{1,3}[.)]\s+(.+)$/) : null;
+    const isNumberedQuestionStart = Boolean(
+      numQMatch && (!activeQ || activeQ.options.A || activeQ.options.B || activeQ.seenAnswer)
+    );
+    if (qMatch || wordQMatch || isNumberedQuestionStart) {
       flushQuestion();
-      const firstBody = (qMatch ? qMatch[1] : (wordQMatch?.[1] || '')).trim();
+      const firstBody = (qMatch ? qMatch[1] : wordQMatch ? (wordQMatch[1] || '') : (numQMatch?.[1] || '')).trim();
       const isMetaOnly = firstBody.length > 0 && /^\[[A-Za-z]+\](?:\s*[•|].*)?$/.test(firstBody);
       const marksFromMeta = isMetaOnly ? firstBody.match(/(\d+(?:\.\d+)?)\s*Marks?/i) : null;
       activeQ = {
@@ -423,10 +431,12 @@ export function parseDocxQuestions(buffer: Buffer): Record<string, any>[] {
         seenAnswer: false,
         marks: marksFromMeta ? Number(marksFromMeta[1]) : 0,
       };
+      attachParagraphImages(para.imageRelIds);
       continue;
     }
 
     if (!activeQ) continue;
+    attachParagraphImages(para.imageRelIds);
 
     if (/^model\s+essay\b/i.test(line)) {
       activeQ.seenAnswer = true;

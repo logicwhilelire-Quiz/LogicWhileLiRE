@@ -2068,24 +2068,24 @@ export default function QuizPage() {
         let hasCam = false
         if (videoEl) {
           const c = document.createElement('canvas')
-          c.width = 200
-          c.height = 150
+          c.width = 192
+          c.height = 144
           const ctx = c.getContext('2d')
           if (ctx) {
-            ctx.drawImage(videoEl, 0, 0, 200, 150)
-            dataUrl = c.toDataURL('image/jpeg', 0.55)
+            ctx.drawImage(videoEl, 0, 0, 192, 144)
+            dataUrl = c.toDataURL('image/jpeg', 0.45)
             hasCam = dataUrl.startsWith('data:image/jpeg;base64,')
           }
         } else {
           const canvasEl = document.querySelector('canvas[data-proctor-canvas="true"]') as HTMLCanvasElement | null
           if (canvasEl && canvasEl.width > 0 && canvasEl.height > 0) {
             const c = document.createElement('canvas')
-            c.width = 200
-            c.height = 150
+            c.width = 192
+            c.height = 144
             const ctx = c.getContext('2d')
             if (ctx) {
-              ctx.drawImage(canvasEl, 0, 0, 200, 150)
-              dataUrl = c.toDataURL('image/jpeg', 0.55)
+              ctx.drawImage(canvasEl, 0, 0, 192, 144)
+              dataUrl = c.toDataURL('image/jpeg', 0.45)
               hasCam = dataUrl.startsWith('data:image/jpeg;base64,')
             }
           }
@@ -2113,11 +2113,11 @@ export default function QuizPage() {
         if (activeSocket?.connected) {
           activeSocket.emit('cam:snapshot', snapPayload)
         }
-        // Dual-transport HTTP RAM fallback (first 2 warm-up frames, socket offline, or every ~12s) so Admin always sees live faces
+        // Dual-transport HTTP RAM fallback only on warm-up frames, offline socket, explicit request, or 14s heartbeat
         if (
           snapPayload.attemptId &&
           snapPayload.session_token &&
-          (forceHttp || !activeSocket?.connected || snapshotSeq <= 2 || snapshotSeq % 2 === 0)
+          (forceHttp || !activeSocket?.connected || snapshotSeq <= 2 || snapshotSeq % 8 === 0)
         ) {
           axios.post(`${BASE}/api/exam-code/${encodeURIComponent(examCode)}/cam-snapshot`, snapPayload, { withCredentials: true, timeout: 6000 }).catch(() => { })
         }
@@ -2331,10 +2331,10 @@ export default function QuizPage() {
       })
     } catch { }
 
-      // Periodic ephemeral camera snapshot (200x150 JPEG at 0.35s, 1.5s warm-up & every 4s — zero recording stored anywhere)
+      // Periodic ephemeral camera snapshot (192x144 JPEG at 0.35s, 1.5s warm-up & every 1.8s over WebSocket — zero recording stored anywhere)
       const initialSnapTimer = setTimeout(() => emitCameraSnapshot(true), 350)
       const warmupSnapTimer = setTimeout(() => emitCameraSnapshot(true), 1500)
-      const camSnapTimer = setInterval(() => emitCameraSnapshot(false), 4000)
+      const camSnapTimer = setInterval(() => emitCameraSnapshot(false), 1800)
 
     return () => {
       clearInterval(interval)

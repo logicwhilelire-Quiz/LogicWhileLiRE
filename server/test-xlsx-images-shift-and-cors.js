@@ -330,8 +330,7 @@ function unzipEntries(buf) {
     '<w:p><w:r><w:t>Q1. Sum two numbers from stdin. Sample Input: 3 4 Expected Output: 7</w:t></w:r></w:p>' +
     '<w:p><w:r><w:t>Answer: print(sum(map(int, input().split())))</w:t></w:r></w:p>' +
     '<w:p><w:r><w:t>02 Visual Reasoning</w:t></w:r></w:p>' +
-    '<w:p><w:r><w:t>Q2. Which Venn figure matches Dogs and Pets?</w:t></w:r></w:p>' +
-    '<w:p><w:r><w:drawing r:embed="rId1"/></w:r></w:p>' +
+    '<w:p><w:r><w:t>Q-2) Which Venn figure matches Dogs and Pets?</w:t></w:r><w:r><w:drawing r:embed="rId1"/></w:r></w:p>' +
     '<w:p><w:r><w:drawing r:embed="rId2"/></w:r></w:p>' +
     '<w:p><w:r><w:t>A. Opt1</w:t></w:r></w:p>' +
     '<w:p><w:r><w:t>B. Opt2</w:t></w:r></w:p>' +
@@ -363,6 +362,13 @@ function unzipEntries(buf) {
     '72 720 Td',
     '(Section 1: Coding) Tj T*',
     '(Q1. [Coding] Add two integers. Sample Input: 8 9 Expected Output: 17) Tj T*',
+    '(Section 2: Aptitude) Tj T*',
+    '(Ques 2: What is 2 + 3?) Tj T*',
+    '(A: 4) Tj T*',
+    '(B: 5) Tj T*',
+    '(C: 6) Tj T*',
+    '(D: 7) Tj T*',
+    '(Ans. B) Tj T*',
     'ET',
   ].join('\n');
   const samplePdfBuf = Buffer.from(
@@ -370,9 +376,11 @@ function unzipEntries(buf) {
     'latin1'
   );
   const pdfRows = parsePdfQuestions(samplePdfBuf);
-  assert.strictEqual(pdfRows.length, 1);
+  assert.strictEqual(pdfRows.length, 2);
   assert.strictEqual(pdfRows[0]['Question Type'], 'Coding');
   assert.ok(String(pdfRows[0]['Test Cases'] || '').includes('"output":"17"'), 'PDF coding must extract Test Cases');
+  assert.strictEqual(pdfRows[1]['Option B'], '5');
+  assert.strictEqual(pdfRows[1]['Correct Answer'], 'B');
   console.log('✅ PASS 4: normalizeTestCases, DOCX multi-image/coding & PDF coding parity');
 
   console.log('\n🎉 ALL XLSX IMAGE, SHIFT REPAIR & CORS TESTS PASSED!');
