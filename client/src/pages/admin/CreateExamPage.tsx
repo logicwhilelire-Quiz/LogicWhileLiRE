@@ -2668,7 +2668,7 @@ export default function CreateExamPage() {
       if (diag && !hasValidDiag) return true
       const qTxt = String(q.question_text || '')
       const needsDiag = String(q.question_type || '').toLowerCase() === 'diagram' ||
-        /(\bthird\s+circle\b|\bmissing\s+(?:diagram|figure|image)\b|\b(?:refer\s+to|look\s+at|study|observe|from|in|based\s+on)\s+(?:the\s+)?(?:given\s+|following\s+|below\s+|above\s+|attached\s+)?(?:figure|diagram|fig\.?|image|picture|chart|graph|venn\s+diagram|pie\s+chart|bar\s+graph|circle\s+diagram)\b|\b(?:figure|diagram|image|chart|graph|venn\s+diagram|pie\s+chart|bar\s+graph)\s+(?:shown|given|provided|attached)\s+(?:below|above|here)\b)/i.test(qTxt)
+        /(\b(?:third|lower)\s+circle\b|\bmissing\s+(?:diagram|figure|image)\b|\b(?:refer\s+to|look\s+at|study|observe|from|in|based\s+on)\s+(?:the\s+)?(?:given\s+|following\s+|below\s+|above\s+|attached\s+)?(?:figure|diagram|fig\.?|image|picture|chart|graph|venn\s+diagram|pie\s+chart|bar\s+graph|circle\s+diagram)\b|\b(?:figure|diagram|image|chart|graph|venn\s+diagram|pie\s+chart|bar\s+graph)\s+(?:shown|given|provided|attached)\s+(?:below|above|here)\b)/i.test(qTxt)
       return needsDiag && !hasValidDiag
     })
     if (missingDiagrams.length > 0) {

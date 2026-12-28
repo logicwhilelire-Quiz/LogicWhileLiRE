@@ -536,9 +536,9 @@ export async function resolveImportExamCode(
   return { examCode: derivedCode, resolvedFromUuid: true };
 }
 
-const VALID_DIAGRAM_URL_REGEX = /^(https?:\/\/\S+|data:image\/[a-z0-9.+-]+;base64,[a-z0-9+/=]+|\/[^\s]+)$/i;
+const VALID_DIAGRAM_URL_REGEX = /^(https?:\/\/\S+|data:image\/[a-z0-9.+-]+;base64,[a-z0-9+/=]+|data:image\/svg\+xml[^,]*,[\s\S]+|\/[\S]+)$/i;
 const VISUAL_DIAGRAM_TEXT_REGEX =
-  /(\bthird\s+circle\b|\bmissing\s+(?:diagram|figure|image)\b|\b(?:refer\s+to|look\s+at|study|observe|from|in|based\s+on)\s+(?:the\s+)?(?:given\s+|following\s+|below\s+|above\s+|attached\s+)?(?:figure|diagram|fig\.?|image|picture|chart|graph|venn\s+diagram|pie\s+chart|bar\s+graph|circle\s+diagram)\b|\b(?:figure|diagram|image|picture|chart|graph|venn\s+diagram|pie\s+chart|bar\s+graph)\s+(?:shown|given|provided|attached)\s+(?:below|above|here)\b)/i;
+  /(\b(?:third|lower)\s+circle\b|\bmissing\s+(?:diagram|figure|image)\b|\b(?:refer\s+to|look\s+at|study|observe|from|in|based\s+on)\s+(?:the\s+)?(?:given\s+|following\s+|below\s+|above\s+|attached\s+)?(?:figure|diagram|fig\.?|image|picture|chart|graph|venn\s+diagram|pie\s+chart|bar\s+graph|circle\s+diagram)\b|\b(?:figure|diagram|image|picture|chart|graph|venn\s+diagram|pie\s+chart|bar\s+graph)\s+(?:shown|given|provided|attached)\s+(?:below|above|here)\b)/i;
 
 export function hasValidDiagramReference(q: Record<string, any> | null | undefined): boolean {
   if (!q) return false;
@@ -556,7 +556,7 @@ export function hasValidDiagramReference(q: Record<string, any> | null | undefin
     if (VALID_DIAGRAM_URL_REGEX.test(val)) return true;
   }
   const qText = String(q.question_text || q.question || q.text || '');
-  if (/<img\b[^>]*\bsrc\s*=\s*["']?([^"'\s>]+)/i.test(qText) || /data:image\/[a-z0-9.+-]+;base64,/i.test(qText)) {
+  if (/<img\b[^>]*\bsrc\s*=\s*["']?([^"'\s>]+)/i.test(qText) || /data:image\/(?:[a-z0-9.+-]+;base64,|svg\+xml)/i.test(qText)) {
     return true;
   }
   return false;
