@@ -4,6 +4,7 @@ import axios from 'axios';
 import { getStudentDashboard, authLogout } from '../lib/api';
 import { API_BASE_URL } from '../lib/config';
 import { getClientDeviceId, getClientTabId, setStoredTabToken } from '../lib/deviceIdentity';
+import { detectMobileOrTabletDevice } from '../lib/deviceTelemetry';
 import BrandLogo from '../components/BrandLogo';
 import AnimatedPage from '../components/AnimatedPage';
 import ThemeToggle from '../components/ui/ThemeToggle';
@@ -303,6 +304,11 @@ export default function StudentDashboardPage() {
   }
 
   const handleLaunchExam = async (codeToLaunch?: string) => {
+    const mobileCheck = detectMobileOrTabletDevice(true);
+    if (mobileCheck.isRestricted) {
+      setLaunchError(mobileCheck.reason);
+      return;
+    }
     const targetCode = (codeToLaunch || examCodeInput).trim().toUpperCase();
     if (!targetCode) {
       setLaunchError('Please enter a valid Exam Code to launch.');
@@ -337,6 +343,7 @@ export default function StudentDashboardPage() {
             ...(entryToken ? { Authorization: `Bearer ${entryToken}` } : {}),
             'x-device-id': devId,
             'x-tab-id': tabId,
+            'x-device-mobile': '0',
           },
         }
       );

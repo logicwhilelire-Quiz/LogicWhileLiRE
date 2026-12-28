@@ -7,7 +7,7 @@ import { supabase } from '../db/supabase';
 import { sanitizePostgrestValue } from '../utils/sanitizeFilter';
 import { isStudentEligibleForExam, explainStudentIneligibility, deriveStudyYear, hydrateStudentTargeting } from '../utils/academicYear';
 import { getPrimaryClientOrigin } from '../utils/url';
-import { verifyOptionalAdmin } from '../utils/requestAuth';
+import { verifyOptionalAdmin, isMobileExamRequest } from '../utils/requestAuth';
 import { recordAuditLog } from '../middleware/auditLog';
 import { getCache, setCache, invalidateCache } from '../services/cacheService';
 import {
@@ -2210,6 +2210,14 @@ export async function validateStudentEligibility(
  * PUBLIC – verifies hall ticket + exam code and allows entry
  */
 export async function verifyExamEntry(req: Request, res: Response): Promise<void> {
+  if (isMobileExamRequest(req)) {
+    res.status(403).json({
+      success: false,
+      code: 'MOBILE_DEVICE_BLOCKED',
+      error: 'This examination cannot be opened on a mobile phone or tablet. Open on a desktop or laptop computer.',
+    });
+    return;
+  }
   const hallTicket = (req.body?.hallTicket || req.body?.hall_ticket || req.query?.hallTicket || req.query?.hall_ticket) as string | undefined;
   const examCode = (req.body?.examCode || req.body?.exam_code || req.params?.code || req.query?.code || req.query?.examCode) as string | undefined;
   const studentName = (req.body?.studentName || req.body?.candidateName || req.body?.name || req.query?.studentName || req.query?.name) as string | undefined;
@@ -3021,6 +3029,14 @@ export function buildFormattedStudentQuestions(params: {
  * Returns questions (WITHOUT correct_answer) for an active exam
  */
 export async function getExamCodeQuestions(req: Request, res: Response): Promise<void> {
+  if (isMobileExamRequest(req)) {
+    res.status(403).json({
+      success: false,
+      code: 'MOBILE_DEVICE_BLOCKED',
+      error: 'This examination cannot be opened on a mobile phone or tablet. Open on a desktop or laptop computer.',
+    });
+    return;
+  }
   const { code } = req.params;
   const session_token = (req.query.session_token || req.query.sessionToken) as string | undefined;
   const ec = String(code).toUpperCase();
@@ -4759,6 +4775,14 @@ export async function reviewAttemptViolation(req: Request, res: Response): Promi
  * 1b & 1.4: Per-question autosave and batch offline buffer sync with session-token and candidateId guards.
  */
 export async function saveExamCodeAnswer(req: Request, res: Response): Promise<void> {
+  if (isMobileExamRequest(req)) {
+    res.status(403).json({
+      success: false,
+      code: 'MOBILE_DEVICE_BLOCKED',
+      error: 'This examination cannot be answered on a mobile phone or tablet. Use a desktop or laptop computer.',
+    });
+    return;
+  }
   const code = String(req.params.code || req.body?.examCode || req.body?.exam_code || '').toUpperCase();
   const attemptId = req.body.attemptId || req.body.attempt_id;
   const { question_id, answer, answers, items, current_question_index, session_token } = req.body;
@@ -5191,6 +5215,14 @@ export async function getExamCodeResumeState(req: Request, res: Response): Promi
  * Server-authoritative section completion/lock + immediate transition to next section (no time carry-forward).
  */
 export async function advanceExamSection(req: Request, res: Response): Promise<void> {
+  if (isMobileExamRequest(req)) {
+    res.status(403).json({
+      success: false,
+      code: 'MOBILE_DEVICE_BLOCKED',
+      error: 'This examination cannot be opened on a mobile phone or tablet. Use a desktop or laptop computer.',
+    });
+    return;
+  }
   const code = String(req.params.code || '').toUpperCase().trim();
   const attemptId = req.body.attemptId || req.body.attempt_id;
   const sessionToken = req.body.session_token;
@@ -7748,6 +7780,14 @@ export async function getAttemptStatus(req: Request, res: Response): Promise<voi
  * Releases student from Instructions to Quiz and starts server-authoritative timer
  */
 export async function startStudentAttempt(req: Request, res: Response): Promise<void> {
+  if (isMobileExamRequest(req)) {
+    res.status(403).json({
+      success: false,
+      code: 'MOBILE_DEVICE_BLOCKED',
+      error: 'This examination cannot be opened on a mobile phone or tablet. Open on a desktop or laptop computer.',
+    });
+    return;
+  }
   const code = String(req.params.code || '').toUpperCase();
   const attemptId = req.body.attemptId || req.body.attempt_id;
   const hallTicket = String(req.body.hallTicket || req.body.hall_ticket || '').toUpperCase().trim();

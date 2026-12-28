@@ -5,7 +5,7 @@ import axios from 'axios'
 import { API_BASE_URL } from '../lib/config'
 import { getClientDeviceId, getClientTabId, setStoredTabToken } from '../lib/deviceIdentity'
 import { studentLogin } from '../lib/api'
-import { collectClientLoginTelemetry } from '../lib/deviceTelemetry'
+import { collectClientLoginTelemetry, detectMobileOrTabletDevice } from '../lib/deviceTelemetry'
 import SiteHeader from '../components/SiteHeader'
 import SiteFooter from '../components/SiteFooter'
 import BrandLogo from '../components/BrandLogo'
@@ -98,6 +98,12 @@ export default function EnterExamPage() {
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault()
+    const mobileCheck = detectMobileOrTabletDevice(true)
+    if (mobileCheck.isRestricted) {
+      setError(mobileCheck.reason)
+      triggerShake()
+      return
+    }
     if (!form.examCode.trim() || !form.hallTicket.trim()) {
       setError('Please enter your Exam Code and Hall Ticket / Roll Number.')
       triggerShake()
@@ -155,6 +161,7 @@ export default function EnterExamPage() {
             ...(entryToken ? { Authorization: `Bearer ${entryToken}` } : {}),
             'x-device-id': getClientDeviceId(),
             'x-tab-id': getClientTabId(),
+            'x-device-mobile': '0',
           },
         }
       )

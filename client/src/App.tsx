@@ -5,6 +5,7 @@ import ErrorBoundary from './components/ErrorBoundary';
 import PageLoader from './components/PageLoader';
 import RequireStaffRoute from './components/RequireStaffRoute';
 import RequireStudentRoute from './components/RequireStudentRoute';
+import RequireDesktopExamDevice from './components/exam/RequireDesktopExamDevice';
 
 const ADMIN_INSPECTOR_ROLES = ['super_admin', 'admin', 'inspector', 'college_admin'];
 const MASTER_GOVERNANCE_ROLES = ['super_admin', 'admin'];
@@ -126,8 +127,8 @@ function AppRoutes() {
         <Route path="/lab" element={<Navigate to="/enter-exam" replace />} />
         <Route path="/exam/enter" element={<EnterExamPage />} />
         <Route path="/exam-enter" element={<EnterExamPage />} />
-        <Route path="/instructions/:examCode" element={<InstructionsPage />} />
-        <Route path="/quiz/:examCode" element={<ExamCodeQuizPage />} />
+        <Route path="/instructions/:examCode" element={<RequireDesktopExamDevice><InstructionsPage /></RequireDesktopExamDevice>} />
+        <Route path="/quiz/:examCode" element={<RequireDesktopExamDevice><ExamCodeQuizPage /></RequireDesktopExamDevice>} />
         <Route path="/result-ec/:examCode" element={<RequireStudentRoute allowStaff allowActiveAttempt><ResultECPage /></RequireStudentRoute>} />
         <Route path="/leaderboard-ec/:examCode" element={<RequireStaffRoute allowedRoles={['super_admin', 'admin', 'inspector']}><LeaderboardECPage /></RequireStaffRoute>} />
         <Route path="/leaderboard" element={<RequireStaffRoute allowedRoles={['super_admin', 'admin', 'inspector']}><ApplicationLeaderboardPage /></RequireStaffRoute>} />
@@ -155,9 +156,9 @@ function AppRoutes() {
         <Route path="/verify-email" element={<VerifyEmailPage />} />
 
         {/* Contest Waiting Lobby (Section 4 Handoff) */}
-        <Route path="/contest/:contestId/waiting-lobby" element={<WaitingLobbyPage />} />
-        <Route path="/waiting-lobby/:contestId" element={<WaitingLobbyPage />} />
-        <Route path="/lobby/:contestId" element={<WaitingLobbyPage />} />
+        <Route path="/contest/:contestId/waiting-lobby" element={<RequireDesktopExamDevice><WaitingLobbyPage /></RequireDesktopExamDevice>} />
+        <Route path="/waiting-lobby/:contestId" element={<RequireDesktopExamDevice><WaitingLobbyPage /></RequireDesktopExamDevice>} />
+        <Route path="/lobby/:contestId" element={<RequireDesktopExamDevice><WaitingLobbyPage /></RequireDesktopExamDevice>} />
         <Route path="/contest/waiting-lobby" element={<Navigate to="/enter-exam" replace />} />
         <Route path="/waiting-lobby" element={<Navigate to="/enter-exam" replace />} />
         <Route path="/enter-quiz" element={<Navigate to="/enter-exam" replace />} />
@@ -171,7 +172,7 @@ function AppRoutes() {
         {/* Public & Student Exam Routes (legacy) */}
         <Route path="/enroll/:examId" element={<EnrollPage />} />
         <Route path="/enroll/:examId/verify" element={<OTPVerifyPage />} />
-        <Route path="/exam" element={<ExamPage />} />
+        <Route path="/exam" element={<RequireDesktopExamDevice><ExamPage /></RequireDesktopExamDevice>} />
         <Route path="/legacy-leaderboard/:examId" element={<RequireStaffRoute allowedRoles={['super_admin', 'admin', 'inspector']}><LeaderboardPage /></RequireStaffRoute>} />
 
         {/* Admin Authentication & Control Center */}

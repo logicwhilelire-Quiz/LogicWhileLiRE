@@ -110,3 +110,64 @@ export function collectClientLoginTelemetry(): ClientLoginTelemetry {
     language: String(nav?.language || 'en'),
   };
 }
+
+export function detectMobileOrTabletDevice(checkNarrowViewport = true): {
+  isRestricted: boolean;
+  reason: string;
+  deviceLabel: string;
+} {
+  if (typeof navigator === 'undefined' || typeof window === 'undefined') {
+    return { isRestricted: false, reason: '', deviceLabel: 'Desktop' };
+  }
+  const nav = navigator as any;
+  const ua = String(nav?.userAgent || '');
+  const platform = String(nav?.platform || '');
+  const maxTouch = Number(nav?.maxTouchPoints || 0);
+
+  if (nav?.userAgentData?.mobile === true) {
+    return {
+      isRestricted: true,
+      reason: 'Mobile device detected. Examinations can only be opened on a desktop or laptop browser.',
+      deviceLabel: 'Mobile Device',
+    };
+  }
+  if (/Android|webOS|iPhone|iPad|iPod|BlackBerry|IEMobile|Opera Mini|Mobile|Tablet|Silk|Kindle/i.test(ua)) {
+    return {
+      isRestricted: true,
+      reason: 'Mobile/tablet browser detected. Examinations can only be opened on a desktop or laptop browser.',
+      deviceLabel: /iPad|Tablet/i.test(ua) ? 'Tablet' : 'Mobile Phone',
+    };
+  }
+  if (/iPhone|iPad|iPod|Android|Linux armv|Linux aarch64/i.test(platform) || (/MacIntel/i.test(platform) && maxTouch > 1)) {
+    return {
+      isRestricted: true,
+      reason: 'Mobile/tablet hardware detected. Examinations can only be opened on a desktop or laptop browser.',
+      deviceLabel: 'Mobile / Touch Tablet',
+    };
+  }
+  const coarsePointer = Boolean(window.matchMedia && window.matchMedia('(pointer: coarse)').matches);
+  const noHover = Boolean(window.matchMedia && window.matchMedia('(hover: none)').matches);
+  if (coarsePointer && noHover) {
+    return {
+      isRestricted: true,
+      reason: 'Touch-only mobile/tablet screen detected (even in Desktop Site mode). Open this exam on a desktop or laptop.',
+      deviceLabel: 'Touch Device',
+    };
+  }
+  const minScreen = Math.min(window.screen?.width || 1280, window.screen?.height || 800);
+  if (minScreen > 0 && minScreen < 600) {
+    return {
+      isRestricted: true,
+      reason: 'Small mobile display detected. Examinations require a laptop or desktop screen.',
+      deviceLabel: 'Mobile Screen',
+    };
+  }
+  if (checkNarrowViewport && window.innerWidth > 0 && window.innerWidth < 720) {
+    return {
+      isRestricted: true,
+      reason: 'Viewport is too narrow for an exam. Use a desktop/laptop computer with window width >= 720px.',
+      deviceLabel: 'Mobile / Narrow Viewport',
+    };
+  }
+  return { isRestricted: false, reason: '', deviceLabel: 'Desktop / Laptop' };
+}

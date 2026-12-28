@@ -9,6 +9,7 @@ import { adminAuth, requireRole, requireCollegeScope, requireFacultyPermission }
 import { auditLog } from '../middleware/auditLog';
 import { supabase } from '../db/supabase';
 import { sanitizePostgrestValue } from '../utils/sanitizeFilter';
+import { isMobileExamRequest } from '../utils/requestAuth';
 import { getCollegeAccessOptions } from '../services/collegeAccessService';
 import {
   listColleges,
@@ -167,6 +168,13 @@ router.post('/exam-code/:code/validate', enterExamRateLimit, (req, res) => {
 
 // Start session endpoint: returns exam + questions
 const handleExamCodeStart = async (req: any, res: any) => {
+  if (isMobileExamRequest(req)) {
+    return res.status(403).json({
+      success: false,
+      code: 'MOBILE_DEVICE_BLOCKED',
+      error: 'This examination cannot be opened on a mobile phone or tablet. Use a desktop or laptop computer.',
+    });
+  }
   const code = String(req.params.code).trim().toUpperCase();
   const hallTicket = String(req.query.hallTicket || req.body?.hallTicket || 'GUEST').trim().toUpperCase();
 

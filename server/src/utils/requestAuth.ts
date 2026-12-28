@@ -55,3 +55,18 @@ export function verifyOptionalStudent(req: Request): StudentJWTPayload | null {
     return null;
   }
 }
+
+const MOBILE_UA_REGEX = /Android|webOS|iPhone|iPad|iPod|BlackBerry|IEMobile|Opera Mini|Mobile|Tablet|Silk|Kindle/i;
+
+/**
+ * Returns true if the incoming HTTP request originates from a mobile phone or tablet
+ * (via User-Agent, Client Hint Sec-CH-UA-Mobile, or explicit client mobile flag).
+ */
+export function isMobileExamRequest(req: Request): boolean {
+  const ua = String(req.headers['user-agent'] || '');
+  if (MOBILE_UA_REGEX.test(ua)) return true;
+  if (String(req.headers['sec-ch-ua-mobile'] || '').trim() === '?1') return true;
+  if (String(req.headers['x-device-mobile'] || '').trim() === '1') return true;
+  if ((req.body as any)?.is_mobile === true || (req.query as any)?.is_mobile === '1') return true;
+  return false;
+}
