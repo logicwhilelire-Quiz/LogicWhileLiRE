@@ -688,6 +688,8 @@ export default function AdminMonitorPage() {
           sessionStorage.getItem('inspector_token') ||
           localStorage.getItem('admin_token') ||
           sessionStorage.getItem('admin_token') ||
+          localStorage.getItem('faculty_token') ||
+          sessionStorage.getItem('faculty_token') ||
           ''
         const res = await axios.get(`${BASE_URL}/api/admin/exam-codes/${encodeURIComponent(examCode.toUpperCase())}/cam-snapshots`, {
           headers: staffTok ? { Authorization: `Bearer ${staffTok}` } : {},

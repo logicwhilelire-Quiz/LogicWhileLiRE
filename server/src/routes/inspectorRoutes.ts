@@ -864,7 +864,7 @@ router.get(['/email-logs', '/email-logs/:examCode'], adminAuth, requireRole('sup
  */
 router.post('/test-email', adminAuth, requireRole('super_admin', 'admin', 'inspector', 'college_admin'), async (req: Request, res: Response) => {
   try {
-    const {
+    let {
       type,
       recipient,
       name = 'Test Candidate',
@@ -873,8 +873,24 @@ router.post('/test-email', adminAuth, requireRole('super_admin', 'admin', 'inspe
       examTitle = 'LogicWhile LiRE Certification Exam',
     } = req.body;
 
+    if (!recipient && hallTicket) {
+      const safeHt = sanitizePostgrestValue(String(hallTicket).trim().toUpperCase());
+      if (safeHt) {
+        const { data: stuRow } = await supabase
+          .from('students')
+          .select('email, name')
+          .or(`hall_ticket.ilike.${safeHt},roll_number.ilike.${safeHt}`)
+          .limit(1)
+          .maybeSingle();
+        if (stuRow?.email) {
+          recipient = stuRow.email;
+          if (!req.body.name && stuRow.name) name = stuRow.name;
+        }
+      }
+    }
+
     if (!recipient || !type) {
-      return res.status(400).json({ success: false, error: 'recipient and type required' });
+      return res.status(400).json({ success: false, error: 'No registered student email found and recipient not specified.' });
     }
 
     let subject = 'LogicWhile LiRE Official Communication';

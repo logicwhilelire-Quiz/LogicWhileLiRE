@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 import axios from 'axios';
 import { API_BASE_URL } from '../../lib/config';
 import { extractErrorMessage } from '../../lib/api';
+import { getActivePortalToken } from '../../lib/staffSession';
 
 export interface CamSnapshotItem {
   hallTicket: string;
@@ -107,7 +108,7 @@ export default function LiveCameraGrid({
   const [modalNotice, setModalNotice] = useState('');
 
   useEffect(() => {
-    const t = setInterval(() => setNowMs(Date.now()), 1000);
+    const t = setInterval(() => setNowMs(Date.now()), 5000);
     return () => clearInterval(t);
   }, []);
 
@@ -180,12 +181,7 @@ export default function LiveCameraGrid({
     if (!targetId) return;
     let active = true;
     setTimelineLoading(true);
-    const tok =
-      adminToken ||
-      localStorage.getItem('admin_token') ||
-      localStorage.getItem('inspector_token') ||
-      sessionStorage.getItem('admin_token') ||
-      '';
+    const tok = adminToken || getActivePortalToken(true);
     axios
       .get(`${API_BASE_URL}/api/admin/attempts/${encodeURIComponent(targetId)}/violations`, {
         headers: tok ? { Authorization: `Bearer ${tok}` } : {},
@@ -213,11 +209,7 @@ export default function LiveCameraGrid({
     const latestStrike = timeline.find((v) => !v.is_false_positive);
     if (targetId && latestStrike?.id) {
       try {
-        const tok =
-          adminToken ||
-          localStorage.getItem('admin_token') ||
-          localStorage.getItem('inspector_token') ||
-          '';
+        const tok = adminToken || getActivePortalToken(true);
         await axios.patch(
           `${API_BASE_URL}/api/admin/attempts/${encodeURIComponent(targetId)}/violations/${encodeURIComponent(latestStrike.id)}/review`,
           { is_false_positive: true, review_notes: 'Dismissed from live camera monitor' },
@@ -248,7 +240,7 @@ export default function LiveCameraGrid({
             Live Candidate Camera Grid (By Roll Number)
           </h3>
           <div style={{ fontSize: '0.72rem', color: '#94A3B8', marginTop: 2 }}>
-            Ephemeral JPEG snapshots (~8s refresh, RAM only &bull; zero recording saved to DB) &bull; Cleared on exit
+            Live WebSocket snapshots (~2s refresh, RAM only &bull; zero recording saved to DB) &bull; Cleared on exit
           </div>
         </div>
         <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap', fontSize: '0.72rem', fontWeight: 800 }}>

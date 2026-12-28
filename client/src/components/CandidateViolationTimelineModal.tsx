@@ -2,6 +2,7 @@ import React, { useState, useEffect, useMemo } from 'react'
 import { motion, AnimatePresence } from 'framer-motion'
 import axios from 'axios'
 import { API_BASE_URL } from '../lib/config'
+import { getActivePortalToken } from '../lib/staffSession'
 import {
   IconRadar,
   IconMail,
@@ -68,7 +69,8 @@ export default function CandidateViolationTimelineModal({
     setLoading(true)
     setError('')
     try {
-      const headers = adminToken ? { Authorization: `Bearer ${adminToken}` } : {}
+      const tok = adminToken || getActivePortalToken(true)
+      const headers = tok ? { Authorization: `Bearer ${tok}` } : {}
       const res = await axios.get(`${BASE}/api/admin/attempts/${attemptId}/violations`, {
         headers,
         withCredentials: true,
@@ -98,7 +100,8 @@ export default function CandidateViolationTimelineModal({
     setError('')
     try {
       const newStatus = !violation.is_false_positive
-      const headers = adminToken ? { Authorization: `Bearer ${adminToken}` } : {}
+      const tok = adminToken || getActivePortalToken(true)
+      const headers = tok ? { Authorization: `Bearer ${tok}` } : {}
       await axios.patch(
         `${BASE}/api/admin/attempts/${attemptId}/violations/${violation.id}/review`,
         {
@@ -122,6 +125,7 @@ export default function CandidateViolationTimelineModal({
   /* ── In-Modal Command Actions ── */
   const handleExecuteAction = async (action: 'warn' | 'whisper' | 'pause' | 'resume' | 'extend_time' | 'terminate', note?: string) => {
     setActionLoading(true)
+    setError('')
     try {
       const payload: any = {
         candidateId: resolvedHallTicket,
@@ -133,7 +137,11 @@ export default function CandidateViolationTimelineModal({
         payload.seconds = 300 // +5 mins
       }
 
-      await axios.post(`${BASE}/api/v1/inspector/candidate-action`, payload)
+      const tok = adminToken || getActivePortalToken(true)
+      await axios.post(`${BASE}/api/v1/inspector/candidate-action`, payload, {
+        headers: tok ? { Authorization: `Bearer ${tok}` } : {},
+        withCredentials: true,
+      })
 
       if (action === 'pause') setIsPaused(true)
       if (action === 'resume') setIsPaused(false)
@@ -154,8 +162,7 @@ export default function CandidateViolationTimelineModal({
         ...prev,
       ])
     } catch (err: any) {
-      setActionFeedback(`Notice: Action dispatched via local mesh buffer`)
-      setTimeout(() => setActionFeedback(''), 4000)
+      setError(err?.response?.data?.error || err?.message || `Failed to execute "${action.toUpperCase()}" action.`)
     } finally {
       setActionLoading(false)
     }
@@ -163,21 +170,23 @@ export default function CandidateViolationTimelineModal({
 
   const handleDispatchEmailWarning = async () => {
     setActionLoading(true)
+    setError('')
     try {
-      const targetEmail = `${resolvedHallTicket.toLowerCase()}@logicwhilelire.internal`
-      await axios.post(`${BASE}/api/v1/inspector/test-email`, {
+      const tok = adminToken || getActivePortalToken(true)
+      const res = await axios.post(`${BASE}/api/v1/inspector/test-email`, {
         type: 'inspector_notice',
-        recipient: targetEmail,
         name: resolvedName,
         hallTicket: resolvedHallTicket,
         examCode,
         examTitle: `Exam ${examCode}`,
+      }, {
+        headers: tok ? { Authorization: `Bearer ${tok}` } : {},
+        withCredentials: true,
       })
-      setActionFeedback(`Formal incident reprimand emailed to ${targetEmail}`)
+      setActionFeedback(res.data?.message || `Formal incident notice dispatched for ${resolvedHallTicket}`)
       setTimeout(() => setActionFeedback(''), 4000)
-    } catch {
-      setActionFeedback(`Formal reprimand logged to outbound dispatch ledger`)
-      setTimeout(() => setActionFeedback(''), 4000)
+    } catch (err: any) {
+      setError(err?.response?.data?.error || err?.message || 'Unable to send formal incident email.')
     } finally {
       setActionLoading(false)
     }
