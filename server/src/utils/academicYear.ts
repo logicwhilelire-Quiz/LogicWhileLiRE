@@ -352,6 +352,26 @@ export async function hydrateStudentTargeting(student: any, db: any): Promise<an
         enriched.cohort_id = enriched.cohort_id || rosterMatch.cohort_id || null;
       }
     }
+
+    if (!enriched.college_name && enriched.college_id) {
+      const { data: colRow } = await db
+        .from('colleges')
+        .select('college_name')
+        .eq('id', enriched.college_id)
+        .maybeSingle();
+      if (colRow?.college_name) {
+        enriched.college_name = colRow.college_name;
+      }
+    }
+
+    if (!enriched.course && (enriched.branch_code || enriched.branch)) {
+      const b = String(enriched.branch_code || enriched.branch).trim().toUpperCase();
+      if (['M.TECH', 'MTECH', 'VLSI', 'EMBEDDED', 'STRUCTURAL', 'POWER', 'SE'].includes(b)) enriched.course = 'M.Tech';
+      else if (['MBA', 'FINANCE', 'HR', 'MARKETING'].includes(b)) enriched.course = 'MBA';
+      else if (['MCA', 'COMPUTER APPLICATIONS'].includes(b)) enriched.course = 'MCA';
+      else if (['BSC', 'B.SC', 'CS', 'IT', 'DATA SCIENCE', 'PHYSICS', 'MATHS'].includes(b)) enriched.course = 'B.Sc';
+      else enriched.course = 'B.Tech';
+    }
   } catch {
     // Non-fatal fallback: return best-effort targeting fields
   }

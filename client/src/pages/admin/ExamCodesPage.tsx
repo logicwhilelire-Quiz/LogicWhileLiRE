@@ -1300,13 +1300,63 @@ export default function ExamCodesPage() {
                           <pre style={{ margin: '4px 0', padding: 6, borderRadius: 4, background: '#070b14', fontSize: '0.72rem', color: '#38BDF8', overflowX: 'auto' }}>{q.starter_code}</pre>
                         )}
                         {q.diagram_url && (
-                          <img src={q.diagram_url} alt={`Row ${q.row_number}`} style={{ maxHeight: 70, borderRadius: 4, marginBottom: 4 }} />
+                          <div style={{ display: 'inline-block', background: '#FFFFFF', padding: 4, borderRadius: 6, marginBottom: 4 }}>
+                            <img src={q.diagram_url} alt={`Row ${q.row_number}`} style={{ maxHeight: 74, maxWidth: 240, objectFit: 'contain', borderRadius: 4, display: 'block' }} />
+                          </div>
                         )}
                         {q.type !== 'Coding' && (
-                          <div style={{ fontSize: '0.74rem', color: '#cbd5e1' }}>
+                          <div style={{ fontSize: '0.74rem', color: '#cbd5e1', marginBottom: 4 }}>
                             A: {q.option_a || '-'} | B: {q.option_b || '-'} | C: {q.option_c || '-'} | D: {q.option_d || '-'} &bull; <strong style={{ color: '#4ade80' }}>Ans: {q.correct_answer || '-'}</strong>
                           </div>
                         )}
+                        <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap', marginTop: 2 }}>
+                          <label
+                            style={{ display: 'inline-flex', alignItems: 'center', gap: 4, color: '#38BDF8', fontSize: '0.7rem', fontWeight: 700, cursor: 'pointer', padding: '1px 7px', borderRadius: 4, border: '1px solid rgba(56,189,248,0.35)', background: 'rgba(56,189,248,0.08)' }}
+                          >
+                            <span>{q.diagram_url ? 'Replace Image' : '+ Attach Image'}</span>
+                            <input
+                              type="file"
+                              accept="image/*"
+                              style={{ display: 'none' }}
+                              onChange={(e) => {
+                                const imgFile = e.target.files?.[0];
+                                e.target.value = '';
+                                if (!imgFile || imgFile.size > 1_500_000) return;
+                                const reader = new FileReader();
+                                reader.onload = () => {
+                                  if (typeof reader.result !== 'string') return;
+                                  const nextUrl = reader.result;
+                                  setModalPreviewData((prev: any) => {
+                                    if (!prev) return prev;
+                                    const nextRows = prev.preview.map((row: any, i: number) => {
+                                      if (i !== idx) return row;
+                                      const remErrs = (row.errors || []).filter((err: string) => !/diagram|image/i.test(err));
+                                      return { ...row, diagram_url: nextUrl, errors: remErrs, valid: remErrs.length === 0 };
+                                    });
+                                    const validCount = nextRows.filter((r: any) => r.valid).length;
+                                    return { ...prev, preview: nextRows, valid_count: validCount, invalid_count: nextRows.length - validCount };
+                                  });
+                                };
+                                reader.readAsDataURL(imgFile);
+                              }}
+                            />
+                          </label>
+                          {q.diagram_url && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setModalPreviewData((prev: any) => {
+                                  if (!prev) return prev;
+                                  const nextRows = prev.preview.map((row: any, i: number) => i === idx ? { ...row, diagram_url: '' } : row);
+                                  return { ...prev, preview: nextRows };
+                                });
+                              }}
+                              style={{ fontSize: '0.7rem', padding: '1px 7px', borderRadius: 4, border: '1px solid rgba(239,68,68,0.38)', background: 'rgba(239,68,68,0.12)', color: '#FCA5A5', cursor: 'pointer', fontWeight: 700 }}
+                            >
+                              Remove Image
+                            </button>
+                          )}
+                        </div>
                         {q.errors && q.errors.length > 0 && (
                           <div style={{ marginTop: 4, fontSize: '0.72rem', color: '#fecaca', fontFamily: 'monospace' }}>
                             {q.errors.map((e: string, i: number) => <div key={i}>&bull; {e}</div>)}

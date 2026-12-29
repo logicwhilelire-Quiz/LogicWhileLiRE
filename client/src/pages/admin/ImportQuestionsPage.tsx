@@ -1252,15 +1252,6 @@ export default function ImportQuestionsPage() {
                                     placeholder="Diagram / Image URL (or Ctrl+V paste screenshot)"
                                   />
                                 </div>
-                              ) : q.type === 'Coding' ? (
-                                <div style={{ background: 'rgba(15, 23, 42, 0.6)', padding: '6px 10px', borderRadius: 6, border: '1px solid rgba(255, 255, 255, 0.08)' }}>
-                                  <div style={{ fontSize: '0.74rem', fontWeight: 700, color: '#c084fc', marginBottom: 2 }}>
-                                    Test Cases Specification:
-                                  </div>
-                                  <div style={{ fontSize: '0.72rem', color: '#cbd5e1', fontFamily: 'monospace', maxHeight: 72, overflowY: 'auto' }}>
-                                    {q.test_cases || '(No test cases provided)'}
-                                  </div>
-                                </div>
                               ) : (
                                 <>
                                   {q.diagram_url && (
@@ -1268,7 +1259,7 @@ export default function ImportQuestionsPage() {
                                       <img
                                         src={q.diagram_url}
                                         alt={`Row ${q.row_number} diagram`}
-                                        style={{ maxWidth: '100%', maxHeight: 96, borderRadius: 4, display: 'block', marginBottom: 4, objectFit: 'contain' }}
+                                        style={{ maxWidth: '100%', maxHeight: 96, borderRadius: 4, display: 'block', marginBottom: 4, objectFit: 'contain', background: '#FFFFFF', padding: 3 }}
                                       />
                                       {q.diagram_url.startsWith('data:image/') ? (
                                         <span style={{ fontSize: '0.7rem', color: '#4ade80', fontWeight: 700 }}>
@@ -1281,19 +1272,78 @@ export default function ImportQuestionsPage() {
                                       )}
                                     </div>
                                   )}
-                                  <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 6, fontSize: '0.76rem' }}>
-                                    <div style={{ background: q.correct_answer === 'A' ? 'rgba(34, 197, 94, 0.15)' : 'rgba(255, 255, 255, 0.04)', padding: '3px 8px', borderRadius: 4, border: q.correct_answer === 'A' ? '1px solid rgba(34, 197, 94, 0.4)' : '1px solid transparent' }}>
-                                      <strong>A:</strong> {q.option_a || <span style={{ color: '#f87171' }}>(missing)</span>}
+                                  {q.type === 'Coding' ? (
+                                    <div style={{ background: 'rgba(15, 23, 42, 0.6)', padding: '6px 10px', borderRadius: 6, border: '1px solid rgba(255, 255, 255, 0.08)', marginBottom: 6 }}>
+                                      <div style={{ fontSize: '0.74rem', fontWeight: 700, color: '#c084fc', marginBottom: 2 }}>
+                                        Test Cases Specification:
+                                      </div>
+                                      <div style={{ fontSize: '0.72rem', color: '#cbd5e1', fontFamily: 'monospace', maxHeight: 72, overflowY: 'auto' }}>
+                                        {q.test_cases || '(No test cases provided)'}
+                                      </div>
                                     </div>
-                                    <div style={{ background: q.correct_answer === 'B' ? 'rgba(34, 197, 94, 0.15)' : 'rgba(255, 255, 255, 0.04)', padding: '3px 8px', borderRadius: 4, border: q.correct_answer === 'B' ? '1px solid rgba(34, 197, 94, 0.4)' : '1px solid transparent' }}>
-                                      <strong>B:</strong> {q.option_b || <span style={{ color: '#f87171' }}>(missing)</span>}
+                                  ) : (
+                                    <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 6, fontSize: '0.76rem', marginBottom: 6 }}>
+                                      <div style={{ background: q.correct_answer === 'A' ? 'rgba(34, 197, 94, 0.15)' : 'rgba(255, 255, 255, 0.04)', padding: '3px 8px', borderRadius: 4, border: q.correct_answer === 'A' ? '1px solid rgba(34, 197, 94, 0.4)' : '1px solid transparent' }}>
+                                        <strong>A:</strong> {q.option_a || <span style={{ color: '#f87171' }}>(missing)</span>}
+                                      </div>
+                                      <div style={{ background: q.correct_answer === 'B' ? 'rgba(34, 197, 94, 0.15)' : 'rgba(255, 255, 255, 0.04)', padding: '3px 8px', borderRadius: 4, border: q.correct_answer === 'B' ? '1px solid rgba(34, 197, 94, 0.4)' : '1px solid transparent' }}>
+                                        <strong>B:</strong> {q.option_b || <span style={{ color: '#f87171' }}>(missing)</span>}
+                                      </div>
+                                      <div style={{ background: q.correct_answer === 'C' ? 'rgba(34, 197, 94, 0.15)' : 'rgba(255, 255, 255, 0.04)', padding: '3px 8px', borderRadius: 4, border: q.correct_answer === 'C' ? '1px solid rgba(34, 197, 94, 0.4)' : '1px solid transparent' }}>
+                                        <strong>C:</strong> {q.option_c || <span style={{ color: '#f87171' }}>(missing)</span>}
+                                      </div>
+                                      <div style={{ background: q.correct_answer === 'D' ? 'rgba(34, 197, 94, 0.15)' : 'rgba(255, 255, 255, 0.04)', padding: '3px 8px', borderRadius: 4, border: q.correct_answer === 'D' ? '1px solid rgba(34, 197, 94, 0.4)' : '1px solid transparent' }}>
+                                        <strong>D:</strong> {q.option_d || <span style={{ color: '#f87171' }}>(missing)</span>}
+                                      </div>
                                     </div>
-                                    <div style={{ background: q.correct_answer === 'C' ? 'rgba(34, 197, 94, 0.15)' : 'rgba(255, 255, 255, 0.04)', padding: '3px 8px', borderRadius: 4, border: q.correct_answer === 'C' ? '1px solid rgba(34, 197, 94, 0.4)' : '1px solid transparent' }}>
-                                      <strong>C:</strong> {q.option_c || <span style={{ color: '#f87171' }}>(missing)</span>}
-                                    </div>
-                                    <div style={{ background: q.correct_answer === 'D' ? 'rgba(34, 197, 94, 0.15)' : 'rgba(255, 255, 255, 0.04)', padding: '3px 8px', borderRadius: 4, border: q.correct_answer === 'D' ? '1px solid rgba(34, 197, 94, 0.4)' : '1px solid transparent' }}>
-                                      <strong>D:</strong> {q.option_d || <span style={{ color: '#f87171' }}>(missing)</span>}
-                                    </div>
+                                  )}
+                                  <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                                    <label
+                                      style={{ display: 'inline-flex', alignItems: 'center', gap: 4, color: '#38BDF8', fontSize: '0.7rem', fontWeight: 700, cursor: 'pointer', padding: '2px 7px', borderRadius: 4, border: '1px solid rgba(56,189,248,0.35)', background: 'rgba(56,189,248,0.08)' }}
+                                    >
+                                      <span>{q.diagram_url ? 'Replace Image' : '+ Attach Image'}</span>
+                                      <input
+                                        type="file"
+                                        accept="image/*"
+                                        style={{ display: 'none' }}
+                                        onChange={(e) => {
+                                          const imgFile = e.target.files?.[0];
+                                          e.target.value = '';
+                                          if (!imgFile || imgFile.size > 1_500_000) return;
+                                          const reader = new FileReader();
+                                          reader.onload = () => {
+                                            if (typeof reader.result !== 'string') return;
+                                            const nextUrl = reader.result;
+                                            setPreviewData((prev) => {
+                                              if (!prev) return prev;
+                                              const nextRows = prev.preview.map((row, i) => {
+                                                if (i !== rawIdx) return row;
+                                                const remainingErrors = (row.errors || []).filter((err) => !/diagram|image/i.test(err));
+                                                return { ...row, diagram_url: nextUrl, errors: remainingErrors, valid: remainingErrors.length === 0 };
+                                              });
+                                              const validCount = nextRows.filter((r) => r.valid).length;
+                                              return { ...prev, preview: nextRows, valid_count: validCount, invalid_count: nextRows.length - validCount };
+                                            });
+                                          };
+                                          reader.readAsDataURL(imgFile);
+                                        }}
+                                      />
+                                    </label>
+                                    {q.diagram_url && (
+                                      <button
+                                        type="button"
+                                        onClick={() => {
+                                          setPreviewData((prev) => {
+                                            if (!prev) return prev;
+                                            const nextRows = prev.preview.map((row, i) => i === rawIdx ? { ...row, diagram_url: '' } : row);
+                                            return { ...prev, preview: nextRows };
+                                          });
+                                        }}
+                                        style={{ fontSize: '0.7rem', padding: '2px 7px', borderRadius: 4, border: '1px solid rgba(239,68,68,0.38)', background: 'rgba(239,68,68,0.12)', color: '#FCA5A5', cursor: 'pointer', fontWeight: 700 }}
+                                      >
+                                        Remove Image
+                                      </button>
+                                    )}
                                   </div>
                                 </>
                               )}

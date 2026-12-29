@@ -2182,7 +2182,9 @@ function Step5QuestionPaper({
                     </div>
                   )}
                   {q.diagram_url && (
-                    <img src={q.diagram_url} alt={`Diagram Q${idx + 1}`} style={{ maxHeight: 72, borderRadius: 4, marginBottom: 4 }} />
+                    <div style={{ display: 'inline-block', background: '#FFFFFF', padding: 4, borderRadius: 6, marginBottom: 6 }}>
+                      <img src={q.diagram_url} alt={`Diagram Q${idx + 1}`} style={{ maxHeight: 84, maxWidth: 260, objectFit: 'contain', borderRadius: 4, display: 'block' }} />
+                    </div>
                   )}
                   <div style={{ fontSize: '0.74rem', color: '#cbd5e1', display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 8 }}>
                     {q.question_type === 'coding' ? (
@@ -2193,8 +2195,8 @@ function Step5QuestionPaper({
                       <span>A: {q.option_a || '-'} | B: {q.option_b || '-'} | C: {q.option_c || '-'} | D: {q.option_d || '-'}</span>
                     )}
                     <label
-                      style={{ display: 'inline-flex', alignItems: 'center', gap: 4, color: '#38BDF8', fontSize: '0.7rem', fontWeight: 700, cursor: 'pointer', padding: '1px 6px', borderRadius: 4, border: '1px solid rgba(56,189,248,0.35)', background: 'rgba(56,189,248,0.08)' }}
-                      title="Attach or replace question diagram image"
+                      style={{ display: 'inline-flex', alignItems: 'center', gap: 4, color: '#38BDF8', fontSize: '0.7rem', fontWeight: 700, cursor: 'pointer', padding: '2px 7px', borderRadius: 4, border: '1px solid rgba(56,189,248,0.35)', background: 'rgba(56,189,248,0.08)' }}
+                      title="Attach or replace question image/diagram across any section"
                     >
                       <span>{q.diagram_url ? 'Replace Image' : '+ Attach Image'}</span>
                       <input
@@ -2209,11 +2211,64 @@ function Step5QuestionPaper({
                           reader.onload = () => {
                             if (typeof reader.result === 'string') {
                               const nextUrl = reader.result
-                              setQuestions((prev) => prev.map((item, i) => i === idx ? { ...item, diagram_url: nextUrl } : item))
+                              setQuestions((prev) => prev.map((item, i) => {
+                                if (i !== idx) return item
+                                const remainingErrors = (item.errors || []).filter((err) => !/diagram|image/i.test(err))
+                                return { ...item, diagram_url: nextUrl, errors: remainingErrors, valid: remainingErrors.length === 0 }
+                              }))
                             }
                           }
                           reader.readAsDataURL(imgFile)
                         }}
+                      />
+                    </label>
+                    {q.diagram_url && (
+                      <button
+                        type="button"
+                        onClick={() => setQuestions((prev) => prev.map((item, i) => i === idx ? { ...item, diagram_url: '' } : item))}
+                        style={{ background: 'rgba(239,68,68,0.12)', border: '1px solid rgba(239,68,68,0.38)', borderRadius: 4, padding: '2px 7px', color: '#FCA5A5', fontSize: '0.7rem', fontWeight: 700, cursor: 'pointer' }}
+                      >
+                        Remove Image
+                      </button>
+                    )}
+                    <input
+                      type="text"
+                      aria-label={`Diagram URL or paste image for Q#${idx + 1}`}
+                      value={q.diagram_url && q.diagram_url.startsWith('data:image/') ? '' : (q.diagram_url || '')}
+                      onChange={(e) => {
+                        const val = e.target.value
+                        setQuestions((prev) => prev.map((item, i) => i === idx ? { ...item, diagram_url: val } : item))
+                      }}
+                      onPaste={(e) => {
+                        const imgItem = Array.from(e.clipboardData?.items || []).find((it) => it.type.startsWith('image/'))
+                        if (!imgItem) return
+                        const pasted = imgItem.getAsFile()
+                        if (!pasted || pasted.size > 1_500_000) return
+                        e.preventDefault()
+                        const reader = new FileReader()
+                        reader.onload = () => {
+                          if (typeof reader.result === 'string') {
+                            const nextUrl = reader.result
+                            setQuestions((prev) => prev.map((item, i) => i === idx ? { ...item, diagram_url: nextUrl } : item))
+                          }
+                        }
+                        reader.readAsDataURL(pasted)
+                      }}
+                      placeholder="Paste screenshot (Ctrl+V) or Image URL"
+                      style={{ fontSize: '0.69rem', padding: '2px 7px', borderRadius: 4, background: 'rgba(15,23,42,0.75)', border: '1px solid rgba(148,163,184,0.28)', color: '#E2E8F0', minWidth: 185 }}
+                    />
+                    <label style={{ display: 'inline-flex', alignItems: 'center', gap: 4, fontSize: '0.69rem', color: '#CBD5E1' }}>
+                      <span>Section:</span>
+                      <input
+                        type="text"
+                        aria-label={`Section for Q#${idx + 1}`}
+                        value={q.section || q.topic || ''}
+                        onChange={(e) => {
+                          const nextSec = e.target.value
+                          setQuestions((prev) => prev.map((item, i) => i === idx ? { ...item, section: nextSec } : item))
+                        }}
+                        placeholder="Section"
+                        style={{ fontSize: '0.69rem', padding: '2px 6px', borderRadius: 4, background: 'rgba(15,23,42,0.75)', border: '1px solid rgba(148,163,184,0.28)', color: '#F8FAFC', width: 130 }}
                       />
                     </label>
                     {hasBadKey && isChoice ? (

@@ -1,6 +1,7 @@
 import { useState, useEffect } from 'react';
 import { useNavigate, useSearchParams, Link } from 'react-router-dom';
 import { adminLogin } from '../lib/api';
+import { setActiveStaffPortal } from '../lib/staffSession';
 import { collectClientLoginTelemetry } from '../lib/deviceTelemetry';
 import { API_BASE_URL } from '../lib/config';
 import PortalAuthShell from '../components/PortalAuthShell';
@@ -165,7 +166,7 @@ export default function StaffLoginPage({ defaultRole = 'admin' }: StaffLoginPage
           setError(
             actualRole === 'inspector' || actualRole === 'college_admin'
               ? 'Access Denied: Please select the Inspector role tab to sign in.'
-              : actualRole === 'faculty'
+              : actualRole === 'faculty' || actualRole === 'paper_setter'
               ? 'Access Denied: Please select the Faculty role tab to sign in.'
               : 'Access Denied: Admin credentials required.'
           );
@@ -173,26 +174,35 @@ export default function StaffLoginPage({ defaultRole = 'admin' }: StaffLoginPage
           return;
         }
       } else if (selectedRole === 'inspector') {
-        if (actualRole !== 'inspector' && actualRole !== 'college_admin' && actualRole !== 'super_admin' && actualRole !== 'admin') {
-          setError('Access Denied: Inspector or Admin credentials required for Inspector access.');
+        if (actualRole !== 'inspector' && actualRole !== 'college_admin') {
+          setError(
+            actualRole === 'super_admin' || actualRole === 'admin'
+              ? 'Super Admin accounts must sign in on the Admin tab. Inspector tab is strictly for Exam Inspectors.'
+              : 'Access Denied: Inspector credentials required for Inspector access.'
+          );
           setIsWarmingUp(false);
           return;
         }
       } else if (selectedRole === 'faculty') {
-        if (actualRole !== 'faculty' && actualRole !== 'super_admin' && actualRole !== 'admin') {
-          setError('Access Denied: Faculty or Admin credentials required for Faculty access.');
+        if (actualRole !== 'faculty' && actualRole !== 'paper_setter') {
+          setError(
+            actualRole === 'super_admin' || actualRole === 'admin'
+              ? 'Super Admin accounts must sign in on the Admin tab. Faculty tab is strictly for Faculty.'
+              : 'Access Denied: Faculty credentials required for Faculty access.'
+          );
           setIsWarmingUp(false);
           return;
         }
       }
 
+      setActiveStaffPortal(selectedRole);
       if (token) {
-        localStorage.setItem('admin_token', token);
+        if (selectedRole === 'admin') localStorage.setItem('admin_token', token);
         if (selectedRole === 'inspector') localStorage.setItem('inspector_token', token);
         if (selectedRole === 'faculty') localStorage.setItem('faculty_token', token);
       }
       if (user) {
-        localStorage.setItem('admin_user', JSON.stringify(user));
+        if (selectedRole === 'admin') localStorage.setItem('admin_user', JSON.stringify(user));
         if (selectedRole === 'inspector') localStorage.setItem('inspector_user', JSON.stringify(user));
         if (selectedRole === 'faculty') localStorage.setItem('faculty_user', JSON.stringify(user));
       }

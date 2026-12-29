@@ -8,6 +8,7 @@ process.env.ADMIN_JWT_SECRET = process.env.ADMIN_JWT_SECRET || 'test-admin-jwt-k
 
 const assert = require('assert');
 const { shuffleOptionsWithPinning } = require('./dist/utils/sectionShuffleAndTimers');
+const { hydrateStudentTargeting } = require('./dist/utils/academicYear');
 const { recomputeAttemptCountsFromSavedAnswers, buildFormattedStudentQuestions } = require('./dist/controllers/examCodeController');
 const { finalizeAndScoreExamCodeAttempt } = require('./dist/services/autoSubmitService');
 const { registerAiEssayEvaluator } = require('./dist/services/essayEvaluationHook');
@@ -144,5 +145,22 @@ const { supabase } = require('./dist/db/supabase');
     registerAiEssayEvaluator(null);
   }
 
-  console.log('ALL CHECKS PASSED: Violation status fallback, Pseudocode options preservation, option derangement, and section breakdown.');
+  // 5. hydrateStudentTargeting infers course from branch_code when course is null
+  const hydratedStu = await hydrateStudentTargeting(
+    {
+      id: 'stu-hydrate-1',
+      name: 'Charan Sai',
+      roll_number: '24HU1A515',
+      hall_ticket: '24HU1A515',
+      college_id: '98',
+      college_name: 'CSK',
+      course: null,
+      branch_code: 'CSE',
+      section: 'CSE-A',
+    },
+    supabase
+  );
+  assert.strictEqual(hydratedStu.course, 'B.Tech', 'Must infer B.Tech course for CSE branch when DB course is null');
+
+  console.log('ALL CHECKS PASSED: Violation status fallback, Pseudocode options preservation, option derangement, section breakdown, and student course hydration.');
 })();

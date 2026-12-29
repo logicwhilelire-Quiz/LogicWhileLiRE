@@ -5,6 +5,7 @@ import { getStudentDashboard, authLogout } from '../lib/api';
 import { API_BASE_URL } from '../lib/config';
 import { getClientDeviceId, getClientTabId, setStoredTabToken } from '../lib/deviceIdentity';
 import { detectMobileOrTabletDevice } from '../lib/deviceTelemetry';
+import { inferCourseFromBranch } from '../constants/academicCatalog';
 import BrandLogo from '../components/BrandLogo';
 import AnimatedPage from '../components/AnimatedPage';
 import ThemeToggle from '../components/ui/ThemeToggle';
@@ -668,11 +669,13 @@ export default function StudentDashboardPage() {
                   </div>
                   <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8, padding: '7px 10px', borderRadius: 8, background: 'var(--color-surface-2, rgba(15, 23, 42, 0.35))', border: '1px solid var(--color-border)' }}>
                     <span style={{ color: 'var(--color-text-muted)' }}>Course</span>
-                    <strong style={{ color: 'var(--color-text)' }}>{student.course || '—'}</strong>
+                    <strong style={{ color: 'var(--color-text)' }}>
+                      {student.course || ((student.branch || (student as any).branch_code) ? inferCourseFromBranch(String(student.branch || (student as any).branch_code)) : '') || '—'}
+                    </strong>
                   </div>
                   <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8, padding: '7px 10px', borderRadius: 8, background: 'var(--color-surface-2, rgba(15, 23, 42, 0.35))', border: '1px solid var(--color-border)' }}>
                     <span style={{ color: 'var(--color-text-muted)' }}>Branch</span>
-                    <strong style={{ color: 'var(--color-text)' }}>{student.branch || '—'}</strong>
+                    <strong style={{ color: 'var(--color-text)' }}>{student.branch || (student as any).branch_code || '—'}</strong>
                   </div>
                   <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8, padding: '7px 10px', borderRadius: 8, background: 'var(--color-surface-2, rgba(15, 23, 42, 0.35))', border: '1px solid var(--color-border)' }}>
                     <span style={{ color: 'var(--color-text-muted)' }}>Section</span>

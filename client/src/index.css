@@ -1442,35 +1442,36 @@ select optgroup {
    ============================================================ */
 .admin-layout { display: flex; min-height: 100vh; }
 .admin-sidebar {
-  width: 260px; flex-shrink: 0;
+  width: 268px; flex-shrink: 0;
   background: var(--glass-bg-strong);
   backdrop-filter: blur(24px) saturate(175%);
   -webkit-backdrop-filter: blur(24px) saturate(175%);
   border-right: 1px solid var(--glass-border);
   box-shadow: var(--glass-highlight);
-  padding: 24px 16px;
-  display: flex; flex-direction: column; gap: 2px;
+  padding: 20px 14px;
+  display: flex; flex-direction: column; gap: 3px;
   position: sticky; top: 0; height: 100vh; overflow-y: auto;
 }
 .admin-sidebar-title {
   font-size: 0.7rem; font-weight: 700; color: var(--color-text-faint);
   letter-spacing: 0.1em; text-transform: uppercase;
-  padding: 8px 12px; margin-top: 16px;
+  padding: 8px 12px; margin-top: 14px;
 }
 .admin-nav-item {
   display: flex; align-items: center; gap: 10px;
-  padding: 10px 12px; border-radius: var(--radius-sm);
-  color: var(--color-text-muted); font-size: 0.9rem; font-weight: 500;
+  padding: 9px 12px; border-radius: var(--radius-sm);
+  color: var(--color-text-muted); font-size: 0.875rem; font-weight: 500;
   transition: all var(--transition-md); cursor: pointer; border: none;
   background: transparent; width: 100%; text-align: left;
 }
 .admin-nav-item:hover { background: rgba(255, 180, 0, 0.08); color: var(--color-text); transform: translateX(2px); }
 .admin-nav-item.active {
-  background: rgba(255, 180, 0, 0.14);
+  background: rgba(255, 180, 0, 0.15);
   color: var(--color-text);
+  font-weight: 700;
   box-shadow: inset 3px 0 0 #FFB400;
 }
-.admin-content { flex: 1; padding: 32px; overflow-y: auto; }
+.admin-content { flex: 1; min-width: 0; padding: 28px 32px; overflow-y: auto; overflow-x: hidden; }
 
 /* ============================================================
    TABLE (admin)
@@ -1909,7 +1910,7 @@ select optgroup {
   .mobile-menu-btn { display: flex !important; }
   .mobile-theme-toggle { display: flex !important; }
   .admin-layout { flex-direction: column; }
-  .admin-sidebar { width: 100%; height: auto; position: static; flex-direction: row; flex-wrap: wrap; padding: 12px; }
+  .admin-sidebar { width: 100% !important; height: auto; position: static; flex-direction: row; flex-wrap: wrap; padding: 12px; border-right: none; border-bottom: 1px solid var(--glass-border); }
   .admin-sidebar-title { display: none; }
   .admin-nav-item { padding: 8px 12px; }
   .admin-content { padding: 16px; }

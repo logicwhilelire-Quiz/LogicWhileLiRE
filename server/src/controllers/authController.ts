@@ -529,19 +529,26 @@ export async function verifyRegistrationOtp(req: Request, res: Response): Promis
   const jwtToken = jwt.sign(payload, process.env.JWT_SECRET!, { expiresIn: STUDENT_JWT_EXPIRY });
   setStudentCookie(res, jwtToken);
 
+  const hydratedVerified = await hydrateStudentTargeting(student, supabase);
+
   res.status(200).json({
     success: true,
     message: 'Account verified and activated successfully!',
     token: jwtToken,
     student: {
-      id: student.id,
-      name: student.name,
-      email: student.email,
-      roll_number: student.roll_number || student.hall_ticket,
-      hall_ticket: student.roll_number || student.hall_ticket,
-      college_id: student.college_id,
-      section: student.section,
-      batch: student.batch,
+      id: hydratedVerified.id,
+      name: hydratedVerified.name,
+      email: hydratedVerified.email,
+      roll_number: hydratedVerified.roll_number || hydratedVerified.hall_ticket,
+      hall_ticket: hydratedVerified.roll_number || hydratedVerified.hall_ticket,
+      college_id: hydratedVerified.college_id,
+      college_name: hydratedVerified.college_name || null,
+      course: hydratedVerified.course || null,
+      branch: hydratedVerified.branch || hydratedVerified.branch_code || null,
+      branch_code: hydratedVerified.branch_code || hydratedVerified.branch || null,
+      passout_year: hydratedVerified.passout_year || hydratedVerified.year_of_passing || null,
+      section: hydratedVerified.section,
+      batch: hydratedVerified.batch,
     },
   });
 }
