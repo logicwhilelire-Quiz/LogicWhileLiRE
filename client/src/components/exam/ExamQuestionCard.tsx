@@ -772,6 +772,13 @@ const ExamQuestionCardInner = function ExamQuestionCard({
                     <textarea
                       aria-label="Essay writing response editor"
                       rows={10}
+                      spellCheck={false}
+                      autoCorrect="off"
+                      autoCapitalize="off"
+                      autoComplete="off"
+                      data-gramm="false"
+                      data-gramm_editor="false"
+                      data-enable-grammarly="false"
                       value={essayValue}
                       onChange={(e) => handleEssayInput(e.target.value)}
                       onPaste={(e) => {

@@ -269,7 +269,7 @@ export default function BrandLogo({
       </div>
 
       {/* Typography Lockup Column */}
-      <div style={{ display: 'flex', flexDirection: 'column', justifyContent: 'center', lineHeight: 1.15, minWidth: 0 }}>
+      <div style={{ display: 'flex', flexDirection: 'column', justifyContent: 'center', lineHeight: 1.15, minWidth: 0, overflow: 'visible', flexShrink: 0 }}>
         {/* Wordmark: single cohesive LogicWhile LiRE (no gap, no split box) */}
         <div
           title="LogicWhile LiRE — Live Rank Engine"
@@ -281,7 +281,8 @@ export default function BrandLogo({
             display: 'inline-flex',
             alignItems: 'baseline',
             whiteSpace: 'nowrap',
-            lineHeight: 1.05,
+            lineHeight: 1.1,
+            overflow: 'visible',
           }}
         >
           <span style={{ color: orangeColor, textShadow: isDark ? '0 0 12px rgba(255, 122, 0, 0.32)' : 'none' }}>
@@ -292,6 +293,8 @@ export default function BrandLogo({
           </span>
           <span
             style={{
+              display: 'inline-block',
+              paddingRight: '0.18em',
               backgroundImage: isDark
                 ? 'linear-gradient(135deg, #FFD000 0%, #FFB400 55%, #FF7A00 100%)'
                 : 'linear-gradient(135deg, #D97706 0%, #EA580C 100%)',

@@ -120,7 +120,7 @@ interface ExamSession {
   }
 }
 
-type FaceStatus = 'ok' | 'no_face' | 'multiple' | 'looking_away' | 'camera_movement' | 'camera_covered' | 'camera_disabled' | 'detector_error' | 'loading'
+type FaceStatus = 'ok' | 'no_face' | 'face_cover' | 'multiple' | 'looking_away' | 'camera_movement' | 'camera_covered' | 'camera_disabled' | 'detector_error' | 'loading'
 
 const BASE = API_BASE_URL
 
@@ -321,6 +321,7 @@ export default function QuizPage() {
   const endTimeMsRef = useRef<number>(0)
   const sectionDeadlineMsRef = useRef<Record<string, number>>({})
   const lastPauseAnchorMsRef = useRef<number | null>(null)
+  const sectionHoldAnchorMsRef = useRef<number | null>(null)
   const studentExtendedSecondsRef = useRef<number>(0)
   const lastExtensionEventAtRef = useRef<number>(0)
   const sessionStartedAtRef = useRef<number>(0)
@@ -507,16 +508,19 @@ export default function QuizPage() {
       }
       const devId = getClientDeviceId()
       const tabId = getClientTabId()
-      const { data } = await axios.get(`${BASE}/api/exam-code/${examCode}/start`, {
-        params: {
-          hallTicket,
-          device_id: devId,
-          tab_id: tabId,
-          ...(existingToken ? { session_token: existingToken } : {}),
-        },
-        headers: { 'x-device-id': devId, 'x-tab-id': tabId },
-        timeout: 20000,
-      })
+      const [{ data }, cached] = await Promise.all([
+        axios.get(`${BASE}/api/exam-code/${examCode}/start`, {
+          params: {
+            hallTicket,
+            device_id: devId,
+            tab_id: tabId,
+            ...(existingToken ? { session_token: existingToken } : {}),
+          },
+          headers: { 'x-device-id': devId, 'x-tab-id': tabId },
+          timeout: 20000,
+        }),
+        getAllCachedAnswers(examCode, hallTicket).catch(() => ({} as Record<string, any>)),
+      ])
       if (!data.success) throw new Error(data.message)
       if (data.session_token) {
         setStoredTabToken(examCode, String(data.session_token))
@@ -545,14 +549,12 @@ export default function QuizPage() {
       const fsActiveNow = Boolean(document.fullscreenElement) || !requiresFullscreen
       setIsFullscreen(fsActiveNow)
       if (!fsActiveNow && requiresFullscreen) {
-        try {
-          if (document.documentElement.requestFullscreen) {
-            await document.documentElement.requestFullscreen()
-            setIsFullscreen(true)
-          } else {
-            setShowFullscreenOverlay(true)
-          }
-        } catch {
+        if (document.documentElement.requestFullscreen) {
+          // Do not block initial F5 render waiting on fullscreen permission promise
+          document.documentElement.requestFullscreen()
+            .then(() => { setIsFullscreen(true); setShowFullscreenOverlay(false) })
+            .catch(() => setShowFullscreenOverlay(true))
+        } else {
           setShowFullscreenOverlay(true)
         }
       }
@@ -756,19 +758,25 @@ export default function QuizPage() {
 
       // ── 1.4 Offline answer restoration & exact question index recovery ──
       try {
-        const cached = await getAllCachedAnswers(examCode, hallTicket)
         const restoredAnswers: Record<string, number | string> = {}
         const restoredCode: Record<string, string> = {}
         let resumedQuestionIdx: number | null = null
 
+        let resumeData: any = (data as any)?.resume_state || null
+        if (!resumeData) {
+          try {
+            const resResume = await axios.get(`${BASE}/api/exam-code/${examCode}/resume-state`, {
+              params: {
+                candidateId: hallTicket,
+                attemptId: attemptIdRef.current,
+                session_token: sessionTokenRef.current,
+              },
+              timeout: 8000,
+            })
+            resumeData = resResume.data
+          } catch { }
+        }
         try {
-          const { data: resumeData } = await axios.get(`${BASE}/api/exam-code/${examCode}/resume-state`, {
-            params: {
-              candidateId: hallTicket,
-              attemptId: attemptIdRef.current,
-              session_token: sessionTokenRef.current,
-            }
-          })
           if (resumeData?.partial_answers) {
             for (const [qid, val] of Object.entries(resumeData.partial_answers)) {
               const strVal = String(val ?? '')
@@ -789,6 +797,8 @@ export default function QuizPage() {
             const resumedMap: Record<string, { remaining: number; total: number; expired: boolean; status?: 'pending' | 'active' | 'locked' | 'completed' }> = {}
             const resumeSyncedNow = Date.now() + serverClockOffsetRef.current
             const nextResumeDeadlines: Record<string, number> = {}
+            const resumeSecKeys = Object.keys(resumeData.section_timers.sections)
+            const singleResumeSec = resumeSecKeys.length === 1
             for (const [secName, srv] of Object.entries(resumeData.section_timers.sections) as Array<[string, any]>) {
               const st = srv.status as 'pending' | 'active' | 'locked' | 'completed'
               const exp = st === 'locked' || st === 'completed' || Number(srv.remaining_seconds) <= 0
@@ -799,7 +809,14 @@ export default function QuizPage() {
                 expired: exp,
                 status: st,
               }
-              if (!exp && st === 'active') nextResumeDeadlines[secName] = resumeSyncedNow + remSecs * 1000
+              if (!exp && st === 'active') {
+                nextResumeDeadlines[secName] =
+                  singleResumeSec && endTimeMsRef.current > 0
+                    ? endTimeMsRef.current
+                    : (endTimeMsRef.current > 0
+                      ? Math.min(resumeSyncedNow + remSecs * 1000, endTimeMsRef.current)
+                      : resumeSyncedNow + remSecs * 1000)
+              }
             }
             sectionTimersRef.current = resumedMap
             sectionDeadlineMsRef.current = nextResumeDeadlines
@@ -1421,32 +1438,36 @@ export default function QuizPage() {
       return
     }
 
+    if (serverData.manual_review) {
+      triggerSecurityNotice(`Mask / Face cover flagged (Manual review)`)
+      return
+    }
+
     if (serverData.points_added === 0 && !serverData.ignored_camera_off) {
       const warnStep = cycleWarn > 0 ? cycleWarn : (warnCount > 0 ? ((warnCount - 1) % warnPerViol) + 1 : 1)
-      const label = type === 'no_face' ? 'CAMERA WARNING' : 'LOOK-AWAY WARNING'
-      const warnBanner = `${label} ${warnStep}/${warnPerViol}: ${msg} (3 warnings = 1 violation • Violations: ${serverCount}/${maxStrikes})`
+      const shortWarn = type === 'no_face' ? 'No face' : type === 'looking_away' ? 'Looking away' : msg
+      const warnBanner = `${shortWarn} (${warnStep}/${warnPerViol} warn • Violations: ${serverCount}/${maxStrikes})`
       triggerSecurityNotice(warnBanner)
       setViolationMsg(warnBanner)
       setShowViolationModal(true)
       soundFx.playSecurityAlertTone()
       if (violationModalTimerRef.current) clearTimeout(violationModalTimerRef.current)
-      violationModalTimerRef.current = setTimeout(() => setShowViolationModal(false), 3200)
+      violationModalTimerRef.current = setTimeout(() => setShowViolationModal(false), 3000)
       return
     }
 
     if (serverData.ignored_camera_off || !countAsStrike) {
-      triggerSecurityNotice(`FOCUS REMINDER: ${msg} (Remaining limit: ${remainingPts}/${maxStrikes} points)`)
+      triggerSecurityNotice(`${msg} (${remainingPts}/${maxStrikes} left)`)
       return
     }
 
-    // Non-terminal violation point confirmed by server (CAM-6: show warning + remaining limit)
-    const ptsLabel = `${serverCount}/${maxStrikes} points (Remaining limit: ${remainingPts})`
-    triggerSecurityNotice(`VIOLATION RECORDED (${ptsLabel}): ${msg}`)
-    setViolationMsg(`VIOLATION #${serverCount}/${maxStrikes}: ${msg} — Remaining limit before exam closes and submits: ${remainingPts} point(s).`)
+    // Non-terminal violation point confirmed by server (CAM-6: show short label + remaining limit)
+    triggerSecurityNotice(`${msg} (${serverCount}/${maxStrikes})`)
+    setViolationMsg(`${msg} • Violations: ${serverCount}/${maxStrikes} (${remainingPts} left)`)
     setShowViolationModal(true)
     soundFx.playSecurityAlertTone()
     if (violationModalTimerRef.current) clearTimeout(violationModalTimerRef.current)
-    violationModalTimerRef.current = setTimeout(() => setShowViolationModal(false), 3500)
+    violationModalTimerRef.current = setTimeout(() => setShowViolationModal(false), 3000)
   }, [session, examCode, hallTicket, isTerminated, submitting, handleForceTermination, handleSubmit, triggerSecurityNotice])
   latestLogViolationRef.current = logViolation
 
@@ -1473,10 +1494,7 @@ export default function QuizPage() {
       if (document.hidden) {
         wasFocusedOrVisibleRef.current = false
         setShowFullscreenOverlay(true)
-        triggerFocusMinimizeViolation(
-          'window_minimize',
-          'Exam minimized or switched away (Win+D / desktop or tab switch detected)'
-        )
+        triggerFocusMinimizeViolation('window_minimize', 'Window minimized')
       } else if (!document.fullscreenElement) {
         setIsFullscreen(false)
         setShowFullscreenOverlay(true)
@@ -1492,10 +1510,7 @@ export default function QuizPage() {
         setIsFullscreen(false)
         setShowFullscreenOverlay(true)
       }
-      triggerFocusMinimizeViolation(
-        'window_blur',
-        'Exam window lost focus or was minimized (Win+D / Alt+Tab detected)'
-      )
+      triggerFocusMinimizeViolation('window_blur', 'Tab switched')
     }
 
     // 3. Detect window resize / OS minimize (Win+D / Restore Down)
@@ -1511,34 +1526,31 @@ export default function QuizPage() {
       if (isMinimizedBounds) {
         setIsFullscreen(false)
         setShowFullscreenOverlay(true)
-        triggerFocusMinimizeViolation(
-          'window_minimize',
-          'Exam window was minimized or exited full-screen bounds (Win+D / Resize)'
-        )
+        triggerFocusMinimizeViolation('window_minimize', 'Window minimized')
       }
     }
 
     // 4. Block right-click context menu
     const handleContextMenu = (e: MouseEvent) => {
       e.preventDefault()
-      logViolation('right_click', 'Right-click context menu was attempted')
+      logViolation('right_click', 'Right-click blocked')
       return false
     }
 
     // 5. Block copy / cut / paste
     const handleCopy = (e: ClipboardEvent) => {
       e.preventDefault()
-      logViolation('copy_attempt', 'Copying question content was blocked')
+      logViolation('copy_attempt', 'Copy blocked')
       return false
     }
     const handleCut = (e: ClipboardEvent) => {
       e.preventDefault()
-      logViolation('cut_attempt', 'Cutting exam content was blocked')
+      logViolation('cut_attempt', 'Cut blocked')
       return false
     }
     const handlePaste = (e: ClipboardEvent) => {
       e.preventDefault()
-      logViolation('paste_attempt', 'Pasting content into the examination was blocked')
+      logViolation('paste_attempt', 'Paste blocked')
       return false
     }
 
@@ -1573,7 +1585,7 @@ export default function QuizPage() {
         const nowEsc = Date.now()
         if (nowEsc - lastEscapeAtRef.current > 1500 && !document.fullscreenElement) {
           lastEscapeAtRef.current = nowEsc
-          logViolation('escape_key', 'Escape key was pressed during the examination', { isSevere: false })
+          logViolation('escape_key', 'Escape pressed', { isSevere: false })
         }
         return
       }
@@ -1590,7 +1602,7 @@ export default function QuizPage() {
         const nowDt = Date.now()
         if (nowDt - lastDevtoolsAtRef.current > 2500) {
           lastDevtoolsAtRef.current = nowDt
-          logViolation('devtools_shortcut', `Restricted developer tool shortcut (${e.key}) was pressed`, { isSevere: false })
+          logViolation('devtools_shortcut', 'DevTools shortcut', { isSevere: false })
         }
         return
       }
@@ -1604,7 +1616,7 @@ export default function QuizPage() {
       if ((e.ctrlKey || e.metaKey) && (e.key === 'p' || e.key === 'P')) {
         e.preventDefault()
         e.stopPropagation()
-        logViolation('print_shortcut', 'Print shortcut (Ctrl+P / Cmd+P) was pressed')
+        logViolation('print_shortcut', 'Print shortcut')
         return
       }
 
@@ -1615,7 +1627,7 @@ export default function QuizPage() {
         e.preventDefault()
         e.stopPropagation()
         try { navigator.clipboard?.writeText('') } catch { }
-        logViolation('screenshot_shortcut', 'Screenshot capture shortcut was pressed')
+        logViolation('screenshot_shortcut', 'Screenshot shortcut')
         return
       }
 
@@ -1623,7 +1635,7 @@ export default function QuizPage() {
       if ((e.ctrlKey || e.metaKey) && ['w', 'W', 't', 'T', 'n', 'N', 'q', 'Q', 'r', 'R'].includes(e.key)) {
         e.preventDefault()
         e.stopPropagation()
-        logViolation('browser_shortcut', `Restricted browser shortcut (${e.key}) was pressed`)
+        logViolation('browser_shortcut', `Restricted shortcut (${e.key})`)
         return
       }
 
@@ -1631,7 +1643,7 @@ export default function QuizPage() {
       if (e.key === 'Alt' || e.key === 'Meta' || e.code === 'MetaLeft' || e.code === 'MetaRight') {
         e.preventDefault()
         e.stopPropagation()
-        logViolation('system_key', `Restricted system key (${e.key}) was pressed`)
+        logViolation('system_key', `Restricted key (${e.key})`)
         return
       }
 
@@ -1641,7 +1653,7 @@ export default function QuizPage() {
       // In MCQ mode: only allowed navigation keys permitted. Any stray non-mouse key triggers an advisory reminder without burning a strike.
       if (!ALLOWED_MCQ_KEYS.has(e.key)) {
         e.preventDefault()
-        logViolation('unauthorized_key', `Use mouse/navigation controls (${e.key} ignored).`, { countAsStrike: false })
+        logViolation('unauthorized_key', `Use mouse/navigation (${e.key})`, { countAsStrike: false })
         return
       }
     }
@@ -1657,16 +1669,7 @@ export default function QuizPage() {
         setFullscreenExitCount(newCount)
         exitTimestampRef.current = Date.now()
         setShowFullscreenOverlay(true)
-        const maxStrikes = session?.violationThreshold || 5
-        const predictedTotal = violationRef.current + 1
-        const isSevereBreach = predictedTotal >= maxStrikes
-        logViolation(
-          'fullscreen_exit',
-          isSevereBreach
-            ? `Candidate reached maximum permitted security violations (${predictedTotal}/${maxStrikes}) on fullscreen exit. Exam auto-terminated.`
-            : `Candidate exited fullscreen mode (Fullscreen Exit #${newCount}). Return to fullscreen within 10 seconds.`,
-          { exitCount: newCount, isSevere: isSevereBreach }
-        )
+        logViolation('fullscreen_exit', 'Fullscreen exited', { exitCount: newCount, isSevere: false })
       } else if (fsActive) {
         setShowFullscreenOverlay(false)
       }
@@ -1710,10 +1713,7 @@ export default function QuizPage() {
           setIsFullscreen(false)
           setShowFullscreenOverlay(true)
         }
-        triggerFocusMinimizeViolation(
-          'window_minimize',
-          'Exam minimized or switched to desktop/background (Win+D / Focus lost)'
-        )
+        triggerFocusMinimizeViolation('window_minimize', 'Window minimized')
       } else if (isFocusedNow) {
         wasFocusedOrVisibleRef.current = true
       }
@@ -2009,7 +2009,7 @@ export default function QuizPage() {
         }
         const nowSynced = reqEndMs + serverClockOffsetRef.current
 
-        if (typeof ts.remaining_seconds === 'number') {
+        if (typeof ts.remaining_seconds === 'number' && !sectionAdvancingRef.current) {
           const srvRem = Math.max(0, Number(ts.remaining_seconds))
           const prevDisplayed = timeLeftRef.current
           if (!prevDisplayed || endTimeMsRef.current <= 0 || srvPaused || srvRem === 0 || Math.abs(prevDisplayed - srvRem) >= 2) {
@@ -2434,6 +2434,19 @@ export default function QuizPage() {
           sectionDeadlineMsRef.current[k] += pausedDeltaMs
         }
       }
+      // Hold main exam timer cleanly during the 3-second section preview gap so Main & Section timers never drift apart
+      if (sectionAdvancingRef.current) {
+        if (!sectionHoldAnchorMsRef.current) sectionHoldAnchorMsRef.current = nowClientMs
+        return
+      }
+      if (sectionHoldAnchorMsRef.current) {
+        const heldDeltaMs = Math.max(0, nowClientMs - sectionHoldAnchorMsRef.current)
+        sectionHoldAnchorMsRef.current = null
+        if (endTimeMsRef.current > 0) endTimeMsRef.current += heldDeltaMs
+        for (const k of Object.keys(sectionDeadlineMsRef.current)) {
+          sectionDeadlineMsRef.current[k] += heldDeltaMs
+        }
+      }
 
       const wholeSec = Math.floor(nowClientMs / 1000)
       if (wholeSec !== lastTickWholeSec) {
@@ -2544,6 +2557,15 @@ export default function QuizPage() {
                     answers: answersRef.current,
                     codeAnswers: codeAnswersRef.current,
                   }, { timeout: 4000 })
+                  if (typeof advData?.time_extended_seconds === 'number') {
+                    studentExtendedSecondsRef.current = Math.max(0, Number(advData.time_extended_seconds))
+                  }
+                  if (typeof advData?.server_now_ms === 'number') {
+                    serverClockOffsetRef.current = Number(advData.server_now_ms) - Date.now()
+                  }
+                  if (typeof advData?.adjusted_end_time_ms === 'number' && Number(advData.adjusted_end_time_ms) > 0) {
+                    endTimeMsRef.current = Number(advData.adjusted_end_time_ms)
+                  }
                   if (advData?.section_timers?.sections) {
                     const advNowSynced = Date.now() + serverClockOffsetRef.current
                     const syncedMap: Record<string, { remaining: number; total: number; expired: boolean; status?: 'pending' | 'active' | 'locked' | 'completed' }> = {}
@@ -2757,6 +2779,8 @@ export default function QuizPage() {
           ? 1800
           : status === 'multiple'
           ? 600
+          : status === 'face_cover'
+          ? 1500
           : status === 'no_face'
           ? noFaceMs
           : status === 'looking_away'
@@ -2772,13 +2796,15 @@ export default function QuizPage() {
         faceAnomalyStartRef.current = { ...anchor, lastLoggedAt: Date.now() }
         const dispatchLog = latestLogViolationRef.current || logViolation
         if (st === 'camera_movement') {
-          dispatchLog('camera_movement', 'Excessive camera or head movement detected — keep camera steady and face centered', { countAsStrike: false })
+          dispatchLog('camera_movement', 'Camera movement', { countAsStrike: false })
           triggerBriefProctorAlert()
+        } else if (st === 'face_cover') {
+          dispatchLog('face_cover', 'Mask / Face cover (Manual review)', { countAsStrike: false })
         } else if (st === 'multiple') {
-          dispatchLog('multiple_faces', 'Two or more faces detected in camera frame')
+          dispatchLog('multiple_faces', 'Multiple faces')
           triggerBriefProctorAlert()
         } else if (st === 'no_face') {
-          dispatchLog('no_face', 'No face detected continuously for 3 seconds')
+          dispatchLog('no_face', 'No face')
           triggerBriefProctorAlert()
           clearAnomalyTimer()
           faceIncidentTimerRef.current = setTimeout(() => {
@@ -2786,7 +2812,7 @@ export default function QuizPage() {
             dispatchContinuousIncident('no_face')
           }, noFaceMs)
         } else if (st === 'looking_away') {
-          dispatchLog('looking_away', 'Looking away from exam screen')
+          dispatchLog('looking_away', 'Looking away')
           triggerBriefProctorAlert()
         }
       }
@@ -2861,7 +2887,7 @@ export default function QuizPage() {
     if (!isProctoringActive || !examCode || !attemptIdRef.current || !sessionTokenRef.current) return
     if (hasTerminatedRef.current || submitting || hasExitedExam) return
     if (faceStatus === 'loading' && !cameraBlockedSticky && !cameraPermissionRevoked) return
-    const hasLive = !isCameraBlocked && !cameraPermissionRevoked && (faceStatus === 'ok' || faceStatus === 'no_face' || faceStatus === 'looking_away' || faceStatus === 'multiple' || faceStatus === 'camera_movement')
+    const hasLive = !isCameraBlocked && !cameraPermissionRevoked && (faceStatus === 'ok' || faceStatus === 'no_face' || faceStatus === 'face_cover' || faceStatus === 'looking_away' || faceStatus === 'multiple' || faceStatus === 'camera_movement')
     axios.post(`${BASE}/api/exam-code/${examCode}/camera-status`, {
       attemptId: attemptIdRef.current,
       session_token: sessionTokenRef.current,
@@ -3850,7 +3876,7 @@ export default function QuizPage() {
         }}
       >
         {/* Left: Compact Brand + Exam Info (protected external link with confirmation) */}
-        <div style={{ display: 'flex', alignItems: 'center', gap: 10, minWidth: 0, flex: '0 1 auto' }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 10, minWidth: 'fit-content', flex: '0 0 auto', overflow: 'visible' }}>
           <button
             type="button"
             onClick={() => {
@@ -3869,7 +3895,8 @@ export default function QuizPage() {
               alignItems: 'center',
               background: 'none',
               border: 'none',
-              padding: 0,
+              padding: '2px 6px 2px 2px',
+              overflow: 'visible',
               cursor: 'pointer',
               filter: 'drop-shadow(0 0 6px rgba(255, 180, 0, 0.35))',
             }}
@@ -3884,7 +3911,7 @@ export default function QuizPage() {
               style={{
                 fontSize: '0.86rem',
                 lineHeight: 1.18,
-                maxWidth: 185,
+                maxWidth: 165,
                 overflow: 'hidden',
                 textOverflow: 'ellipsis',
                 whiteSpace: 'nowrap',
@@ -3964,20 +3991,22 @@ export default function QuizPage() {
                 >
                   {faceStatus === 'ok'
                     ? 'CAMERA OK · 1 FACE'
+                    : faceStatus === 'face_cover'
+                    ? 'MASK / COVER (REVIEW)'
                     : faceStatus === 'no_face'
-                    ? 'WARNING: NOT VISIBLE'
+                    ? 'NO FACE'
                     : faceStatus === 'looking_away'
-                    ? 'LOOK AT SCREEN'
+                    ? 'LOOKING AWAY'
                     : faceStatus === 'camera_movement'
-                    ? 'MOVEMENT VIOLATION!'
+                    ? 'CAMERA MOVEMENT'
                     : faceStatus === 'multiple'
-                    ? 'MULTIPLE FACES!'
+                    ? 'MULTIPLE FACES'
                     : faceStatus === 'camera_covered'
-                    ? 'LENS COVERED!'
+                    ? 'CAMERA COVERED'
                     : faceStatus === 'camera_disabled'
-                    ? 'CAMERA OFF!'
+                    ? 'CAMERA OFF'
                     : faceStatus === 'detector_error'
-                    ? 'DETECTOR ERROR!'
+                    ? 'DETECTOR ERROR'
                     : 'CAMERA STARTING'}
                 </span>
               </>
@@ -5486,13 +5515,12 @@ export default function QuizPage() {
       <FullscreenEnforcementOverlay
         isOpen={(!isFullscreen || showFullscreenOverlay) && !pendingAdvanceSection && !submitting && !isTerminated}
         exitCount={fullscreenExitCount}
-        maxExits={session?.violationThreshold || 5}
+        maxExits={session?.violationThreshold || 3}
         countdownSeconds={fullscreenExitCount > 0 ? 10 : 0}
         onReturnToFullscreen={handleReturnToFullscreen}
         onTimeoutSubmit={() => {
-          setShowFullscreenOverlay(false);
-          logViolation('excessive_fullscreen_exits', 'Exam auto-submitted: 10s fullscreen return countdown expired', { isSevere: true });
-          handleSubmit();
+          // Do not terminate/submit before reaching violationThreshold; log fullscreen exit and let server decide
+          logViolation('fullscreen_exit', 'Fullscreen exited', { exitCount: fullscreenExitCountRef.current });
         }}
       />
 

@@ -1914,15 +1914,19 @@ router.get('/exam-code/:code/result', async (req: Request, res: Response) => {
 
     const formatViolationLabel = (rawType: string): string => {
       const t = String(rawType || '').toLowerCase();
-      if (t.includes('window_minimize') || t.includes('minimize')) return 'Window Minimized / Desktop Shortcut';
-      if (t.includes('tab_switch') || t.includes('window_blur') || t.includes('visibility')) return 'Switched Tab / Lost Exam Focus';
-      if (t.includes('fullscreen')) return 'Exited Fullscreen Mode';
-      if (t.includes('camera_off') || t.includes('camera_disabled')) return 'Camera Turned Off / Blocked';
-      if (t.includes('camera_covered') || t.includes('obstruction')) return 'Camera Lens Covered / Obstructed';
-      if (t.includes('no_face')) return 'Candidate Not Visible in Camera';
-      if (t.includes('multiple_faces') || t.includes('two_face')) return 'Multiple Faces Detected in Camera';
-      if (t.includes('devtools') || t.includes('copy') || t.includes('paste')) return 'Restricted Shortcut / Clipboard Action';
-      return rawType ? rawType.replace(/_/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase()) : 'Proctoring Security Flag';
+      if (t.includes('window_minimize') || t.includes('minimize')) return 'Window minimized';
+      if (t.includes('tab_switch') || t.includes('window_blur') || t.includes('visibility')) return 'Tab switched';
+      if (t.includes('fullscreen')) return 'Fullscreen exited';
+      if (t.includes('face_cover') || t.includes('mask')) return 'Face cover / Mask (Review)';
+      if (t.includes('camera_off') || t.includes('camera_disabled')) return 'Camera off';
+      if (t.includes('camera_covered') || t.includes('obstruction')) return 'Camera covered';
+      if (t.includes('looking_away')) return 'Looking away';
+      if (t.includes('no_face')) return 'No face';
+      if (t.includes('multiple_faces') || t.includes('two_face')) return 'Multiple faces';
+      if (t.includes('devtools') || t.includes('copy') || t.includes('cut') || t.includes('paste') || t.includes('print') || t.includes('screenshot')) return 'Restricted shortcut';
+      if (t.includes('right_click')) return 'Right-click blocked';
+      if (t.includes('escape_key')) return 'Escape pressed';
+      return rawType ? rawType.replace(/_/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase()) : 'Security flag';
     };
 
     const rawTimeline = Array.isArray((attempt as any).violation_timeline) ? (attempt as any).violation_timeline : [];
@@ -2766,10 +2770,7 @@ router.get(
             const validAttemptStartMs = attemptStartMs && (nowClockMs - attemptStartMs) >= 0 && (nowClockMs - attemptStartMs) < maxWindowMs
               ? attemptStartMs
               : null;
-            const fallbackStartClockMs =
-              (validAttemptStartMs && (!validExamStartMs || validAttemptStartMs > validExamStartMs))
-                ? validAttemptStartMs
-                : (validExamStartMs ?? attemptStartMs);
+            const fallbackStartClockMs = validExamStartMs ?? validAttemptStartMs ?? attemptStartMs;
             const clockPreview = getAuthoritativeExamClock(
               code,
               fallbackDur,
@@ -2809,10 +2810,7 @@ router.get(
       const validFinalAttemptMs = attemptStartMs && (nowFinalMs - attemptStartMs) >= 0 && (nowFinalMs - attemptStartMs) < finalWindowMs
         ? attemptStartMs
         : null;
-      const finalFallbackStartMs =
-        (validFinalAttemptMs && (!validFinalExamMs || validFinalAttemptMs > validFinalExamMs))
-          ? validFinalAttemptMs
-          : (validFinalExamMs ?? attemptStartMs);
+      const finalFallbackStartMs = validFinalExamMs ?? validFinalAttemptMs ?? attemptStartMs;
       const clock = getAuthoritativeExamClock(
         code,
         fallbackDur,

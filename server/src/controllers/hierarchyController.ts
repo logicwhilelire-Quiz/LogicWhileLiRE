@@ -2459,10 +2459,9 @@ export async function allowExamReentry(req: Request, res: Response): Promise<voi
     const preservedCodeAnswers = attempt.code_answers || {};
     savedAnswersCount = Object.keys(preservedAnswers).length;
 
-    // Calculate remaining time from duration and time taken
     const { data: ecExam } = await supabase
       .from('exam_codes')
-      .select('duration_minutes')
+      .select('duration_minutes, max_violations, section_meta, proctoring_enabled')
       .eq('exam_code', attempt.exam_code)
       .maybeSingle();
     const examDurSec = (ecExam?.duration_minutes || 60) * 60;
@@ -2472,6 +2471,43 @@ export async function allowExamReentry(req: Request, res: Response): Promise<voi
     const consumedSeconds = Math.max(0, examDurSec - remainingSeconds);
     const adjustedStartIso = new Date(Date.now() - consumedSeconds * 1000).toISOString();
 
+    // Preserve prior violation_count unless reset_violations:true is explicitly requested
+    const { resolveExamProctoringConfig } = await import('../utils/proctoringConfig');
+    const baseMaxViol = resolveExamProctoringConfig(ecExam).max_violation_points;
+    const priorViolCount = Math.max(0, Number(attempt.violation_count || 0));
+    const resetViolations = req.body?.reset_violations === true;
+    const keptViolationCount = resetViolations ? 0 : priorViolCount;
+    const extraAllowance = Math.max(1, Number(req.body?.extraViolations ?? 2));
+    const attemptMaxViol =
+      !resetViolations && priorViolCount >= baseMaxViol
+        ? priorViolCount + extraAllowance
+        : Math.max(baseMaxViol, Number(attempt?.section_timers?.__meta?.attempt_max_violations || 0));
+
+    // Re-anchor active section started_at_ms & preserve remaining section time across downtime
+    const reentryNowMs = Date.now();
+    let restoredSectionTimers: any =
+      attempt.section_timers && typeof attempt.section_timers === 'object'
+        ? JSON.parse(JSON.stringify(attempt.section_timers))
+        : null;
+    if (restoredSectionTimers && restoredSectionTimers.sections && typeof restoredSectionTimers.sections === 'object') {
+      for (const sec of Object.values(restoredSectionTimers.sections) as any[]) {
+        if (sec && sec.status === 'active') {
+          const rem = Math.max(30, Number(sec.remaining_seconds ?? sec.duration_seconds ?? 300));
+          const dur = Math.max(rem, Number(sec.duration_seconds ?? rem));
+          sec.started_at_ms = reentryNowMs - Math.max(0, dur - rem) * 1000;
+          sec.remaining_seconds = rem;
+        }
+      }
+      if (!restoredSectionTimers.__meta || typeof restoredSectionTimers.__meta !== 'object') {
+        restoredSectionTimers.__meta = {};
+      }
+      restoredSectionTimers.__meta.attempt_max_violations = attemptMaxViol;
+    } else if (attemptMaxViol > baseMaxViol) {
+      restoredSectionTimers = {
+        __meta: { attempt_max_violations: attemptMaxViol },
+      };
+    }
+
     const { error: updateError } = await supabase
       .from('exam_code_attempts')
       .update({
@@ -2480,11 +2516,12 @@ export async function allowExamReentry(req: Request, res: Response): Promise<voi
         end_time: null,
         submitted_at: null,
         start_time: adjustedStartIso,
-        violation_count: 0,
+        violation_count: keptViolationCount,
         time_taken_seconds: consumedSeconds,
         partial_answers: preservedAnswers,
         answers: preservedAnswers,
         code_answers: preservedCodeAnswers,
+        ...(restoredSectionTimers ? { section_timers: restoredSectionTimers } : {}),
       })
       .eq('id', id);
 

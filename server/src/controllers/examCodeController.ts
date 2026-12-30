@@ -4408,14 +4408,23 @@ async function logExamCodeViolationLocked(req: Request, res: Response, code: str
     .maybeSingle();
 
   const proctorCfg = resolveExamProctoringConfig(exam);
-  const CAMERA_VIOLATION_TYPES = new Set(['no_face', 'multiple_faces', 'camera_disabled', 'camera_covered', 'camera_movement', 'looking_away']);
+  const CAMERA_VIOLATION_TYPES = new Set(['no_face', 'face_cover', 'mask_detected', 'mask_review', 'multiple_faces', 'camera_disabled', 'camera_covered', 'camera_movement', 'looking_away']);
+  const isManualReviewOnly =
+    violationType === 'face_cover' ||
+    violationType === 'mask_detected' ||
+    violationType === 'mask_review' ||
+    req.body?.manual_review === true;
   const isCameraViolationDisabled =
     (CAMERA_VIOLATION_TYPES.has(violationType) && !proctorCfg.proctoring_enabled) ||
     (violationType === 'no_face' && proctorCfg.detect_no_face === false) ||
     (violationType === 'multiple_faces' && proctorCfg.detect_multiple_faces === false) ||
     ((violationType === 'camera_disabled' || violationType === 'camera_covered') && proctorCfg.detect_camera_off === false);
 
-  const maxViolations = proctorCfg.max_violation_points;
+  // Respect both exam max_violations and any per-attempt re-entry headroom preserved after admin resume
+  const maxViolations = Math.max(
+    proctorCfg.max_violation_points,
+    Number(attempt?.section_timers?.__meta?.attempt_max_violations || 0)
+  );
   const violationAction = String(exam?.violation_action || (exam?.auto_terminate === false ? 'warn' : 'terminate')).toLowerCase();
   const autoTerminate = violationAction !== 'warn' && exam?.auto_terminate !== false;
   const gracePeriodSec = proctorCfg.grace_period_seconds;
@@ -4480,10 +4489,13 @@ async function logExamCodeViolationLocked(req: Request, res: Response, code: str
   const priorWarnings = currentTimeline.filter((it: any) => isProctorWarningType(String(it?.type || '')) && !it?.in_grace_period).length;
   const isWarningEvent = isProctorWarningType(violationType);
   const nextWarnings = (!isGrace && isWarningEvent) ? priorWarnings + 1 : priorWarnings;
-  const isImmediateSuspendCamera = !isGrace && (violationType === 'camera_covered' || violationType === 'camera_disabled');
+  const isImmediateSuspendCamera =
+    !isGrace &&
+    !isManualReviewOnly &&
+    (violationType === 'camera_covered' || violationType === 'camera_disabled');
 
   let pointsAdded = 0;
-  if (!isGrace) {
+  if (!isGrace && !isManualReviewOnly) {
     if (isWarningEvent) {
       pointsAdded = (nextWarnings % warningsPerViol === 0)
         ? proctorCfg.look_away_points
@@ -4499,7 +4511,7 @@ async function logExamCodeViolationLocked(req: Request, res: Response, code: str
     }
   }
 
-  const effectiveCountAsStrike = pointsAdded > 0;
+  const effectiveCountAsStrike = pointsAdded > 0 && !isManualReviewOnly;
   const newCount = currentCount + pointsAdded;
 
   const vItem = {
@@ -4514,19 +4526,20 @@ async function logExamCodeViolationLocked(req: Request, res: Response, code: str
     duration_seconds: req.body.duration_seconds || req.body.duration || null,
     exit_number: req.body.exitCount || req.body.exit_count || null,
     peak_db: req.body.peak_db || req.body.peakDb || null,
-    severity: isImmediateSuspendCamera || pointsAdded >= 2 ? 'critical' : effectiveCountAsStrike ? 'high' : 'low',
+    severity: isImmediateSuspendCamera || pointsAdded >= 2 ? 'critical' : effectiveCountAsStrike ? 'high' : isManualReviewOnly ? 'review' : 'low',
     count_as_strike: effectiveCountAsStrike,
+    manual_review: isManualReviewOnly,
     in_grace_period: isGrace,
     is_false_positive: false,
     reviewed_by: null,
     reviewed_at: null,
   };
 
-  const isForceBreach = violationType === 'EXAM_FORCE_TERMINATED_BREACH' || req.body.is_terminated === true;
+  const isForceBreach = !isManualReviewOnly && (violationType === 'EXAM_FORCE_TERMINATED_BREACH' || req.body.is_terminated === true);
   const thresholdReached = effectiveCountAsStrike && newCount >= maxViolations;
   const shouldSuspend = isImmediateSuspendCamera;
-  const shouldAutoSubmit = !shouldSuspend && autoTerminate && thresholdReached && !isForceBreach;
-  const shouldTerminate = !shouldSuspend && !shouldAutoSubmit && isForceBreach;
+  const shouldAutoSubmit = !isManualReviewOnly && !shouldSuspend && autoTerminate && thresholdReached && !isForceBreach;
+  const shouldTerminate = !isManualReviewOnly && !shouldSuspend && !shouldAutoSubmit && isForceBreach;
   const terminationReason = shouldSuspend
     ? (notes || 'Exam suspended immediately: Camera covered, turned off, or disconnected (>3s).')
     : isForceBreach
@@ -4675,8 +4688,11 @@ async function logExamCodeViolationLocked(req: Request, res: Response, code: str
     suspended: shouldSuspend,
     terminated: shouldTerminate || shouldSuspend || shouldAutoSubmit,
     auto_submitted: shouldAutoSubmit,
+    manual_review: isManualReviewOnly,
     violation_action: violationAction,
-    message: shouldSuspend
+    message: isManualReviewOnly
+      ? 'Mask / face cover flagged for manual review.'
+      : shouldSuspend
       ? `EXAM SUSPENDED: ${terminationReason}`
       : isForceBreach
       ? `EXAM TERMINATED: ${terminationReason}`
@@ -5329,7 +5345,13 @@ export async function advanceExamSection(req: Request, res: Response): Promise<v
   const sectionSummary = buildExamSectionSummary(orderedQuestions, exam?.section_meta);
   const totalDurSecs = Number(exam?.duration_minutes || exam?.duration || 60) * 60;
   const { getAuthoritativeExamClock } = await import('../services/socketService');
-  const advClk = getAuthoritativeExamClock(code, totalDurSecs, exam?.started_at ? new Date(exam.started_at).getTime() : null);
+  const baseExtraExtSec = Math.max(0, Number(attempt.time_extended_seconds || 0));
+  const advClk = getAuthoritativeExamClock(
+    code,
+    totalDurSecs,
+    exam?.started_at ? new Date(exam.started_at).getTime() : null,
+    baseExtraExtSec
+  );
 
   // Server-authoritative section lock: reject premature manual advance while the active section still has time remaining.
   // Allow 3s tolerance for clock skew / network latency on auto-advance at 00:00.
@@ -5435,19 +5457,35 @@ export async function advanceExamSection(req: Request, res: Response): Promise<v
     return;
   }
 
+  const advNowMs = Date.now();
+  const SECTION_TRANSITION_HOLD_SEC = 3;
+  const hasMorePendingBeforeAdvance = Object.values(preCheckTimers.sections || {}).some(
+    (s: any) => s && s.status === 'pending'
+  );
+  const nextExtraExtSec = hasMorePendingBeforeAdvance
+    ? baseExtraExtSec + SECTION_TRANSITION_HOLD_SEC
+    : baseExtraExtSec;
+  const advClkPost = getAuthoritativeExamClock(
+    code,
+    totalDurSecs,
+    exam?.started_at ? new Date(exam.started_at).getTime() : null,
+    nextExtraExtSec
+  );
+
   const updatedTimers = syncServerSectionTimers(
     attempt.section_timers,
     orderedQuestions,
     sectionSummary,
     totalDurSecs,
-    Date.now(),
+    advNowMs,
     { type: 'advance', fromSection: fromSection ? String(fromSection) : undefined },
     {
-      isPaused: advClk.paused,
-      pausedAtMs: advClk.paused_at_ms,
-      accumulatedPausedMs: advClk.accumulated_paused_ms,
-      maxTotalRemainingSeconds: advClk.remaining_seconds,
-      examEndMs: advClk.adjusted_end_time_ms,
+      isPaused: advClkPost.paused,
+      pausedAtMs: advClkPost.paused_at_ms,
+      accumulatedPausedMs: advClkPost.accumulated_paused_ms,
+      maxTotalRemainingSeconds: advClkPost.remaining_seconds,
+      examEndMs: advClkPost.adjusted_end_time_ms,
+      transitionHoldMs: hasMorePendingBeforeAdvance ? SECTION_TRANSITION_HOLD_SEC * 1000 : 0,
     }
   );
 
@@ -5473,6 +5511,7 @@ export async function advanceExamSection(req: Request, res: Response): Promise<v
   const advUpdatePayload: Record<string, any> = {
     section_timers: updatedTimers,
     partial_answers: existingPartial,
+    ...(hasMorePendingBeforeAdvance ? { time_extended_seconds: nextExtraExtSec } : {}),
   };
   if (codeAnsDirty) {
     advUpdatePayload.code_answers = existingCodeAns;
@@ -5510,6 +5549,11 @@ export async function advanceExamSection(req: Request, res: Response): Promise<v
     section_timers: stripSectionTimersForClient(updatedTimers),
     active_section: updatedTimers.active_section,
     all_expired: updatedTimers.all_expired,
+    transition_hold_seconds: hasMorePendingBeforeAdvance ? SECTION_TRANSITION_HOLD_SEC : 0,
+    time_extended_seconds: nextExtraExtSec,
+    remaining_seconds: advClkPost.remaining_seconds,
+    adjusted_end_time_ms: advClkPost.adjusted_end_time_ms,
+    server_now_ms: advClkPost.server_now_ms,
     questions: advActiveQuestions,
   });
 }
@@ -8309,17 +8353,34 @@ export async function resetStudentAttempt(req: Request, res: Response): Promise<
     }
 
     const nowMs = Date.now();
+    const examForRestart = await getExamByCodeCached(code);
+    const baseMaxViolRestart = resolveExamProctoringConfig(examForRestart).max_violation_points;
+    const priorViolRestart = Math.max(0, Number(existing.violation_count || 0));
+    const resetViolationsRestart = req.body?.reset_violations === true;
+    const keptViolRestart = resetViolationsRestart ? 0 : priorViolRestart;
+    const extraAllowRestart = Math.max(1, Number(req.body?.extraViolations ?? 2));
+    const nextAttemptMaxViol =
+      !resetViolationsRestart && priorViolRestart >= baseMaxViolRestart
+        ? priorViolRestart + extraAllowRestart
+        : Math.max(baseMaxViolRestart, Number(existing.section_timers?.__meta?.attempt_max_violations || 0));
+
     // Re-anchor active section started_at_ms so remaining_seconds are preserved across downtime
     let restoredTimers = existing.section_timers || null;
-    if (restoredTimers && typeof restoredTimers === 'object' && restoredTimers.sections) {
+    if (restoredTimers && typeof restoredTimers === 'object') {
       const cloned = JSON.parse(JSON.stringify(restoredTimers));
-      for (const sec of Object.values(cloned.sections) as any[]) {
-        if (sec.status === 'active') {
-          const rem = Math.max(30, Number(sec.remaining_seconds || sec.duration_seconds || 300));
-          sec.started_at_ms = nowMs - (Math.max(0, Number(sec.duration_seconds || rem) - rem) * 1000);
+      if (cloned.sections) {
+        for (const sec of Object.values(cloned.sections) as any[]) {
+          if (sec.status === 'active') {
+            const rem = Math.max(30, Number(sec.remaining_seconds || sec.duration_seconds || 300));
+            sec.started_at_ms = nowMs - (Math.max(0, Number(sec.duration_seconds || rem) - rem) * 1000);
+          }
         }
       }
+      if (!cloned.__meta || typeof cloned.__meta !== 'object') cloned.__meta = {};
+      cloned.__meta.attempt_max_violations = nextAttemptMaxViol;
       restoredTimers = cloned;
+    } else if (nextAttemptMaxViol > baseMaxViolRestart) {
+      restoredTimers = { __meta: { attempt_max_violations: nextAttemptMaxViol } };
     }
 
     const restartReason = String(reason || 'Restarted by administrator after review').trim();
@@ -8329,7 +8390,7 @@ export async function resetStudentAttempt(req: Request, res: Response): Promise<
         status: 'released',
         override_reason: `status:released | Restart: ${restartReason}`,
         end_time: null,
-        violation_count: 0,
+        violation_count: keptViolRestart,
         ...(restoredTimers ? { section_timers: restoredTimers } : {}),
       })
       .eq('id', existing.id)
@@ -8424,10 +8485,21 @@ export async function bulkRestartExamStudents(req: Request, res: Response): Prom
   }
 
   const nowMs = Date.now();
+  const examForBulk = await getExamByCodeCached(code);
+  const baseMaxBulk = resolveExamProctoringConfig(examForBulk).max_violation_points;
+  const resetViolBulk = req.body?.reset_violations === true;
+  const extraAllowBulk = Math.max(1, Number(req.body?.extraViolations ?? 2));
   const restarted: string[] = [];
   const failed: Array<{ id: string; error: string }> = [];
 
   for (const existing of targets || []) {
+    const priorViolBulk = Math.max(0, Number(existing.violation_count || 0));
+    const keptViolBulk = resetViolBulk ? 0 : priorViolBulk;
+    const bulkMaxViol =
+      !resetViolBulk && priorViolBulk >= baseMaxBulk
+        ? priorViolBulk + extraAllowBulk
+        : Math.max(baseMaxBulk, Number(existing.section_timers?.__meta?.attempt_max_violations || 0));
+
     let restoredTimers = existing.section_timers || null;
     if (restoreTime === 'reset' && restoredTimers?.sections) {
       const cloned = JSON.parse(JSON.stringify(restoredTimers));
@@ -8448,6 +8520,12 @@ export async function bulkRestartExamStudents(req: Request, res: Response): Prom
       }
       restoredTimers = cloned;
     }
+    if (bulkMaxViol > baseMaxBulk) {
+      const clonedMeta = restoredTimers && typeof restoredTimers === 'object' ? JSON.parse(JSON.stringify(restoredTimers)) : {};
+      if (!clonedMeta.__meta || typeof clonedMeta.__meta !== 'object') clonedMeta.__meta = {};
+      clonedMeta.__meta.attempt_max_violations = bulkMaxViol;
+      restoredTimers = clonedMeta;
+    }
 
     const { error: updErr } = await supabase
       .from('exam_code_attempts')
@@ -8455,7 +8533,7 @@ export async function bulkRestartExamStudents(req: Request, res: Response): Prom
         status: 'released',
         override_reason: `status:released | Bulk Restart (${restoreTime}): ${restartReason}`,
         end_time: null,
-        violation_count: 0,
+        violation_count: keptViolBulk,
         ...(restoredTimers ? { section_timers: restoredTimers } : {}),
       })
       .eq('id', existing.id);

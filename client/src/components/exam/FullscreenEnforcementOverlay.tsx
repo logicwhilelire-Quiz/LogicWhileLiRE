@@ -156,7 +156,7 @@ export default function FullscreenEnforcementOverlay({
 
             <div style={{ textAlign: 'right' }}>
               <div style={{ fontSize: '0.75rem', textTransform: 'uppercase', letterSpacing: '0.08em', color: '#94A3B8', fontWeight: 600 }}>
-                Auto-Submit In
+                {isFinalWarning ? 'Auto-Submit In' : 'Next Strike In'}
               </div>
               <div
                 style={{

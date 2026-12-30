@@ -7,6 +7,8 @@ process.env.JWT_SECRET = process.env.JWT_SECRET || 'test-secret-mock-jwt-key-202
 process.env.ADMIN_JWT_SECRET = process.env.ADMIN_JWT_SECRET || 'test-admin-jwt-key-2026-abc';
 
 const assert = require('assert');
+const fs = require('fs');
+const path = require('path');
 const { shuffleOptionsWithPinning } = require('./dist/utils/sectionShuffleAndTimers');
 const { hydrateStudentTargeting } = require('./dist/utils/academicYear');
 const { findAffectedLiveExams } = require('./dist/utils/liveExamGuard');
@@ -214,5 +216,128 @@ const { supabase } = require('./dist/db/supabase');
   assert.strictEqual(liveCodes.includes('EX-LIVE-OTHER-YOP'), false, 'Different passout_year exam must not block student delete');
   assert.strictEqual(liveCodes.includes('EX-LIVE-MATCHING'), true, 'Matching active live exam must still warn admin');
 
-  console.log('ALL CHECKS PASSED: Violation status fallback, Pseudocode options preservation, option derangement, section breakdown, student course hydration, and liveExamGuard checks.');
-})();
+  // 7. Timer 3s section-transition hold & initialSectionStartMs alignment
+  const { syncServerSectionTimers } = require('./dist/utils/sectionShuffleAndTimers');
+  const twoSecQuestions = [
+    { id: 's1q1', section: 'Quant' },
+    { id: 's2q1', section: 'Verbal' },
+  ];
+  const twoSecSummary = [
+    { name: 'Quant', duration_minutes: 5 },
+    { name: 'Verbal', duration_minutes: 5 },
+  ];
+  const tExamStart = Date.now() - 12000; // Student joined 12s after exam dispatch
+  const tJoin = Date.now();
+  const initSynced = syncServerSectionTimers(
+    null,
+    twoSecQuestions,
+    twoSecSummary,
+    600,
+    tJoin,
+    undefined,
+    {
+      initialSectionStartMs: tExamStart,
+      maxTotalRemainingSeconds: 588,
+      examEndMs: tExamStart + 600 * 1000,
+    }
+  );
+  assert.strictEqual(initSynced.sections['Quant'].remaining_seconds, 288, 'Section 1 must align with official exam start without 12s discrepancy');
+  const advSynced = syncServerSectionTimers(
+    initSynced,
+    twoSecQuestions,
+    twoSecSummary,
+    600,
+    tJoin + 288000,
+    { type: 'advance', fromSection: 'Quant' },
+    {
+      transitionHoldMs: 3000,
+      maxTotalRemainingSeconds: 300,
+      examEndMs: tExamStart + 603 * 1000,
+    }
+  );
+  assert.strictEqual(advSynced.active_section, 'Verbal');
+  assert.strictEqual(advSynced.sections['Verbal'].remaining_seconds, 300, 'Next section must retain full 300s during 3s transition hold');
+
+  // 8. Exam max_violations=10 enforcement & face_cover manual review flag + allowExamReentry preservation
+  const { logExamCodeViolation } = require('./dist/controllers/examCodeController');
+  const { allowExamReentry } = require('./dist/controllers/hierarchyController');
+  const { formatViolationLabel } = (() => {
+    const src = fs.readFileSync(path.join(__dirname, 'src/routes/ultraRoutes.ts'), 'utf8');
+    assert.ok(src.includes("if (t.includes('looking_away')) return 'Looking away';"));
+    assert.ok(src.includes("if (t.includes('face_cover') || t.includes('mask')) return 'Face cover / Mask (Review)';"));
+    return { formatViolationLabel: true };
+  })();
+  assert.ok(formatViolationLabel);
+
+  await supabase.from('exam_codes').insert([
+    {
+      id: 9810,
+      exam_code: 'EX-LIMIT-10',
+      exam_name: 'Limit 10 Test',
+      duration_minutes: 30,
+      max_violations: 10,
+      proctoring_enabled: true,
+      violation_action: 'terminate',
+    },
+  ]);
+  await supabase.from('exam_code_attempts').insert([
+    {
+      id: 'att-limit-10',
+      exam_code: 'EX-LIMIT-10',
+      hall_ticket_no: 'HT-LIM-10',
+      status: 'in_progress',
+      violation_count: 8,
+      violation_timeline: [],
+      partial_answers: { q1: 'A' },
+      answers: { q1: 'A' },
+      start_time: new Date(Date.now() - 120000).toISOString(),
+    },
+  ]);
+  const callViolation = async (vType, notes) => {
+    let out = null;
+    const req = {
+      params: { code: 'EX-LIMIT-10' },
+      body: { candidateId: 'HT-LIM-10', violationType: vType, notes },
+      headers: {},
+    };
+    const res = { status: () => res, json: (p) => { out = p; return p; } };
+    await logExamCodeViolation(req, res);
+    return out;
+  };
+  const maskRes = await callViolation('face_cover', 'Mask / Face cover (Manual review)');
+  assert.strictEqual(maskRes.manual_review, true, 'Mask/face cover must be flagged for manual review');
+  assert.strictEqual(maskRes.points_added, 0, 'Mask/face cover manual review must add 0 strike points');
+  assert.strictEqual(maskRes.terminated, false, 'Mask/face cover must not terminate');
+
+  const strike9 = await callViolation('tab_switch', 'Tab switched');
+  assert.strictEqual(strike9.violation_count, 9);
+  assert.strictEqual(strike9.terminated, false, 'Must NOT kick student out at 9/10 before reaching limit 10');
+
+  const strike10 = await callViolation('multiple_faces', 'Multiple faces');
+  assert.strictEqual(strike10.violation_count, 10);
+  assert.strictEqual(strike10.terminated, true, 'Must auto-submit cleanly only once reaching limit 10/10');
+
+  let reentryOut = null;
+  await allowExamReentry(
+    {
+      params: { id: 'att-limit-10' },
+      body: { reason: 'Admin resume check' },
+      admin: { id: 'adm-1', username: 'admin', role: 'super_admin' },
+      headers: {},
+    },
+    { status: () => ({ json: (p) => { reentryOut = p; } }), json: (p) => { reentryOut = p; } }
+  );
+  assert.strictEqual(reentryOut.success, true);
+  const { data: restored } = await supabase
+    .from('exam_code_attempts')
+    .select('*')
+    .eq('id', 'att-limit-10')
+    .maybeSingle();
+  assert.strictEqual(restored.violation_count, 10, 'Admin resume must preserve prior violations instead of silently resetting to 0');
+  assert.ok(restored.section_timers?.__meta?.attempt_max_violations > 10, 'Admin resume must grant headroom so continued student is not blocked at 0 extra violations');
+
+  console.log('ALL CHECKS PASSED: Violation status, 3s hold/timer alignment, max_violations=10 guard, mask manual review, resume preservation, and liveExamGuard checks.');
+})().catch((err) => {
+  console.error(err);
+  process.exit(1);
+});

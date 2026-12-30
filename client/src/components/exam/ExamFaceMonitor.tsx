@@ -2,10 +2,12 @@ import { useEffect, useRef, useState } from 'react'
 import { motion, AnimatePresence } from 'framer-motion'
 import { FilesetResolver, FaceDetector as MpFaceDetector } from '@mediapipe/tasks-vision'
 import { MEDIAPIPE_BASE_PATH } from '../../utils/faceDetectorPreload'
+import { classifyZeroFaceFrame, computeFrameLuminanceStats, type NormalizedFaceBox } from '../../utils/faceAnalysis'
 
 export type FaceStatus =
   | 'ok'
   | 'no_face'
+  | 'face_cover'
   | 'multiple'
   | 'looking_away'
   | 'camera_movement'
@@ -62,7 +64,9 @@ export default function ExamFaceMonitor({
   const lastSampleTimeRef = useRef(0)
   const darkFramesRef = useRef(0)
   const noFaceFramesRef = useRef(0)
+  const faceCoverFramesRef = useRef(0)
   const multiFaceFramesRef = useRef(0)
+  const lastVerifiedFaceRef = useRef<{ at: number; box: NormalizedFaceBox | null }>({ at: 0, box: null })
   const hasDeliveredLiveFrameRef = useRef(false)
   const sampleCanvasRef = useRef<HTMLCanvasElement | null>(null)
   const prevLumaBytesRef = useRef<Float32Array | null>(null)
@@ -78,19 +82,21 @@ export default function ExamFaceMonitor({
       case 'ok':
         return { color: '#10B981', label: '1 Face Verified', glow: 'rgba(16,185,129,0.35)' }
       case 'no_face':
-        return { color: '#F59E0B', label: 'Face Not Visible (3s = Warning)', glow: 'rgba(245,158,11,0.35)' }
+        return { color: '#F59E0B', label: 'No face (3s = Warning)', glow: 'rgba(245,158,11,0.35)' }
+      case 'face_cover':
+        return { color: '#38BDF8', label: 'Mask / Face cover (Manual review)', glow: 'rgba(56,189,248,0.4)' }
       case 'multiple':
-        return { color: '#EF4444', label: 'Multiple Faces (1 Violation)', glow: 'rgba(239,68,68,0.45)' }
+        return { color: '#EF4444', label: 'Multiple faces', glow: 'rgba(239,68,68,0.45)' }
       case 'looking_away':
-        return { color: '#F97316', label: 'Look at Screen', glow: 'rgba(249,115,22,0.35)' }
+        return { color: '#F97316', label: 'Looking away', glow: 'rgba(249,115,22,0.35)' }
       case 'camera_movement':
-        return { color: '#EF4444', label: 'Camera / Head Movement!', glow: 'rgba(239,68,68,0.5)' }
+        return { color: '#EF4444', label: 'Camera movement', glow: 'rgba(239,68,68,0.5)' }
       case 'camera_covered':
-        return { color: '#EF4444', label: 'Camera Covered!', glow: 'rgba(239,68,68,0.55)' }
+        return { color: '#EF4444', label: 'Camera covered', glow: 'rgba(239,68,68,0.55)' }
       case 'camera_disabled':
-        return { color: '#EF4444', label: 'Camera Disabled!', glow: 'rgba(239,68,68,0.55)' }
+        return { color: '#EF4444', label: 'Camera off', glow: 'rgba(239,68,68,0.55)' }
       case 'detector_error':
-        return { color: '#EF4444', label: 'Face Detection Error', glow: 'rgba(239,68,68,0.6)' }
+        return { color: '#EF4444', label: 'Face detector error', glow: 'rgba(239,68,68,0.6)' }
       case 'loading':
       default:
         return { color: '#2B7FFF', label: 'Camera Active', glow: 'rgba(43,127,255,0.35)' }
@@ -143,7 +149,7 @@ export default function ExamFaceMonitor({
       return
     }
 
-    const analyzeFrameLightAndMotion = (video: HTMLVideoElement): { isOccluded: boolean; motionDelta: number } => {
+    const analyzeFrameLightAndMotion = (video: HTMLVideoElement) => {
       try {
         if (!sampleCanvasRef.current) {
           const c = document.createElement('canvas')
@@ -152,44 +158,14 @@ export default function ExamFaceMonitor({
           sampleCanvasRef.current = c
         }
         const ctx = sampleCanvasRef.current.getContext('2d', { willReadFrequently: true })
-        if (!ctx) return { isOccluded: false, motionDelta: 0 }
+        if (!ctx) return { isOccluded: false, motionDelta: 0, mean: 128, variance: 50, roiUpperEdge: 0, roiLowerEdge: 0, roiUpperVariance: 0, roiLowerVariance: 0, roiVariance: 50, roiDiffMean: 0, edgeEnergy: 0 }
         ctx.drawImage(video, 0, 0, 32, 24)
         const pixels = ctx.getImageData(0, 0, 32, 24).data
-        let sumLuma = 0
-        let sumSqLuma = 0
-        const totalPx = 32 * 24
-        const currLuma = new Float32Array(totalPx)
-        const prevLuma = prevLumaBytesRef.current
-        let diffSum = 0
-        let edgeSum = 0
-        let edgeCount = 0
-        for (let i = 0, p = 0; i < pixels.length; i += 4, p++) {
-          const luma = 0.299 * pixels[i] + 0.587 * pixels[i + 1] + 0.114 * pixels[i + 2]
-          currLuma[p] = luma
-          sumLuma += luma
-          sumSqLuma += luma * luma
-          if (p % 32 > 0) {
-            edgeSum += Math.abs(luma - currLuma[p - 1])
-            edgeCount += 1
-          }
-          if (p >= 32) {
-            edgeSum += Math.abs(luma - currLuma[p - 32])
-            edgeCount += 1
-          }
-          if (prevLuma) diffSum += Math.abs(luma - prevLuma[p])
-        }
-        const motionDelta = prevLuma ? diffSum / totalPx : 0
-        prevLumaBytesRef.current = currLuma
-        const mean = sumLuma / totalPx
-        const variance = Math.max(0, sumSqLuma / totalPx - mean * mean)
-        const edgeEnergy = edgeCount > 0 ? edgeSum / edgeCount : 0
-        // Blocked / lens-capped / palm-or-phone-covered frame has near-zero brightness or flat uniform edges
-        const isOccluded =
-          (mean < 13 && variance < 8) ||
-          (mean < 22 && variance < 2.2 && edgeEnergy < 1.2)
-        return { isOccluded, motionDelta, mean, variance } as any
+        const { stats, nextLuma } = computeFrameLuminanceStats(pixels, prevLumaBytesRef.current, lastVerifiedFaceRef.current.box)
+        prevLumaBytesRef.current = nextLuma
+        return stats
       } catch {
-        return { isOccluded: false, motionDelta: 0, mean: 128, variance: 50 } as any
+        return { isOccluded: false, motionDelta: 0, mean: 128, variance: 50, roiUpperEdge: 0, roiLowerEdge: 0, roiUpperVariance: 0, roiLowerVariance: 0, roiVariance: 50, roiDiffMean: 0, edgeEnergy: 0 }
       }
     }
 
@@ -235,6 +211,7 @@ export default function ExamFaceMonitor({
         hasDeliveredLiveFrameRef.current = false
         darkFramesRef.current = 0
         noFaceFramesRef.current = 0
+        faceCoverFramesRef.current = 0
         multiFaceFramesRef.current = 0
         if (!cancelled) setFaceStatusSafe('loading')
         let stream: MediaStream
@@ -340,7 +317,8 @@ export default function ExamFaceMonitor({
             } else if (currentTrack.muted) {
               // Handled via vt.onmute 1000ms debounce
             } else if (videoRef.current && videoRef.current.readyState >= 2 && videoRef.current.videoWidth > 0) {
-              const { isOccluded, motionDelta, mean, variance } = analyzeFrameLightAndMotion(videoRef.current) as any
+              const frameStats = analyzeFrameLightAndMotion(videoRef.current)
+              const { isOccluded, motionDelta, mean, variance } = frameStats
               const frameLooksBlank = Number(mean ?? 0) < 5 && Number(variance ?? 0) < 2
               if (frameLooksBlank && !hasDeliveredLiveFrameRef.current) {
                 // Keep loading briefly until camera hardware outputs first illuminated frame; never flash NOT VISIBLE on blank feed
@@ -350,8 +328,9 @@ export default function ExamFaceMonitor({
               } else if (isOccluded && (hasDeliveredLiveFrameRef.current || now - acquiredAt > 3000)) {
                 darkFramesRef.current += 1
                 noFaceFramesRef.current = 0
+                faceCoverFramesRef.current = 0
                 multiFaceFramesRef.current = 0
-                if (darkFramesRef.current >= 3) {
+                if (darkFramesRef.current >= 4) {
                   setFaceStatusSafe('camera_covered')
                 }
               } else {
@@ -365,18 +344,29 @@ export default function ExamFaceMonitor({
                     let newStatus: FaceStatus = 'ok'
                     if (count === 0) {
                       multiFaceFramesRef.current = 0
-                      noFaceFramesRef.current += 1
-                      if (noFaceFramesRef.current < 3) {
-                        newStatus = statusRef.current === 'loading' ? 'loading' : statusRef.current
+                      const hadRecentFace = lastVerifiedFaceRef.current.at > 0 && now - lastVerifiedFaceRef.current.at < 12000
+                      const zeroKind = classifyZeroFaceFrame({ hadRecentFace, stats: frameStats })
+                      if (zeroKind === 'face_cover') {
+                        faceCoverFramesRef.current += 1
+                        noFaceFramesRef.current = 0
+                        newStatus = faceCoverFramesRef.current >= 3
+                          ? 'face_cover'
+                          : (statusRef.current === 'loading' ? 'loading' : statusRef.current)
                       } else {
-                        newStatus = 'no_face'
+                        faceCoverFramesRef.current = 0
+                        noFaceFramesRef.current += 1
+                        newStatus = noFaceFramesRef.current < 3
+                          ? (statusRef.current === 'loading' ? 'loading' : statusRef.current)
+                          : 'no_face'
                       }
                     } else if (count >= 2) {
                       noFaceFramesRef.current = 0
+                      faceCoverFramesRef.current = 0
                       multiFaceFramesRef.current += 1
                       newStatus = multiFaceFramesRef.current >= 2 ? 'multiple' : 'ok'
                     } else {
                       noFaceFramesRef.current = 0
+                      faceCoverFramesRef.current = 0
                       multiFaceFramesRef.current = 0
                       newStatus = 'ok'
                     }
@@ -386,6 +376,17 @@ export default function ExamFaceMonitor({
                       const box = d?.boundingBox
                       const vw = videoRef.current.videoWidth || 320
                       const vh = videoRef.current.videoHeight || 240
+                      lastVerifiedFaceRef.current = {
+                        at: now,
+                        box: box
+                          ? {
+                              x0: Math.max(0, box.originX / vw),
+                              y0: Math.max(0, box.originY / vh),
+                              x1: Math.min(1, (box.originX + box.width) / vw),
+                              y1: Math.min(1, (box.originY + box.height) / vh),
+                            }
+                          : lastVerifiedFaceRef.current.box,
+                      }
                       // Keypoint yaw check: MediaPipe keypoints = [rightEye, leftEye, noseTip, mouth, rightEar, leftEar]
                       const kps = d?.keypoints || []
                       let yawAway = false

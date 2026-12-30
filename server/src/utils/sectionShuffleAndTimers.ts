@@ -23,6 +23,8 @@ export interface ServerSectionPauseContext {
   accumulatedPausedMs?: number;
   maxTotalRemainingSeconds?: number;
   examEndMs?: number | null;
+  initialSectionStartMs?: number | null;
+  transitionHoldMs?: number;
 }
 
 export interface ServerSectionTimersPayload {
@@ -32,6 +34,7 @@ export interface ServerSectionTimersPayload {
   __meta?: {
     question_order?: string[];
     option_orders?: Record<string, Record<string, string>>;
+    attempt_max_violations?: number;
   };
 }
 
@@ -379,12 +382,16 @@ export function syncServerSectionTimers(
         status: prev.status,
       };
     } else {
+      const initialAnchorMs =
+        idx === 0 && pauseContext?.initialSectionStartMs && Number.isFinite(pauseContext.initialSectionStartMs)
+          ? Math.min(effectiveNowMs, Number(pauseContext.initialSectionStartMs))
+          : effectiveNowMs;
       sections[sec.name] = {
         name: sec.name,
         order: idx,
         duration_seconds: sec.duration_seconds,
         remaining_seconds: sec.duration_seconds,
-        started_at_ms: idx === 0 ? effectiveNowMs : null,
+        started_at_ms: idx === 0 ? initialAnchorMs : null,
         locked_at_ms: null,
         pause_baseline_ms: idx === 0 ? totalExamPausedMs : 0,
         status: idx === 0 ? 'active' : 'pending',
@@ -422,8 +429,9 @@ export function syncServerSectionTimers(
     }
     const nextPending = orderedNames.find((n) => sections[n].status === 'pending');
     if (nextPending) {
+      const holdOffsetMs = Math.max(0, Number(pauseContext?.transitionHoldMs || 0));
       sections[nextPending].status = 'active';
-      sections[nextPending].started_at_ms = effectiveNowMs;
+      sections[nextPending].started_at_ms = effectiveNowMs + holdOffsetMs;
       sections[nextPending].pause_baseline_ms = totalExamPausedMs;
       sections[nextPending].remaining_seconds = sections[nextPending].duration_seconds;
       activeName = nextPending;
@@ -453,9 +461,10 @@ export function syncServerSectionTimers(
         : examEndMsVal > 0
         ? Math.min(rawSecEndMs, examEndMsVal)
         : rawSecEndMs;
-    const remSec = pauseContext?.isPaused
+    const remSecRaw = pauseContext?.isPaused
       ? Math.max(0, Math.round((sectionEndMs - effectiveNowMs) / 1000))
       : Math.max(0, Math.ceil((sectionEndMs - effectiveNowMs) / 1000));
+    const remSec = Math.min(current.duration_seconds, remSecRaw);
     current.remaining_seconds = remSec;
 
     if (remSec > 0 || pauseContext?.isPaused) {

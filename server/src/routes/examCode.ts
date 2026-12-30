@@ -197,7 +197,7 @@ const handleExamCodeStart = async (req: any, res: any) => {
         .limit(10),
       supabase
         .from('exam_code_attempts')
-        .select('id, status, start_time, override_reason, session_token, section_timers, time_extended_seconds')
+        .select('id, status, start_time, override_reason, session_token, section_timers, time_extended_seconds, partial_answers, answers, code_answers, violation_count, violation_timeline, last_question_index, fullscreen_exit_count')
         .eq('exam_code', effectiveCodePre)
         .eq('hall_ticket_no', hallTicket)
         .order('created_at', { ascending: false })
@@ -461,9 +461,11 @@ const handleExamCodeStart = async (req: any, res: any) => {
         accumulatedPausedMs: startClock.accumulated_paused_ms,
         maxTotalRemainingSeconds: startClock.remaining_seconds,
         examEndMs: startClock.adjusted_end_time_ms,
+        initialSectionStartMs: officialStartTime,
       }
     );
     syncedSectionTimers.__meta = {
+      ...(existingSectionTimers?.__meta && typeof existingSectionTimers.__meta === 'object' ? existingSectionTimers.__meta : {}),
       question_order: formattedQuestions.map((fq: any) => String(fq.id)),
       option_orders: optionOrdersMap,
     };
@@ -598,6 +600,22 @@ const handleExamCodeStart = async (req: any, res: any) => {
 
     const activeFormattedQuestions = filterQuestionsForActiveSection(formattedQuestions, syncedSectionTimers.active_section);
     const safeExamMeta = sanitizeExamForStudentClient(exam);
+    const resolvedProctorCfg = (await import('../utils/proctoringConfig')).resolveExamProctoringConfig(exam);
+    const attemptViolationCap = Math.max(
+      resolvedProctorCfg.max_violation_points,
+      Number(syncedSectionTimers?.__meta?.attempt_max_violations || 0)
+    );
+    const startAtt = attemptQueryRes.data as any;
+    const isWarnNoFace = resolvedProctorCfg.no_face_points === 0;
+    const warnPerViol = resolvedProctorCfg.look_away_warnings_per_violation || 3;
+    const rawStartTimeline = Array.isArray(startAtt?.violation_timeline) ? startAtt.violation_timeline : [];
+    const totalStartWarnings = rawStartTimeline.filter((it: any) => {
+      const t = String(it?.type || '');
+      return !it?.in_grace_period && (t === 'looking_away' || (t === 'no_face' && isWarnNoFace));
+    }).length;
+    const startCamBlocked = resolvedProctorCfg.proctoring_enabled && startAtt
+      ? isAttemptCameraBlocked(effectiveCode, { attemptId: activeAttemptId || undefined, hallTicket }, startAtt).blocked
+      : false;
 
     return res.json({
       success: true,
@@ -617,6 +635,17 @@ const handleExamCodeStart = async (req: any, res: any) => {
       attempt_id: activeAttemptId,
       session_token: freshSessionToken,
       sessionId: `sess_${effectiveCode}_${hallTicket}_${nowMs}`,
+      resume_state: {
+        partial_answers: startAtt?.partial_answers || startAtt?.answers || {},
+        code_answers: startAtt?.code_answers || {},
+        last_question_index: Number(startAtt?.last_question_index ?? 0),
+        violation_count: Number(startAtt?.violation_count || 0),
+        warning_count: totalStartWarnings,
+        warnings_in_cycle: totalStartWarnings % warnPerViol,
+        look_away_warnings_per_violation: warnPerViol,
+        camera_blocked: startCamBlocked,
+        fullscreen_exits: Number(startAtt?.fullscreen_exit_count || 0),
+      },
       exam: {
         ...safeExamMeta,
         exam_code: effectiveCode,
@@ -635,8 +664,11 @@ const handleExamCodeStart = async (req: any, res: any) => {
         server_start_time: officialStartTime,
         started_at: new Date(officialStartTime).toISOString(),
         end_time: endTimeIso,
-        max_violations: Number(exam?.max_violations) > 0 ? Number(exam.max_violations) : 3,
-        proctoring_config: (await import('../utils/proctoringConfig')).resolveExamProctoringConfig(exam),
+        max_violations: attemptViolationCap,
+        proctoring_config: {
+          ...resolvedProctorCfg,
+          max_violation_points: attemptViolationCap,
+        },
         watermark_opacity: Number(exam?.watermark_opacity) > 0 ? Number(exam.watermark_opacity) : 0.08,
         violation_action: exam?.violation_action || 'terminate',
         camera_persistence_seconds: Number(exam?.camera_persistence_seconds) > 0 ? Number(exam.camera_persistence_seconds) : 4,
