@@ -756,12 +756,13 @@ export default function StudentControl() {
     student: StudentRosterItem;
     warning?: string;
     hasLinkedRecords?: boolean;
+    confirmLiveExam?: boolean;
   } | null>(null);
   const [deletingStudent, setDeletingStudent] = useState(false);
 
-  const handleConfirmDeleteStudent = async (force = false, confirmLiveExam = false) => {
-    if (!deleteStudentConfirm) return;
-    const target = deleteStudentConfirm.student;
+  const handleConfirmDeleteStudent = async (force = false, confirmLiveExam = false, explicitTarget?: StudentRosterItem) => {
+    const target = explicitTarget || deleteStudentConfirm?.student;
+    if (!target) return;
     setDeletingStudent(true);
     try {
       const res = await deleteAdminStudent(target.id, force, confirmLiveExam);
@@ -772,15 +773,18 @@ export default function StudentControl() {
         return next;
       });
       setDeleteStudentConfirm(null);
+      setLiveConfirm(null);
       setUploadMsg(`[DELETED] ${res.data?.message || `Removed ${target.name} (${target.hall_ticket}).`}`);
       setTimeout(() => setUploadMsg(''), 5000);
     } catch (err: any) {
       const data = err?.response?.data;
       if (err?.response?.status === 409 && data?.code === 'HAS_LINKED_RECORDS' && !force) {
+        setLiveConfirm(null);
         setDeleteStudentConfirm({
           student: target,
           warning: data.error,
           hasLinkedRecords: true,
+          confirmLiveExam,
         });
       } else if (err?.response?.status === 409 && data?.code === 'LIVE_EXAM_CONFIRMATION_REQUIRED' && !confirmLiveExam) {
         setDeleteStudentConfirm(null);
@@ -789,18 +793,11 @@ export default function StudentControl() {
           actionDescription: 'Removing this student affects a currently live exam scope. Confirm only if you are sure this is an unwanted account.',
           affectedExams: data.affected_live_exams || [],
           onProceed: async () => {
-            const res = await deleteAdminStudent(target.id, force, true);
-            setStudents((prev) => prev.filter((s) => s.id !== target.id));
-            setSelectedStudentIds((prev) => {
-              const next = new Set(prev);
-              next.delete(target.id);
-              return next;
-            });
-            setUploadMsg(`[DELETED] ${res.data?.message || `Removed ${target.name} (${target.hall_ticket}).`}`);
-            setTimeout(() => setUploadMsg(''), 5000);
+            await handleConfirmDeleteStudent(force, true, target);
           },
         });
       } else {
+        setLiveConfirm(null);
         setDeleteStudentConfirm(null);
         setUploadMsg(`[FAILED] ${data?.error || 'Could not delete student'}`);
         setTimeout(() => setUploadMsg(''), 6000);
@@ -3234,7 +3231,7 @@ export default function StudentControl() {
                     data-testid="confirm-delete-student-btn"
                     className="btn btn-sm"
                     style={{ background: '#DC2626', color: '#FFFFFF', border: 'none', fontWeight: 700 }}
-                    onClick={() => void handleConfirmDeleteStudent(Boolean(deleteStudentConfirm.hasLinkedRecords))}
+                    onClick={() => void handleConfirmDeleteStudent(Boolean(deleteStudentConfirm.hasLinkedRecords), Boolean(deleteStudentConfirm.confirmLiveExam))}
                     disabled={deletingStudent}
                   >
                     {deletingStudent ? 'Deleting...' : deleteStudentConfirm.hasLinkedRecords ? 'Delete Student & All Data' : 'Delete Permanently'}
@@ -3257,6 +3254,9 @@ export default function StudentControl() {
               try {
                 await liveConfirm.onProceed();
                 setLiveConfirm(null);
+              } catch (err: any) {
+                setLiveConfirm(null);
+                setUploadMsg(`[FAILED] ${err?.response?.data?.error || err?.message || 'Action could not be completed'}`);
               } finally {
                 setLiveConfirmLoading(false);
               }

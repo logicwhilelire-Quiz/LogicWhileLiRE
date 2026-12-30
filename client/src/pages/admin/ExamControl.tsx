@@ -99,6 +99,7 @@ export default function ExamControl() {
     exam: ExamItem;
     warning?: string;
     hasLinkedRecords?: boolean;
+    confirmLiveExam?: boolean;
   } | null>(null);
   const [deletingExam, setDeletingExam] = useState(false);
 
@@ -554,9 +555,9 @@ export default function ExamControl() {
     }
   };
 
-  const handleConfirmDeleteExam = async (force = false, confirmLiveExam = false) => {
-    if (!deleteExamTarget) return;
-    const exam = deleteExamTarget.exam;
+  const handleConfirmDeleteExam = async (force = false, confirmLiveExam = false, explicitExam?: ExamItem) => {
+    const exam = explicitExam || deleteExamTarget?.exam;
+    if (!exam) return;
     setDeletingExam(true);
     setCommandFeedback(null);
     try {
@@ -564,14 +565,17 @@ export default function ExamControl() {
       const res = await deleteExamById(targetId, force, confirmLiveExam);
       setExams((prev) => prev.filter((e) => e.id !== exam.id));
       setDeleteExamTarget(null);
+      setLiveConfirm(null);
       showFeedback(res.data?.message || `Exam "${exam.title}" deleted permanently.`, 'success');
     } catch (err: any) {
       const data = err?.response?.data;
       if (err?.response?.status === 409 && data?.code === 'HAS_LINKED_RECORDS' && !force) {
+        setLiveConfirm(null);
         setDeleteExamTarget({
           exam,
           warning: data.error,
           hasLinkedRecords: true,
+          confirmLiveExam,
         });
       } else if (err?.response?.status === 409 && data?.code === 'LIVE_EXAM_CONFIRMATION_REQUIRED' && !confirmLiveExam) {
         setDeleteExamTarget(null);
@@ -580,11 +584,11 @@ export default function ExamControl() {
           actionDescription: 'Permanently deleting this live exam will remove the exam and its linked attempts/questions.',
           affectedExams: data.affected_live_exams || [],
           onProceed: async () => {
-            setDeleteExamTarget({ exam, hasLinkedRecords: force });
-            await handleConfirmDeleteExam(force, true);
+            await handleConfirmDeleteExam(force, true, exam);
           },
         });
       } else {
+        setLiveConfirm(null);
         setDeleteExamTarget(null);
         showFeedback(extractErrorMessage(err, 'Could not delete exam. Please refresh and try again.'), 'error');
       }
@@ -1817,7 +1821,7 @@ export default function ExamControl() {
                 data-testid="confirm-delete-exam-btn"
                 className="btn btn-sm"
                 style={{ background: '#DC2626', color: '#FFFFFF', border: 'none', fontWeight: 700 }}
-                onClick={() => void handleConfirmDeleteExam(Boolean(deleteExamTarget.hasLinkedRecords))}
+                onClick={() => void handleConfirmDeleteExam(Boolean(deleteExamTarget.hasLinkedRecords), Boolean(deleteExamTarget.confirmLiveExam))}
                 disabled={deletingExam}
               >
                 {deletingExam ? 'Deleting...' : deleteExamTarget.hasLinkedRecords ? 'Delete Exam & All Data' : 'Delete Permanently'}
@@ -1840,6 +1844,9 @@ export default function ExamControl() {
           try {
             await liveConfirm.onProceed();
             setLiveConfirm(null);
+          } catch (err: any) {
+            setLiveConfirm(null);
+            showFeedback(extractErrorMessage(err, 'Action could not be completed.'), 'error');
           } finally {
             setLiveConfirmLoading(false);
           }

@@ -169,6 +169,7 @@ export default function CollegesPage() {
     student: EnrichedStudent;
     warning?: string;
     hasLinkedRecords?: boolean;
+    confirmLiveExam?: boolean;
   } | null>(null);
   const [deletingRosterStudent, setDeletingRosterStudent] = useState(false);
 
@@ -716,9 +717,9 @@ export default function CollegesPage() {
     }
   }
 
-  async function handleConfirmDeleteRosterStudent(force = false, confirmLiveExam = false) {
-    if (!deleteRosterStudent) return;
-    const target = deleteRosterStudent.student;
+  async function handleConfirmDeleteRosterStudent(force = false, confirmLiveExam = false, explicitTarget?: EnrichedStudent) {
+    const target = explicitTarget || deleteRosterStudent?.student;
+    if (!target) return;
     setDeletingRosterStudent(true);
     setError('');
     setSuccess('');
@@ -735,14 +736,17 @@ export default function CollegesPage() {
         setColleges((prev) => prev.map((c) => (c.id === updatedCollege.id ? updatedCollege : c)));
       }
       setDeleteRosterStudent(null);
+      setLiveConfirm(null);
       setSuccess(res.data?.message || `Student "${target.name}" (${target.roll_number}) deleted permanently.`);
     } catch (err: any) {
       const data = err?.response?.data;
       if (err?.response?.status === 409 && data?.code === 'HAS_LINKED_RECORDS' && !force) {
+        setLiveConfirm(null);
         setDeleteRosterStudent({
           student: target,
           warning: data.error,
           hasLinkedRecords: true,
+          confirmLiveExam,
         });
       } else if (err?.response?.status === 409 && data?.code === 'LIVE_EXAM_CONFIRMATION_REQUIRED' && !confirmLiveExam) {
         setDeleteRosterStudent(null);
@@ -751,10 +755,11 @@ export default function CollegesPage() {
           actionDescription: 'Removing this student affects a currently live exam scope. Confirm only to remove all access and records for this student.',
           affectedExams: data.affected_live_exams || [],
           onProceed: async () => {
-            await handleConfirmDeleteRosterStudent(force, true);
+            await handleConfirmDeleteRosterStudent(force, true, target);
           },
         });
       } else {
+        setLiveConfirm(null);
         setError(data?.error || 'Could not delete student.');
         setDeleteRosterStudent(null);
       }
@@ -3077,7 +3082,7 @@ export default function CollegesPage() {
                 data-testid="confirm-delete-college-student-btn"
                 className="btn btn-sm"
                 style={{ background: '#DC2626', color: '#FFFFFF', border: 'none', fontWeight: 700 }}
-                onClick={() => void handleConfirmDeleteRosterStudent(Boolean(deleteRosterStudent.hasLinkedRecords))}
+                onClick={() => void handleConfirmDeleteRosterStudent(Boolean(deleteRosterStudent.hasLinkedRecords), Boolean(deleteRosterStudent.confirmLiveExam))}
                 disabled={deletingRosterStudent}
               >
                 {deletingRosterStudent ? 'Deleting...' : deleteRosterStudent.hasLinkedRecords ? 'Delete Student & All Data' : 'Delete Permanently'}
@@ -3141,6 +3146,9 @@ export default function CollegesPage() {
           try {
             await liveConfirm.onProceed();
             setLiveConfirm(null);
+          } catch (err: any) {
+            setLiveConfirm(null);
+            setError(err?.response?.data?.error || err?.message || 'Action could not be completed.');
           } finally {
             setLiveConfirmLoading(false);
           }

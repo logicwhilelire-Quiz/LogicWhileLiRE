@@ -43,14 +43,17 @@ const ACTIVE_ATTEMPT_STATUSES = new Set([
 
 function isExamWindowLive(ec: any, nowMs: number): boolean {
   if (!ec || ec.is_archived === true) return false;
-  if (ec.is_launched === true) return true;
   if (!ec.is_active) return false;
   const startMs = ec.start_time ? new Date(ec.start_time).getTime() : NaN;
   const endMs = ec.end_time ? new Date(ec.end_time).getTime() : NaN;
+  if (Number.isFinite(endMs) && nowMs > endMs) {
+    return false;
+  }
+  if (ec.is_launched === true) return true;
   if (Number.isFinite(startMs) && Number.isFinite(endMs)) {
     return nowMs >= startMs && nowMs <= endMs;
   }
-  return Boolean(ec.is_launched);
+  return Boolean(ec.is_active);
 }
 
 /**
@@ -180,10 +183,17 @@ export async function findAffectedLiveExams(scope: LiveExamScope): Promise<LiveE
         ...(meta.section_id ? [meta.section_id] : []),
       ].map(String);
       const colOk = !scope.collegeId || !meta.college_id || String(meta.college_id) === String(scope.collegeId);
-      const secMatch = ecSecs.some(
-        (s) => (targetSecId && s === targetSecId) || (targetSecName && normToken(s) === targetSecName)
-      );
-      if (colOk && (secMatch || ecSecs.length === 0)) {
+      const branchOk = !scope.branch || !meta.branch || normToken(meta.branch) === normToken(scope.branch);
+      const yopOk = !scope.passoutYear || !meta.passout_year || String(meta.passout_year) === String(scope.passoutYear);
+      const secMatch = ecSecs.some((s) => {
+        if (targetSecId && s === targetSecId) return true;
+        if (!targetSecName) return false;
+        const ns = normToken(s);
+        if (ns === targetSecName) return true;
+        const stripBranch = (tok: string) => (tok.includes('-') ? tok.split('-').pop() || tok : tok);
+        return stripBranch(ns) === stripBranch(targetSecName);
+      });
+      if (colOk && branchOk && yopOk && (secMatch || ecSecs.length === 0)) {
         matches = true;
         reason = scope.hallTicket
           ? 'Student is eligible for this currently live exam'

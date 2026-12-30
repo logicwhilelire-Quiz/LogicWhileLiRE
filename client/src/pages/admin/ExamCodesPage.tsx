@@ -163,6 +163,7 @@ export default function ExamCodesPage() {
     examCode: ExamCode;
     warning?: string;
     hasLinkedRecords?: boolean;
+    confirmLiveExam?: boolean;
   } | null>(null);
   const [deletingExamCode, setDeletingExamCode] = useState(false);
   const fileRef = useRef<HTMLInputElement>(null);
@@ -375,9 +376,9 @@ export default function ExamCodesPage() {
     }
   }
 
-  async function handleConfirmDeleteExamCode(force = false, confirmLiveExam = false) {
-    if (!deleteExamCodeTarget) return;
-    const ec = deleteExamCodeTarget.examCode;
+  async function handleConfirmDeleteExamCode(force = false, confirmLiveExam = false, explicitExamCode?: ExamCode) {
+    const ec = explicitExamCode || deleteExamCodeTarget?.examCode;
+    if (!ec) return;
     setDeletingExamCode(true);
     setError('');
     setSuccess('');
@@ -385,14 +386,17 @@ export default function ExamCodesPage() {
       const res = await deleteExamCodeById(ec.exam_code || String(ec.id), force, confirmLiveExam);
       setExamCodes((prev) => prev.filter((c) => c.id !== ec.id));
       setDeleteExamCodeTarget(null);
+      setLiveConfirm(null);
       setSuccess(res.data?.message || `Exam "${ec.exam_name}" (${ec.exam_code}) deleted permanently.`);
     } catch (err: any) {
       const data = err?.response?.data;
       if (err?.response?.status === 409 && data?.code === 'HAS_LINKED_RECORDS' && !force) {
+        setLiveConfirm(null);
         setDeleteExamCodeTarget({
           examCode: ec,
           warning: data.error,
           hasLinkedRecords: true,
+          confirmLiveExam,
         });
       } else if (err?.response?.status === 409 && data?.code === 'LIVE_EXAM_CONFIRMATION_REQUIRED' && !confirmLiveExam) {
         setDeleteExamCodeTarget(null);
@@ -401,11 +405,11 @@ export default function ExamCodesPage() {
           actionDescription: 'Deleting this live exam will also remove its questions and attempts if confirmed.',
           affectedExams: data.affected_live_exams || [],
           onProceed: async () => {
-            setDeleteExamCodeTarget({ examCode: ec, hasLinkedRecords: true });
-            await handleConfirmDeleteExamCode(force, true);
+            await handleConfirmDeleteExamCode(force, true, ec);
           },
         });
       } else {
+        setLiveConfirm(null);
         setError(data?.error || 'Failed to delete exam code.');
         setDeleteExamCodeTarget(null);
       }
@@ -1737,7 +1741,7 @@ export default function ExamCodesPage() {
                 data-testid="confirm-delete-exam-code-btn"
                 className="btn btn-sm"
                 style={{ background: '#DC2626', color: '#FFFFFF', border: 'none', fontWeight: 700 }}
-                onClick={() => void handleConfirmDeleteExamCode(Boolean(deleteExamCodeTarget.hasLinkedRecords))}
+                onClick={() => void handleConfirmDeleteExamCode(Boolean(deleteExamCodeTarget.hasLinkedRecords), Boolean(deleteExamCodeTarget.confirmLiveExam))}
                 disabled={deletingExamCode}
               >
                 {deletingExamCode ? 'Deleting...' : deleteExamCodeTarget.hasLinkedRecords ? 'Delete Exam & Attempts' : 'Delete Permanently'}
@@ -1760,6 +1764,9 @@ export default function ExamCodesPage() {
           try {
             await liveConfirm.onProceed();
             setLiveConfirm(null);
+          } catch (err: any) {
+            setLiveConfirm(null);
+            setError(err?.response?.data?.error || err?.message || 'Action could not be completed.');
           } finally {
             setLiveConfirmLoading(false);
           }

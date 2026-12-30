@@ -9,6 +9,7 @@ process.env.ADMIN_JWT_SECRET = process.env.ADMIN_JWT_SECRET || 'test-admin-jwt-k
 const assert = require('assert');
 const { shuffleOptionsWithPinning } = require('./dist/utils/sectionShuffleAndTimers');
 const { hydrateStudentTargeting } = require('./dist/utils/academicYear');
+const { findAffectedLiveExams } = require('./dist/utils/liveExamGuard');
 const { recomputeAttemptCountsFromSavedAnswers, buildFormattedStudentQuestions } = require('./dist/controllers/examCodeController');
 const { finalizeAndScoreExamCodeAttempt } = require('./dist/services/autoSubmitService');
 const { registerAiEssayEvaluator } = require('./dist/services/essayEvaluationHook');
@@ -162,5 +163,56 @@ const { supabase } = require('./dist/db/supabase');
   );
   assert.strictEqual(hydratedStu.course, 'B.Tech', 'Must infer B.Tech course for CSE branch when DB course is null');
 
-  console.log('ALL CHECKS PASSED: Violation status fallback, Pseudocode options preservation, option derangement, section breakdown, and student course hydration.');
+  // 6. liveExamGuard must ignore stopped/expired exams even when is_launched=true, and enforce branch/year scope
+  await supabase.from('exam_codes').insert([
+    {
+      id: 9801,
+      exam_code: 'EX-STOPPED-LAUNCHED',
+      exam_name: 'Old Launched Stopped Exam',
+      college_id: 98,
+      branch: 'CSE',
+      passout_year: 2028,
+      section_ids: ['A'],
+      is_active: false,
+      is_launched: true,
+      end_time: new Date(Date.now() - 86400000).toISOString(),
+    },
+    {
+      id: 9802,
+      exam_code: 'EX-LIVE-OTHER-YOP',
+      exam_name: 'Active Other Batch Exam',
+      college_id: 98,
+      branch: 'CSE',
+      passout_year: 2026,
+      section_ids: ['A'],
+      is_active: true,
+      is_launched: true,
+      end_time: new Date(Date.now() + 86400000).toISOString(),
+    },
+    {
+      id: 9803,
+      exam_code: 'EX-LIVE-MATCHING',
+      exam_name: 'Active Matching Live Exam',
+      college_id: 98,
+      branch: 'CSE',
+      passout_year: 2028,
+      section_ids: ['CSE-A'],
+      is_active: true,
+      is_launched: true,
+      end_time: new Date(Date.now() + 86400000).toISOString(),
+    },
+  ]);
+  const liveImpact = await findAffectedLiveExams({
+    collegeId: 98,
+    hallTicket: 'ZZTEST2028A01',
+    branch: 'CSE',
+    section: 'A',
+    passoutYear: 2028,
+  });
+  const liveCodes = liveImpact.map((x) => x.exam_code);
+  assert.strictEqual(liveCodes.includes('EX-STOPPED-LAUNCHED'), false, 'Stopped/expired launched exam must not block delete');
+  assert.strictEqual(liveCodes.includes('EX-LIVE-OTHER-YOP'), false, 'Different passout_year exam must not block student delete');
+  assert.strictEqual(liveCodes.includes('EX-LIVE-MATCHING'), true, 'Matching active live exam must still warn admin');
+
+  console.log('ALL CHECKS PASSED: Violation status fallback, Pseudocode options preservation, option derangement, section breakdown, student course hydration, and liveExamGuard checks.');
 })();
